@@ -179,6 +179,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::decisions))
         .routes(routes!(mcp_servers::held::held_call))
         .routes(routes!(agent_approvals::held_relay))
+        .routes(routes!(agent_approvals::release_relay_pass))
         .routes(routes!(mcp_servers::link_report))
         .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))

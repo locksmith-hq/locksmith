@@ -1028,6 +1028,8 @@ async fn run(
     // 4c. The limits on the grants of every secret the call uses, and on their agent (agent data model v2, V5):
     // method, host and path, before any DNS, fetch or unwrap. Checked after the binding, so a call the binding
     // refuses doesn't use up a rate.
+    // A one-call pass is given back if the call fails before it is sent.
+    let mut pass = crate::approvals::PassGuard::none();
     let mut used = binding.secret_ids();
     if !used.contains(&req.secret_id) {
         used.push(req.secret_id);
@@ -1066,10 +1068,13 @@ async fn run(
         };
         match held {
             // A person approved this call or the rule that holds it.
-            Some(crate::approvals::Held::Pass) => {
+            Some(crate::approvals::Held::Pass(id)) => {
                 tracing::info!(
                     "relay held by the grant's limits, let through by a person's approval"
                 );
+                if let Some(source) = &relay.approvals {
+                    pass = crate::approvals::PassGuard::new(source.clone(), agent_id, id);
+                }
             }
             Some(crate::approvals::Held::Waiting(id)) => {
                 tracing::info!(
@@ -1208,6 +1213,7 @@ async fn run(
         reqwest::header::ACCEPT_ENCODING,
         HeaderValue::from_static("identity"),
     );
+    pass.used();
     let sent = client
         .request(req.method, url)
         .headers(headers)
@@ -3078,6 +3084,7 @@ mod tests {
     struct StubApprovals {
         answer: crate::approvals::Held,
         asked: std::sync::Mutex<Vec<(Uuid, Uuid, String)>>,
+        released: std::sync::Mutex<Vec<String>>,
     }
 
     impl crate::approvals::ApprovalSource for StubApprovals {
@@ -3093,6 +3100,51 @@ mod tests {
             let answer = self.answer.clone();
             Box::pin(async move { Some(answer) })
         }
+
+        fn release(
+            &self,
+            _agent_id: Uuid,
+            approval_id: String,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            self.released.lock().unwrap().push(approval_id);
+            Box::pin(async {})
+        }
+    }
+
+    /// Review of V6: a one-call pass is given back when the call fails before it is sent, and used once it is.
+    #[tokio::test]
+    async fn a_one_call_pass_comes_back_when_the_call_is_never_sent() {
+        let source = Arc::new(StubApprovals {
+            answer: crate::approvals::Held::Pass(Some("apv_abcdefghij1234".into())),
+            asked: std::sync::Mutex::new(Vec::new()),
+            released: std::sync::Mutex::new(Vec::new()),
+        });
+        let h = harness(Setup {
+            approvals: Some(source.clone()),
+            ..Setup::default()
+        })
+        .await;
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [{"methods": ["GET"], "effect": "approve"}]},
+        ]))
+        .unwrap();
+        h.grants.set(AGENT, vec![g]);
+        // A host the binding doesn't allow: refused after the pass, before anything is sent.
+        let (status, _) = h.relay_get(SECRET, "https://elsewhere.example/ok").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for _ in 0..50 {
+            if !source.released.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(*source.released.lock().unwrap(), ["apv_abcdefghij1234"]);
+        // Sent upstream: the pass is used, not given back.
+        let (status, _) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::OK);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(source.released.lock().unwrap().len(), 1);
     }
 
     /// A call a rule holds for approval asks the control plane: `waiting` refuses it with the approval to decide,
@@ -3104,11 +3156,12 @@ mod tests {
                 crate::approvals::Held::Waiting(Some("apv_abcdefghij1234".into())),
                 StatusCode::FORBIDDEN,
             ),
-            (crate::approvals::Held::Pass, StatusCode::OK),
+            (crate::approvals::Held::Pass(None), StatusCode::OK),
         ] {
             let source = Arc::new(StubApprovals {
                 answer,
                 asked: std::sync::Mutex::new(Vec::new()),
+                released: std::sync::Mutex::new(Vec::new()),
             });
             let h = harness(Setup {
                 approvals: Some(source.clone()),

@@ -2,11 +2,16 @@
 //!
 //! When a grant's limits answer `approve`, the relay asks the control plane what to do
 //! (`POST /internal/v1/gateway/relay-approvals`, the service token and the org header): `pass` lets the call
-//! through (a person approved this exact call, used up there, or the rule), `waiting` and `denied` name the approval
+//! through (a person approved this exact call, set aside there, or the rule), `waiting` and `denied` name the approval
 //! (`apv_...`) so the agent can tell its person where to look, `busy` says the agent has too many open.
 //!
 //! Only hashes and a preview leave the gateway: the SHA-256 of the method, URL and body, the SHA-256 of the holding
 //! rule, and the method, host and path (no query). Fail closed: no answer refuses the call as `approval_required`.
+//!
+//! A pass for one exact call is set aside when the gateway asks. If the call then fails before it is sent upstream
+//! (the binding or origin refuses it, or the key can't be decrypted), the gateway gives the pass back
+//! (`POST .../relay-approvals/release`), so the person needn't approve again. Once the call is sent, the pass is
+//! used, whatever the upstream answers.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -23,6 +28,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest answer read.
 const MAX_RESPONSE: usize = 4096;
 const PATH: &str = "internal/v1/gateway/relay-approvals";
+const RELEASE_PATH: &str = "internal/v1/gateway/relay-approvals/release";
 /// Longest host or path sent in a preview (the control plane's limit).
 const MAX_PREVIEW_PART: usize = 512;
 
@@ -40,7 +46,9 @@ pub struct HeldCall<'a> {
 /// What the control plane answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
-    Pass,
+    /// Let through; the approval when it was for this exact call, so the pass can be given back if the call fails
+    /// before it is sent.
+    Pass(Option<String>),
     /// Waiting for a person; the approval's id when the control plane named one.
     Waiting(Option<String>),
     Denied(Option<String>),
@@ -52,6 +60,52 @@ pub type HeldFuture<'a> = Pin<Box<dyn Future<Output = Option<Held>> + Send + 'a>
 /// Where held calls are asked. `None` answers refuse the call (fail closed).
 pub trait ApprovalSource: Send + Sync {
     fn held<'a>(&'a self, call: HeldCall<'a>) -> HeldFuture<'a>;
+
+    /// Give back a one-call pass the call didn't use (it failed before it was sent). Best effort.
+    fn release(
+        &self,
+        agent_id: Uuid,
+        approval_id: String,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let _ = (agent_id, approval_id);
+        Box::pin(async {})
+    }
+}
+
+/// A one-call pass the relay holds until it sends the call: dropped before then, it gives the pass back.
+pub struct PassGuard {
+    armed: Option<(std::sync::Arc<dyn ApprovalSource>, Uuid, String)>,
+}
+
+impl PassGuard {
+    pub fn none() -> Self {
+        Self { armed: None }
+    }
+
+    pub fn new(
+        source: std::sync::Arc<dyn ApprovalSource>,
+        agent_id: Uuid,
+        approval_id: Option<String>,
+    ) -> Self {
+        Self {
+            armed: approval_id.map(|id| (source, agent_id, id)),
+        }
+    }
+
+    /// The call is being sent: the pass is used.
+    pub fn used(&mut self) {
+        self.armed = None;
+    }
+}
+
+impl Drop for PassGuard {
+    fn drop(&mut self) {
+        if let Some((source, agent, id)) = self.armed.take()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move { source.release(agent, id).await });
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -70,6 +124,12 @@ struct Request<'a> {
     rule_sha256: &'a str,
     payload_sha256: String,
     preview: Preview<'a>,
+}
+
+#[derive(Serialize)]
+struct Release {
+    agent_id: Uuid,
+    approval_id: String,
 }
 
 #[derive(Deserialize)]
@@ -144,12 +204,38 @@ impl ApprovalSource for ControlPlane {
             }
             let reply: Reply = serde_json::from_slice(&resp).ok()?;
             Some(match reply.outcome.as_str() {
-                "pass" => Held::Pass,
+                "pass" => Held::Pass(approval_ref(reply.approval_id)),
                 "waiting" => Held::Waiting(approval_ref(reply.approval_id)),
                 "denied" => Held::Denied(approval_ref(reply.approval_id)),
                 "busy" => Held::Busy,
                 _ => return None,
             })
+        })
+    }
+
+    fn release(
+        &self,
+        agent_id: Uuid,
+        approval_id: String,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            let Ok(body) = serde_json::to_vec(&Release {
+                agent_id,
+                approval_id,
+            }) else {
+                return;
+            };
+            let asked = self.internal_post_json(RELEASE_PATH, body, MAX_RESPONSE);
+            match tokio::time::timeout(TIMEOUT, asked).await {
+                Ok(Ok((204 | 200, _))) => {}
+                Ok(Ok((status, _))) => {
+                    tracing::warn!(status, "an unused approval pass was not given back")
+                }
+                Ok(Err(e)) => {
+                    tracing::warn!(error = ?e, "an unused approval pass could not be given back")
+                }
+                Err(_) => tracing::warn!("giving back an unused approval pass timed out"),
+            }
         })
     }
 }

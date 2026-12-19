@@ -10,7 +10,17 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@locksmith-hq/ui/field";
 import { Label } from "@locksmith-hq/ui/label";
+import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Dropdown, Option } from "../Dropdown";
@@ -64,10 +74,14 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [deciding, setDeciding] = useState<{ a: AgentApproval; approve: boolean } | null>(null);
+  const [deciding, setDeciding] = useState<{
+    a: AgentApproval;
+    approve: boolean;
+  } | null>(null);
   useEffect(() => {
     let live = true;
     setRows(null);
+    setError(null);
     load(state === "all" ? undefined : state).then(
       (r) => live && setRows(r),
       (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
@@ -86,30 +100,31 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
   };
   return (
     <section className="grid gap-4">
-      <Head title="Approvals">
-        Calls an agent's limits hold until a user approves them. The agent is told to wait and tries again once you
-        decide; nobody answering in a day closes the approval.
-      </Head>
-      <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="max-w-[320px]">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            aria-label="Search approvals"
-            placeholder="Agent, key or call"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </InputGroup>
-        <Dropdown aria-label="State" value={state} onChange={(v) => setState(v as State | "all")}>
-          <Option value="open">Waiting</Option>
-          <Option value="approved">Approved</Option>
-          <Option value="denied">Denied</Option>
-          <Option value="expired">Not answered</Option>
-          <Option value="all">All</Option>
-        </Dropdown>
-      </div>
+      <Head
+        title="Approvals"
+        tools={
+          <>
+            <InputGroup className="max-w-[320px]">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                aria-label="Search approvals"
+                placeholder="Agent, key or call"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </InputGroup>
+            <Dropdown aria-label="State" value={state} onChange={(v) => setState(v as State | "all")}>
+              <Option value="open">Waiting</Option>
+              <Option value="approved">Approved</Option>
+              <Option value="denied">Denied</Option>
+              <Option value="expired">Not answered</Option>
+              <Option value="all">All</Option>
+            </Dropdown>
+          </>
+        }
+      />
       {error ? (
         <p role="alert" className="m-0 text-(--destructive-text)">
           {error}
@@ -121,7 +136,8 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
           kind={q ? "no-results" : "first-use"}
           title={q ? "No approval matches" : state === "open" ? "Nothing is waiting for a yes" : "No approvals here"}
         >
-          An agent asks here when one of its limits says to ask for approval first.
+          An agent asks here when one of its limits says to ask for approval first. The agent is told to wait and tries
+          again once you decide; nobody answering in a day closes the approval.
         </EmptyState>
       ) : (
         <ul className="m-0 grid list-none gap-2 p-0" aria-label="Approvals">
@@ -272,24 +288,38 @@ function Decide({
       </ModalHeader>
       <ModalBody className="grid gap-4">
         {approve ? (
-          <fieldset className="m-0 grid gap-2 border-0 p-0">
-            <legend className="mb-1 text-[13px] font-semibold">What to let through</legend>
-            <label className="flex items-start gap-2 text-[13px]">
-              <input type="radio" name="scope" checked={scope === "call"} onChange={() => setScope("call")} />
-              <span>
-                This call, once
-                <span className="block text-muted-foreground">The same method, address and body, within an hour.</span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 text-[13px]">
-              <input type="radio" name="scope" checked={scope === "rule"} onChange={() => setScope("rule")} />
-              <span>
-                Every call this limit holds, for a while
-                <span className="block text-muted-foreground">
-                  Other calls the same rule asks about go through too.
-                </span>
-              </span>
-            </label>
+          <FieldSet>
+            <FieldLegend variant="label">What to let through</FieldLegend>
+            <RadioGroup
+              value={scope}
+              onValueChange={(v) => setScope(v as "call" | "rule")}
+              aria-label="What to let through"
+            >
+              {(
+                [
+                  [
+                    "call",
+                    "This call, once",
+                    "The same method, address and body, within an hour. If the call fails before it reaches the service, it can try again.",
+                  ],
+                  [
+                    "rule",
+                    "Every call this limit holds, for a while",
+                    "Other calls the same rule asks about go through too.",
+                  ],
+                ] as const
+              ).map(([v, t, d]) => (
+                <FieldLabel key={v} htmlFor={`approve-scope-${v}`}>
+                  <Field orientation="horizontal">
+                    <FieldContent>
+                      <FieldTitle>{t}</FieldTitle>
+                      <FieldDescription>{d}</FieldDescription>
+                    </FieldContent>
+                    <RadioGroupItem value={v} id={`approve-scope-${v}`} />
+                  </Field>
+                </FieldLabel>
+              ))}
+            </RadioGroup>
             {scope === "rule" && (
               <Dropdown aria-label="For how long" value={String(hours)} onChange={(v) => setHours(Number(v))}>
                 {HOURS.map((h) => (
@@ -299,7 +329,7 @@ function Decide({
                 ))}
               </Dropdown>
             )}
-          </fieldset>
+          </FieldSet>
         ) : (
           <p className="m-0 text-[13px] text-muted-foreground">
             The agent is told no. The same call is refused for an hour without asking again.

@@ -879,22 +879,27 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     let f = Fixture::start().await;
     let (agent, _) = f.agent(f.a.org, "careful").await;
     let rule = "a".repeat(64);
-    let hold = async |payload: &str| -> Reply {
+    let post = async |path: &str, body: Value| -> Reply {
         let req = Request::builder()
             .method("POST")
-            .uri("/internal/v1/gateway/relay-approvals")
+            .uri(path)
             .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
             .header("x-locksmith-org", f.a.org.to_string())
             .header("content-type", "application/json")
-            .body(Body::from(
-                json!({"agent_id": agent, "secret_id": f.a.secret, "rule_sha256": rule,
-                       "payload_sha256": payload,
-                       "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds"}})
-                .to_string(),
-            ))
+            .body(Body::from(body.to_string()))
             .unwrap();
         send(&f.app, req).await
     };
+    let hold_with = async |payload: &str, secret: Uuid| -> Reply {
+        post(
+            "/internal/v1/gateway/relay-approvals",
+            json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
+                   "payload_sha256": payload,
+                   "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds"}}),
+        )
+        .await
+    };
+    let hold = async |payload: &str| -> Reply { hold_with(payload, f.a.secret).await };
     let outcome = |r: &Reply| r.body["outcome"].as_str().unwrap_or("").to_owned();
     let one = "1".repeat(64);
     let two = "2".repeat(64);
@@ -940,6 +945,35 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         (r.body["state"].as_str(), r.body["approve_scope"].as_str()),
         (Some("approved"), Some("call"))
     );
+    // The same call with another key is another approval (review of V6).
+    let other_key: Uuid = {
+        let r = call(
+            &f.app,
+            "POST",
+            f.a.secret_uri.rsplit_once('/').unwrap().0,
+            Some(f.a.org),
+            Some(json!({"name": "OTHER_KEY"})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_str().unwrap().parse().unwrap()
+    };
+    let r = hold_with(&one, other_key).await;
+    assert_eq!(outcome(&r), "waiting", "{}", r.raw);
+    assert_ne!(r.body["approval_id"], first.as_str());
+    let r = hold(&one).await;
+    assert_eq!(
+        (outcome(&r), r.body["approval_id"].as_str()),
+        ("pass".into(), Some(first.as_str()))
+    );
+    // A pass the gateway didn't use (the call failed before it was sent) comes back, once.
+    let release = json!({"agent_id": agent, "approval_id": first});
+    let r = post(
+        "/internal/v1/gateway/relay-approvals/release",
+        release.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
     assert_eq!(outcome(&hold(&one).await), "pass");
     // Used up: the next one asks again.
     let r = hold(&one).await;
@@ -1021,6 +1055,8 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         [
             "agent.approval_requested",
             "agent.approval_decided",
+            // The same call with the other key.
+            "agent.approval_requested",
             "agent.approval_requested",
             "agent.approval_decided",
             "agent.approval_requested",

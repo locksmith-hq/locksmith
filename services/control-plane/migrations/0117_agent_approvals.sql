@@ -13,7 +13,7 @@
 -- * `requested_by`: the person of a user's agent, who is told the answer. A service agent's ask has no person. The
 --   people who may decide are the people who may change the agent's limits (owners, admins and the agent's own
 --   people): whoever can take a limit off can let one call through.
--- * `operation_id`: the agent's idempotency key, else the gateway's (the payload's hash): one open approval per agent
+-- * `operation_id`: the agent's idempotency key, else the gateway's (the payload's hash and the key's id): one open approval per agent
 --   and operation.
 -- * `preview`: the method, host and path for the person deciding. Never a header or the body: the payload is known
 --   by its hash only.

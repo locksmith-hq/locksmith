@@ -345,9 +345,29 @@ export interface paths {
         put?: never;
         /**
          * Ask what to do with a relay call that waits for a person (gateway only)
-         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is used up) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.
          */
         post: operations["hold_relay_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/gateway/relay-approvals/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give back a one-call pass the call didn't use (gateway only)
+         * @description The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.
+         */
+        post: operations["release_relay_pass"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5017,7 +5037,10 @@ export interface components {
         HeldRelay: {
             /** Format: uuid */
             agent_id: string;
-            /** @description The agent's idempotency key; the payload's hash when it sent none. */
+            /**
+             * @description The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
+             *     with another key is another approval.
+             */
             operation_id?: string | null;
             /** @description SHA-256 of the call: method, URL and body. Lowercase hex. */
             payload_sha256: string;
@@ -5033,7 +5056,10 @@ export interface components {
             token_jti?: string | null;
         };
         HeldRelayAnswer: {
-            /** @description The approval a person decides (`apv_...`), for `waiting` and `denied`. */
+            /**
+             * @description The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
+             *     call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+             */
             approval_id: string | null;
             outcome: components["schemas"]["HeldRelayOutcome"];
         };
@@ -7600,6 +7626,13 @@ export interface components {
          * @enum {string}
          */
         RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        /** @description A one-call pass the gateway set aside and didn't use. */
+        ReleasePass: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The approval `pass` named (`apv_...`). */
+            approval_id: string;
+        };
         /** @description One session the gateway saw since its last report. */
         ReportedSession: {
             /**
@@ -9621,6 +9654,94 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HeldRelayAnswer"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    release_relay_pass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleasePass"];
+            };
+        };
+        responses: {
+            /** @description Given back, or nothing to give back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {

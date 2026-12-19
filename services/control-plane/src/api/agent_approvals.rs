@@ -96,7 +96,8 @@ pub struct HeldRelay {
     pub rule_sha256: String,
     /// SHA-256 of the call: method, URL and body. Lowercase hex.
     pub payload_sha256: String,
-    /// The agent's idempotency key; the payload's hash when it sent none.
+    /// The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
+    /// with another key is another approval.
     #[serde(default)]
     #[schema(max_length = 128)]
     pub operation_id: Option<String>,
@@ -115,7 +116,8 @@ pub enum HeldRelayOutcome {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HeldRelayAnswer {
     pub outcome: HeldRelayOutcome,
-    /// The approval a person decides (`apv_...`), for `waiting` and `denied`.
+    /// The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
+    /// call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
     #[schema(required = true)]
     pub approval_id: Option<String>,
 }
@@ -141,7 +143,7 @@ fn operation_ok(s: &str) -> bool {
     operation_id = "hold_relay_call",
     tag = "internal",
     summary = "Ask what to do with a relay call that waits for a person (gateway only)",
-    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is used up) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
+    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
     ),
@@ -166,7 +168,7 @@ pub async fn held_relay(
     let operation = input
         .operation_id
         .clone()
-        .unwrap_or_else(|| input.payload_sha256.clone());
+        .unwrap_or_else(|| format!("{}:{}", input.payload_sha256, input.secret_id));
     if !operation_ok(&operation) {
         return Err(ApiError::validation(
             "`operation_id` is 1 to 128 visible characters",
@@ -181,8 +183,8 @@ pub async fn held_relay(
             Box::pin(async move {
                 let agent = input.agent_id;
                 // A pass a person gave: for this exact call first (it is used up), else for the rule.
-                let pass: Option<(Uuid, String)> = sql::query_as(
-                    "SELECT id, approve_scope FROM agent_approvals \
+                let pass: Option<(Uuid, String, String)> = sql::query_as(
+                    "SELECT id, approve_scope, public_id FROM agent_approvals \
                      WHERE state = 'approved' AND agent_id = $1 AND secret_id = $2 AND pass_until > now() \
                        AND ((approve_scope = 'call' AND payload_sha256 = $3 AND spent_at IS NULL) \
                             OR (approve_scope = 'rule' AND rule_sha256 = $4)) \
@@ -195,12 +197,13 @@ pub async fn held_relay(
                 .bind(&input.rule_sha256)
                 .fetch_optional(&mut *c)
                 .await?;
-                if let Some((id, scope)) = pass {
+                if let Some((id, scope, public_id)) = pass {
                     if scope == "call" {
                         sql::query("UPDATE agent_approvals SET spent_at = now() WHERE id = $1")
                             .bind(id)
                             .execute(&mut *c)
                             .await?;
+                        return Ok(answer(HeldRelayOutcome::Pass, Some(public_id)));
                     }
                     return Ok(answer(HeldRelayOutcome::Pass, None));
                 }
@@ -208,10 +211,11 @@ pub async fn held_relay(
                 expire_due(&mut *c, org_id).await?;
                 let open: Option<String> = sql::query_scalar(
                     "SELECT public_id FROM agent_approvals \
-                     WHERE state = 'open' AND agent_id = $1 AND operation_id = $2",
+                     WHERE state = 'open' AND agent_id = $1 AND operation_id = $2 AND secret_id = $3",
                 )
                 .bind(agent)
                 .bind(&operation)
+                .bind(input.secret_id)
                 .fetch_optional(&mut *c)
                 .await?;
                 if let Some(id) = open {
@@ -219,13 +223,14 @@ pub async fn held_relay(
                 }
                 let denied: Option<String> = sql::query_scalar(
                     "SELECT public_id FROM agent_approvals \
-                     WHERE state = 'denied' AND agent_id = $1 AND payload_sha256 = $2 \
+                     WHERE state = 'denied' AND agent_id = $1 AND payload_sha256 = $2 AND secret_id = $4 \
                        AND decided_at > now() - make_interval(mins => $3) \
                      ORDER BY decided_at DESC LIMIT 1",
                 )
                 .bind(agent)
                 .bind(&input.payload_sha256)
                 .bind(DENIED_MINUTES)
+                .bind(input.secret_id)
                 .fetch_optional(&mut *c)
                 .await?;
                 if let Some(id) = denied {
@@ -274,10 +279,11 @@ pub async fn held_relay(
                     }
                     None => sql::query_scalar(
                         "SELECT public_id FROM agent_approvals \
-                         WHERE state = 'open' AND agent_id = $1 AND operation_id = $2",
+                         WHERE state = 'open' AND agent_id = $1 AND operation_id = $2 AND secret_id = $3",
                     )
                     .bind(agent)
                     .bind(&operation)
+                    .bind(input.secret_id)
                     .fetch_optional(&mut *c)
                     .await?,
                 };
@@ -288,6 +294,57 @@ pub async fn held_relay(
             })
         })
         .await
+}
+
+/// A one-call pass the gateway set aside and didn't use.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleasePass {
+    pub agent_id: Uuid,
+    /// The approval `pass` named (`apv_...`).
+    pub approval_id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/relay-approvals/release",
+    operation_id = "release_relay_pass",
+    tag = "internal",
+    summary = "Give back a one-call pass the call didn't use (gateway only)",
+    description = "The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+    ),
+    request_body = ReleasePass,
+    responses(
+        (status = 204, description = "Given back, or nothing to give back"),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn release_relay_pass(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiJson(input): ApiJson<ReleasePass>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    state
+        .db()
+        .with_org(org.org_id, move |c| {
+            Box::pin(async move {
+                sql::query(
+                    "UPDATE agent_approvals SET spent_at = NULL \
+                     WHERE public_id = $1 AND agent_id = $2 AND state = 'approved' \
+                       AND approve_scope = 'call' AND spent_at IS NOT NULL AND pass_until > now()",
+                )
+                .bind(&input.approval_id)
+                .bind(input.agent_id)
+                .execute(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// Ends the bound org's approvals nobody answered in time, each with `agent.approval_decided` (`expired`), so the

@@ -657,6 +657,16 @@ async fn read_connection(c: &mut PgConnection, id: Uuid) -> Result<Connection, A
     Ok(connection_row(&row)?)
 }
 
+/// Locks connection `id` until the transaction ends, so a change to the projects it is shared with and a sync made on
+/// it in one of them do not both pass on what the other is about to change.
+async fn lock_connection(c: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
+    sql::query("SELECT 1 FROM integration_connections WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    Ok(())
+}
+
 /// Whether `project_id` may use connection `conn`: it is the connection's home, or the connection is shared with it.
 fn usable_in(conn: &Connection, project_id: Uuid) -> bool {
     conn.project_id == project_id || conn.shared_with.contains(&project_id)
@@ -1651,6 +1661,7 @@ pub async fn share_connection(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                lock_connection(c, connection_id).await?;
                 let conn = read_connection(c, connection_id).await?;
                 require_manager(c, &access, conn.project_id).await?;
                 if wanted.contains(&conn.project_id) {
@@ -2011,6 +2022,7 @@ pub async fn create_sync(
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, input.project_id).await?;
+                lock_connection(c, input.connection_id).await?;
                 let conn = read_connection(c, input.connection_id)
                     .await
                     .ok()
@@ -2616,7 +2628,10 @@ pub async fn sync_spec(
                      JOIN projects p ON p.org_id = y.org_id AND p.id = y.project_id \
                      JOIN orgs o ON o.id = y.org_id \
                      WHERE y.id = $1 AND y.org_id = $2 AND y.state = 'running' \
-                       AND y.last_run_at > now() - make_interval(secs => $3)",
+                       AND y.last_run_at > now() - make_interval(secs => $3) \
+                       AND (c.project_id = y.project_id OR EXISTS ( \
+                           SELECT 1 FROM integration_connection_projects s \
+                           WHERE s.org_id = y.org_id AND s.connection_id = c.id AND s.project_id = y.project_id))",
                 )
                 .bind(sync_id)
                 .bind(org_id)

@@ -1716,4 +1716,25 @@ async fn a_connection_shared_with_another_project_serves_its_syncs_and_stays_its
         got.expect(StatusCode::OK).body["items"][0]["shared_with"],
         json!([])
     );
+
+    // A sync left on a connection that is no longer shared with its project (a race the lock prevents) is never
+    // served to the gateway.
+    let stray: Uuid = sql::query_scalar(
+        "INSERT INTO integration_syncs (org_id, project_id, environment_id, connection_id, name, scope, options, \
+             state, last_run_at) \
+         VALUES ($1, $2, $3, $4, 'stray', '{\"service_id\":\"srv-abc123\"}', '{}', 'running', now()) RETURNING id",
+    )
+    .bind(s.org)
+    .bind(web)
+    .bind(web_env)
+    .bind(conn)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    s.w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &s.org.to_string())
+        .get(&format!("/internal/v1/syncs/{stray}/spec"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
 }

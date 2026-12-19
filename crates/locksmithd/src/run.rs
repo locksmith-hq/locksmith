@@ -25,18 +25,12 @@ use std::sync::{Arc, Mutex};
 #[cfg(unix)]
 use std::time::Duration;
 use std::time::Instant;
+use zeroize::Zeroizing;
 
 struct Prepared {
     lease: String,
-    vars: Vec<(String, Vec<u8>)>,
+    vars: EnvVars,
     redactor: Redactor,
-}
-
-impl Drop for Prepared {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.vars.iter_mut().for_each(|(_, v)| v.zeroize());
-    }
 }
 
 fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Prepared, Response> {
@@ -65,7 +59,7 @@ fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Pre
             .collect();
         return Ok(Prepared {
             lease,
-            vars,
+            vars: zeroizing(vars),
             redactor: Redactor::new(&secrets),
         });
     }
@@ -82,7 +76,7 @@ fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Pre
         let redactor = Redactor::new(&[Secret::new("GH_TOKEN", tok.as_bytes())]);
         return Ok(Prepared {
             lease,
-            vars: vec![("GH_TOKEN".into(), tok.as_bytes().to_vec())],
+            vars: vec![("GH_TOKEN".into(), Zeroizing::new(tok.as_bytes().to_vec()))],
             redactor,
         });
     }
@@ -197,7 +191,7 @@ fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Pre
             secrets.push(Secret::new(format!("{k}(opaque)"), v));
         }
     }
-    vars.extend(http_vars);
+    vars.extend(zeroizing(http_vars));
     // --aws: dummy keys and the relay endpoint; the dummy secret is redacted too (M7).
     if let Some(profile) = &spec.aws {
         let aws = crate::aws::for_run(
@@ -216,7 +210,7 @@ fn prepare(d: &Daemon, peer: &Peer, actor: &Actor, spec: &RunSpec) -> Result<Pre
                 secrets.push(Secret::new("AWS_SECRET_ACCESS_KEY(dummy)", v));
             }
         }
-        vars.extend(aws);
+        vars.extend(zeroizing(aws));
     }
     Ok(Prepared {
         lease,
@@ -278,7 +272,12 @@ fn run_keys(
     Ok(keys.into_iter().filter(|k| !skip.contains(k)).collect())
 }
 
-type EnvVars = Vec<(String, Vec<u8>)>;
+/// Child environment entries; each value is wiped when dropped, on every path.
+type EnvVars = Vec<(String, Zeroizing<Vec<u8>>)>;
+
+fn zeroizing(v: Vec<(String, Vec<u8>)>) -> EnvVars {
+    v.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect()
+}
 
 fn read_values(
     v: &ls_vault::Vault,
@@ -289,10 +288,8 @@ fn read_values(
     let mut vars = Vec::new();
     for k in keys {
         let val = v.get_secret(project, env, k).map_err(internal)?;
-        vars.push((k.clone(), val.expose().to_vec()));
+        vars.push((k.clone(), Zeroizing::new(val.expose().to_vec())));
     }
-    // shortcut: on an error above, values already copied are not zeroized; they are dropped
-    // with this Vec. Prepared (the success path) zeroizes on drop.
     Ok(vars)
 }
 

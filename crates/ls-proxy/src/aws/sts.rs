@@ -66,7 +66,7 @@ pub fn assume_role(
     }
     let url = endpoint
         .map(str::to_string)
-        .unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com/"));
+        .unwrap_or_else(|| format!("https://sts.{region}.{}/", dns_suffix(region)));
     let xml = post_query(base, &url, region, "sts", &params)?;
     let creds = between(&xml, "Credentials")
         .ok_or("AssumeRole: response has no Credentials")?
@@ -120,7 +120,8 @@ pub fn contained(
 /// Revoke-older-sessions (task 2.2): IAM `PutRolePolicy` of [`revoke_policy_document`] as the
 /// inline policy [`REVOKE_POLICY_NAME`] on the role, denying every session issued before
 /// `issued_before_unix`. Signed with `base` (which needs `iam:PutRolePolicy` on the role).
-// shortcut: always the global `aws` partition IAM endpoint; pass `endpoint` for aws-cn/aws-us-gov.
+/// IAM is global per partition, so the endpoint and signing region come from the role ARN's
+/// partition (`aws`, `aws-cn`, `aws-us-gov`).
 pub fn revoke_older_sessions(
     base: &Credentials,
     role_arn: &str,
@@ -138,8 +139,35 @@ pub fn revoke_older_sessions(
         ("PolicyName", REVOKE_POLICY_NAME),
         ("PolicyDocument", doc.as_str()),
     ];
-    let url = endpoint.unwrap_or("https://iam.amazonaws.com/");
-    post_query(base, url, "us-east-1", "iam", &params).map(drop)
+    let (iam_url, iam_region) = iam_endpoint(role_arn)?;
+    post_query(
+        base,
+        endpoint.unwrap_or(iam_url),
+        iam_region,
+        "iam",
+        &params,
+    )
+    .map(drop)
+}
+
+/// The IAM endpoint and its signing region for the partition of `role_arn` (already checked).
+fn iam_endpoint(role_arn: &str) -> Result<(&'static str, &'static str), String> {
+    match role_arn.split(':').nth(1) {
+        Some("aws") => Ok(("https://iam.amazonaws.com/", "us-east-1")),
+        Some("aws-cn") => Ok(("https://iam.cn-north-1.amazonaws.com.cn/", "cn-north-1")),
+        Some("aws-us-gov") => Ok(("https://iam.us-gov.amazonaws.com/", "us-gov-west-1")),
+        p => Err(format!("revoke: unsupported AWS partition {p:?}")),
+    }
+}
+
+/// Regional endpoints in China end in `amazonaws.com.cn`; every other commercial and GovCloud
+/// region in `amazonaws.com`.
+fn dns_suffix(region: &str) -> &'static str {
+    if region.starts_with("cn-") {
+        "amazonaws.com.cn"
+    } else {
+        "amazonaws.com"
+    }
 }
 
 /// The deny-all policy for sessions whose token was issued before `issued_before_unix`.
@@ -315,6 +343,27 @@ fn session_name_for(name: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoints_follow_the_partition() {
+        let iam = |a: &str| iam_endpoint(a).unwrap();
+        assert_eq!(
+            iam("arn:aws:iam::123456789012:role/dev"),
+            ("https://iam.amazonaws.com/", "us-east-1")
+        );
+        assert_eq!(
+            iam("arn:aws-cn:iam::123456789012:role/dev"),
+            ("https://iam.cn-north-1.amazonaws.com.cn/", "cn-north-1")
+        );
+        assert_eq!(
+            iam("arn:aws-us-gov:iam::123456789012:role/dev"),
+            ("https://iam.us-gov.amazonaws.com/", "us-gov-west-1")
+        );
+        assert!(iam_endpoint("arn:aws-iso:iam::123456789012:role/dev").is_err());
+        assert_eq!(dns_suffix("cn-northwest-1"), "amazonaws.com.cn");
+        assert_eq!(dns_suffix("us-gov-west-1"), "amazonaws.com");
+        assert_eq!(dns_suffix("eu-west-1"), "amazonaws.com");
+    }
 
     #[test]
     fn role_arns() {

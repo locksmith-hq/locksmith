@@ -10,6 +10,7 @@ use common::people::World;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
+use ls_control_plane::integration_check::{CheckError, CheckFuture, IntegrationCheck, Outcome};
 use ls_control_plane::sync_auto::{AutoSync, MAX_AUTO_ATTEMPTS};
 use ls_control_plane::sync_run::{
     FailedKey, RunError, RunFuture, RunReport, SyncRunner, WrittenSecret,
@@ -49,9 +50,31 @@ impl SyncRunner for FakeGateway {
     }
 }
 
+/// Stands in for the gateway's connection check: records the checks it was asked for and answers with `next`, or
+/// passes when nothing is set.
+#[derive(Default)]
+struct FakeCheck {
+    asked: Mutex<Vec<(Uuid, Uuid)>>,
+    next: Mutex<Option<Result<Outcome, CheckError>>>,
+}
+
+impl IntegrationCheck for FakeCheck {
+    fn run(&self, org_id: Uuid, check_id: Uuid) -> CheckFuture<'_> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push((org_id, check_id));
+            self.next
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or(Ok(Outcome::Passed))
+        })
+    }
+}
+
 struct Setup {
     w: World,
     gw: Arc<FakeGateway>,
+    checks: Arc<FakeCheck>,
     org: Uuid,
     other: Uuid,
     project: Uuid,
@@ -72,8 +95,11 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 async fn setup(name: &str) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let runner: Arc<dyn SyncRunner> = gw.clone();
+    let checks = Arc::new(FakeCheck::default());
+    let checker: Arc<dyn IntegrationCheck> = checks.clone();
     let w = World::start_with(|s| {
         s.with_sync_runner(runner)
+            .with_integration_check(checker)
             .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
     })
     .await;
@@ -123,6 +149,7 @@ async fn setup(name: &str) -> Setup {
     Setup {
         w,
         gw,
+        checks,
         org,
         other,
         project,
@@ -925,4 +952,265 @@ async fn a_self_managed_connection_moves_its_sign_in_secrets_catalog_binding() {
         binding().await["spec"]["origin"],
         "https://git.corp.example"
     );
+}
+
+#[tokio::test]
+async fn a_connection_is_saved_only_after_the_gateway_signed_in_with_it() {
+    let s = setup("int-verify").await;
+    // The provider refuses the token: nothing is saved, and the person reads what to fix.
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Failed("auth".into())));
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", connection(&s))
+            .await
+            .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let detail = r.body["detail"].as_str().unwrap_or_default().to_owned();
+    assert!(detail.contains("Render refused the sign-in"), "{detail}");
+    // The gateway does not answer: nothing is saved either.
+    *s.checks.next.lock().unwrap() = Some(Err(CheckError::Unavailable));
+    s.w.anonymous()
+        .dev(s.org)
+        .post("/v1/connections", connection(&s))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    let mut c = s.w.pg.admin().await;
+    let saved: i64 =
+        sql::query_scalar("SELECT count(*) FROM integration_connections WHERE org_id = $1")
+            .bind(s.org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(saved, 0);
+
+    // It signs in: saved, with when it was checked. Each try is kept with what the gateway answered.
+    let conn = make_connection(&s).await;
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{}/connections", s.project))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(got["items"].as_array().unwrap().len(), 1);
+    assert!(got["items"][0]["checked_at"].is_string());
+    let tries: Vec<(String, Option<String>, String)> = sql::query_as(
+        "SELECT provider, outcome, credentials::text FROM integration_checks WHERE org_id = $1 ORDER BY created_at",
+    )
+    .bind(s.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    let outcomes: Vec<Option<&str>> = tries.iter().map(|t| t.1.as_deref()).collect();
+    assert_eq!(
+        outcomes,
+        [Some("auth"), Some("gateway_unavailable"), Some("ok")]
+    );
+    assert!(tries.iter().all(|t| t.0 == "render"));
+    assert!(
+        tries[2].2.contains(&s.token_secret.to_string()),
+        "the try names the secret, never a value"
+    );
+    assert_eq!(s.checks.asked.lock().unwrap().len(), 3);
+    assert!(
+        s.checks
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(org, _)| *org == s.org)
+    );
+
+    // A rename needs no check; new settings or sign-in are checked, and a refused change leaves the old ones.
+    let uri = format!("/v1/connections/{conn}");
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&uri, json!({ "name": "Render live" }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(s.checks.asked.lock().unwrap().len(), 3);
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Failed("decrypt".into())));
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(
+            &uri,
+            json!({ "credentials": { "api_key": { "secret_id": s.value_secret } } }),
+        )
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let still: String =
+        sql::query_scalar("SELECT credentials::text FROM integration_connections WHERE id = $1")
+            .bind(conn)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(still.contains(&s.token_secret.to_string()));
+    assert_eq!(s.checks.asked.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn a_check_reaches_only_as_far_as_the_saved_connection_will() {
+    let s = setup("int-verify-reach").await;
+    let conn = make_connection(&s).await;
+    let mut c = s.w.pg.admin().await;
+    // A manager pointed this connection, so its syncs never reach internal hosts.
+    sql::query("UPDATE integration_connections SET target_by_admin = false WHERE id = $1")
+        .bind(conn)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let uri = format!("/v1/connections/{conn}");
+    let last_reach = async |c: &mut sql::PgConnection| -> bool {
+        sql::query_scalar(
+            "SELECT target_by_admin FROM integration_checks WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(s.org)
+        .fetch_one(c)
+        .await
+        .unwrap()
+    };
+    // An admin rotates the token alone: the check keeps the connection's reach, not the admin's.
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(
+            &uri,
+            json!({ "credentials": { "api_key": { "secret_id": s.value_secret } } }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert!(!last_reach(&mut c).await);
+    // New settings from an admin set the reach anew, for the check and the saved connection alike.
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&uri, json!({ "config": {} }))
+        .await
+        .expect(StatusCode::OK);
+    assert!(last_reach(&mut c).await);
+    let saved: bool =
+        sql::query_scalar("SELECT target_by_admin FROM integration_connections WHERE id = $1")
+            .bind(conn)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(saved);
+}
+
+#[tokio::test]
+async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
+    let s = setup("int-verify-target").await;
+    let providers =
+        s.w.anonymous()
+            .dev(s.org)
+            .get("/v1/integrations/providers")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    let find = |id: &str| {
+        providers["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(
+        find("bitbucket")["check_scope"],
+        json!(["repo_slug", "workspace"])
+    );
+    assert_eq!(find("render")["check_scope"], json!([]));
+    let mut bb = json!({
+        "project_id": s.project,
+        "name": "Web repository",
+        "provider": "bitbucket",
+        "auth_method": "api-key",
+        "credentials": { "token": { "secret_id": s.token_secret } },
+    });
+    s.w.anonymous()
+        .dev(s.org)
+        .post("/v1/connections", bb.clone())
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert!(
+        s.checks.asked.lock().unwrap().is_empty(),
+        "no check without its target"
+    );
+    bb["check_scope"] = json!({ "workspace": "acme", "repo_slug": "web" });
+    s.w.anonymous()
+        .dev(s.org)
+        .post("/v1/connections", bb)
+        .await
+        .expect(StatusCode::CREATED);
+    let mut c = s.w.pg.admin().await;
+    let scope: String =
+        sql::query_scalar("SELECT scope::text FROM integration_checks WHERE org_id = $1")
+            .bind(s.org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let scope: Value = serde_json::from_str(&scope).unwrap();
+    assert_eq!(scope, json!({ "workspace": "acme", "repo_slug": "web" }));
+}
+
+#[tokio::test]
+async fn the_gateway_reads_a_check_once_within_the_minute_and_never_a_value() {
+    let s = setup("int-check-spec").await;
+    let mut c = s.w.pg.admin().await;
+    let plant = async |c: &mut sql::PgConnection, age_secs: i64, outcome: Option<&str>| -> Uuid {
+        sql::query_scalar(
+            "INSERT INTO integration_checks (org_id, project_id, provider, auth_method, config, credentials, \
+                 outcome, created_at) \
+             VALUES ($1, $2, 'render', 'api-key', '{}'::jsonb, $3::jsonb, $4, now() - make_interval(secs => $5)) \
+             RETURNING id",
+        )
+        .bind(s.org)
+        .bind(s.project)
+        .bind(json!({ "api_key": { "secret_id": s.token_secret } }).to_string())
+        .bind(outcome)
+        .bind(age_secs as f64)
+        .fetch_one(c)
+        .await
+        .unwrap()
+    };
+    let waiting = plant(&mut c, 0, None).await;
+    let answered = plant(&mut c, 0, Some("ok")).await;
+    let old = plant(&mut c, 120, None).await;
+    let as_gateway = |org: Uuid| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+    };
+    // Another org's header finds nothing; no token, no answer.
+    as_gateway(s.other)
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    s.w.anonymous()
+        .header("x-locksmith-org", &s.org.to_string())
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+    let spec = as_gateway(s.org)
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["provider"], "render");
+    assert_eq!(spec["credentials"][0]["field"], "api_key");
+    assert_eq!(
+        spec["credentials"][0]["secret_id"],
+        s.token_secret.to_string()
+    );
+    assert_eq!(spec["credentials"][0]["version"], 1);
+    for id in [answered, old] {
+        as_gateway(s.org)
+            .get(&format!("/internal/v1/integration-checks/{id}"))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+    // A second read finds nothing: the first one claimed it.
+    as_gateway(s.org)
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
 }

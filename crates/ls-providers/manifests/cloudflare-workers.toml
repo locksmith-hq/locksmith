@@ -29,6 +29,10 @@ pattern = "[a-f0-9]{32}"
 [scope]
 fields = [{ name = "script", label = "Worker name", example = "api-worker" }]
 
+# The account's Worker scripts: proves the token and the account id.
+[ops.check]
+request = { path = "/accounts/{{config.account_id}}/workers/scripts" }
+
 [ops.list]
 request = { path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets" }
 items = "$.result[*]"

@@ -130,6 +130,10 @@ pub struct Me {
     pub login: LoginMethod,
     /// Every way the user can sign in, oldest first: one per provider their verified email was seen with.
     pub sign_in_methods: Vec<SignInWay>,
+    /// The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
+    /// other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+    #[schema(required = true)]
+    pub single_sign_on_workspace: Option<String>,
     /// The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
     /// show times in it. Null until a console saves one, and emails then show GMT.
     #[schema(required = true)]
@@ -373,6 +377,28 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
             })
         })
         .await?;
+    let single_sign_on_workspace = match state
+        .sign_in_policy()
+        .connection_workspace(state.db(), &login_provider)
+        .await?
+    {
+        Some(org) => Some(
+            state
+                .db()
+                .with_org(org, move |c| {
+                    Box::pin(async move {
+                        let id: String =
+                            sql::query_scalar("SELECT public_id FROM orgs WHERE id = $1")
+                                .bind(org)
+                                .fetch_one(c)
+                                .await?;
+                        Ok::<_, ApiError>(id)
+                    })
+                })
+                .await?,
+        ),
+        None => None,
+    };
     Ok(Json(Me {
         user_id: public_id,
         email,
@@ -382,6 +408,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         time_zone,
         login: LoginMethod::from(&login_provider),
         sign_in_methods,
+        single_sign_on_workspace,
         ask_every_sign_in: email_code_on,
         terms: state.terms().map(|t| TermsState {
             version: t.version.clone(),

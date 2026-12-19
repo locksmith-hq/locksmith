@@ -39,6 +39,10 @@ fields = [
 
 # The listing is only used to show what is there: the endpoint documents no paging parameter, and a write-only sync
 # writes every key on each run, so nothing depends on seeing every entry.
+# The team the token may use (a wrong token or team id is refused here, not at the first sync).
+[ops.check]
+request = { path = "/v2/teams/{{config.team_id}}" }
+
 [ops.list]
 request = { path = "/v10/projects/{{scope.project}}/env", query = { teamId = "{{config.team_id}}" } }
 items = "$.envs[*]"

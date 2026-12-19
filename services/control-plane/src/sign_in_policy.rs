@@ -15,7 +15,9 @@
 //!   ([`SignInPolicy::invite_refusal`]);
 //! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
 //!   connection it signed in through, and let it into an install that admits invited users only when the policy
-//!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]).
+//!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]);
+//! - name the workspace whose own connection this sign-in came through, so a console opens it and keeps the person's
+//!   personal workspace out of sight ([`SignInPolicy::connection_workspace`]).
 //!
 //! Whatever the policy, a workspace's gates (`verdict` and the open rules) judge the identity used for this sign-in,
 //! never another identity of the same user: a person who also has a Google identity still needs the workspace's
@@ -32,7 +34,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::human::HumanIdentity;
+use crate::auth::human::{HumanIdentity, LoginProvider};
 use crate::db::Database;
 use crate::db::sql::PgConnection;
 use crate::problem::ApiError;
@@ -161,6 +163,18 @@ pub trait SignInPolicy: Send + Sync {
         _org_id: Uuid,
     ) -> PolicyFuture<'a, Admit> {
         Box::pin(async { Ok(Admit::default()) })
+    }
+
+    /// The workspace whose own single sign-on connection this sign-in came through (`provider` is how the person
+    /// signed in for this token), or `None`. `GET /v1/me` reports it (`single_sign_on_workspace`), and a console then
+    /// opens that workspace and keeps the person's personal one out of sight (owner, 2026-12-19). Display only: it
+    /// grants nothing. Asked on `GET /v1/me`, so answer with one indexed query. `None` in the open build.
+    fn connection_workspace<'a>(
+        &'a self,
+        _db: &'a Database,
+        _provider: &'a LoginProvider,
+    ) -> PolicyFuture<'a, Option<Uuid>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

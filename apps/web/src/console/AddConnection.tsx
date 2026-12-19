@@ -229,6 +229,9 @@ function ConnectDialog({
   const [error, setError] = useState("");
   const own = secrets.filter((s) => s.project === project);
   const id = `conn-${entry.id}`;
+  // The target fields the provider checks the sign-in on (a repository, a workspace): asked here so the connection
+  // is tested before it is saved.
+  const target = p?.scope.filter((f) => p.check_scope.includes(f.name)) ?? [];
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!p || !auth) return;
@@ -249,6 +252,7 @@ function ConnectDialog({
         auth_method: auth.method,
         config: valuesOf(form, p.config, "config"),
         credentials,
+        ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
       },
     }).catch((err: Error) => {
       setError(err.message);
@@ -266,7 +270,7 @@ function ConnectDialog({
             </DialogTitle>
             <DialogDescription>
               {p
-                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project.`
+                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project and checks it before saving.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
             <DocsLink topic="integrations" />
@@ -336,6 +340,9 @@ function ConnectDialog({
               {p.config.map((f) => (
                 <PlainField key={f.name} f={f} prefix="config" id={id} />
               ))}
+              {target.map((f) => (
+                <PlainField key={f.name} f={f} prefix="check" id={id} />
+              ))}
               {p.docs && (
                 <p className="m-0 text-[13px] text-muted-foreground">
                   <a href={p.docs} target="_blank" rel="noreferrer">
@@ -356,7 +363,7 @@ function ConnectDialog({
             </Button>
             {p && (
               <Button type="submit" disabled={busy || !project}>
-                Connect
+                {busy ? "Checking…" : "Connect"}
               </Button>
             )}
           </DialogFooter>

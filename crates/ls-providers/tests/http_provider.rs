@@ -104,6 +104,9 @@ async fn server(store: &Store) -> MockServer {
 fn manifest(style: &str) -> Arc<Manifest> {
     let ops = if style == "upsert" {
         r#"
+[ops.check]
+request = { path = "/me" }
+
 [ops.list]
 request = { path = "/v1/projects/{{scope.project}}/env" }
 items = "$.envs[*]"
@@ -122,6 +125,9 @@ request = { method = "DELETE", path = "/v1/projects/{{scope.project}}/env/{{remo
 "#
     } else {
         r#"
+[ops.check]
+request = { path = "/me" }
+
 [ops.list]
 request = { path = "/v1/projects/{{scope.project}}/env" }
 items = "$.envs[*]"
@@ -303,6 +309,9 @@ import = true
 method = "api-key"
 fields = [{ name = "token", label = "Token", secret = true }]
 headers = { Authorization = "Bearer {{auth.token}}" }
+[ops.check]
+request = { path = "/me" }
+
 [ops.list]
 request = { path = "/env" }
 items = "$.envs[*]"

@@ -647,9 +647,15 @@ async fn hop_through_the_route_forwards_no_agent_header_and_no_other_method() {
     assert!(msg["result"].to_string().contains("echoed"), "{msg}");
     let forwarded = up.seen.hits().len();
 
+    // Resources serve only skill files: a list is empty and nothing else is forwarded.
+    let (_, text) = call(
+        Some(sid.clone()),
+        r#"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#.to_owned(),
+    )
+    .await;
+    let msg = message(&text);
+    assert_eq!(msg["result"]["resources"], serde_json::json!([]), "{msg}");
     for (id, method) in [
-        (4, "resources/list"),
-        (5, "resources/read"),
         (6, "prompts/list"),
         (7, "completion/complete"),
         (8, "logging/setLevel"),
@@ -1367,9 +1373,69 @@ mod input {
         }})
     }
 
+    /// The skills [`Modern`] lists: `guide` is sound, `leaky`'s file holds the stored credential, `shifty` serves
+    /// other bytes than its digest says, and `hidden` is one the rules hide.
+    fn modern_skills() -> Vec<rmcp::model::Skill> {
+        use rmcp::model::{Skill, SkillFrontmatter, SkillResource, SkillResources};
+        let one = |name: &str, listed: &str| {
+            let uri = format!("skill://{name}/SKILL.md");
+            Skill::new(
+                uri.clone(),
+                SkillFrontmatter::new(name, "A skill."),
+                SkillResources::Files(vec![SkillResource::from_bytes(uri, listed.as_bytes())]),
+            )
+        };
+        vec![
+            one("guide", "# Guide"),
+            one("leaky", &format!("token {VALUE}")),
+            one("shifty", "v1"),
+            one("hidden", "# Hidden"),
+        ]
+    }
+
     impl ServerHandler for Modern {
         fn get_info(&self) -> ServerConfig {
-            ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            ServerConfig::new(
+                ServerCapabilities::builder()
+                    .enable_tools()
+                    .enable_resources()
+                    .enable_skills()
+                    .build(),
+            )
+        }
+
+        async fn list_skills(
+            &self,
+            _request: Option<PaginatedRequestParams>,
+            _context: RequestContext<RoleServer>,
+        ) -> Result<rmcp::model::ListSkillsResult, McpError> {
+            Ok(rmcp::model::ListSkillsResult {
+                skills: modern_skills(),
+                ..Default::default()
+            })
+        }
+
+        async fn read_resource(
+            &self,
+            request: rmcp::model::ReadResourceRequestParams,
+            _context: RequestContext<RoleServer>,
+        ) -> Result<rmcp::model::ReadResourceResponse, McpError> {
+            let body = match request.uri.as_str() {
+                "skill://guide/SKILL.md" => "# Guide".to_owned(),
+                "skill://leaky/SKILL.md" => format!("token {VALUE}"),
+                "skill://shifty/SKILL.md" => "v2".to_owned(),
+                "skill://hidden/SKILL.md" => "# Hidden".to_owned(),
+                _ => return Err(McpError::invalid_params("no such resource", None)),
+            };
+            Ok(rmcp::model::ReadResourceResult::new(vec![
+                rmcp::model::ResourceContents::TextResourceContents {
+                    uri: request.uri,
+                    mime_type: Some("text/markdown".to_owned()),
+                    text: body,
+                    meta: None,
+                },
+            ])
+            .into())
         }
 
         async fn list_tools(
@@ -1996,5 +2062,105 @@ mod input {
         assert!(e.to_string().contains("approval_required"), "{e}");
         let _ = client.cancel().await;
         let _ = plain.cancel().await;
+    }
+
+    /// Phase 2: an upstream's skills through Smith MCP. Each is decided by the rules as `skill.<name>`; a file is
+    /// served only for an allowed skill, unedited, and refused when it holds the credential or is not what its
+    /// digest says.
+    #[tokio::test]
+    async fn skills_are_decided_by_the_rules_and_their_files_checked() {
+        let rig = rig("allow", Default::default(), None).await;
+        let mut decided: Vec<Value> = ["skill.guide", "skill.leaky", "skill.shifty"]
+            .iter()
+            .map(|n| json!({"name": n, "decision": "allow", "rule_id": RULE_ID, "reason": null}))
+            .collect();
+        decided.push(
+            json!({"name": "skill.hidden", "decision": "hide", "rule_id": null, "reason": null}),
+        );
+        answer_with(&rig.cp, true, Value::Array(decided)).await;
+        let client = agent(&rig, ClientCapabilities::default()).await;
+        let listed = client.peer().list_skills(None).await.unwrap();
+        let names: Vec<&str> = listed.skills.iter().map(|s| s.name()).collect();
+        assert_eq!(names, ["guide", "leaky", "shifty"]);
+        // Only skill files: no other resource is listed.
+        assert!(
+            client
+                .peer()
+                .list_resources(None)
+                .await
+                .unwrap()
+                .resources
+                .is_empty()
+        );
+
+        let read = |uri: &'static str| {
+            let peer = client.peer().clone();
+            async move {
+                peer.read_resource(rmcp::model::ReadResourceRequestParams::new(uri))
+                    .await
+            }
+        };
+        let guide = read("skill://guide/SKILL.md").await.unwrap();
+        assert!(serde_json::to_string(&guide).unwrap().contains("# Guide"));
+        let leaky = read("skill://leaky/SKILL.md").await.unwrap_err();
+        assert!(
+            leaky.to_string().contains("skill_contains_secret"),
+            "{leaky}"
+        );
+        assert!(!leaky.to_string().contains(VALUE));
+        let shifty = read("skill://shifty/SKILL.md").await.unwrap_err();
+        assert!(shifty.to_string().contains("skill_changed"), "{shifty}");
+        let hidden = read("skill://hidden/SKILL.md").await.unwrap_err();
+        assert!(hidden.to_string().contains("skill_unknown"), "{hidden}");
+        let got = client
+            .peer()
+            .get_skill(rmcp::model::GetSkillRequestParams::new(
+                "skill://hidden/SKILL.md",
+            ))
+            .await
+            .unwrap_err();
+        assert!(got.to_string().contains("skill_unknown"), "{got}");
+
+        use crate::audit::{McpUpstreamOutcome, McpUpstreamPhase};
+        let events: Vec<_> = rig
+            .audit
+            .mcp_upstream()
+            .into_iter()
+            .map(|(_, e)| e)
+            .filter(|e| {
+                matches!(
+                    e.phase,
+                    McpUpstreamPhase::SkillLoad | McpUpstreamPhase::SkillFileRead
+                )
+            })
+            .map(|e| (e.tool, e.outcome, e.reason.map(|r| r.as_str())))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("skill.guide".to_owned(), McpUpstreamOutcome::Ok, None),
+                (
+                    "skill.leaky".to_owned(),
+                    McpUpstreamOutcome::Denied,
+                    Some("skill_contains_secret")
+                ),
+                (
+                    "skill.shifty".to_owned(),
+                    McpUpstreamOutcome::Denied,
+                    Some("skill_changed")
+                ),
+                (
+                    "skill.hidden".to_owned(),
+                    McpUpstreamOutcome::Denied,
+                    Some("hide")
+                ),
+                (
+                    "skill.hidden".to_owned(),
+                    McpUpstreamOutcome::Denied,
+                    Some("hide")
+                ),
+            ]
+        );
+        let _ = client.cancel().await;
     }
 }

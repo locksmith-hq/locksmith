@@ -164,6 +164,23 @@ back, when the client says it can show them:
 
 A client on an older MCP version, or one that did not say it takes questions, gets the call's answer as before.
 
+## Skills from a server
+
+A server on MCP 2026-07-28 or later can offer skills: instructions and files an agent loads when a task needs them.
+Smith MCP passes them on, checked:
+
+- Each skill is decided by the server's access rules like a tool, named `skill.<name>` in the tool list. A skill is
+  read only, so a rule allows or hides it; it is never held for approval. A new version of a skill goes back to
+  **Unreviewed**, like a tool whose description changed.
+- An agent reads only the files an allowed skill lists, inside that skill's own folder. Each file must be the size and digest the list says, or it is
+  refused. A file that holds the server's stored credential is withheld whole. Skills are never edited.
+- At most 100 skills per server, 512 files per skill, 512 KB per file and 16 MB per skill. Skills whose files change without digests
+  are served only with **Dynamic skills** on in the server's settings.
+- Loads and file reads are in the [audit log](audit-log.md), never their content. The server's other resources are not
+  offered.
+
+Locksmith's own skills come from the Agent Gateway MCP (`/mcp`), never from Smith MCP.
+
 ## Who may change what
 
 | Who | What |

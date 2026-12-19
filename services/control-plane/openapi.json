@@ -5181,7 +5181,9 @@
           "call",
           "outcome",
           "input_required",
-          "input_answered"
+          "input_answered",
+          "skill_load",
+          "skill_file_read"
         ],
         "type": "string"
       },
@@ -5214,7 +5216,11 @@
           "input_too_large",
           "input_state_invalid",
           "input_answer_invalid",
-          "input_answer_holds_secret"
+          "input_answer_holds_secret",
+          "skill_unknown",
+          "skill_changed",
+          "skill_too_large",
+          "skill_contains_secret"
         ],
         "type": "string"
       },

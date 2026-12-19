@@ -1173,6 +1173,12 @@ pub enum McpUpstreamPhase {
     /// `mcp.input_answered`: the agent's client came back with answers, taken (`ok`, with `input.action`) or
     /// refused (`denied` with an `input_*` reason); needs `input`.
     InputAnswered,
+    /// `mcp.skill_load`: an agent loaded a skill (`tool` is `skill.<name>`): `ok`, or `denied` (hide, deny,
+    /// unknown_tool).
+    SkillLoad,
+    /// `mcp.skill_file_read`: an agent read a skill's file: `ok`, `denied` (a refusal or a `skill_*` reason), or
+    /// `error` with a failure reason.
+    SkillFileRead,
 }
 
 /// The decision the gateway's tool policy took for an upstream call.
@@ -1245,6 +1251,14 @@ pub enum McpUpstreamReason {
     InputAnswerInvalid,
     /// An answer that holds the server's stored credential.
     InputAnswerHoldsSecret,
+    /// A skill file no allowed skill names.
+    SkillUnknown,
+    /// A skill file that is not the size or digest its skill's list says.
+    SkillChanged,
+    /// A skill or file over the limits.
+    SkillTooLarge,
+    /// A skill file that holds the server's stored credential: withheld whole.
+    SkillContainsSecret,
 }
 
 impl McpUpstreamReason {
@@ -1277,7 +1291,22 @@ impl McpUpstreamReason {
             Self::InputStateInvalid => Code::new("input_state_invalid"),
             Self::InputAnswerInvalid => Code::new("input_answer_invalid"),
             Self::InputAnswerHoldsSecret => Code::new("input_answer_holds_secret"),
+            Self::SkillUnknown => Code::new("skill_unknown"),
+            Self::SkillChanged => Code::new("skill_changed"),
+            Self::SkillTooLarge => Code::new("skill_too_large"),
+            Self::SkillContainsSecret => Code::new("skill_contains_secret"),
         }
+    }
+
+    /// A reason for refusing a skill or one of its files.
+    fn is_skill(self) -> bool {
+        matches!(
+            self,
+            Self::SkillUnknown
+                | Self::SkillChanged
+                | Self::SkillTooLarge
+                | Self::SkillContainsSecret
+        )
     }
 
     /// A reason for refusing a relayed question or its answers. `input_answer_holds_secret` is also a failure
@@ -1474,6 +1503,26 @@ impl NewMcpUpstreamCall {
                         _ => self.reason.is_some_and(McpUpstreamReason::is_input),
                     }
             }
+            // A skill load or file read: taken, refused by the rules or the skill checks, or failed.
+            (McpUpstreamPhase::SkillLoad | McpUpstreamPhase::SkillFileRead, outcome) => {
+                self.attempt_id.is_none()
+                    && match outcome {
+                        McpUpstreamOutcome::Ok => {
+                            self.decision == McpUpstreamDecision::Allow && self.reason.is_none()
+                        }
+                        McpUpstreamOutcome::Denied => self.reason.is_some_and(|r| {
+                            (r.is_refusal() && r.decision().is_none_or(|d| d == self.decision))
+                                || r.is_skill()
+                        }),
+                        McpUpstreamOutcome::Error => {
+                            self.decision == McpUpstreamDecision::Allow
+                                && self.reason.is_some_and(|r| {
+                                    !r.is_refusal() && !r.is_input() && !r.is_skill()
+                                })
+                        }
+                        McpUpstreamOutcome::Pending => false,
+                    }
+            }
             _ => false,
         };
         let input_phase = matches!(
@@ -1540,6 +1589,8 @@ impl NewMcpUpstreamCall {
                 McpUpstreamPhase::Outcome => kind::MCP_UPSTREAM_OUTCOME,
                 McpUpstreamPhase::InputRequired => kind::MCP_INPUT_REQUIRED,
                 McpUpstreamPhase::InputAnswered => kind::MCP_INPUT_ANSWERED,
+                McpUpstreamPhase::SkillLoad => kind::MCP_SKILL_LOAD,
+                McpUpstreamPhase::SkillFileRead => kind::MCP_SKILL_FILE_READ,
             },
             actor: Actor::Agent(self.agent_id),
             target: Some(Target::Org(org_id)),
@@ -1888,6 +1939,54 @@ mod mcp_upstream_call_tests {
                 .to_string()
                 .contains("decline")
         );
+    }
+
+    #[test]
+    fn skill_events_take_rule_and_skill_refusals() {
+        let org = Uuid::from_u128(2);
+        let skill = |phase: &str, decision: &str, outcome: &str, reason: Option<&str>| {
+            let mut body = serde_json::json!({
+                "phase": phase, "agent_id": Uuid::from_u128(1), "upstream": "docs",
+                "tool": "skill.deploy", "decision": decision, "outcome": outcome,
+            });
+            if let Some(r) = reason {
+                body["reason"] = r.into();
+            }
+            serde_json::from_value::<NewMcpUpstreamCall>(body)
+                .unwrap()
+                .into_event(org)
+        };
+        let (event, _) = skill("skill_load", "allow", "ok", None).unwrap();
+        assert_eq!(event.kind, kind::MCP_SKILL_LOAD);
+        assert!(
+            event
+                .attrs
+                .stored()
+                .to_json()
+                .to_string()
+                .contains("skill.deploy")
+        );
+        let (event, _) = skill(
+            "skill_file_read",
+            "allow",
+            "denied",
+            Some("skill_contains_secret"),
+        )
+        .unwrap();
+        assert_eq!(event.kind, kind::MCP_SKILL_FILE_READ);
+        assert!(skill("skill_load", "hide", "denied", Some("hide")).is_ok());
+        assert!(
+            skill(
+                "skill_file_read",
+                "allow",
+                "error",
+                Some("upstream_timeout")
+            )
+            .is_ok()
+        );
+        assert!(skill("skill_load", "allow", "denied", Some("input_too_large")).is_err());
+        assert!(skill("skill_load", "allow", "ok", Some("skill_changed")).is_err());
+        assert!(skill("skill_file_read", "allow", "error", Some("skill_changed")).is_err());
     }
 
     #[test]

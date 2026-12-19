@@ -41,6 +41,7 @@ vi.mock("../live", () => ({
   isLive: () => true,
   // "p2" is the API id of another project, acme-api, that shared a connection with this one.
   projectNameOf: (id: string) => (id === "p2" ? "acme-api" : undefined),
+  projectIdOf: () => "p1",
   pollingAllowed: () => false,
 }));
 

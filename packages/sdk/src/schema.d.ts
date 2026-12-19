@@ -1216,7 +1216,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project) */
+        /** Remove a connection and its syncs, in every project it is shared with; what they wrote stays in the other system (those who manage the project and each project with a sync on it) */
         delete: operations["delete_connection"];
         options?: never;
         head?: never;

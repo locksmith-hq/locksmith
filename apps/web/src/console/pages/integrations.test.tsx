@@ -26,9 +26,9 @@ const fake = {
       return [connection("c1", "Company GitLab", { instance_url: "https://git.corp.example" })];
     return [];
   }),
-  shareConnection: vi.fn(async (id: string, projects: string[]) => ({
+  shareConnection: vi.fn(async (id: string, projects: string[], keep: string[] = []) => ({
     ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
-    shared_with: projects.map((p) => Object.keys(names).find((k) => names[k] === p)!),
+    shared_with: [...keep, ...projects.map((p) => Object.keys(names).find((k) => names[k] === p)!)],
   })),
   checkConnection: vi.fn(async (id: string) => ({
     ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
@@ -67,20 +67,21 @@ test("a connection shows whether its sign-in works, and Check now shows what the
 });
 
 test("a connection shared with another project is listed once, and Share sets the projects", async () => {
-  const shared = { ...connection("c1", "Company GitLab", {}), shared_with: ["p2"] };
+  // p9 is a project this viewer cannot open: it stays on the list, by its id.
+  const shared = { ...connection("c1", "Company GitLab", {}), shared_with: ["p2", "p9"] };
   fake.listConnections.mockImplementation(async (project: string) =>
     project === "acme-api" || project === "billing" ? [shared] : [],
   );
   render(<LiveIntegrations />);
   expect(await screen.findAllByText("Company GitLab")).toHaveLength(1);
-  expect(screen.getByText("Shared with billing")).toBeTruthy();
+  expect(screen.getByText("Shared with billing, a project you cannot open")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Share Company GitLab with projects" }));
   const ops = screen.getByRole("checkbox", { name: "billing" });
   expect(ops.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(ops);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(fake.shareConnection).toHaveBeenCalledWith("c1", []));
-  await waitFor(() => expect(screen.queryByText("Shared with billing")).toBeNull());
+  await waitFor(() => expect(fake.shareConnection).toHaveBeenCalledWith("c1", [], ["p9"]));
+  expect(await screen.findByText("Shared with a project you cannot open")).toBeTruthy();
 });
 
 test("a viewer who manages no project is told who sees connections, not that there are none", async () => {

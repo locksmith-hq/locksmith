@@ -3,20 +3,25 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use common::people::World;
-use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
 use ls_control_plane::integration_check::{CheckError, CheckFuture, IntegrationCheck, Outcome};
+use ls_control_plane::project_access::{
+    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
+};
 use ls_control_plane::sync_auto::{AutoSync, MAX_AUTO_ATTEMPTS};
 use ls_control_plane::sync_run::{
     FailedKey, RunError, RunFuture, RunReport, SyncRunner, WrittenSecret,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
+use sqlx_postgres::PgConnection;
 use uuid::Uuid;
 
 // Test-only token value.
@@ -93,14 +98,60 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 }
 
 async fn setup(name: &str) -> Setup {
+    setup_with(name, false).await
+}
+
+/// Project roles from `project_members` rows, as a paid build reads them; workspace owners and admins (and the dev
+/// header) are admins of every project.
+struct RowAccess;
+
+impl ProjectAccessSource for RowAccess {
+    fn scope<'a>(
+        &'a self,
+        c: &'a mut PgConnection,
+        caller: Caller,
+    ) -> AccessFuture<'a, ProjectScope> {
+        Box::pin(async move {
+            if caller.user.is_none()
+                || matches!(
+                    caller.org_role,
+                    None | Some(OrgRole::Owner | OrgRole::Admin)
+                )
+            {
+                return Ok(ProjectScope {
+                    everywhere: Some(ProjectRole::Admin),
+                    projects: BTreeMap::new(),
+                });
+            }
+            let rows: Vec<Uuid> = sql::query_scalar(
+                "SELECT project_id FROM project_members WHERE user_id = $1 AND role = 'admin'",
+            )
+            .bind(caller.user)
+            .fetch_all(c)
+            .await?;
+            Ok(ProjectScope {
+                everywhere: None,
+                projects: rows.into_iter().map(|p| (p, ProjectRole::Admin)).collect(),
+            })
+        })
+    }
+}
+
+async fn setup_with(name: &str, paid: bool) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let runner: Arc<dyn SyncRunner> = gw.clone();
     let checks = Arc::new(FakeCheck::default());
     let checker: Arc<dyn IntegrationCheck> = checks.clone();
     let w = World::start_with(|s| {
-        s.with_sync_runner(runner)
+        let s = s
+            .with_sync_runner(runner)
             .with_integration_check(checker)
-            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
+        if paid {
+            s.with_project_access(Arc::new(RowAccess))
+        } else {
+            s
+        }
     })
     .await;
     let org = new_org(&w, name).await;
@@ -1737,4 +1788,139 @@ async fn a_connection_shared_with_another_project_serves_its_syncs_and_stays_its
         .get(&format!("/internal/v1/syncs/{stray}/spec"))
         .await
         .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn only_managers_of_a_project_that_uses_a_shared_connection_check_it_and_only_its_homes_change_it()
+ {
+    let s = setup_with("int-share-roles", true).await;
+    let conn = make_connection(&s).await;
+    let public = s.w.public_id("integration_connections", conn).await;
+    let mut c = s.w.pg.admin().await;
+    let mut project = async |name: &str| -> (Uuid, Uuid) {
+        let p: Uuid =
+            sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
+                .bind(s.org)
+                .bind(name)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        let e: Uuid = sql::query_scalar(
+            "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'prod') RETURNING id",
+        )
+        .bind(s.org)
+        .bind(p)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        (p, e)
+    };
+    let (web, web_env) = project("web").await;
+    let (ops, _) = project("ops").await;
+    // pia manages web, oscar manages ops, hana manages the connection's home project only.
+    let admin_of = async |who: &str, p: Uuid| {
+        let person = s.w.person(who).await;
+        s.w.plant(s.org, person.id, "member").await;
+        sql::query("INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, 'admin')")
+            .bind(s.org)
+            .bind(p)
+            .bind(person.id)
+            .execute(&mut s.w.pg.admin().await)
+            .await
+            .unwrap();
+    };
+    admin_of("pia", web).await;
+    admin_of("oscar", ops).await;
+    admin_of("hana", s.project).await;
+    let check = format!("/v1/connections/{public}/check");
+    let as_ = |who: &'static str| s.w.as_(who).org(s.org);
+
+    // Shared with web, with a sync there.
+    s.w.anonymous()
+        .dev(s.org)
+        .put(
+            &format!("/v1/connections/{public}/projects"),
+            json!({ "project_ids": [web] }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    s.w.anonymous()
+        .dev(s.org)
+        .post(
+            "/v1/syncs",
+            json!({
+                "project_id": web,
+                "environment_id": web_env,
+                "connection_id": conn,
+                "name": "Web service",
+                "scope": { "service_id": "srv-abc123" },
+                "options": { "prefix": "", "deletion": "keep" },
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+
+    // web's manager checks it; ops's manager, whose project it is not shared with, cannot (a project one cannot open
+    // reads as not found).
+    as_("pia")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::OK);
+    as_("oscar")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // web's manager neither changes, shares nor removes it: that is its home project's.
+    as_("pia")
+        .patch(
+            &format!("/v1/connections/{public}"),
+            json!({ "name": "Mine now" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_("pia")
+        .delete(&format!("/v1/connections/{public}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // The home project's manager, who does not manage web, can neither take web off nor remove the connection with
+    // web's sync on it.
+    as_("hana")
+        .put(
+            &format!("/v1/connections/{public}/projects"),
+            json!({ "project_ids": [] }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_("hana")
+        .delete(&format!("/v1/connections/{public}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_("hana")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::OK);
+
+    // Taken off web's list: web's manager can no longer check it.
+    sql::query("DELETE FROM integration_syncs WHERE project_id = $1")
+        .bind(web)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    s.w.anonymous()
+        .dev(s.org)
+        .put(
+            &format!("/v1/connections/{public}/projects"),
+            json!({ "project_ids": [] }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    as_("pia")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // With no sync left elsewhere, the home project's manager removes it.
+    as_("hana")
+        .delete(&format!("/v1/connections/{public}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
 }

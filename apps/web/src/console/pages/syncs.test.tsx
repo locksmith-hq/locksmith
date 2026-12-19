@@ -63,6 +63,7 @@ vi.mock("../live", () => ({
   isLive: () => true,
   // Every connection here is the page's own project's.
   projectNameOf: () => undefined,
+  projectIdOf: () => undefined,
   pollingAllowed: () => polling.allowed,
 }));
 

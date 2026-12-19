@@ -19,7 +19,7 @@ import type { Connection, ConnectionChoice, IntegrationProvider, Sync } from "@l
 import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
-import { pollingAllowed, projectNameOf, send } from "../live";
+import { pollingAllowed, projectIdOf, projectNameOf, send } from "../live";
 import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
@@ -60,8 +60,9 @@ const ERRORS: Record<string, string> = {
  * sign-in and settings are that project's, and only its admins change or remove it.
  */
 const sharedFrom = (c: Pick<Connection, "project_id">, project: string) => {
-  const home = projectNameOf(c.project_id);
-  return home && home !== project ? home : undefined;
+  const mine = projectIdOf(project);
+  if (!mine || c.project_id === mine) return undefined;
+  return projectNameOf(c.project_id) ?? "a project you cannot open";
 };
 
 /** A connection to a self-hosted instance: one of its settings is an address. */

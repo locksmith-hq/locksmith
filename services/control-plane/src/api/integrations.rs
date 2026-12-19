@@ -1571,7 +1571,7 @@ pub async fn connection_options(
     path = "/v1/connections/{connection_id}",
     operation_id = "delete_connection",
     tag = "integrations",
-    summary = "Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project)",
+    summary = "Remove a connection and its syncs, in every project it is shared with; what they wrote stays in the other system (those who manage the project and each project with a sync on it)",
     params(("connection_id" = Uuid, Path, description = "Connection id")),
     responses(
         (status = 204, description = "Removed"),
@@ -1591,8 +1591,21 @@ pub async fn delete_connection(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                lock_connection(c, connection_id).await?;
                 let conn = read_connection(c, connection_id).await?;
                 require_manager(c, &access, conn.project_id).await?;
+                // Removing it removes the syncs of every project it is shared with: as when it is taken off one
+                // project's list, the caller must manage each project that has a sync on it.
+                let others: Vec<Uuid> = sql::query_scalar(
+                    "SELECT DISTINCT project_id FROM integration_syncs WHERE connection_id = $1 AND project_id <> $2",
+                )
+                .bind(connection_id)
+                .bind(conn.project_id)
+                .fetch_all(&mut *c)
+                .await?;
+                for project in others {
+                    require_manager(c, &access, project).await?;
+                }
                 sql::query("DELETE FROM integration_connections WHERE id = $1")
                     .bind(connection_id)
                     .execute(&mut *c)

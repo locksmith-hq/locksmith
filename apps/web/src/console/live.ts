@@ -202,6 +202,8 @@ const ids = {
   // By name: the groups the members list names (paid builds), so a rule for a group can show its name.
   group: new Map<string, string>(),
 };
+/** The API id (`prj_…`) of the project the console shows by `name`, when it knows it. */
+export const projectIdOf = (name: string): string | undefined => ids.project.get(name);
 /** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
 export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
@@ -974,12 +976,12 @@ export const remote = {
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);
   },
-  /** Shares a connection with these projects (by the console's names), in place of the ones it had. */
-  shareConnection(connectionId: string, projects: string[]): Promise<Connection> {
-    return api!.shareConnection(
-      connectionId,
-      projects.map((p) => id("project", p)),
-    );
+  /**
+   * Shares a connection with these projects (by the console's names), in place of the ones it had. `keep` are API ids
+   * it stays shared with as they are: projects this console does not know by name.
+   */
+  shareConnection(connectionId: string, projects: string[], keep: string[] = []): Promise<Connection> {
+    return api!.shareConnection(connectionId, [...keep, ...projects.map((p) => id("project", p))]);
   },
   /** Check now: signs in with the saved connection and returns it with its new status. */
   checkConnection(connectionId: string): Promise<Connection> {

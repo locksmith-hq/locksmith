@@ -35,7 +35,7 @@ const rowsOf = (lists: { project: string; items: Connection[] }[]): Row[] => {
 const withNames = (c: Connection, listedIn: string): Row => ({
   ...c,
   project: projectNameOf(c.project_id) ?? listedIn,
-  sharedNames: (c.shared_with ?? []).map((id) => projectNameOf(id) ?? id),
+  sharedNames: (c.shared_with ?? []).map((id) => projectNameOf(id) ?? "a project you cannot open"),
 });
 
 /** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
@@ -127,7 +127,7 @@ export function LiveIntegrations() {
         <ShareConnection
           connection={sharing}
           home={sharing.project}
-          shared={sharing.sharedNames}
+          shared={sharing.shared_with ?? []}
           projects={managed}
           onClose={() => setSharing(undefined)}
           onShared={(c) => {

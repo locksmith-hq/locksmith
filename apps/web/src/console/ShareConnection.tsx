@@ -5,7 +5,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import type { Connection } from "@locksmith/control-plane-client";
 import { useState, type FormEvent } from "react";
-import { send } from "./live";
+import { projectNameOf, send } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 export function ShareConnection({
@@ -19,7 +19,7 @@ export function ShareConnection({
   connection: Connection;
   /** The connection's own project, by the console's name. */
   home: string;
-  /** The projects it is shared with now, by name. */
+  /** The API ids of the projects it is shared with now. */
   shared: string[];
   /** The projects the viewer manages, by name: the ones they may add or take off. */
   projects: string[];
@@ -27,9 +27,13 @@ export function ShareConnection({
   onShared: (c: Connection) => void;
 }) {
   const choices = projects.filter((p) => p !== home);
-  // A project the viewer does not manage stays on the list as it is: only its managers could take it off.
-  const kept = shared.filter((p) => !choices.includes(p));
-  const [picked, setPicked] = useState<string[]>(shared.filter((p) => choices.includes(p)));
+  const named = shared.map((id) => ({ id, name: projectNameOf(id) }));
+  // A project the viewer does not manage, or that this console does not know by name, stays on the list as it is:
+  // only its managers could take it off. It is sent back by its id.
+  const kept = named.filter((s) => !s.name || !choices.includes(s.name));
+  const [picked, setPicked] = useState<string[]>(
+    named.flatMap((s) => (s.name && choices.includes(s.name) ? [s.name] : [])),
+  );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -37,7 +41,13 @@ export function ShareConnection({
     e.preventDefault();
     setSaving(true);
     setError("");
-    send((r) => r.shareConnection(connection.id, [...kept, ...picked]))
+    send((r) =>
+      r.shareConnection(
+        connection.id,
+        picked,
+        kept.map((k) => k.id),
+      ),
+    )
       .then(
         (c) => c && onShared(c),
         (err: Error) => setError(err.message),
@@ -70,7 +80,11 @@ export function ShareConnection({
               </label>
             ))
           )}
-          {kept.length > 0 && <p className="m-0 text-xs text-muted-foreground">Also shared with {kept.join(", ")}.</p>}
+          {kept.length > 0 && (
+            <p className="m-0 text-xs text-muted-foreground">
+              Also shared with {kept.map((k) => k.name ?? "a project you cannot open").join(", ")}.
+            </p>
+          )}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>

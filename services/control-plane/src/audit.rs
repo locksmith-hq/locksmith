@@ -647,6 +647,26 @@ pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event
     )
 }
 
+/// `org.agent_idle_changed`: after how many idle days an MCP client's agent sign-in ends (0: never).
+pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_AGENT_IDLE_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
+}
+
+/// `org.service_credential_length_changed`: how many days a service agent's enrollment secret lasts.
+pub fn org_service_credential_length_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_SERVICE_CREDENTIAL_LENGTH_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
+}
+
 /// `binding.pinned`: the gateway pinned a secret to the host an agent first relayed it to.
 pub fn binding_pinned(
     agent_id: Uuid,

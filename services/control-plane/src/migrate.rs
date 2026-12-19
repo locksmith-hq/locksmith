@@ -539,8 +539,23 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         108,
+        "agent_credentials",
+        include_str!("../migrations/0108_agent_credentials.sql"),
+    ),
+    (
+        109,
+        "agent_credential_limits",
+        include_str!("../migrations/0109_agent_credential_limits.sql"),
+    ),
+    (
+        110,
+        "agent_workload_credentials",
+        include_str!("../migrations/0110_agent_workload_credentials.sql"),
+    ),
+    (
+        111,
         "connection_status",
-        include_str!("../migrations/0108_connection_status.sql"),
+        include_str!("../migrations/0111_connection_status.sql"),
     ),
 ];
 

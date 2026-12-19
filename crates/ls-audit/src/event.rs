@@ -373,6 +373,11 @@ pub mod kind {
     pub const AGENT_SIGN_IN_ENDING: Code = Code::new("agent.sign_in_ending");
     /// An owner or admin changed how long an MCP client's agent sign-in lasts (`days`).
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
+    /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
+    pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// An owner or admin changed how long a service agent's enrollment secret lasts (`days`).
+    pub const ORG_SERVICE_CREDENTIAL_LENGTH_CHANGED: Code =
+        Code::new("org.service_credential_length_changed");
 
     /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
     /// certificate an outside root signed for it, or was turned off. Never a key.
@@ -548,6 +553,8 @@ pub mod kind {
         MCP_REQUEST_DECIDED,
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
+        ORG_AGENT_IDLE_CHANGED,
+        ORG_SERVICE_CREDENTIAL_LENGTH_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
         CERTIFICATE_AUTHORITY_DISABLED,

@@ -523,6 +523,207 @@ async fn service_agents_have_a_kind_and_an_absolute_end() {
     assert_eq!(blocked, [agent.to_string()]);
 }
 
+/// Agent data model v2, slice V2a: an agent's enrollment secret is its live `secret` credential; rotating it revokes
+/// that credential (kept, not deleted) and starts a new one; minting stamps the live one's `last_used_at`.
+#[tokio::test]
+async fn enrollment_secrets_are_agent_credentials() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "ci").await;
+    let creds = async || -> Vec<(String, String, bool, bool)> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT cr.kind, cr.public_id, cr.revoked_at IS NOT NULL, cr.last_used_at IS NOT NULL \
+             FROM agent_credentials cr WHERE cr.agent_id = $1 ORDER BY cr.created_at, cr.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let first = creds().await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, "secret");
+    assert!(first[0].1.starts_with("acr_"));
+    assert!(!first[0].2 && !first[0].3);
+
+    assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+    assert!(creds().await[0].3, "minting stamps last_used_at");
+
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let after = creds().await;
+    assert_eq!(after.len(), 2);
+    assert!(after[0].2, "the old credential is revoked");
+    assert!(!after[1].2 && after[1].0 == "secret");
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    assert_eq!(mint(&f.app, &new_secret).await.status, StatusCode::OK);
+
+    // A credential revoked directly stops the secret too.
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agent_credentials SET revoked_at = now() WHERE agent_id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &new_secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+}
+
+/// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
+/// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
+/// outside it and survives rotation.
+#[tokio::test]
+async fn service_secrets_end_and_may_be_limited_to_addresses() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "ci").await;
+    let days_left = async || -> f64 {
+        let mut c = f.pg.admin().await;
+        let d: f64 = sql::query_scalar(
+            "SELECT extract(epoch FROM expires_at - now())::float8 / 86400 FROM agent_credentials \
+             WHERE agent_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(agent)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        d
+    };
+    assert!((364.9..=365.0).contains(&days_left().await));
+    let mut c = f.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET expires_at = now() - interval '1 second' WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    let renewed = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!((364.9..=365.0).contains(&days_left().await));
+    assert_eq!(mint(&f.app, &renewed).await.status, StatusCode::OK);
+
+    // The allow-list: bad entries are refused.
+    for bad in [
+        json!(["nope"]),
+        json!(["10.0.0.1/33"]),
+        json!(["10.0.0.1/24"]),
+    ] {
+        let r = call(
+            &f.app,
+            "POST",
+            "/v1/agents",
+            Some(f.a.org),
+            Some(json!({ "name": "bad", "allowed_cidrs": bad })),
+        )
+        .await;
+        assert_problem(&r, StatusCode::BAD_REQUEST, "validation");
+    }
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "office", "allowed_cidrs": ["203.0.113.0/24", "2001:db8::1"] })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let office: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
+    let office_secret = r.body["enrollment_secret"].as_str().unwrap().to_owned();
+    let mint_from = async |secret: &str, ip: Option<&str>| {
+        let mut b = Request::builder()
+            .method("POST")
+            .uri("/v1/agent-tokens")
+            .header("content-type", "application/json");
+        if let Some(ip) = ip {
+            b = b.header("x-forwarded-for", ip);
+        }
+        send(
+            &f.app,
+            b.body(Body::from(
+                json!({ "enrollment_secret": secret }).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await
+        .status
+    };
+    assert_eq!(
+        mint_from(&office_secret, Some("203.0.113.9")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("2001:db8::1")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("198.51.100.7")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mint_from(&office_secret, None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // Kept over a rotation.
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{office}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    let office_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        mint_from(&office_secret, Some("198.51.100.7")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("203.0.113.200")).await,
+        StatusCode::OK
+    );
+}
+
 /// The exchange returns a 15-minute ML-DSA-44-Ed25519 JWT for audience `gateway` that verifies with the
 /// served JWKS and carries only agent id, org id, audience and times.
 #[tokio::test]

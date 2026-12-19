@@ -103,6 +103,52 @@ pub struct NewAgent {
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
+    /// Optional IP allow-list for the enrollment secret: addresses or CIDR ranges (`203.0.113.0/24`, `2001:db8::/32`),
+    /// at most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.
+    #[serde(default)]
+    pub allowed_cidrs: Vec<String>,
+}
+
+/// At most this many entries in an IP allow-list.
+const MAX_ALLOWED_CIDRS: usize = 20;
+
+/// An IP allow-list entry, normalized: an address or `address/prefix`, the prefix within the address family.
+fn cidr(entry: &str) -> Option<String> {
+    let (addr, prefix) = match entry.trim().split_once('/') {
+        Some((a, p)) => (a, Some(p)),
+        None => (entry.trim(), None),
+    };
+    let ip: std::net::IpAddr = addr.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let bits = match prefix {
+        Some(p) if p.bytes().all(|b| b.is_ascii_digit()) && !p.is_empty() && p.len() <= 3 => {
+            p.parse::<u8>().ok()?
+        }
+        Some(_) => return None,
+        None => max,
+    };
+    (bits <= max).then(|| format!("{ip}/{bits}"))
+}
+
+/// The allow-list, each entry normalized to `address/prefix`; `None` when empty.
+fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, ApiError> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    if entries.len() > MAX_ALLOWED_CIDRS {
+        return Err(ApiError::validation(
+            "`allowed_cidrs` takes at most 20 entries",
+        ));
+    }
+    entries
+        .iter()
+        .map(|e| {
+            cidr(e).ok_or_else(|| {
+                ApiError::validation("`allowed_cidrs` entries must be IP addresses or CIDR ranges")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// The response that shows an enrollment secret, once. No `Debug`.
@@ -364,6 +410,7 @@ pub async fn create(
     {
         return Err(ApiError::validation("`expires_at` must be in the future"));
     }
+    let cidrs = allowed_cidrs(&input.allowed_cidrs)?;
     let agent_id = Uuid::now_v7();
     let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
     let agent = state
@@ -386,6 +433,24 @@ pub async fn create(
                 .fetch_one(&mut *c)
                 .await?;
                 let agent = agent_from_row(&row)?;
+                if let Some(cidrs) = cidrs {
+                    // On the secret credential the insert made (0108's trigger). A range with host bits set is
+                    // refused by the cast.
+                    sql::query(
+                        "UPDATE agent_credentials SET allowed_cidrs = $2::text[]::cidr[] \
+                         WHERE agent_id = $1 AND revoked_at IS NULL",
+                    )
+                    .bind(agent_id)
+                    .bind(cidrs)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(|e| match e.as_database_error().and_then(|d| d.code()) {
+                        Some(code) if code == "22P02" => ApiError::validation(
+                            "`allowed_cidrs` ranges must have their host bits zero (`203.0.113.0/24`)",
+                        ),
+                        _ => ApiError::from(e),
+                    })?;
+                }
                 audit::append(
                     c,
                     org.org_id,
@@ -933,6 +998,7 @@ pub async fn revoke_grant_as(
 )]
 pub async fn mint_token(
     State(state): State<AppState>,
+    from: crate::caller::Caller,
     SecretJson(input): SecretJson<AgentTokenRequest>,
 ) -> Result<Response, ApiError> {
     let span = tracing::info_span!(
@@ -941,7 +1007,7 @@ pub async fn mint_token(
         org.id = tracing::field::Empty,
         outcome = tracing::field::Empty,
     );
-    let minted = mint(&state, input)
+    let minted = mint(&state, input, from.ip)
         .instrument(span.clone())
         .await
         .inspect_err(|outcome| {
@@ -978,6 +1044,8 @@ pub(super) enum Outcome {
     SignInEnded,
     /// The agent passed its absolute end (`agents.expires_at`): nothing renews it.
     Expired,
+    /// The caller's address is outside the credential's IP allow-list (`agent_credentials.allowed_cidrs`).
+    AddressNotAllowed,
     Database(Kind),
     Internal,
 }
@@ -993,6 +1061,7 @@ impl Outcome {
             Outcome::PersonLeft => "person_not_member",
             Outcome::SignInEnded => "sign_in_ended",
             Outcome::Expired => "agent_expired",
+            Outcome::AddressNotAllowed => "address_not_allowed",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -1009,6 +1078,7 @@ impl Outcome {
                 | Outcome::PersonLeft
                 | Outcome::SignInEnded
                 | Outcome::Expired
+                | Outcome::AddressNotAllowed
         )
     }
 
@@ -1022,7 +1092,8 @@ impl Outcome {
             | Outcome::WrongSecret
             | Outcome::PersonLeft
             | Outcome::SignInEnded
-            | Outcome::Expired => ApiError::unauthenticated(),
+            | Outcome::Expired
+            | Outcome::AddressNotAllowed => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -1032,8 +1103,12 @@ impl Outcome {
 
 /// Look the agent up in the org its secret names, verify the secret against the stored hash
 /// (an unknown agent costs the same Argon2id work), then sign.
-async fn mint(state: &AppState, input: AgentTokenRequest) -> Result<MintedToken, Outcome> {
-    mint_for(state, input.enrollment_secret).await
+async fn mint(
+    state: &AppState,
+    input: AgentTokenRequest,
+    ip: Option<String>,
+) -> Result<MintedToken, Outcome> {
+    mint_for(state, input.enrollment_secret, ip).await
 }
 
 /// `423 workspace-held` for a token refused because a workspace hold stops agents.
@@ -1045,9 +1120,13 @@ pub(super) fn held_error() -> ApiError {
 }
 
 /// [`mint`] for an enrollment secret presented any other way (the OAuth refresh grant).
+///
+/// `ip` is the caller's address as [`crate::caller::Caller`] resolves it, checked against the credential's IP
+/// allow-list when it has one (no address: refused).
 pub(super) async fn mint_for(
     state: &AppState,
     secret: crate::enrollment::EnrollmentInput,
+    ip: Option<String>,
 ) -> Result<MintedToken, Outcome> {
     let signer = state.agent_signer().ok_or(Outcome::NoSigningKey)?;
     let presented = secret.parse().ok_or(Outcome::Malformed)?;
@@ -1057,24 +1136,37 @@ pub(super) async fn mint_for(
     span.record("agent.id", tracing::field::display(agent_id));
     span.record("org.id", tracing::field::display(org_id));
 
-    let row: Option<(String, bool, bool)> = state
+    // The agent's live enrollment secret or sign-in (agent data model v2, `agent_credentials`).
+    // Ended: past its end, or an MCP client's sign-in idle past the workspace's limit (`orgs.agent_idle_days`).
+    let row: Option<(String, bool, bool, Uuid, bool)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query_as(
-                    "SELECT enrollment_hash, coalesce(signed_in_until <= now(), false), \
-                       coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
+                    "SELECT cr.secret_hash, \
+                       coalesce(cr.expires_at <= now(), false) \
+                         OR (cr.kind = 'oauth' AND o.agent_idle_days IS NOT NULL \
+                             AND coalesce(cr.last_used_at, cr.created_at) \
+                                 < now() - make_interval(days => o.agent_idle_days)), \
+                       coalesce(a.expires_at <= now(), false), cr.id, \
+                       coalesce(cardinality(cr.allowed_cidrs), 0) = 0 \
+                         OR coalesce($2::text::inet <<= ANY (cr.allowed_cidrs), false) \
+                     FROM agent_credentials cr JOIN agents a ON a.id = cr.agent_id JOIN orgs o ON o.id = cr.org_id \
+                     WHERE cr.agent_id = $1 AND cr.kind IN ('secret', 'oauth') AND cr.revoked_at IS NULL",
                 )
                 .bind(agent_id)
+                .bind(ip)
                 .fetch_optional(c)
                 .await
             })
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
-    let ended = row.as_ref().is_some_and(|(_, ended, _)| *ended);
-    let expired = row.as_ref().is_some_and(|(_, _, expired)| *expired);
-    let hash = row.map(|(hash, _, _)| hash);
+    let ended = row.as_ref().is_some_and(|(_, ended, _, _, _)| *ended);
+    let expired = row.as_ref().is_some_and(|(_, _, expired, _, _)| *expired);
+    let address_ok = row.as_ref().is_none_or(|(_, _, _, _, ok)| *ok);
+    let credential = row.as_ref().map(|(_, _, _, id, _)| *id);
+    let hash = row.map(|(hash, _, _, _, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1092,6 +1184,9 @@ pub(super) async fn mint_for(
     if verified && ended {
         // Checked only once the secret is proven, so a guess learns nothing about the agent.
         return Err(Outcome::SignInEnded);
+    }
+    if verified && !address_ok {
+        return Err(Outcome::AddressNotAllowed);
     }
     if verified {
         // No token for an agent of a workspace whose holds stop agents.
@@ -1114,6 +1209,24 @@ pub(super) async fn mint_for(
             .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
         if left {
             return Err(Outcome::PersonLeft);
+        }
+        // The credential's last use, at most once a minute.
+        if let Some(credential) = credential {
+            state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query(
+                            "UPDATE agent_credentials SET last_used_at = now() WHERE id = $1 \
+                               AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+                        )
+                        .bind(credential)
+                        .execute(c)
+                        .await
+                    })
+                })
+                .await
+                .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
         }
     }
     match (found, verified) {

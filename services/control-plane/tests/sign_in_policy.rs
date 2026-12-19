@@ -33,6 +33,8 @@ struct Connection {
     proved: Mutex<bool>,
     /// The workspace requires single sign-on: any other way in is refused there.
     required: Mutex<bool>,
+    /// The policy vouches for the email of an identity through the connection that its issuer left unverified.
+    vouches: Mutex<bool>,
 }
 
 fn through_connection(identity: &HumanIdentity) -> bool {
@@ -40,6 +42,15 @@ fn through_connection(identity: &HumanIdentity) -> bool {
 }
 
 impl SignInPolicy for Connection {
+    fn vouches_email<'a>(
+        &'a self,
+        _db: &'a Database,
+        identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        let vouch = through_connection(identity) && *self.vouches.lock().unwrap();
+        Box::pin(async move { Ok(vouch) })
+    }
+
     fn links_by_email<'a>(
         &'a self,
         _db: &'a Database,
@@ -652,4 +663,49 @@ async fn a_connection_on_a_proved_domain_links_and_a_required_connection_still_g
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.jit.lock().unwrap() = true;
+    let unverified = |provider: &str| json!({ "email": "dana@acme.test", "email_verified": false, "identity_provider": provider });
+
+    // Unvouched, an unverified email is refused before the policy acts, through the connection or not.
+    w.as_with("dana-sso", unverified(CONNECTION))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    *policy.vouches.lock().unwrap() = true;
+    w.as_with("dana-google", unverified("google"))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(users_named(&w, "dana-google").await, 0);
+
+    // Vouched: the user is written with a verified email and the policy's sign-in runs (here it joins Acme).
+    w.as_with("dana-sso", unverified(CONNECTION))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let row = w
+        .row(
+            "SELECT id, email_verified FROM users WHERE subject = $1",
+            "dana-sso",
+        )
+        .await;
+    assert!(row.get::<bool, _>("email_verified"));
+    assert!(
+        policy
+            .signed_in
+            .lock()
+            .unwrap()
+            .contains(&row.get::<Uuid, _>("id"))
+    );
+    assert_eq!(
+        role_of(&w, org, "dana-sso").await.as_deref(),
+        Some("member")
+    );
 }

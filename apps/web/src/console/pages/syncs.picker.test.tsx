@@ -67,10 +67,14 @@ test("right after connecting, the sync step picks the target from the provider's
   expect(screen.getByText("Sync to Render team")).toBeTruthy();
   expect(await screen.findByRole("combobox", { name: "Service ID" })).toBeTruthy();
   expect(fake.connectionOptions).toHaveBeenCalledWith("c1", "service_id");
+  // Nothing is chosen until the person picks.
+  expect(screen.getByText("Choose a service id")).toBeTruthy();
+  fireEvent.click(screen.getByRole("combobox", { name: "Service ID" }));
+  fireEvent.click(await screen.findByRole("option", { name: /worker/ }));
   fireEvent.submit(screen.getByRole("form", { name: "Add a sync" }));
   await waitFor(() => expect(onMade).toHaveBeenCalled());
   const [, , body] = fake.createSync.mock.calls[0]!;
-  expect(body.scope).toEqual({ service_id: "srv-a" });
+  expect(body.scope).toEqual({ service_id: "srv-b" });
 });
 
 test("when the list cannot be read, the id is typed and the reason shown", async () => {

@@ -696,6 +696,7 @@ async fn verify(
     })?;
     let org_id = org.org_id;
     let access = state.access(org);
+    let picker = draft.options_field.is_some();
     let check_id = state
         .db()
         .with_org(org, move |c| {
@@ -725,6 +726,14 @@ async fn verify(
         })
         .await?;
     let (outcome, result) = match checker.run(org_id, check_id).await {
+        // A gateway older than pickers ignores the field and only checks: that is no list, not an empty one.
+        Ok(crate::integration_check::Outcome::Passed) if picker => (
+            "gateway_outdated".to_owned(),
+            Err(ApiError::new(
+                Kind::Unavailable,
+                "this gateway is older than the API and cannot list choices: update it, or type the id",
+            )),
+        ),
         Ok(crate::integration_check::Outcome::Passed) => ("ok".to_owned(), Ok(Vec::new())),
         Ok(crate::integration_check::Outcome::Listed(choices)) => ("ok".to_owned(), Ok(choices)),
         Ok(crate::integration_check::Outcome::Failed(reason)) => {

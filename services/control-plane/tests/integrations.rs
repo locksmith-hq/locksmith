@@ -1138,6 +1138,13 @@ async fn a_picker_lists_a_targets_choices_through_the_saved_connection() {
     assert_eq!(field.as_deref(), Some("service_id"));
     assert!(creds.contains(&s.token_secret.to_string()));
     assert_eq!(outcome.as_deref(), Some("ok"));
+    // A gateway that only checks (older than pickers) listed nothing: that is an error, not an empty list.
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Passed));
+    s.w.anonymous()
+        .dev(s.org)
+        .get(&format!("/v1/connections/{conn}/options/service_id"))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
     // A field with no picker, and a refusal, answer plainly.
     s.w.anonymous()
         .dev(s.org)

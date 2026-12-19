@@ -165,7 +165,8 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
     return (
       <Field>
         <FieldLabel>{f.label}</FieldLabel>
-        <Dropdown name={name} defaultValue={choices[0]!.id} aria-label={f.label}>
+        {/* Nothing is chosen for the person: secrets go only where they pick. */}
+        <Dropdown name={name} placeholder={`Choose a ${f.label.toLowerCase()}`} required aria-label={f.label}>
           {choices.map((c) => (
             <Option key={c.id} value={c.id}>
               {c.name === c.id ? c.name : `${c.name} (${c.id})`}

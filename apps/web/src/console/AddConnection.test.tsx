@@ -21,10 +21,16 @@ const open = (onConnect = vi.fn(async () => {})) =>
     <AddConnection providers={sampleProviders} projects={["acme-api"]} onClose={() => {}} onConnect={onConnect} />,
   );
 
-it("lists built and planned systems, and searches them", () => {
+const showComing = () => fireEvent.click(screen.getByRole("radio", { name: /Coming/ }));
+
+it("lists the systems that connect today, keeps planned ones under Coming, and searches them", () => {
   open();
   expect(screen.getByRole("button", { name: /Vercel/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Netlify/ })).toBeNull();
+  showComing();
   expect(screen.getByRole("button", { name: /Netlify.*Soon/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Vercel/ })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Available" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Search systems" }), { target: { value: "gitl" } });
   expect(screen.queryByRole("button", { name: /Vercel/ })).toBeNull();
   expect(screen.getByRole("button", { name: /GitLab/ })).toBeTruthy();
@@ -40,6 +46,7 @@ it("opens a dialog with the company's own fields", () => {
 
 it("says a planned system is not available yet", () => {
   open();
+  showComing();
   fireEvent.click(screen.getByRole("button", { name: /Netlify/ }));
   expect(screen.getByText(/Syncing to Netlify is not available yet/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();

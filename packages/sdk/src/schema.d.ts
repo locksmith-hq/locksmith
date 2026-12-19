@@ -1224,6 +1224,23 @@ export interface paths {
         patch: operations["update_connection"];
         trace?: never;
     };
+    "/v1/connections/{connection_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check now: the gateway signs in with the saved connection and records its status (those who manage the project) */
+        post: operations["check_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/connections/{connection_id}/options/{field}": {
         parameters: {
             query?: never;
@@ -4285,6 +4302,20 @@ export interface components {
             name: string;
             project_id: string;
             provider: string;
+            /**
+             * @description Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.
+             * @example ok
+             */
+            status: string;
+            /**
+             * Format: date-time
+             * @description When the status was last learned.
+             */
+            status_at?: string | null;
+            /** @description What to fix, in words, when it is failing. */
+            status_message?: string | null;
+            /** @description Why it is failing, as a fixed code (`auth`, `decrypt`, `not_found`...). */
+            status_reason?: string | null;
             /**
              * Format: int64
              * @description How many syncs use it.
@@ -12710,6 +12741,65 @@ export interface operations {
                 };
             };
             /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checked; the connection with its status (a refused sign-in is `failing`, not an error) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway answered; the status is unchanged */
             503: {
                 headers: {
                     [name: string]: unknown;

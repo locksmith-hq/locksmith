@@ -509,6 +509,8 @@ export interface Client {
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
   /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
   connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]>;
+  /** Check now: the gateway signs in with the saved connection; a refused sign-in comes back as status `failing`. */
+  checkConnection(connectionId: string): Promise<Connection>;
   /**
    * Stores a token typed in the connect dialog, sealed in this browser to the environment's seal key. Returns its
    * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
@@ -1040,6 +1042,12 @@ export function createClient(
           }),
         )
       ).items,
+    checkConnection: (connection_id) =>
+      run(
+        c.POST("/v1/connections/{connection_id}/check", {
+          params: { path: { connection_id } },
+        }),
+      ),
     createIntegrationCredential: async (project_id, environment_id, body) =>
       (
         await run(

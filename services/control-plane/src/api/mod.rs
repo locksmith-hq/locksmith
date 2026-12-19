@@ -283,6 +283,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             integrations::delete_connection
         ))
         .routes(routes!(integrations::connection_options))
+        .routes(routes!(integrations::check_connection))
         .routes(routes!(integrations::create_integration_credential))
         .routes(routes!(integrations::list_syncs))
         .routes(routes!(integrations::create_sync))

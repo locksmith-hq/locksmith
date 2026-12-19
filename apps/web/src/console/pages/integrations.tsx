@@ -1,13 +1,15 @@
 // Integrations (its own sidebar item, under Notifications) on a real workspace: every project's connections to other systems in one list. A
 // connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
 // that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
-// out: the API refuses their connections.
+// out: the API refuses their connections. Each row shows whether its sign-in last worked, with Check now.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider } from "@locksmith/control-plane-client";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { CheckNow, HealthBadge } from "../ConnectionHealth";
 import { projects } from "../data";
 import { send } from "../live";
 import { AddConnection } from "../AddConnection";
@@ -120,6 +122,7 @@ export function LiveIntegrations() {
             <TableRow>
               <TableHead>Connection</TableHead>
               <TableHead>Project</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Syncs</TableHead>
               <TableHead className="text-right">
                 <span className="sr-only">Actions</span>
@@ -141,13 +144,28 @@ export function LiveIntegrations() {
                   </div>
                 </TableCell>
                 <TableCell>{c.project}</TableCell>
+                <TableCell>
+                  <HealthBadge c={c} />
+                </TableCell>
                 <TableCell>{c.syncs ? plural(c.syncs, "sync") : "Not used yet"}</TableCell>
                 <TableCell className="text-right">
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={`#/secrets/${c.project}/syncs`} aria-label={`Open ${c.name} in ${c.project}'s syncs`}>
-                      Open syncs
-                    </a>
-                  </Button>
+                  <span className="inline-flex items-center gap-1">
+                    {c.syncs > 0 && (
+                      <CheckNow
+                        c={c}
+                        onChecked={(got) => {
+                          setRows((rs) => rs.map((x) => (x.id === got.id ? got : x)));
+                          toast(got.status === "ok" ? `${got.name} signed in` : `${got.name}: sign-in failing`);
+                        }}
+                        onError={(m) => toast.error(m)}
+                      />
+                    )}
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={`#/secrets/${c.project}/syncs`} aria-label={`Open ${c.name} in ${c.project}'s syncs`}>
+                        Open syncs
+                      </a>
+                    </Button>
+                  </span>
                 </TableCell>
               </TableRow>
             ))}

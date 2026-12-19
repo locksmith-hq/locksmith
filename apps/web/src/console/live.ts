@@ -974,6 +974,10 @@ export const remote = {
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);
   },
+  /** Check now: signs in with the saved connection and returns it with its new status. */
+  checkConnection(connectionId: string): Promise<Connection> {
+    return api!.checkConnection(connectionId);
+  },
   /** A picker's choices for a sync's target field, listed through the connection. */
   connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
     return api!.connectionOptions(connectionId, field);

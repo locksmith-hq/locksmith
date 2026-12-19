@@ -7,7 +7,7 @@ const REPO = "https://github.com/locksmith-hq/locksmith";
 // The terms of service for Locksmith Cloud and self-hosted Enterprise licences. Where the terms describe the product,
 // they follow the code: unlock, export and reading never depend on billing or a licence (AGENTS.md security rules,
 // holds.rs), an expired licence falls back to the free product (LICENSING.md), secret values are sealed (packages/seal),
-// acceptance is recorded per version (crate::terms, migration 0100), and the Enterprise usage report is
+// acceptance is recorded per version (crate::terms, migration 0101), and the Enterprise usage report is
 // locksmith-cloud backend/crates/server-ee/src/usage.rs (online daily, offline "Export usage"). Section numbers cited in
 // the text are checked by legal.test.tsx.
 // A draft for counsel to review before Locksmith Cloud opens.

@@ -24,6 +24,7 @@
 //! These run on every signed-in request, so an implementation answers from memory or one indexed query. A policy
 //! decides sign-in only: unlock, export, read and write are never gated by a plan.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -82,6 +83,20 @@ pub trait SignInPolicy: Send + Sync {
         _identity: &'a HumanIdentity,
     ) -> PolicyFuture<'a, bool> {
         Box::pin(async { Ok(true) })
+    }
+
+    /// Whether the policy vouches for the email of an identity its issuer did not mark verified. A brokering issuer
+    /// passes on what the company's identity provider says, and some never say it (SAML, some OIDC providers), so a
+    /// paid build may vouch for an address on a domain the connection's workspace proved. Asked on every signed-in
+    /// request whose identity has an unverified email, before the user is resolved, so answer from the token
+    /// where possible. A vouched identity is treated as verified from then on (linking, invites, the user row). The
+    /// open build vouches for none: `false`.
+    fn vouches_email<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Runs once the user is resolved, before a workspace is chosen (just-in-time members, linking a member the
@@ -155,6 +170,28 @@ pub struct OpenSignIn;
 
 impl SignInPolicy for OpenSignIn {}
 
+/// `identity` as the sign-in policy sees it: with its email marked verified when the issuer did not, but the policy
+/// vouches for it ([`SignInPolicy::vouches_email`]). Every path that hands a signed-in identity to the policy goes
+/// through this ([`resolve`], `POST /v1/invites/accept`).
+pub async fn vouched<'a>(
+    state: &AppState,
+    identity: &'a HumanIdentity,
+) -> Result<Cow<'a, HumanIdentity>, ApiError> {
+    if identity.email_verified
+        || identity.email.is_none()
+        || !state
+            .sign_in_policy()
+            .vouches_email(state.db(), identity)
+            .await?
+    {
+        return Ok(Cow::Borrowed(identity));
+    }
+    Ok(Cow::Owned(HumanIdentity {
+        email_verified: true,
+        ..identity.clone()
+    }))
+}
+
 /// Find or create the user for `identity` as [`users::resolve_with`] does, asking the installed policy whether a new
 /// identity may link by email and what it vouches for, then letting it act on the sign-in.
 pub async fn resolve(
@@ -163,6 +200,8 @@ pub async fn resolve(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
+    let vouched = vouched(state, identity).await?;
+    let identity = vouched.as_ref();
     let user = users::resolve_linking(
         state.db(),
         identity,

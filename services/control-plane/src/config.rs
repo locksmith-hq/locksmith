@@ -38,6 +38,9 @@ pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
 /// `0` turns off the MCP Registry mirror ([`crate::mcp_registry`]): once a day the API reads the official MCP
 /// Registry's public list of servers for Smith MCP's directory. It sends nothing about the install. Default `1`.
 pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
+/// The most workspaces one person may own, their Personal one included (`POST /v1/orgs` refuses one more). Unset: no
+/// limit.
+pub const ENV_MAX_OWNED_WORKSPACES: &str = "LOCKSMITH_MAX_OWNED_WORKSPACES";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -303,6 +306,8 @@ pub struct Config {
     pub mcp_registry: bool,
     /// The terms of service users accept ([`ENV_TERMS_VERSION`], [`ENV_TERMS_URL`]). `None`: nothing is asked.
     pub terms: Option<crate::terms::Terms>,
+    /// [`ENV_MAX_OWNED_WORKSPACES`], at least 1.
+    pub max_owned_workspaces: Option<u32>,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -597,12 +602,20 @@ impl Config {
             Some("0") => false,
             Some(_) => return Err(ConfigError::Invalid(ENV_MCP_REGISTRY)),
         };
+        let max_owned_workspaces = match get(ENV_MAX_OWNED_WORKSPACES).as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(v) => match v.parse::<u32>() {
+                Ok(n) if n >= 1 => Some(n),
+                _ => return Err(ConfigError::Invalid(ENV_MAX_OWNED_WORKSPACES)),
+            },
+        };
 
         Ok(Self {
             install,
             update_check,
             mcp_registry,
             terms,
+            max_owned_workspaces,
             database_url,
             database_owner_url,
             bind,
@@ -1085,6 +1098,21 @@ mod tests {
         assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().mcp_registry);
         let off = Config::from_lookup(lookup(&with(&[(ENV_MCP_REGISTRY, "0")])));
         assert!(!off.ok().unwrap().mcp_registry);
+    }
+
+    #[test]
+    fn owned_workspaces_are_unlimited_by_default_and_capped_when_set() {
+        let open = Config::from_lookup(lookup(&DB)).ok().unwrap();
+        assert_eq!(open.max_owned_workspaces, None);
+        let set = Config::from_lookup(lookup(&with(&[(ENV_MAX_OWNED_WORKSPACES, "3")])));
+        assert_eq!(set.ok().unwrap().max_owned_workspaces, Some(3));
+        for v in ["0", "x"] {
+            let bad = Config::from_lookup(lookup(&with(&[(ENV_MAX_OWNED_WORKSPACES, v)])));
+            assert!(matches!(
+                bad,
+                Err(ConfigError::Invalid(ENV_MAX_OWNED_WORKSPACES))
+            ));
+        }
     }
 
     #[test]

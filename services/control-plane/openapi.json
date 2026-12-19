@@ -3024,7 +3024,7 @@
         "description": "The create response: the only place the invite token is ever returned (T6 decision 3). No\n`Debug`: it carries the token.",
         "properties": {
           "emailed": {
-            "description": "The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still\npass it on themselves.",
+            "description": "The link was emailed to the invited address (a server that sends email). The inviter can still\npass it on themselves.",
             "type": "boolean"
           },
           "invite": {
@@ -3835,6 +3835,14 @@
               "null"
             ]
           },
+          "sso_connections": {
+            "description": "Single sign-on connections (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "users": {
             "format": "int64",
             "type": [
@@ -3860,7 +3868,8 @@
           "audit_days",
           "decoys",
           "kms_keys",
-          "kms_operations_per_month"
+          "kms_operations_per_month",
+          "sso_connections"
         ],
         "type": "object"
       },

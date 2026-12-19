@@ -173,7 +173,7 @@ pub struct InviteCreated {
     /// Shown only in this response; only its hash is stored.
     #[schema(value_type = String, format = Password, read_only)]
     pub token: InviteToken,
-    /// The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+    /// The link was emailed to the invited address (a server that sends email). The inviter can still
     /// pass it on themselves.
     pub emailed: bool,
 }
@@ -653,9 +653,12 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// How many invites one workspace may make in a day (abuse control, launch gap C-6): each may send an email.
+const MAX_INVITES_PER_DAY: i64 = 100;
+
 /// `POST /v1/orgs/current/invites`: an owner or admin invites an address. Only the token's hash
-/// is stored and the token is returned this once. The inviter passes the token on (T6 decision 4); a self-hosted
-/// install that sends email also mails the link to the address (`emailed`).
+/// is stored and the token is returned this once. The inviter passes the token on (T6 decision 4); a server that
+/// sends email also mails the link to the address (`emailed`).
 #[utoipa::path(
     post,
     path = "/v1/orgs/current/invites",
@@ -747,6 +750,24 @@ pub async fn invite(
                 .bind(&email)
                 .execute(&mut *c)
                 .await?;
+                // Each invite may send an email: a workspace makes at most so many a day, revoked ones included. One
+                // invite of the workspace at a time counts and inserts, so concurrent requests cannot pass the cap.
+                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(format!("invites-per-day:{org_id}"))
+                    .execute(&mut *c)
+                    .await?;
+                let lately: i64 = sql::query_scalar(
+                    "SELECT count(*) FROM invites WHERE org_id = $1 AND created_at > now() - interval '1 day'",
+                )
+                .bind(org_id)
+                .fetch_one(&mut *c)
+                .await?;
+                if lately >= MAX_INVITES_PER_DAY {
+                    return Err(ApiError::new(
+                        Kind::TooManyRequests,
+                        format!("a workspace can send at most {MAX_INVITES_PER_DAY} invites a day; try again tomorrow"),
+                    ));
+                }
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
                 let row = sql::query(concat!(
@@ -794,12 +815,10 @@ pub async fn invite(
         })
         .await?;
     let (invite, from) = invite;
-    // A self-hosted install that sends email mails the link too; elsewhere the inviter passes it on (T6 decision 4).
+    // A server that sends email mails the link too (the hosted service through its queue); the inviter can still pass
+    // it on, and does when no email went (T6 decision 4).
     let mut emailed = false;
-    if state.single_workspace().is_some()
-        && let (Some(mailer), Some(console)) =
-            (state.mailer().cloned(), state.emailed_console_url())
-    {
+    if let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.emailed_console_url()) {
         let mail = invite_mail(&invite.email, console, token.link_text(), invite.key, &from);
         emailed = mailer.send(&mail).await.is_ok();
         if !emailed {
@@ -1123,6 +1142,14 @@ pub async fn accept(
                 Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
                 None => None,
             };
+            let identity = match identity {
+                Some(i) => Some(
+                    crate::sign_in_policy::vouched(&state, &i)
+                        .await?
+                        .into_owned(),
+                ),
+                None => None,
+            };
             (org, identity)
         }
         // A self-hosted install: a person with no user yet (or whose issuer did not verify their
@@ -1132,6 +1159,9 @@ pub async fn accept(
                 .get(axum::http::header::AUTHORIZATION)
                 .ok_or(refused)?;
             let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
+            let identity = crate::sign_in_policy::vouched(&state, &identity)
+                .await?
+                .into_owned();
             let user = crate::sign_in_policy::resolve(
                 &state,
                 &identity,

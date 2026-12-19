@@ -448,6 +448,13 @@ export const settings = [
       "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
   },
   {
+    name: "LOCKSMITH_MAX_OWNED_WORKSPACES",
+    group: "server",
+    default: "unset: no limit",
+    meaning:
+      "A server shared by many workspaces: the most workspaces one person may own, their Personal one included. Creating one more is refused (`403`). Workspaces they joined by invite do not count. A self-hosted install has one workspace and ignores it.",
+  },
+  {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",
     group: "server",
     default: "unset: batches unsigned",

@@ -3,7 +3,7 @@
 //! An install that has terms of its own (Locksmith Cloud) names their current version and address with
 //! [`crate::config::ENV_TERMS_VERSION`] and [`crate::config::ENV_TERMS_URL`]. `GET /v1/me` then says which version
 //! the user accepted, the console asks a user who has not accepted the current one, and `POST /v1/me/terms`
-//! records the version and the time on the user's row (migration 0100). With neither set (a self-hosted install,
+//! records the version and the time on the user's row (migration 0101). With neither set (a self-hosted install,
 //! whose operator has their own arrangement with their users) nothing is asked or recorded.
 //!
 //! Acceptance is asked in the console only: the API, the CLI and agents keep working, so new terms never stop

@@ -96,18 +96,18 @@ jobs:
           TARGETS: ${{ matrix.targets }}
         run: for t in $TARGETS; do rustup target add "$t"; done
 
-      # smith, and locksmith-audit: the ledger verifier an owner runs on their own machine (`locksmith-audit pull`)
-      # to keep an independent, checked copy of the server's audit log.
-      - name: Build smith and locksmith-audit and stage assets
+      # smith with the two binaries it runs beside it: locksmithd (the daemon smith starts for sessions) and
+      # locksmith-mcp (the MCP server `smith init` points agents at); and locksmith-audit, the ledger verifier an owner
+      # runs on their own machine (`locksmith-audit pull`) to keep an independent, checked copy of the audit log.
+      - name: Build smith, locksmithd, locksmith-mcp and locksmith-audit and stage assets
         env:
           LOCKSMITH_CHANNEL: stable
           TARGETS: ${{ matrix.targets }}
         run: |
           mkdir -p dist
           for t in $TARGETS; do
-            cargo build --release --locked -p smith-cli -p locksmith-audit --target "$t"
-            cp "target/$t/release/smith" "dist/smith-$t"
-            cp "target/$t/release/locksmith-audit" "dist/locksmith-audit-$t"
+            cargo build --release --locked -p smith-cli -p locksmithd -p locksmith-mcp -p locksmith-audit --target "$t"
+            for b in smith locksmithd locksmith-mcp locksmith-audit; do cp "target/$t/release/$b" "dist/$b-$t"; done
           done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -115,6 +115,8 @@ jobs:
           name: smith-${{ matrix.name }}
           path: |
             dist/smith-*
+            dist/locksmithd-*
+            dist/locksmith-mcp-*
             dist/locksmith-audit-*
           if-no-files-found: error
 
@@ -316,9 +318,11 @@ jobs:
       - name: SBOM (CycloneDX, source tree at this ref)
         run: syft scan dir:. -o cyclonedx-json=sbom.cdx.json
 
+      # With the companion binaries already, since the Homebrew formula below installs them from their manifest entries.
       - name: Build manifest
         run: |
           args=(--sbom sbom.cdx.json)
+          for f in dist/locksmithd-* dist/locksmith-mcp-*; do args+=(--file "$(basename "$f")"); done
           [ "$DRY_RUN" = true ] || args+=(--images images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
 
@@ -335,14 +339,16 @@ jobs:
       - name: SHA256SUMS.txt
         run: |
           cd dist
-          sha256sum smith-* locksmith-audit-* compose.yaml env.example smith.rb sbom.cdx.json "locksmith-$VERSION.tgz" > SHA256SUMS.txt
+          sha256sum smith-* locksmithd-* locksmith-mcp-* locksmith-audit-* compose.yaml env.example smith.rb sbom.cdx.json "locksmith-$VERSION.tgz" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       # Again, now with the other files a customer runs or reads, so the signed manifest covers them too.
       - name: Manifest with every release file
         run: |
           args=(--file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json --file "locksmith-$VERSION.tgz" --file SHA256SUMS.txt)
-          for f in dist/locksmith-audit-*; do args+=(--file "$(basename "$f")"); done
+          # locksmithd-<triple> and locksmith-mcp-<triple> go here too: install.sh, the Homebrew formula and
+          # `smith self update` read their SHA-256 from `files`.
+          for f in dist/locksmithd-* dist/locksmith-mcp-* dist/locksmith-audit-*; do args+=(--file "$(basename "$f")"); done
           [ "$DRY_RUN" = true ] || args+=(--file images.txt)
           scripts/make-manifest.sh "$VERSION" dist "${args[@]}"
 
@@ -375,6 +381,8 @@ jobs:
         with:
           subject-path: |
             dist/smith-*
+            dist/locksmithd-*
+            dist/locksmith-mcp-*
             dist/locksmith-audit-*
             dist/manifest.json
             dist/sbom.cdx.json
@@ -482,9 +490,64 @@ jobs:
           subject-digest: ${{ steps.m.outputs.digest }}
           push-to-registry: true
 
+  install-smoke:
+    # The release files installed as a customer installs them, on a machine with nothing else of Locksmith: install.sh
+    # with a required signature check, `smith init`, the locksmith-mcp it configures, a vault and a session, which
+    # starts the locksmithd installed beside smith. Linux runs in a fresh ubuntu:24.04 container (none of the runner's
+    # tools); macOS on the runner, with a throwaway HOME and install folder. Nothing is published unless all pass.
+    name: install smoke ${{ matrix.name }}
+    needs: sign
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux x86_64
+            runner: ubuntu-24.04
+            container: true
+          - name: linux arm64
+            runner: ubuntu-24.04-arm
+            container: true
+          - name: macos arm64
+            runner: macos-latest
+            container: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Install from the release files and start a session (clean container)
+        if: matrix.container
+        env:
+          # ubuntu:24.04, multi-arch index.
+          IMAGE: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+        run: |
+          key=()
+          [ "$DRY_RUN" != true ] || key=(--pubkey /dist/dry-run-pubkey.txt)
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist:ro" "$IMAGE" bash -c '
+            set -e
+            apt-get update -q >/dev/null
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+              ca-certificates curl minisign git python3 >/dev/null
+            /src/scripts/release-install-smoke.sh /dist "$@"' smoke "${key[@]}"
+
+      - name: Install from the release files and start a session (macOS)
+        if: ${{ !matrix.container }}
+        run: |
+          brew install minisign
+          key=()
+          [ "$DRY_RUN" != true ] || key=(--pubkey dist/dry-run-pubkey.txt)
+          scripts/release-install-smoke.sh dist "${key[@]}"
+
   publish:
     name: verify and publish release
-    needs: sign
+    needs: [sign, install-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

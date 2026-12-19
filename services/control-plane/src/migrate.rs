@@ -499,8 +499,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         100,
+        "workspace_limits",
+        include_str!("../migrations/0100_workspace_limits.sql"),
+    ),
+    (
+        101,
         "terms_acceptance",
-        include_str!("../migrations/0100_terms_acceptance.sql"),
+        include_str!("../migrations/0101_terms_acceptance.sql"),
     ),
 ];
 

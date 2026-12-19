@@ -85,7 +85,8 @@ fn own(skill: &Skill, uri: &str) -> bool {
     })
 }
 
-/// The skills Smith MCP may offer from what the upstream listed: valid, first of their name, files within the
+/// The skills Smith MCP may offer from what the upstream listed: valid, not named like Locksmith's own, first of
+/// their name, files within the
 /// limits and inside the skill's own namespace, `dynamic` ones only when the server's settings allow them, and the
 /// list within its own limits.
 pub fn screen(listed: Vec<Skill>, dynamic_allowed: bool) -> Vec<Skill> {
@@ -93,7 +94,11 @@ pub fn screen(listed: Vec<Skill>, dynamic_allowed: bool) -> Vec<Skill> {
     let mut kept = Vec::new();
     let mut bytes = 0usize;
     for skill in listed {
-        if kept.len() == MAX_SKILLS || skill.validate().is_err() || !uri_ok(&skill.uri) {
+        if kept.len() == MAX_SKILLS
+            || skill.validate().is_err()
+            || !uri_ok(&skill.uri)
+            || crate::mcp_skills::reserved(skill.name())
+        {
             continue;
         }
         let fits = match &skill.resources {

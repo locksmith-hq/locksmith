@@ -29,6 +29,7 @@ pub mod mcp_check;
 pub mod mcp_clients;
 pub mod mcp_endpoint;
 pub mod mcp_settings;
+pub mod mcp_skills;
 mod mcp_tools;
 pub mod mcp_upstream;
 pub mod oauth_proxy;

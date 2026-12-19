@@ -4451,7 +4451,7 @@ export interface components {
          */
         InviteCreated: {
             /**
-             * @description The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+             * @description The link was emailed to the invited address (a server that sends email). The inviter can still
              *     pass it on themselves.
              */
             emailed: boolean;
@@ -4768,6 +4768,11 @@ export interface components {
             projects: number | null;
             /** Format: int64 */
             relayed_requests_per_month: number | null;
+            /**
+             * Format: int64
+             * @description Single sign-on connections (counted by the paid build, which has them).
+             */
+            sso_connections: number | null;
             /** Format: int64 */
             users: number | null;
             /** Format: int64 */

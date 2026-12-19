@@ -153,7 +153,7 @@ export const CALLS = [
 
 export const FRAME = {
   title: "Every agent session on one screen",
-  lead: "Open the desktop app between agent runs. It shows what each agent did and with which key, and you can stop it in one step.",
+  lead: "Open the console between agent runs. It shows what each agent did and with which key, and you can stop it in one step.",
 } as const;
 
 export const WAYS = {
@@ -356,8 +356,8 @@ export const PRODUCTS = {
     {
       id: "desktop",
       name: "Desktop app",
-      text: "For macOS and Linux: see what each agent did, with which key, and stop it.",
-      state: "Built",
+      text: "For macOS and Linux: see what each agent did, with which key, and stop it. Paused for now: use the web console.",
+      state: "Paused",
     },
     {
       id: "cli",
@@ -395,7 +395,7 @@ export const PRODUCTS = {
       text: "A typed client for the Locksmith API.",
       state: "In progress",
     },
-  ] satisfies { id: string; name: string; text: string; state: "Built" | "In progress" }[],
+  ] satisfies { id: string; name: string; text: string; state: "Built" | "In progress" | "Paused" }[],
 } as const;
 
 /**
@@ -466,7 +466,7 @@ export const OPEN = {
       step: "01",
       name: "Open source",
       state: "Free",
-      text: "The whole core is open source: gateway, API, console, desktop app and CLI. Read every line, run it at no cost and help shape it.",
+      text: "The whole core is open source: gateway, API, console and CLI. Read every line, run it at no cost and help shape it.",
       action: { label: "Read the source", href: REPO },
     },
     {

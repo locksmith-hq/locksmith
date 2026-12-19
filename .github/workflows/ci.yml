@@ -207,6 +207,8 @@ jobs:
         with:
           tool: just
       - run: npm ci
+      # High and critical npm advisories fail the job (gap H-24).
+      - run: just npm-audit
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .turbo

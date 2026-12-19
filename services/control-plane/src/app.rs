@@ -24,6 +24,7 @@ use crate::auth::external::ExternalVerifier;
 use crate::auth::human::HumanAuth;
 use crate::auth::{OrgBinding, ServiceToken};
 use crate::db::Database;
+use crate::integration_check::IntegrationCheck;
 use crate::issuer_admin::IssuerAdmin;
 use crate::kms::DekWrapper;
 use crate::mcp_check::McpCheck;
@@ -190,6 +191,7 @@ pub struct AppState {
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
+    integration_check: Option<Arc<dyn IntegrationCheck>>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -231,6 +233,7 @@ impl AppState {
             seal_keys: None,
             share_rewrap: None,
             mcp_check: None,
+            integration_check: None,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -468,6 +471,16 @@ impl AppState {
 
     pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
         self.mcp_check.as_ref()
+    }
+
+    /// The gateway that signs in with a connection before it is saved (CV-1). Without one, no connection can be made.
+    pub fn with_integration_check(mut self, check: Arc<dyn IntegrationCheck>) -> Self {
+        self.integration_check = Some(check);
+        self
+    }
+
+    pub fn integration_check(&self) -> Option<&Arc<dyn IntegrationCheck>> {
+        self.integration_check.as_ref()
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.

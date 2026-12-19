@@ -146,8 +146,7 @@ BEGIN
     FOREACH t IN ARRAY ARRAY[
         'projects', 'environments', 'environment_seal_keys',
         'gateway_bindings', 'gateway_binding_defs', 'default_environments', 'policy_settings',
-        'production_access', 'project_members', 'access_grants', 'agent_grants', 'agent_scope_grants',
-        'integration_connections'
+        'production_access', 'project_members', 'access_grants', 'agent_grants', 'agent_scope_grants'
     ] LOOP
         EXECUTE format(
             'CREATE TRIGGER keep_changed_row AFTER UPDATE ON %I FOR EACH ROW '
@@ -157,6 +156,9 @@ BEGIN
     END LOOP;
 END
 $$;
+-- A connection check stamps `checked_at` (migration 0102).
+CREATE TRIGGER keep_changed_row AFTER UPDATE ON integration_connections FOR EACH ROW
+    WHEN (OLD.* IS DISTINCT FROM NEW.*) EXECUTE FUNCTION keep_changed_row('checked_at');
 -- A secret's use stamps `last_used_at` (the gateway, on every relay).
 CREATE TRIGGER keep_changed_row AFTER UPDATE ON secrets FOR EACH ROW
     WHEN (OLD.* IS DISTINCT FROM NEW.*) EXECUTE FUNCTION keep_changed_row('last_used_at');

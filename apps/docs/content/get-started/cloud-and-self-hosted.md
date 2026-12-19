@@ -25,7 +25,7 @@ Locksmith runs in three places. The product is the same open-source core in each
 
 | Plan | What it is |
 |---|---|
-| Free | The whole open-source core, with no caps: secrets, the agent gateway, the console, the desktop app, the CLI and the audit log. |
+| Free | The whole open-source core, with no caps: secrets, the agent gateway, the console, the CLI and the audit log. |
 | Team and Enterprise | Paid features on top of Free, such as [single sign-on (SSO)](../sign-in/single-sign-on.md) and [audit streaming](../self-hosting/audit-streaming.md). Self-hosted, they come in the [Enterprise image with a licence](../self-hosting/enterprise.md). In Locksmith Cloud, they come once it opens. Prices are not published yet. |
 
 Pages for a feature that needs a paid plan show the plan under their title.

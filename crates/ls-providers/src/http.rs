@@ -332,6 +332,18 @@ impl Provider for HttpProvider {
         &self.manifest
     }
 
+    async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
+        let op = self
+            .ops()
+            .check
+            .as_ref()
+            .ok_or(ProviderError::Unsupported)?;
+        let ctx = Ctx::new(scope, Some(&self.auth));
+        // The answer is read only to be dropped: a check proves access, it never keeps what came back.
+        drop(Answer(self.send(&op.request, &ctx, None).await?));
+        Ok(())
+    }
+
     async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {
         Ok(self
             .list_entries(scope)

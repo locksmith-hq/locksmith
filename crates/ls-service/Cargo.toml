@@ -30,8 +30,9 @@ time = { version = "0.3.55", features = ["formatting", "parsing"] }
 uuid = { workspace = true }
 # The process-wide rustls provider installed before the OTLP client is built (see `init`).
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-# Runs the blocking metrics push of `flush_metrics` off the request's task, with a time limit.
-tokio = { workspace = true, features = ["rt", "time"] }
+# Runs the blocking metrics push of `flush_metrics` off the request's task, with a time limit; `signal` and
+# `macros` wait for SIGINT or SIGTERM (`shutdown`), features the services already turn on.
+tokio = { workspace = true, features = ["rt", "time", "signal", "macros"] }
 
 # Per-caller rate limits (`rate_limit`): GCRA keyed limiters. No dashmap, quanta or jitter: a std `HashMap`
 # store and the std monotonic clock are enough for one limiter per service.

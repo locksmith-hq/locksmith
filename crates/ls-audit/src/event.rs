@@ -215,8 +215,12 @@ pub mod kind {
     pub const MEMBER_AGENTS_BLOCKED: Code = Code::new("member.agents_blocked");
     /// A person's agents were unblocked before the block ended: `member_id`.
     pub const MEMBER_AGENTS_UNBLOCKED: Code = Code::new("member.agents_unblocked");
-    /// A person saved a secret's value from the console: a new version sealed in their browser (T7). Targets the
-    /// secret and records the version number; never the value or its ciphertext.
+    /// A secret was created (its name and description only; a value is a version). Targets the secret and records
+    /// `project_id` and `environment_id`; never its name.
+    pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
+    /// the API and encrypted there. Targets the secret and records the version number; never the value or its
+    /// ciphertext.
     pub const SECRET_VERSION_CREATED: Code = Code::new("secret.version_created");
     /// A secret was deleted (with all its versions). Targets the secret and records `project_id` and
     /// `environment_id`; never its name or value.
@@ -473,6 +477,7 @@ pub mod kind {
         AGENT_UNBLOCKED,
         MEMBER_AGENTS_BLOCKED,
         MEMBER_AGENTS_UNBLOCKED,
+        SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
         AGENT_REFUSED,

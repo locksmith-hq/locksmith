@@ -509,8 +509,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         102,
+        "integration_checks",
+        include_str!("../migrations/0102_integration_checks.sql"),
+    ),
+    (
+        103,
         "changed_rows",
-        include_str!("../migrations/0102_changed_rows.sql"),
+        include_str!("../migrations/0103_changed_rows.sql"),
     ),
 ];
 

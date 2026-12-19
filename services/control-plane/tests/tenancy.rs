@@ -161,6 +161,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "gateway_bindings",
             "group_members",
             "groups",
+            "integration_checks",
             "integration_connections",
             "integration_sync_jobs",
             "integration_syncs",
@@ -222,7 +223,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 75);
+    assert_eq!(policies, 76);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -879,6 +880,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "gateway_binding_defs",
             "group_members",
             "groups",
+            "integration_checks",
             "integration_connections",
             "integration_syncs",
             "kms_key_grants",
@@ -934,7 +936,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
     db.close().await;
 }
 
-/// Point-in-time recovery P0 (migration 0102): an update of a restorable table keeps the old row in
+/// Point-in-time recovery P0 (migration 0103): an update of a restorable table keeps the old row in
 /// `changed_rows`, and every kept row (changed or deleted, cascades included) names its project and the
 /// transaction that made the change. Bookkeeping-only updates are not kept.
 #[tokio::test]

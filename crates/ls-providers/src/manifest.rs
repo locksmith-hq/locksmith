@@ -226,9 +226,19 @@ pub struct WriteOp {
     pub failed: Option<String>,
 }
 
+/// A cheap call that proves a connection works before it is saved: any 2xx passes. It may use the connection's
+/// settings and sign-in only, never a sync's scope or a key, so it can run before any sync exists.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckOp {
+    pub request: Request,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ops {
+    /// Proves the connection works (verified connections, CV1). Every HTTP provider has one.
+    pub check: Option<CheckOp>,
     pub list: Option<ListOp>,
     pub get: Option<GetOp>,
     /// Create or update in one call.
@@ -433,6 +443,12 @@ impl Manifest {
             .ops
             .as_ref()
             .ok_or_else(|| bad("an http adapter needs [ops]"))?;
+        let check = ops.check.as_ref().ok_or_else(|| {
+            bad("an http adapter needs ops.check, so a connection is tested before it is saved")
+        })?;
+        // The check may name a sync's scope (a repository-scoped token can only be tried on its repository); the
+        // connect flow then asks for that target first. It never names a key or a value.
+        check_request(&check.request, names, false, "ops.check")?;
         let c = &self.capabilities;
         let reads_values =
             ops.get.is_some() || ops.list.as_ref().is_some_and(|l| l.value.is_some());
@@ -510,6 +526,41 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+}
+
+impl Manifest {
+    /// The scope fields the connection check names: a connection to this provider is checked on a target, so the
+    /// connect flow asks for them. Empty when the check needs only the connection's settings and sign-in.
+    pub fn check_scope_fields(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let Some(r) = self
+            .ops
+            .as_ref()
+            .and_then(|o| o.check.as_ref())
+            .map(|c| &c.request)
+        else {
+            return out;
+        };
+        let mut add = |t: &str| {
+            if let Ok(t) = Template::parse(t) {
+                for v in t.vars() {
+                    if let crate::template::Var::Scope(n) = v {
+                        out.insert(n.clone());
+                    }
+                }
+            }
+        };
+        add(&r.path);
+        r.query.values().for_each(|v| add(v));
+        r.headers.values().for_each(|v| add(v));
+        if let Some(b) = &r.body {
+            let _ = walk_strings(b, &mut |t| {
+                add(t);
+                Ok(())
+            });
+        }
+        out
     }
 }
 

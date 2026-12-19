@@ -1980,6 +1980,65 @@
         ],
         "type": "string"
       },
+      "CheckSpec": {
+        "description": "A connection being checked, as the gateway gets it: settings and sign-in secrets by id, never a value.",
+        "properties": {
+          "auth_method": {
+            "type": "string"
+          },
+          "check_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/SpecCredential"
+            },
+            "type": "array"
+          },
+          "internal_allowed": {
+            "description": "An owner or admin set where the connection points, so the gateway may reach a host on the install's internal\nlist for it.",
+            "type": "boolean"
+          },
+          "org_public_id": {
+            "description": "The workspace's public id, for the gateway's log (never a uuid there).",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The target the check signs in on, when the provider checks on one.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "check_id",
+          "org_public_id",
+          "provider",
+          "auth_method",
+          "config",
+          "credentials",
+          "scope",
+          "internal_allowed"
+        ],
+        "type": "object"
+      },
       "ClientRegistration": {
         "description": "RFC 7591 client metadata. Unknown fields are ignored.",
         "properties": {
@@ -2062,6 +2121,14 @@
         "properties": {
           "auth_method": {
             "type": "string"
+          },
+          "checked_at": {
+            "description": "When the gateway last signed in with its current settings. Unset for a connection saved before connections\nwere checked.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config": {
             "additionalProperties": {
@@ -2146,6 +2213,19 @@
         "additionalProperties": false,
         "description": "Only the fields given change; `config` and `credentials` are replaced as a whole.",
         "properties": {
+          "check_scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "As for a new connection. Without it, a provider that checks on a target is checked on the scope of the\nconnection's oldest sync.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "config": {
             "additionalProperties": {
               "type": "string"
@@ -5297,6 +5377,13 @@
             },
             "type": "array"
           },
+          "single_sign_on_workspace": {
+            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "terms": {
             "oneOf": [
               {
@@ -5328,6 +5415,7 @@
           "avatar",
           "login",
           "sign_in_methods",
+          "single_sign_on_workspace",
           "time_zone",
           "ask_every_sign_in",
           "terms",
@@ -5857,6 +5945,16 @@
           "auth_method": {
             "description": "One of the provider's sign-in methods.",
             "type": "string"
+          },
+          "check_scope": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's\nscope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "config": {
             "additionalProperties": {
@@ -9254,6 +9352,13 @@
             "description": "`cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`.",
             "type": "string"
           },
+          "check_scope": {
+            "description": "The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new\nconnection gives them in `check_scope`. Empty when the sign-in is checked alone.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "config": {
             "description": "Settings of a connection that are not secret (an instance URL, a region).",
             "items": {
@@ -9290,6 +9395,7 @@
           "auth",
           "config",
           "scope",
+          "check_scope",
           "available"
         ],
         "type": "object"
@@ -12851,6 +12957,57 @@
           }
         ],
         "summary": "Read the workspace's live holds (services only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/integration-checks/{check_id}": {
+      "get": {
+        "operationId": "get_integration_check",
+        "parameters": [
+          {
+            "description": "Check id",
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckSpec"
+                }
+              }
+            },
+            "description": "What to sign in with"
+          },
+          "404": {
+            "description": "No such check waiting in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "A connection being checked, for the gateway to sign in with (gateway only)",
         "tags": [
           "internal"
         ]

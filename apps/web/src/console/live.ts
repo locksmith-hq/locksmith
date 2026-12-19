@@ -118,24 +118,43 @@ export function rememberOrg(orgId: string) {
     // Storage can be blocked; the console then opens the personal organization.
   }
 }
-/** The organization to open: the one this browser last chose if the person is still in it, else their personal one. */
-export function chooseOrg(list: OrgChoice[]): OrgChoice | undefined {
+/**
+ * The organization to open: the one this browser last chose if the person is still in it, else `fallback` (the
+ * workspace whose single sign-on they came through), else their personal one.
+ */
+export function chooseOrg(list: OrgChoice[], fallback: string | null = null): OrgChoice | undefined {
   let want: string | null = null;
   try {
     want = localStorage.getItem(ORG_KEY);
   } catch {
     // As above.
   }
-  return list.find((o) => o.id === want) ?? list.find((o) => o.personal) ?? list[0];
+  return (
+    list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list.find((o) => o.personal) ?? list[0]
+  );
 }
 /**
- * The organizations the console offers. A self-hosted install with one workspace keeps every person's personal
- * organization out of sight: only the workspace shows, once the person is in it.
+ * The organizations the console offers. With `workspacesOnly` (a self-hosted install with one workspace, or a person
+ * who signed in through a workspace's single sign-on) the personal organization stays out of sight: only workspaces
+ * show, once the person is in one.
  */
-export function visibleOrgs(list: OrgChoice[], singleWorkspace: boolean): OrgChoice[] {
-  if (!singleWorkspace) return list;
+export function visibleOrgs(list: OrgChoice[], workspacesOnly: boolean): OrgChoice[] {
+  if (!workspacesOnly) return list;
   const shared = list.filter((o) => !o.personal);
   return shared.length > 0 ? shared : list;
+}
+/**
+ * The organizations the console offers, and the workspace to open when nothing was chosen. A person who signed in
+ * through a workspace's own single sign-on (`GET /v1/me` names it) works in that workspace: their personal one stays
+ * out of sight (owner, 2026-12-19). The API's word counts only for a workspace the person is in.
+ */
+export function openableOrgs(
+  list: OrgChoice[],
+  singleSignOnWorkspace: string | null,
+  singleWorkspace: boolean,
+): { orgs: OrgChoice[]; ssoWorkspace: string | null } {
+  const sso = list.some((o) => !o.personal && o.id === singleSignOnWorkspace) ? singleSignOnWorkspace : null;
+  return { orgs: visibleOrgs(list, singleWorkspace || sso !== null), ssoWorkspace: sso };
 }
 /** Opens the console again on fresh data: everything is read once per page load. */
 function reopen() {

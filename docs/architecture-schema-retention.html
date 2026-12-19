@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Deleted and changed rows, and public ids: what is kept after a delete or an update</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0102), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057).</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0103), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057).</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

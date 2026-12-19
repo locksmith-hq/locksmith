@@ -320,6 +320,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/integration-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A connection being checked, for the gateway to sign in with (gateway only) */
+        get: operations["get_integration_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/kms/events": {
         parameters: {
             query?: never;
@@ -4086,6 +4103,28 @@ export interface components {
         };
         /** @enum {string} */
         Channel: "inbox" | "email" | "slack";
+        /** @description A connection being checked, as the gateway gets it: settings and sign-in secrets by id, never a value. */
+        CheckSpec: {
+            auth_method: string;
+            /** Format: uuid */
+            check_id: string;
+            config: {
+                [key: string]: string;
+            };
+            credentials: components["schemas"]["SpecCredential"][];
+            /**
+             * @description An owner or admin set where the connection points, so the gateway may reach a host on the install's internal
+             *     list for it.
+             */
+            internal_allowed: boolean;
+            /** @description The workspace's public id, for the gateway's log (never a uuid there). */
+            org_public_id: string;
+            provider: string;
+            /** @description The target the check signs in on, when the provider checks on one. */
+            scope: {
+                [key: string]: string;
+            };
+        };
         /** @description RFC 7591 client metadata. Unknown fields are ignored. */
         ClientRegistration: {
             client_name?: string | null;
@@ -4108,6 +4147,12 @@ export interface components {
         };
         Connection: {
             auth_method: string;
+            /**
+             * Format: date-time
+             * @description When the gateway last signed in with its current settings. Unset for a connection saved before connections
+             *     were checked.
+             */
+            checked_at?: string | null;
             /** @description The provider's settings (not secret). */
             config: {
                 [key: string]: string;
@@ -4137,6 +4182,13 @@ export interface components {
         };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
+            /**
+             * @description As for a new connection. Without it, a provider that checks on a target is checked on the scope of the
+             *     connection's oldest sync.
+             */
+            check_scope?: {
+                [key: string]: string;
+            } | null;
             config?: {
                 [key: string]: string;
             } | null;
@@ -5262,6 +5314,11 @@ export interface components {
             login: components["schemas"]["LoginMethod"];
             /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
             sign_in_methods: components["schemas"]["SignInWay"][];
+            /**
+             * @description The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
+             *     other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+             */
+            single_sign_on_workspace: string | null;
             terms: components["schemas"]["TermsState"] | null;
             /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
@@ -5466,6 +5523,13 @@ export interface components {
         NewConnection: {
             /** @description One of the provider's sign-in methods. */
             auth_method: string;
+            /**
+             * @description Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's
+             *     scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
+             */
+            check_scope?: {
+                [key: string]: string;
+            };
             config?: {
                 [key: string]: string;
             };
@@ -6643,6 +6707,11 @@ export interface components {
             capabilities: components["schemas"]["ProviderCapabilities"];
             /** @description `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`. */
             category: string;
+            /**
+             * @description The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
+             *     connection gives them in `check_scope`. Empty when the sign-in is checked alone.
+             */
+            check_scope: string[];
             /** @description Settings of a connection that are not secret (an instance URL, a region). */
             config: components["schemas"]["ProviderField"][];
             docs?: string | null;
@@ -8557,6 +8626,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_integration_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Check id */
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What to sign in with */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckSpec"];
+                };
+            };
+            /** @description No such check waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -273,6 +273,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Connect means verified for integrations too: the gateway signs in to the other system before it is saved.
+        match crate::integration_check::GatewayIntegrationCheck::new(url, token) {
+            Ok(g) => state = state.with_integration_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
         match crate::pki::GatewayCaSigner::new(url, token) {
             Ok(g) => state = state.with_ca_signer(Arc::new(g)),
@@ -708,14 +716,14 @@ where
     }
 }
 
-/// Until Ctrl-C, or until the companion ends (then `ended` is set).
+/// Until Ctrl-C or SIGTERM, or until the companion ends (then `ended` is set).
 async fn companion_or_signal(
     companion: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
     ended: Arc<AtomicBool>,
 ) {
     match companion {
         Some(task) => tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
+            () = ls_service::shutdown::signal() => {}
             result = task => {
                 ended.store(true, Ordering::SeqCst);
                 match result {
@@ -724,8 +732,6 @@ async fn companion_or_signal(
                 }
             }
         },
-        None => {
-            let _ = tokio::signal::ctrl_c().await;
-        }
+        None => ls_service::shutdown::signal().await,
     }
 }

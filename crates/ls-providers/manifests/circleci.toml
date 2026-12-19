@@ -28,6 +28,10 @@ fields = [
   { name = "repo", label = "Project", example = "web" },
 ]
 
+# The token's own user.
+[ops.check]
+request = { path = "/me" }
+
 [ops.list]
 request = { path = "/project/{{scope.vcs}}/{{scope.org}}/{{scope.repo}}/envvar" }
 items = "$.items[*]"

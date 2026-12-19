@@ -113,6 +113,7 @@ export const SECTIONS: NavSection[] = [
         items: [
           { route: "/self-hosting/backup/" },
           { route: "/self-hosting/upgrade/" },
+          { route: "/self-hosting/observability/" },
           { route: "/self-hosting/troubleshooting/" },
         ],
       },
@@ -137,12 +138,13 @@ export const SECTIONS: NavSection[] = [
   {
     id: "reference",
     title: "Reference",
-    blurb: "The smith command line, agent integrations, releases and licences.",
+    blurb: "The smith command line, the HTTP API, agent integrations, releases and licences.",
     groups: [
       {
         title: "Reference",
         items: [
           { route: "/reference/cli/" },
+          { route: "/reference/http-api/" },
           { route: "/reference/integrations/" },
           { route: "/reference/releases/" },
           { route: "/reference/licensing/" },

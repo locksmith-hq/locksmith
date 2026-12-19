@@ -76,8 +76,15 @@ gateway_env=(LOCKSMITH_GATEWAY_ORG_MODE=token LOCKSMITH_INSTALL=single LOCKSMITH
   LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS="${LOCKSMITH_GATEWAY_BIND:?}" LOCKSMITH_GATEWAY_MCP_STATELESS=true)
 if [ "$(uname)" = Linux ] && [ -r "$bundle" ]; then gateway_env+=(SSL_CERT_FILE="$bundle"); fi
 env "${gateway_env[@]}" "$LOCKSMITH_GATEWAY_BIN" >"$logs/gateway.log" 2>&1 &
-pids+=($!)
+gateway_pid=$!
+pids+=("$gateway_pid")
 wait_for "$LOCKSMITH_GATEWAY_URL/readyz" "the API's gateway" "$logs/gateway.log"
+# Another gateway already on :8090 would answer readyz while ours has exited on the taken port.
+if ! kill -0 "$gateway_pid" 2>/dev/null; then
+  echo "e2e-dev: the API's gateway exited (is :8090 already in use?)" >&2
+  tail -n 40 "$logs/gateway.log" >&2
+  exit 1
+fi
 
 cd tests/playwright
 E2E_STACK=dev npx playwright test "$@"

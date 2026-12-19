@@ -138,7 +138,7 @@ function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
  * A sync's target field. When the provider lists it (`options`), the choices come from the provider through the
  * connection and the field is a picker; while they load, or when they cannot be listed, the id is typed.
  */
-export function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionId: string; listed: boolean }) {
+function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionId: string; listed: boolean }) {
   const [choices, setChoices] = useState<ConnectionChoice[] | null>(null);
   const [note, setNote] = useState("");
   useEffect(() => {

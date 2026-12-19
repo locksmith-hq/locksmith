@@ -1,9 +1,10 @@
 //! What every Locksmith Rust service shares and nothing more: telemetry (OTLP export of traces,
-//! logs and metrics behind the redaction stage), readiness gates, and bearer parsing and challenges.
-//! No database, no HTTP routes and no product logic, so a service that links it (the gateway)
+//! logs and metrics behind the redaction stage), readiness gates, bearer parsing and challenges, and
+//! per-caller rate limits with the HSTS header. No database, no HTTP routes and no product logic, so a service that links it (the gateway)
 //! carries none of the control plane's code (architecture change list, item 9).
 
 pub mod auth;
+pub mod rate_limit;
 pub mod readiness;
 pub mod telemetry;
 

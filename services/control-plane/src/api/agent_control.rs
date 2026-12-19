@@ -666,14 +666,11 @@ pub async fn unblock(
     }))
 }
 
-/// The agents a person connected in the bound workspace: every agent whose person (who connected
-/// it, or who approved its first OAuth code) is `$1`. Service agents are not anyone's.
+/// The agents a person connected in the bound workspace: every user's agent owned by `$1`
+/// (`agents.owner_user_id`). Service and platform agents are not anyone's.
 macro_rules! person_agents {
     () => {
-        "SELECT a.id FROM agents a \
-         LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)) = $1"
+        "SELECT a.id FROM agents a WHERE a.owner_user_id = $1"
     };
 }
 

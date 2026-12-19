@@ -262,7 +262,17 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     assert_eq!(keys(&r.body), ["agent", "enrollment_secret"]);
     assert_eq!(
         keys(&r.body["agent"]),
-        ["created_at", "description", "id", "name", "updated_at"]
+        [
+            "created_at",
+            "description",
+            "expires_at",
+            "id",
+            "kind",
+            "last_used_at",
+            "name",
+            "owner_user_id",
+            "updated_at"
+        ]
     );
     let agent: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(agent.get_version_num(), 7);
@@ -286,7 +296,17 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     assert_eq!(got.status, StatusCode::OK);
     assert_eq!(
         keys(&got.body),
-        ["created_at", "description", "id", "name", "updated_at"]
+        [
+            "created_at",
+            "description",
+            "expires_at",
+            "id",
+            "kind",
+            "last_used_at",
+            "name",
+            "owner_user_id",
+            "updated_at"
+        ]
     );
     let listed = call(&f.app, "GET", "/v1/agents", Some(f.a.org), None).await;
     assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
@@ -362,6 +382,145 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     ] {
         assert!(!all_logs.contains(needle), "logs leak a credential");
     }
+}
+
+/// Agent data model v2, slice V1: an agent made with an enrollment secret is a `service` agent with no owner, it may
+/// carry an absolute end (`expires_at`, in the future), and past that end it gets no token and the gateway's
+/// agent-access answer lists it as blocked. Use stamps `last_used_at`.
+#[tokio::test]
+async fn service_agents_have_a_kind_and_an_absolute_end() {
+    let f = Fixture::start().await;
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "ci" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert_eq!(r.body["agent"]["kind"], "service");
+    assert_eq!(r.body["agent"]["owner_user_id"], Value::Null);
+    assert_eq!(r.body["agent"]["expires_at"], Value::Null);
+    assert_eq!(r.body["agent"]["last_used_at"], Value::Null);
+
+    // An end in the past is refused.
+    let past = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "old", "expires_at": "2020-01-01T00:00:00Z" })),
+    )
+    .await;
+    assert_problem(&past, StatusCode::BAD_REQUEST, "validation");
+
+    let end = OffsetDateTime::now_utc() + time::Duration::days(30);
+    let end_text = end
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "build", "expires_at": end_text })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let got = OffsetDateTime::parse(
+        r.body["agent"]["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(got.unix_timestamp(), end.unix_timestamp());
+    let agent: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
+    let secret = r.body["enrollment_secret"].as_str().unwrap().to_owned();
+
+    // Before its end it works and is not blocked.
+    assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+
+    // A gateway heartbeat stamps its last use, at most once a minute.
+    let last_used = async || -> Option<OffsetDateTime> {
+        let mut c = f.pg.admin().await;
+        let t: Option<OffsetDateTime> =
+            sql::query_scalar("SELECT last_used_at FROM agents WHERE id = $1")
+                .bind(agent)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        c.close().await.unwrap();
+        t
+    };
+    let heartbeat = async || {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": Uuid::now_v7(), "kind": "http",
+                                  "slug": "api", "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+    assert_eq!(last_used().await, None);
+    heartbeat().await;
+    let first = last_used().await.expect("stamped");
+    heartbeat().await;
+    assert_eq!(last_used().await, Some(first));
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET last_used_at = now() - interval '2 minutes' WHERE id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    heartbeat().await;
+    assert!(last_used().await.unwrap() > first - time::Duration::seconds(1));
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(access.status, StatusCode::OK, "{}", access.raw);
+    assert!(!access.raw.contains(&agent.to_string()), "{}", access.raw);
+
+    // Its end passes: no token, and the gateway drops it.
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    let blocked: Vec<&str> = access.body["blocked_agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(blocked, [agent.to_string()]);
 }
 
 /// The exchange returns a 15-minute ML-DSA-44-Ed25519 JWT for audience `gateway` that verifies with the

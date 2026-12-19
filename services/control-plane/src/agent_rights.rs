@@ -45,15 +45,11 @@ pub async fn agent_people(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<Option<AgentPeople>, ApiError> {
-    let row: Option<(Option<Uuid>, Option<Uuid>)> = sql::query_as(
-        "SELECT coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)), a.created_by \
-         FROM agents a LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE a.id = $1",
-    )
-    .bind(agent_id)
-    .fetch_optional(c)
-    .await?;
+    let row: Option<(Option<Uuid>, Option<Uuid>)> =
+        sql::query_as("SELECT a.owner_user_id, a.created_by FROM agents a WHERE a.id = $1")
+            .bind(agent_id)
+            .fetch_optional(c)
+            .await?;
     Ok(row.map(|(person, registered_by)| AgentPeople {
         person,
         registered_by,
@@ -69,14 +65,9 @@ pub async fn agent_people(
 /// that ends a membership without it.
 macro_rules! agent_person_left {
     () => {
-        "EXISTS (SELECT 1 FROM (SELECT coalesce( \
-           (SELECT lp.connected_by FROM agent_profiles lp \
-            WHERE lp.org_id = a.org_id AND lp.agent_id = a.id), \
-           (SELECT lo.created_by FROM agent_oauth_codes lo \
-            WHERE lo.agent_id = a.id ORDER BY lo.created_at LIMIT 1)) AS person) lw \
-         WHERE lw.person IS NOT NULL AND NOT EXISTS ( \
+        "(a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
            SELECT 1 FROM memberships lm \
-           WHERE lm.org_id = a.org_id AND lm.user_id = lw.person))"
+           WHERE lm.org_id = a.org_id AND lm.user_id = a.owner_user_id))"
     };
 }
 pub(crate) use agent_person_left;
@@ -87,13 +78,9 @@ pub(crate) use agent_person_left;
 pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, sql::Error> {
     sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents a \
-           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-           CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, (SELECT o.created_by \
-             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
-             ORDER BY o.created_at LIMIT 1)) AS person) w \
-           WHERE a.id = $1 AND w.person IS NOT NULL AND NOT EXISTS ( \
+           WHERE a.id = $1 AND a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
              SELECT 1 FROM memberships m \
-             WHERE m.org_id = a.org_id AND m.user_id = w.person))",
+             WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id))",
     )
     .bind(agent_id)
     .fetch_one(c)
@@ -117,10 +104,7 @@ pub async fn delete_person_agents(
     let agents: Vec<(Uuid, i64)> = sql::query_as(
         "SELECT a.id, (SELECT count(*) FROM agent_grants g WHERE g.agent_id = a.id) \
            FROM agents a \
-           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-          WHERE a.org_id = $1 AND coalesce(p.connected_by, (SELECT o.created_by \
-             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
-             ORDER BY o.created_at LIMIT 1)) = $2 \
+          WHERE a.org_id = $1 AND a.owner_user_id = $2 \
           ORDER BY a.created_at, a.id",
     )
     .bind(org_id)
@@ -283,10 +267,7 @@ pub async fn visible_projects(
 /// The agents that are the caller's own, as ledger actors and targets (`agent:<id>`).
 pub async fn own_agent_refs(c: &mut PgConnection, user: Uuid) -> Result<Vec<String>, ApiError> {
     let ids: Vec<Uuid> = sql::query_scalar(
-        "SELECT a.id FROM agents a \
-         LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE a.created_by = $1 OR p.connected_by = $1 \
-            OR EXISTS (SELECT 1 FROM agent_oauth_codes o WHERE o.agent_id = a.id AND o.created_by = $1)",
+        "SELECT a.id FROM agents a WHERE a.created_by = $1 OR a.owner_user_id = $1",
     )
     .bind(user)
     .fetch_all(c)

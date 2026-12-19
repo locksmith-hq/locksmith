@@ -500,6 +500,13 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
         .execute(&mut c)
         .await
         .unwrap();
+        // Agent data model v2: migration 0103 gave such agents their owner from that code.
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(old)
+            .bind(carol.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
     }
     w.exec(
         "UPDATE agents SET blocked_until = 'infinity' WHERE id = $1",
@@ -714,6 +721,13 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
         .execute(&mut c)
         .await
         .unwrap();
+        // Agent data model v2: migration 0103 gave such agents their owner from that code.
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(old)
+            .bind(noah.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
         for (agent, name) in [
             (noahs, "noah-client"),
             (mias, "mia-client"),
@@ -836,6 +850,13 @@ async fn signed_in_by(w: &World, org: Uuid, agent: Uuid, person: Uuid) {
     .execute(&mut c)
     .await
     .unwrap();
+    // Agent data model v2: migration 0103 gave such agents their owner from that code.
+    sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(person)
+        .execute(&mut c)
+        .await
+        .unwrap();
 }
 
 /// A grant of a new secret to `agent`, planted as the superuser.

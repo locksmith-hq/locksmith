@@ -286,6 +286,25 @@ async fn run(
     }
     let agent_id = platform_agent(state, org_id, reg, &issuer, &claims).await?;
     span.record("agent.id", tracing::field::display(agent_id));
+    // Past the agent's absolute end no token is minted (agent data model v2).
+    let expired: bool = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                sql::query_scalar(
+                    "SELECT coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
+                )
+                .bind(agent_id)
+                .fetch_optional(c)
+                .await
+            })
+        })
+        .await?
+        .unwrap_or(false);
+    if expired {
+        denied(state, org_id, reg, &issuer, "agent_expired", &pairs).await;
+        return Err(grant("agent_expired", "this agent has ended; register a new one").into());
+    }
     let minted = signer
         .mint(agent_id, org_id, OffsetDateTime::now_utc())
         .map_err(|_| ApiError::bare(Kind::Internal))?;
@@ -486,8 +505,8 @@ async fn platform_agent(
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind) \
+                     VALUES ($1, $2, $3, $4, $5, 'platform')",
                 )
                 .bind(new_id)
                 .bind(org_id)

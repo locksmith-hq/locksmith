@@ -794,11 +794,13 @@ fn parse_proxy(url: &str, no_proxy: Option<&str>, host: &str) -> io::Result<Opti
     };
     // RFC 3986 userinfo is percent-encoded; Basic auth carries the decoded `user:password`.
     let auth = userinfo.map(|u| {
-        let raw = Zeroizing::new(percent_encoding::percent_decode_str(u).collect::<Vec<u8>>());
-        Zeroizing::new(format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(&*raw)
-        ))
+        // Each buffer is allocated at its final size, so no reallocation leaves a copy behind.
+        let mut raw = Zeroizing::new(Vec::with_capacity(u.len()));
+        raw.extend(percent_encoding::percent_decode_str(u));
+        let mut v = Zeroizing::new(String::with_capacity(6 + raw.len().div_ceil(3) * 4));
+        v.push_str("Basic ");
+        base64::engine::general_purpose::STANDARD.encode_string(&*raw, &mut v);
+        v
     });
     Ok(Some(Proxy {
         host: host.to_string(),
@@ -821,6 +823,7 @@ fn proxied(
     for a in checked_addrs(host, port, allow, resolve)? {
         match tunnel(p, a) {
             Ok(s) => return Ok(s),
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e),
             Err(e) => last = e,
         }
     }
@@ -829,9 +832,14 @@ fn proxied(
 
 fn tunnel(p: &Proxy, target: SocketAddr) -> io::Result<TcpStream> {
     let mut s = dial(&p.host, p.port)?;
-    let mut req = Zeroizing::new(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"));
+    let line = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+    const AUTH: &str = "Proxy-Authorization: ";
+    let auth_len = p.auth.as_ref().map_or(0, |a| AUTH.len() + a.len() + 2);
+    // Sized up front so the credential is never left in a reallocated buffer.
+    let mut req = Zeroizing::new(String::with_capacity(line.len() + auth_len + 2));
+    req.push_str(&line);
     if let Some(a) = &p.auth {
-        req.push_str("Proxy-Authorization: ");
+        req.push_str(AUTH);
         req.push_str(a);
         req.push_str("\r\n");
     }
@@ -849,7 +857,18 @@ fn tunnel(p: &Proxy, target: SocketAddr) -> io::Result<TcpStream> {
     let mut hs = [httparse::EMPTY_HEADER; 32];
     let mut resp = httparse::Response::new(&mut hs);
     match resp.parse(&buf) {
-        Ok(httparse::Status::Complete(_)) if resp.code == Some(200) => Ok(s),
+        Ok(httparse::Status::Complete(_)) => match resp.code {
+            Some(200) => Ok(s),
+            // A refusal (e.g. an ACL that allows names, not IPs) is final: say so, do not retry.
+            Some(c @ 400..=499) => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("proxy refused CONNECT {target} ({c})"),
+            )),
+            c => Err(other(&format!(
+                "proxy tunnel to {target} failed ({})",
+                c.unwrap_or_default()
+            ))),
+        },
         _ => Err(other("proxy tunnel failed")),
     }
 }
@@ -883,6 +902,37 @@ mod tests {
             .is_none()
         );
         assert!(parse_proxy("socks5://proxy.test", None, "api.test").is_err());
+    }
+
+    #[test]
+    fn proxied_reports_a_refusal_and_does_not_retry() {
+        let (p, l) = fake_proxy();
+        let answered = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            s.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").unwrap();
+            drop(s);
+            l.set_nonblocking(true).unwrap();
+            l.accept().is_err() // no second CONNECT for the other address
+        });
+        let r = |_: &str, _: u16| {
+            Ok(vec![
+                "93.184.215.14:443".parse().unwrap(),
+                "93.184.215.15:443".parse().unwrap(),
+            ])
+        };
+        let e = proxied(&p, "api.test", 443, &[], &r).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            e.to_string(),
+            "proxy refused CONNECT 93.184.215.14:443 (403)"
+        );
+        assert!(answered.join().unwrap(), "retried after a refusal");
     }
 
     fn fake_proxy() -> (Proxy, TcpListener) {

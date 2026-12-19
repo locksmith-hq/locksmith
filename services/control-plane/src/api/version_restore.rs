@@ -71,15 +71,16 @@ pub async fn restore(
     org: OrgBinding,
     ApiPath((project_id, environment_id, secret_id, version)): ApiPath<(Uuid, Uuid, Uuid, i32)>,
 ) -> Result<Response, ApiError> {
+    // A setup gap, not a failed write: answered before the flow starts, as on the server-side write.
+    let Some(reseal) = state.version_reseal().cloned() else {
+        return Err(ApiError::new(
+            Kind::Unavailable,
+            "Restoring a version needs the gateway, and this server is not connected to one.",
+        ));
+    };
     // secret.write (ls-flows), as on every other write: a server error is a failure, a caller error a refusal.
     let flow = ls_flows::catalog::SECRET_WRITE.start();
     let result = async move {
-        let Some(reseal) = state.version_reseal().cloned() else {
-            return Err(ApiError::new(
-                Kind::Unavailable,
-                "Restoring a version needs the gateway, and this server is not connected to one.",
-            ));
-        };
         let org_id = org.org_id;
         let actor = org.actor();
         let access = state.access(org);

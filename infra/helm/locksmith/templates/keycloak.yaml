@@ -27,7 +27,9 @@ spec:
       containers:
         - name: keycloak
           image: {{ include "locksmith.keycloakImage" . }}
-          imagePullPolicy: {{ .Values.keycloakImage.pullPolicy }}
+          {{- with .Values.keycloakImage.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           env:
             {{- include "locksmith.dbPasswordEnv" . | nindent 12 }}
             - name: KC_HOSTNAME

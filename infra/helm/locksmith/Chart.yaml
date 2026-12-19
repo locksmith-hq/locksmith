@@ -4,7 +4,8 @@ description: Locksmith, self-hosted on Kubernetes - the server, its gateway, sig
 type: application
 # The release workflow publishes the chart with version and appVersion both set to the release
 # (oci://ghcr.io/locksmith-hq/charts/locksmith). These values are for a chart installed from a checkout.
-# appVersion is the image tag used when image.tag is empty.
+# appVersion is the image tag used when image.tag is empty. From a checkout it is latest, the newest stable release,
+# which Kubernetes pulls again on every start (image.pullPolicy empty); pin image.tag for a fixed one.
 version: 0.1.0
 appVersion: "latest"
 home: https://github.com/locksmith-hq/locksmith

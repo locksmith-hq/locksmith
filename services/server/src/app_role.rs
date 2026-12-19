@@ -42,17 +42,13 @@ fn app_url(owner: &str, password: &str) -> Option<String> {
     role_url(owner, db_roles::APP, password)
 }
 
-/// Stop when a role still logs in with its public password, naming each and what fixes it.
-fn refuse_public(still_public: &[&str]) -> Result<(), CannotStart> {
-    if still_public.is_empty() {
+/// Stop when a role still lets anyone in, naming each and what fixes it.
+fn refuse_public(found: &[db_roles::Finding]) -> Result<(), CannotStart> {
+    if found.is_empty() {
         return Ok(());
     }
-    for role in still_public {
-        eprintln!(
-            "cannot start: the database role {role} still logs in with the development password that is public in \
-             Locksmith's source; {}",
-            db_roles::fix_hint(role)
-        );
+    for finding in found {
+        eprintln!("cannot start: {finding}");
     }
     Err(CannotStart)
 }

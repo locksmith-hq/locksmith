@@ -5,8 +5,9 @@
 //! is public in this repository. They cannot change (a changed migration fails its checksum on every install), so a
 //! self-hosted start puts the roles in their final shape around them:
 //!
-//! - `locksmith_owner` owns every table. Nothing logs in as it: the database's own user (`DATABASE_OWNER_URL`)
-//!   reaches it with `SET ROLE` while migrating. It is made `NOLOGIN` with no password.
+//! - `locksmith_owner` owns every table. Nothing of Locksmith's logs in as it: the database's own user
+//!   (`DATABASE_OWNER_URL`) reaches it with `SET ROLE` while migrating. It has no login unless an operator gave it a
+//!   password of their own (a separate migrate job, say); its public password is always taken away.
 //! - `locksmith_app` serves requests (row-level security applies). It logs in with the install's own random password,
 //!   set at every start ([`set_password`]).
 //! - `audit_verifier` reads the whole ledger (`BYPASSRLS`) for `locksmith-audit verify --db` and `export`. It is
@@ -14,7 +15,8 @@
 //!
 //! On a fresh database the roles are made before the migrations run, without a login ([`PRE_CREATE`]), so the public
 //! passwords are never set at all. On a database migrated by an earlier version ([`harden`]) they are taken away. A
-//! role that still logs in with its public password afterwards is reported, so the server can refuse to start.
+//! role that still lets anyone in afterwards (its public password, or a Postgres that checks none) is reported, so
+//! the server can refuse to start.
 //!
 //! Passwords reach Postgres only as SCRAM-SHA-256 verifiers ([`scram_verifier`]): no statement, client or server log
 //! ever holds one in plaintext.
@@ -164,11 +166,19 @@ async fn can_log_in(pool: &PgPool, role: &str) -> Result<bool, sqlx_core::Error>
     Ok(can.unwrap_or(false))
 }
 
-/// Whether Postgres, at `server`'s address, lets `role` in with its public password. Any failure counts as no.
-pub async fn accepts_public_password(server: &PgConnectOptions, role: &str) -> bool {
-    let Some((_, password)) = PUBLIC_PASSWORDS.iter().find(|(r, _)| *r == role) else {
-        return false;
-    };
+/// What one sign-in attempt with a role's public password showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// Refused: the public password does not work (or the role cannot log in).
+    Refused,
+    /// The public password works.
+    Public,
+    /// Any password works: Postgres does not check passwords for this role from this address (`trust` in
+    /// `pg_hba.conf`). Nothing here can fix that, and closing a login on its evidence would be wrong.
+    NoPasswordCheck,
+}
+
+async fn signs_in(server: &PgConnectOptions, role: &str, password: &str) -> bool {
     let options = server
         .clone()
         .username(role)
@@ -183,6 +193,67 @@ pub async fn accepts_public_password(server: &PgConnectOptions, role: &str) -> b
     }
 }
 
+/// Try `role`'s public password at `server`'s address; when it works, try a random wrong one too, to tell a public
+/// password from a server that checks none. Any failure counts as refused.
+pub async fn probe(server: &PgConnectOptions, role: &str) -> Probe {
+    let Some((_, password)) = PUBLIC_PASSWORDS.iter().find(|(r, _)| *r == role) else {
+        return Probe::Refused;
+    };
+    if !signs_in(server, role, password).await {
+        return Probe::Refused;
+    }
+    if signs_in(server, role, &uuid::Uuid::new_v4().simple().to_string()).await {
+        Probe::NoPasswordCheck
+    } else {
+        Probe::Public
+    }
+}
+
+/// A role that still lets anyone in, and why. Its text says what to do; it holds no password or URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finding {
+    pub role: &'static str,
+    pub probe: Probe,
+    /// The role is the login `DATABASE_OWNER_URL` signs in with: closing it would lock the server out.
+    pub migrating_login: bool,
+}
+
+impl std::fmt::Display for Finding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let role = self.role;
+        if self.probe == Probe::NoPasswordCheck {
+            return write!(
+                f,
+                "Postgres lets the database role {role} in without checking its password (a trust rule in \
+                 pg_hba.conf for this address); require a password for it there (scram-sha-256)"
+            );
+        }
+        write!(
+            f,
+            "the database role {role} still logs in with the development password that is public in Locksmith's \
+             source; "
+        )?;
+        if role == APP {
+            write!(
+                f,
+                "give {APP} a password of your own (in psql: \\password {APP}) and put it in DATABASE_URL, or \
+                 leave DATABASE_URL unset so the server sets a random one at every start"
+            )
+        } else if self.migrating_login {
+            write!(
+                f,
+                "it is the login DATABASE_OWNER_URL uses: give it a password of your own (in psql: \\password \
+                 {role}) and update DATABASE_OWNER_URL, or use the database's own user there"
+            )
+        } else {
+            write!(
+                f,
+                "run as a superuser: ALTER ROLE {role} NOLOGIN PASSWORD NULL"
+            )
+        }
+    }
+}
+
 /// The login this pool runs as.
 async fn session_user(pool: &PgPool) -> Result<String, sqlx_core::Error> {
     sqlx_core::query_scalar::query_scalar("SELECT session_user::text")
@@ -190,60 +261,67 @@ async fn session_user(pool: &PgPool) -> Result<String, sqlx_core::Error> {
         .await
 }
 
-/// After the migrations, through the database's own user: `locksmith_owner` loses its login (unless it is the very
-/// login migrating, which an operator chose), and `audit_verifier` loses its login when that login is the public
-/// password (an operator's own `locksmith audit-login on` password stays). Returns each role that still logs in
-/// with its public password because this login may not change it.
+/// After the migrations, through the owner URL: `locksmith_owner` and `audit_verifier` lose their logins when those
+/// logins are the public passwords. A password the operator gave either role stays (a separate migrate job signing
+/// in as `locksmith_owner`, or `locksmith audit-login on`). On a fresh install neither ever had a login
+/// ([`PRE_CREATE`]). Returns each role that still lets anyone in, because this login may not change it, it is the
+/// login migrating, or Postgres checks no password for it.
 pub async fn harden(
     pool: &PgPool,
     server: &PgConnectOptions,
-) -> Result<Vec<&'static str>, sqlx_core::Error> {
-    // A role this login may not change is reported through the returned list (the caller names it and stops), so
-    // the error itself is dropped: it holds nothing the operator needs beyond the role and the fix.
+) -> Result<Vec<Finding>, sqlx_core::Error> {
     let me = session_user(pool).await?;
-    let mut still_public = Vec::new();
-    if me != OWNER && can_log_in(pool, OWNER).await? {
-        if disable_login(pool, OWNER).await.is_err() && accepts_public_password(server, OWNER).await
-        {
-            still_public.push(OWNER);
-        }
-    } else if me == OWNER && accepts_public_password(server, OWNER).await {
-        still_public.push(OWNER);
-    }
-    if can_log_in(pool, VERIFIER).await?
-        && accepts_public_password(server, VERIFIER).await
-        && disable_login(pool, VERIFIER).await.is_err()
-    {
-        still_public.push(VERIFIER);
-    }
-    Ok(still_public)
-}
-
-/// Every Locksmith role that logs in with its public password at `server`'s address, checked through `pool` (any
-/// login) and one sign-in attempt per role that may log in. For an install that sets its own `DATABASE_URL`.
-pub async fn public_logins(
-    pool: &PgPool,
-    server: &PgConnectOptions,
-) -> Result<Vec<&'static str>, sqlx_core::Error> {
     let mut found = Vec::new();
-    for (role, _) in PUBLIC_PASSWORDS {
-        if can_log_in(pool, role).await? && accepts_public_password(server, role).await {
-            found.push(role);
+    for role in [OWNER, VERIFIER] {
+        if !can_log_in(pool, role).await? {
+            continue;
+        }
+        let migrating_login = me == role;
+        let finding = Finding {
+            role,
+            probe: Probe::Public,
+            migrating_login,
+        };
+        match probe(server, role).await {
+            Probe::Refused => {}
+            Probe::NoPasswordCheck => found.push(Finding {
+                probe: Probe::NoPasswordCheck,
+                ..finding
+            }),
+            // A role this login may not change is reported (the caller names it and stops), so the error itself is
+            // dropped: it holds nothing the operator needs beyond the role and the fix.
+            Probe::Public => {
+                if migrating_login || disable_login(pool, role).await.is_err() {
+                    found.push(finding);
+                }
+            }
         }
     }
     Ok(found)
 }
 
-/// What an operator runs, as a superuser, to close a public login this server could not.
-pub fn fix_hint(role: &str) -> String {
-    if role == APP {
-        format!(
-            "give {APP} a password of your own (in psql: \\password {APP}) and put it in DATABASE_URL, \
-             or leave DATABASE_URL unset so the server sets a random one at every start"
-        )
-    } else {
-        format!("run as a superuser: ALTER ROLE {role} NOLOGIN PASSWORD NULL")
+/// Every Locksmith role that lets anyone in at `server`'s address, checked through `pool` (any login) and a sign-in
+/// attempt per role that may log in. For an install that sets its own `DATABASE_URL`.
+pub async fn public_logins(
+    pool: &PgPool,
+    server: &PgConnectOptions,
+) -> Result<Vec<Finding>, sqlx_core::Error> {
+    let me = session_user(pool).await?;
+    let mut found = Vec::new();
+    for (role, _) in PUBLIC_PASSWORDS {
+        if !can_log_in(pool, role).await? {
+            continue;
+        }
+        let probe = probe(server, role).await;
+        if probe != Probe::Refused {
+            found.push(Finding {
+                role,
+                probe,
+                migrating_login: role == OWNER && me == OWNER,
+            });
+        }
     }
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -289,6 +367,32 @@ mod tests {
     fn only_locksmith_roles_go_into_sql() {
         assert!(checked("locksmith_app").is_ok());
         assert!(checked("postgres; DROP TABLE x").is_err());
+    }
+
+    #[test]
+    fn each_finding_says_the_fix_that_keeps_the_server_reachable() {
+        let f = |role, probe, migrating_login| {
+            Finding {
+                role,
+                probe,
+                migrating_login,
+            }
+            .to_string()
+        };
+        assert!(f(APP, Probe::Public, false).contains("\\password locksmith_app"));
+        assert!(f(VERIFIER, Probe::Public, false).contains("ALTER ROLE audit_verifier NOLOGIN"));
+        let own = f(OWNER, Probe::Public, true);
+        assert!(
+            own.contains("DATABASE_OWNER_URL") && !own.contains("NOLOGIN"),
+            "{own}"
+        );
+        assert!(f(OWNER, Probe::NoPasswordCheck, false).contains("pg_hba.conf"));
+        for probe in [Probe::Public, Probe::NoPasswordCheck] {
+            assert!(
+                !f(APP, probe, false).contains("dev-only"),
+                "never the password itself"
+            );
+        }
     }
 
     #[test]

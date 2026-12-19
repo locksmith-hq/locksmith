@@ -11,7 +11,7 @@ needs. Row-level security keeps every workspace's rows apart, and the role that 
 | Role | Logs in? | Who has the password | What it is for |
 |---|---|---|---|
 | The database's own user (`locksmith` in the compose bundle and the Helm chart) | Yes | You: `POSTGRES_PASSWORD` in `.env`, or the chart's `postgresql.auth` Secret | The server signs in with it when it starts, to apply migrations and set up the roles below. The admin commands (`locksmith migrate`, `password-reset-link`, `sign-in-rules reset`, `audit-login`) use it too. |
-| `locksmith_owner` | **Never** | Nobody: it has no password | Owns every table. The database's own user takes it on (`SET ROLE`) while migrating. |
+| `locksmith_owner` | **No** | Nobody: it has no password, unless you give it one yourself | Owns every table. The database's own user takes it on (`SET ROLE`) while migrating. |
 | `locksmith_app` | Yes | Only the server: a random password made on first start in the `data` volume (`keys/db-app-password`), set again at every start | Serves every request. Row-level security applies to it, so it sees only the signed-in workspace's rows. |
 | `audit_verifier` | Only when you turn it on | You, once: `locksmith audit-login on` prints a new random password | Reads the whole audit ledger, every workspace, for `locksmith-audit verify --db` and `locksmith-audit export`. Off by default. |
 
@@ -27,7 +27,12 @@ needs. Row-level security keeps every workspace's rows apart, and the role that 
 
 Passwords reach Postgres only as SCRAM-SHA-256 hashes. No Postgres log ever holds one, even with statement logging on.
 
-If a role still signs in with a development password the server cannot remove, the server **does not start**. It
+A password you gave `locksmith_owner` or `audit_verifier` yourself is kept. Only the development passwords are taken
+away.
+
+If a role still signs in with a development password the server cannot remove, the server **does not start**. The
+same happens when Postgres lets a Locksmith role in without checking any password (a `trust` rule in
+`pg_hba.conf`). It
 names the role and the statement to run as a superuser, for example:
 
 ```text
@@ -98,8 +103,8 @@ rows, including audit history.
 
 The design follows least privilege:
 
-- **A role that never needs to sign in has no login.** Nothing logs in as `locksmith_owner`, so there is no password
-  to leak. Migrations reach it through the database's own user, whose password you already hold for Postgres itself.
+- **A role that never needs to sign in has no login.** Nothing of Locksmith's logs in as `locksmith_owner`, so it gets
+  no password to leak. Migrations reach it through the database's own user, whose password you already hold for Postgres itself.
 - **Every password that exists is random, per install, and has one holder.** `locksmith_app` belongs to the server
   alone. The `audit_verifier` password is made only when you ask for it and is shown only to you.
 - **The broadest read access is off until asked for.** `audit_verifier` bypasses row-level security, so it is

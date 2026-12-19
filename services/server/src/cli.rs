@@ -316,18 +316,14 @@ async fn migrate() -> ExitCode {
     };
     // The app role's password is the operator's (or set at the next start): only the public logins are closed here.
     match ls_control_plane::migrate::run_and_harden(options, None).await {
-        Ok(still_public) if still_public.is_empty() => {
+        Ok(found) if found.is_empty() => {
             println!("migrations applied");
             ExitCode::SUCCESS
         }
-        Ok(still_public) => {
+        Ok(found) => {
             println!("migrations applied");
-            for role in still_public {
-                eprintln!(
-                    "the database role {role} still logs in with the development password that is public in \
-                     Locksmith's source; {}",
-                    ls_control_plane::db_roles::fix_hint(role)
-                );
+            for finding in found {
+                eprintln!("{finding}");
             }
             ExitCode::FAILURE
         }

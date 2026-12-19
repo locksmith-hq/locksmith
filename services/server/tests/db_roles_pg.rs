@@ -178,3 +178,75 @@ async fn a_public_app_password_in_database_url_is_refused() {
         .await
         .expect("starts with the operator's own password");
 }
+
+/// A password an operator gave `locksmith_owner` (a separate migrate job signing in as it) survives the upgrade: only
+/// the public password is ever taken away.
+#[tokio::test]
+async fn an_operator_owner_password_is_kept() {
+    let pg = Pg::start().await;
+    migrate::run(pg.bootstrap())
+        .await
+        .expect("old-style migrate");
+    let own = "w".repeat(43); // test-only
+    let pool = db_roles::admin_pool(&pg.bootstrap()).await.unwrap();
+    db_roles::set_password(&pool, OWNER, &secrecy::SecretString::from(own.clone()))
+        .await
+        .unwrap();
+    pool.close().await;
+
+    prepare(lookup(vec![
+        (ENV_DATABASE_OWNER_URL, owner_url(&pg)),
+        (ENV_APP_DB_PASSWORD, install_password()),
+    ]))
+    .await
+    .expect("starts");
+    assert!(
+        logs_in(&pg, OWNER, &own).await,
+        "the operator's owner login stays"
+    );
+    assert_no_public_login(&pg).await;
+}
+
+/// A Postgres that checks no password for a role (`trust` in pg_hba.conf) is not mistaken for the public password:
+/// the role's login is left alone, and the server refuses to start, naming pg_hba.conf.
+#[tokio::test]
+async fn a_server_that_checks_no_password_is_named_as_such() {
+    let pg = Pg::start().await;
+    migrate::run(pg.bootstrap())
+        .await
+        .expect("old-style migrate");
+    let mut c = pg.admin().await;
+    let hba: String = query_scalar("SELECT setting FROM pg_settings WHERE name = 'hba_file'")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    let rewrite = format!(
+        "COPY (VALUES ('local all all trust'), ('host all audit_verifier all trust'), \
+         ('host all all all scram-sha-256')) TO '{hba}'"
+    );
+    sqlx_core::query::query(sqlx_core::sql_str::AssertSqlSafe(rewrite))
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sqlx_core::query::query("SELECT pg_reload_conf()")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    assert!(logs_in(&pg, VERIFIER, "anything").await, "trust is on");
+
+    let found = migrate::run_and_harden(
+        pg.bootstrap(),
+        Some(&secrecy::SecretString::from(install_password())),
+    )
+    .await
+    .expect("runs");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].role, VERIFIER);
+    assert_eq!(found[0].probe, db_roles::Probe::NoPasswordCheck);
+    assert!(found[0].to_string().contains("pg_hba.conf"));
+    assert!(
+        can_log_in(&pg, VERIFIER).await,
+        "not closed on a server that checks no password"
+    );
+    assert!(!logs_in(&pg, OWNER, "locksmith-owner-dev-only").await);
+}

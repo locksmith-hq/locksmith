@@ -709,12 +709,13 @@ impl std::fmt::Display for AppPasswordError {
 
 /// A self-hosted start or `locksmith migrate` (gap C-7, [`crate::db_roles`]): make the missing roles without a login,
 /// apply the migrations, give `locksmith_app` the install's own password when one is passed, and take the public
-/// development logins away. Returns each role that still logs in with its public password (this login may not
-/// change it, or no app password was passed and `locksmith_app` keeps the public one): the caller refuses to start.
+/// development logins away. Returns each role that still lets anyone in ([`crate::db_roles::Finding`]: this login may
+/// not change it, no app password was passed and `locksmith_app` keeps the public one, or Postgres checks no
+/// password): the caller refuses to start.
 pub async fn run_and_harden(
     owner: PgConnectOptions,
     app_password: Option<&secrecy::SecretString>,
-) -> Result<Vec<&'static str>, AppPasswordError> {
+) -> Result<Vec<crate::db_roles::Finding>, AppPasswordError> {
     use secrecy::ExposeSecret as _;
     if let Some(password) = app_password {
         let pw = password.expose_secret();
@@ -749,15 +750,20 @@ pub async fn run_and_harden(
                 .await
                 .map_err(AppPasswordError::Alter)?;
         }
-        let mut still_public = crate::db_roles::harden(&pool, &owner)
+        let mut found = crate::db_roles::harden(&pool, &owner)
             .await
             .map_err(AppPasswordError::Roles)?;
-        if app_password.is_none()
-            && crate::db_roles::accepts_public_password(&owner, crate::db_roles::APP).await
-        {
-            still_public.push(crate::db_roles::APP);
+        if app_password.is_none() {
+            let probe = crate::db_roles::probe(&owner, crate::db_roles::APP).await;
+            if probe != crate::db_roles::Probe::Refused {
+                found.push(crate::db_roles::Finding {
+                    role: crate::db_roles::APP,
+                    probe,
+                    migrating_login: false,
+                });
+            }
         }
-        Ok(still_public)
+        Ok(found)
     }
     .await;
     pool.close().await;

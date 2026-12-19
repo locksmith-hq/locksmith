@@ -950,31 +950,6 @@ async fn run(
     if !allows_relay(&grants, req.secret_id, now) {
         return Err(no_grant());
     }
-    // 3b. The limits on the grant and its agent (agent data model v2, V5): method, host and path, before any
-    // binding lookup or unwrap.
-    if let Some(refused) = crate::grants::limit_refusal(
-        crate::grants::limit_counter(),
-        agent_id,
-        &grants,
-        req.secret_id,
-        now,
-        ls_agent_token::limits::Call {
-            method: req.method.as_str(),
-            host: req.url.host_str().unwrap_or(""),
-            path: req.url.path(),
-        },
-    ) {
-        tracing::info!(
-            reason = refused.as_str(),
-            "relay refused by the grant's limits"
-        );
-        let status = match refused {
-            crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            _ => StatusCode::FORBIDDEN,
-        };
-        return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
-    }
-
     // 4. Binding and origin: refused before any fetch or unwrap. In the shared gateway a secret
     // with no binding of any kind gets a candidate from the request's `https` origin, pinned
     // after the attempt event (GW-2).
@@ -1010,6 +985,36 @@ async fn run(
             })?;
         versions.push((id, newest));
     }
+    // 4c. The limits on the grants of every secret the call uses, and on their agent (agent data model v2, V5):
+    // method, host and path, before any DNS, fetch or unwrap. Checked after the binding, so a call the binding
+    // refuses doesn't use up a rate.
+    let mut used = binding.secret_ids();
+    if !used.contains(&req.secret_id) {
+        used.push(req.secret_id);
+    }
+    if let Some(refused) = crate::grants::limit_refusal(
+        crate::grants::limit_counter(),
+        agent_id,
+        &grants,
+        &used,
+        now,
+        ls_agent_token::limits::Call {
+            method: req.method.as_str(),
+            host: req.url.host_str().unwrap_or(""),
+            path: req.url.path(),
+        },
+    ) {
+        tracing::info!(
+            reason = refused.as_str(),
+            "relay refused by the grant's limits"
+        );
+        let status = match refused {
+            crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            _ => StatusCode::FORBIDDEN,
+        };
+        return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+    }
+
     drop(grants);
     // 5. Address guard (resolves once; the client is pinned to the result). The install's
     // internal hosts are reachable through a binding someone saved, never through a first-use pin:
@@ -1549,6 +1554,7 @@ mod tests {
             expires_at,
             current_version: Some(1),
             limits: Vec::new(),
+            agent_docs: 0,
         }
     }
 
@@ -2906,8 +2912,6 @@ mod tests {
         assert!(ev[0].host.is_none());
     }
 
-    /// Spec "No grant" / "Caller without a grant": `403`, no material fetch, no KMS decrypt, no
-    /// DNS, no upstream call; the denial is audited with the agent id.
     /// Agent data model v2, V5: the limits on a grant and its agent are checked before any decrypt. A denied method,
     /// a call that waits for approval and a used-up rate are refused with their own reason; an allowed call relays.
     #[tokio::test]
@@ -2959,6 +2963,8 @@ mod tests {
         );
     }
 
+    /// Spec "No grant" / "Caller without a grant": `403`, no material fetch, no KMS decrypt, no
+    /// DNS, no upstream call; the denial is audited with the agent id.
     #[tokio::test]
     async fn no_grant_makes_no_decrypt_call() {
         let h = harness(Setup::default()).await;

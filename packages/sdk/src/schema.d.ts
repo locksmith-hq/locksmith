@@ -1080,7 +1080,7 @@ export interface paths {
         get?: never;
         /**
          * Limit what an agent can do with one grant
-         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own people.
+         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
          */
         put: operations["set_agent_grant_limits"];
         post?: never;
@@ -1100,7 +1100,7 @@ export interface paths {
         get?: never;
         /**
          * Limit what an agent can do
-         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own people. The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
+         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
          */
         put: operations["set_agent_limits"];
         post?: never;
@@ -3752,6 +3752,11 @@ export interface components {
         };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
+            /**
+             * @description How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
+             *     agent, whichever key the agent reaches, and the grant's by grant.
+             */
+            agent_docs: number;
             /**
              * Format: int32
              * @description The secret's newest version, so an agent can relay without naming one; `null` when the

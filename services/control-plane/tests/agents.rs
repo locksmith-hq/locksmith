@@ -1351,6 +1351,7 @@ async fn grants_lifecycle_and_internal_lookup() {
     assert_eq!(
         keys(&items[0]),
         [
+            "agent_docs",
             "current_version",
             "environment_name",
             "expires_at",

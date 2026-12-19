@@ -50,7 +50,7 @@ use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
 use crate::decrypt::DecryptError;
 use crate::egress::{self, EgressError};
-use crate::grants::allows_relay;
+use crate::grants::allows_unlimited_relay;
 use crate::relay::Relay;
 
 /// Largest pre-authentication packet (startup, password), as Postgres's own limit.
@@ -411,7 +411,7 @@ impl PgListener {
             match self.relay.grants().grants_uncached(agent_id).await {
                 Ok(g) => {
                     failures = 0;
-                    if !allows_relay(&g, secret_id, now) {
+                    if !allows_unlimited_relay(&g, secret_id, now) {
                         return CloseReason::Revoked;
                     }
                 }
@@ -541,7 +541,7 @@ impl PgListener {
             }
         };
         let now = time::OffsetDateTime::now_utc();
-        if !allows_relay(&grants, binding.secret_id, now) {
+        if !allows_unlimited_relay(&grants, binding.secret_id, now) {
             self.deny(agent, binding, Outcome::NoGrant).await;
             return Err(NOT_PERMITTED);
         }

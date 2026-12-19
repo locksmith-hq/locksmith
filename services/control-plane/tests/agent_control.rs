@@ -1056,3 +1056,52 @@ async fn the_upgrade_deletes_agents_left_by_removed_members() {
     assert_eq!(w.count("agents", org, &format!("id = '{old}'")).await, 0);
     assert_eq!(w.count("agents", org, "true").await, 2, "Bob's and ci stay");
 }
+
+/// Agent data model v2, slice V5 (review): limits an owner or admin put on an agent, or on one of its grants, can't
+/// be changed or taken off by the agent's own user; limits that user set stay theirs to change.
+#[tokio::test]
+async fn limits_an_admin_set_are_the_admins_to_change() {
+    let w = World::start().await;
+    let owner = w.person("olivia").await;
+    let member = w.person("mia").await;
+    w.plant(owner.org, member.id, "member").await;
+    let agent = agent(&w, owner.org, "mias-agent").await;
+    w.exec(
+        "UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1",
+        &[agent, member.id],
+    )
+    .await;
+    let uri = format!("/v1/agents/{agent}/limits");
+    let only_get = json!({"limits": {"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]}});
+    let off = json!({ "limits": null });
+
+    // The user's own limits are theirs to change.
+    let r = w
+        .as_("mia")
+        .org(owner.org)
+        .put(&uri, only_get.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = w.as_("mia").org(owner.org).put(&uri, off.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Once the owner sets them, the user can neither loosen nor take them off.
+    let r = w
+        .as_("olivia")
+        .org(owner.org)
+        .put(&uri, only_get.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for body in [
+        off.clone(),
+        json!({"limits": {"v": 1, "rules": [{"effect": "allow"}]}}),
+    ] {
+        let r = w.as_("mia").org(owner.org).put(&uri, body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    let r = w.as_("olivia").org(owner.org).put(&uri, off).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body["limits"].is_null(), "{}", r.body);
+    let r = w.as_("mia").org(owner.org).put(&uri, only_get).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}

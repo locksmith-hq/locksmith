@@ -382,6 +382,21 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
             .refuse(failure(Outcome::NoGrant, StatusCode::FORBIDDEN, "no_grant"))
             .await;
     };
+    // Limits read a call's method, host and path, which AWS credentials don't have: a limited grant is refused.
+    if crate::grants::limited(
+        &grants,
+        binding.secret_id,
+        crate::grants::MODE_DELEGATE,
+        now,
+    ) {
+        return call
+            .refuse(failure(
+                Outcome::Denied,
+                StatusCode::FORBIDDEN,
+                "limit_denied",
+            ))
+            .await;
+    }
     let scope = grant.scope.clone().unwrap_or_default();
     drop(grants);
     let duration = clamp_duration(binding, &scope, req.duration_secs);

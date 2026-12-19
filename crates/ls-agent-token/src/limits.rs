@@ -173,7 +173,25 @@ impl Limits {
     }
 
     /// The first matching rule's decision; no match denies once there is any rule.
+    ///
+    /// The path is compared in one canonical form, so that a deny or approve rule can't be stepped around by
+    /// writing the same route another way: unreserved `%XX` escapes are decoded, repeated `/` collapse, a
+    /// trailing `/` is dropped and letters compare without case. A path that can't be put in that form safely
+    /// (an encoded `/` or `\`, a `.` or `..` segment, a broken escape) is denied whatever the rules say.
     pub fn decide(&self, call: Call<'_>) -> Decision {
+        if self.rules.is_empty() {
+            return Decision::Allow {
+                rule: 0,
+                rate: None,
+            };
+        }
+        let Some(path) = canonical_path(call.path) else {
+            return Decision::Deny { rule: None };
+        };
+        let call = Call {
+            path: &path,
+            ..call
+        };
         for (i, r) in self.rules.iter().enumerate() {
             if r.matches(call) {
                 return match r.effect {
@@ -186,14 +204,7 @@ impl Limits {
                 };
             }
         }
-        if self.rules.is_empty() {
-            Decision::Allow {
-                rule: 0,
-                rate: None,
-            }
-        } else {
-            Decision::Deny { rule: None }
-        }
+        Decision::Deny { rule: None }
     }
 }
 
@@ -243,11 +254,77 @@ fn host_matches(pattern: &str, host: &str) -> bool {
     }
 }
 
+/// `path` is already canonical (see [`canonical_path`]); the pattern is put in the same form here.
 fn path_matches(pattern: &str, path: &str) -> bool {
     match pattern.strip_suffix('*') {
-        Some(prefix) => path.starts_with(prefix),
-        None => path == pattern,
+        Some(prefix) => {
+            let prefix = collapse_slashes(prefix).to_ascii_lowercase();
+            // `/v1/charges/*` also covers `/v1/charges`, which a trailing `/` would otherwise lose.
+            path.starts_with(&prefix)
+                || prefix
+                    .strip_suffix('/')
+                    .is_some_and(|p| !p.is_empty() && path == p)
+        }
+        None => match canonical_path(pattern) {
+            Some(p) => path == p,
+            None => false,
+        },
     }
+}
+
+fn collapse_slashes(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    for c in p.chars() {
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A request path in the one form rules compare against, or `None` when it can't be put in that form safely.
+fn canonical_path(raw: &str) -> Option<String> {
+    let raw = raw.split(['?', '#']).next().unwrap_or_default();
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            let v = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+            if v == b'/' || v == b'\\' || v == b'%' || v.is_ascii_control() {
+                return None;
+            }
+            if v.is_ascii_alphanumeric() || matches!(v, b'-' | b'.' | b'_' | b'~') {
+                decoded.push(v.to_ascii_lowercase());
+            } else {
+                // Any other escape stays escaped, in one case.
+                decoded.push(b'%');
+                decoded.extend(hex.iter().map(u8::to_ascii_uppercase));
+            }
+            i += 3;
+            continue;
+        }
+        if b == b'\\' || b.is_ascii_control() {
+            return None;
+        }
+        decoded.push(b.to_ascii_lowercase());
+        i += 1;
+    }
+    let path = String::from_utf8(decoded).ok()?;
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut out = collapse_slashes(&path);
+    if out.split('/').any(|seg| seg == "." || seg == "..") {
+        return None;
+    }
+    if out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    Some(out)
 }
 
 /// The decision of several documents that all apply (an agent's and its grant's): the strictest wins (deny, then
@@ -332,6 +409,69 @@ mod tests {
             .decide(call("DELETE", "h", "/")),
             Decision::Allow {
                 rule: 0,
+                rate: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_route_written_another_way_still_meets_its_deny_or_approve_rule() {
+        let l = doc(serde_json::json!({"v": 1, "rules": [
+            {"methods": ["POST"], "paths": ["/v1/refunds"], "effect": "approve"},
+            {"paths": ["/admin/*"], "effect": "deny"},
+            {"effect": "allow"},
+        ]}));
+        for p in [
+            "/v1/refunds",
+            "/v1/%72efunds",
+            "/v1/%52EFUNDS",
+            "/v1/refunds/",
+            "//v1/refunds",
+            "/v1//refunds",
+            "/V1/Refunds",
+            "/v1/refunds?x=1",
+        ] {
+            assert_eq!(
+                l.decide(call("POST", "api.stripe.com", p)),
+                Decision::Approve { rule: 0 },
+                "{p}"
+            );
+        }
+        for p in [
+            "/admin",
+            "/admin/",
+            "/ADMIN/users",
+            "//admin/x",
+            "/%61dmin/x",
+        ] {
+            assert_eq!(
+                l.decide(call("GET", "h", p)),
+                Decision::Deny { rule: Some(1) },
+                "{p}"
+            );
+        }
+        // A path that can't be put in one form safely is denied, whatever the rules say.
+        for p in [
+            "/v1%2Frefunds",
+            "/v1/%2frefunds",
+            "/v1/./refunds",
+            "/x/../v1/refunds",
+            "/v1/refunds%",
+            "/v1/re%zzfunds",
+            "/v1\\refunds",
+            "/v1/%25",
+        ] {
+            assert_eq!(
+                l.decide(call("POST", "h", p)),
+                Decision::Deny { rule: None },
+                "{p}"
+            );
+        }
+        // Other paths are untouched by the approve rule.
+        assert_eq!(
+            l.decide(call("POST", "h", "/v1/refundsx")),
+            Decision::Allow {
+                rule: 2,
                 rate: None
             }
         );

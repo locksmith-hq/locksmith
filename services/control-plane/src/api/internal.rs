@@ -227,6 +227,9 @@ pub struct ActiveGrant {
     /// grant's, each present only when set. The gateway checks each and the strictest decides.
     #[schema(value_type = Vec<ls_agent_token::limits::Limits>)]
     pub limits: Vec<ls_agent_token::limits::Limits>,
+    /// How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
+    /// agent, whichever key the agent reaches, and the grant's by grant.
+    pub agent_docs: usize,
 }
 
 /// An agent's unexpired grants at the time of the request.
@@ -325,6 +328,7 @@ pub async fn agent_grants(
                                 expires_at: g.expires_at,
                                 current_version: version,
                                 limits: agent_limits.iter().cloned().chain(g.limits).collect(),
+                                agent_docs: usize::from(agent_limits.is_some()),
                             })
                         })
                         .collect::<Vec<_>>(),

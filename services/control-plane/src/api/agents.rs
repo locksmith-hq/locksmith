@@ -1107,7 +1107,7 @@ fn limits_json(limits: &Option<Limits>) -> Result<Option<String>, ApiError> {
     operation_id = "set_agent_limits",
     tag = "agents",
     summary = "Limit what an agent can do",
-    description = "Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own people. The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.",
+    description = "Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.",
     params(("agent_id" = Uuid, Path, description = "Agent id")),
     request_body = SetLimits,
     responses(
@@ -1129,12 +1129,24 @@ pub async fn set_agent_limits(
         .with_org(org, move |c| {
             Box::pin(async move {
                 agent_rights::require_own_agent(c, &org, agent_id).await?;
+                let manager = org.manages_workspace();
+                let by_admin: bool =
+                    sql::query_scalar("SELECT limits_by_admin FROM agents WHERE id = $1 FOR UPDATE")
+                        .bind(agent_id)
+                        .fetch_optional(&mut *c)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?;
+                if by_admin && !manager {
+                    return Err(ApiError::owner_or_admin_only());
+                }
                 let row = sql::query(concat!(
-                    "UPDATE agents SET limits = $2::text::jsonb, updated_at = now() WHERE id = $1 RETURNING ",
+                    "UPDATE agents SET limits = $2::text::jsonb, limits_by_admin = $3, updated_at = now() \
+                     WHERE id = $1 RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
                 .bind(stored)
+                .bind(manager && rules.is_some())
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
@@ -1164,7 +1176,7 @@ pub struct GrantLimits {
     operation_id = "set_agent_grant_limits",
     tag = "agents",
     summary = "Limit what an agent can do with one grant",
-    description = "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own people.",
+    description = "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).",
     params(("agent_id" = Uuid, Path, description = "Agent id"), ("grant_id" = Uuid, Path, description = "Grant id")),
     request_body = SetLimits,
     responses(
@@ -1187,18 +1199,28 @@ pub async fn set_grant_limits(
         .with_org(org, move |c| {
             Box::pin(async move {
                 agent_rights::require_own_agent(c, &org, agent_id).await?;
-                let n = sql::query(
-                    "UPDATE agent_grants SET limits = $3::text::jsonb WHERE id = $1 AND agent_id = $2",
+                let manager = org.manages_workspace();
+                let by_admin: bool = sql::query_scalar(
+                    "SELECT limits_by_admin FROM agent_grants WHERE id = $1 AND agent_id = $2 FOR UPDATE",
+                )
+                .bind(grant_id)
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                if by_admin && !manager {
+                    return Err(ApiError::owner_or_admin_only());
+                }
+                sql::query(
+                    "UPDATE agent_grants SET limits = $3::text::jsonb, limits_by_admin = $4 \
+                     WHERE id = $1 AND agent_id = $2",
                 )
                 .bind(grant_id)
                 .bind(agent_id)
                 .bind(stored)
+                .bind(manager && rules.is_some())
                 .execute(&mut *c)
-                .await?
-                .rows_affected();
-                if n == 0 {
-                    return Err(ApiError::not_found());
-                }
+                .await?;
                 audit::append(
                     c,
                     org.org_id,

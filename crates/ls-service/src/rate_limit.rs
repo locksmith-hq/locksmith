@@ -2,9 +2,11 @@
 //!
 //! Three GCRA limiters from [`governor`] (a token bucket refilled evenly over the minute), each turned off by a limit
 //! of `0`:
-//! - per client address, every request;
-//! - per credential (the `Authorization` value, kept only as a keyed 64-bit hash, never the token);
-//! - per client address on sign-in routes, stricter.
+//! - per client address: requests without an `Authorization` value, and requests whose credential was refused
+//!   (`401`, counted after the answer and then answered `429`), so a made-up token cannot skip it;
+//! - per credential (the `Authorization` value, kept only as a keyed 64-bit hash, never the token): every request
+//!   that carries one;
+//! - per client address on the sign-in routes (exact paths), stricter.
 //!
 //! The client address is the socket peer, unless the peer is loopback or private: then a proxy in front passed the
 //! request on, and the right-most `X-Forwarded-For` entry (the one that proxy appended) names the caller. An address
@@ -20,7 +22,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroU32;
 
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use governor::clock::{Clock, DefaultClock};
@@ -38,7 +40,7 @@ pub struct RateLimits {
 }
 
 impl RateLimits {
-    /// Generous for people and agents: 20 requests a second from one address or with one credential, and one sign-in
+    /// Generous for people and agents: 20 requests a second without a credential from one address, or with one credential, and one sign-in
     /// request a second per address, each with a burst of a minute's worth.
     pub const DEFAULT: Self = Self {
         per_ip: 1200,
@@ -94,7 +96,7 @@ pub struct RateLimiter {
     per_ip: Keyed<IpAddr>,
     per_token: Keyed<u64>,
     sign_in: Keyed<IpAddr>,
-    /// Path prefixes counted by the sign-in limiter.
+    /// The paths counted by the sign-in limiter, exactly.
     sign_in_paths: &'static [&'static str],
     hasher: RandomState,
 }
@@ -114,18 +116,34 @@ impl RateLimiter {
     /// the caller's address ([`client_ip`]).
     pub async fn run(&self, ip: Option<IpAddr>, req: Request, next: Next) -> Result<Response, u64> {
         let path = req.uri().path();
-        if path != "/healthz" && path != "/readyz" {
-            if let Some(ip) = ip.filter(|a| !is_local(*a)).map(per_network) {
-                if self.sign_in_paths.iter().any(|p| path.starts_with(p)) {
-                    check(&self.sign_in, ip)?;
-                }
+        if path == "/healthz" || path == "/readyz" {
+            return Ok(next.run(req).await);
+        }
+        let ip = ip.filter(|a| !is_local(*a)).map(per_network);
+        let token = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .map(|v| self.hasher.hash_one(v.as_bytes()));
+        if let Some(ip) = ip {
+            if self.sign_in_paths.contains(&path) {
+                check(&self.sign_in, ip)?;
+            }
+            if token.is_none() {
                 check(&self.per_ip, ip)?;
             }
-            if let Some(v) = req.headers().get(header::AUTHORIZATION) {
-                check(&self.per_token, self.hasher.hash_one(v.as_bytes()))?;
-            }
         }
-        Ok(next.run(req).await)
+        if let Some(t) = token {
+            check(&self.per_token, t)?;
+        }
+        let res = next.run(req).await;
+        // A refused credential counts against its address, so a made-up token cannot skip the address limit.
+        if let Some(ip) = ip
+            && token.is_some()
+            && res.status() == StatusCode::UNAUTHORIZED
+        {
+            check(&self.per_ip, ip)?;
+        }
+        Ok(res)
     }
 }
 
@@ -134,7 +152,9 @@ impl RateLimiter {
 pub fn is_local(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(a) => {
-            a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified()
+            // 100.64.0.0/10 (RFC 6598): carrier-grade NAT, also used by cluster networks and overlay VPNs.
+            let shared = a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64;
+            a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || shared
         }
         IpAddr::V6(a) => {
             a.is_loopback()
@@ -192,18 +212,19 @@ mod tests {
     use super::*;
     use axum::Router;
     use axum::body::Body;
-    use axum::http::StatusCode;
     use axum::routing::get;
     use std::sync::Arc;
     use tower::ServiceExt as _;
 
-    const SIGN_IN: &[&str] = &["/v1/auth/"];
+    const SIGN_IN: &[&str] = &["/v1/auth/login"];
 
     fn app(limits: RateLimits) -> Router {
         let limiter = Arc::new(RateLimiter::new(limits, SIGN_IN));
         Router::new()
             .route("/v1/thing", get(|| async { "ok" }))
             .route("/v1/auth/login", get(|| async { "ok" }))
+            .route("/v1/auth/me", get(|| async { "ok" }))
+            .route("/v1/refused", get(|| async { StatusCode::UNAUTHORIZED }))
             .route("/healthz", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn(
                 move |req: Request, next: Next| {
@@ -332,6 +353,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_credential_skips_the_address_limit_unless_it_is_refused() {
+        let app = app(RateLimits {
+            per_ip: 3,
+            per_token: 100,
+            sign_in: 0,
+        });
+        // Signed-in callers behind one address do not share its bucket.
+        for _ in 0..10 {
+            let st = status(
+                &app,
+                "/v1/thing",
+                &[PUBLIC, ("authorization", "Bearer real")],
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK);
+        }
+        // Made-up tokens are refused, and each refusal counts against the address.
+        for i in 0..4 {
+            let bogus = format!("Bearer bogus-{i}");
+            let want = if i < 3 {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            assert_eq!(
+                status(&app, "/v1/refused", &[PUBLIC, ("authorization", &bogus)]).await,
+                want
+            );
+        }
+        assert_eq!(
+            status(&app, "/v1/thing", &[PUBLIC]).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    #[tokio::test]
     async fn sign_in_routes_trip_first_and_zero_turns_limits_off() {
         let app = app(LIMITS);
         assert_eq!(
@@ -343,6 +400,8 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS
         );
         assert_eq!(status(&app, "/v1/thing", &[PUBLIC]).await, StatusCode::OK);
+        // Only the listed paths, exactly: the sign-in bucket is spent, the address bucket is not.
+        assert_eq!(status(&app, "/v1/auth/me", &[PUBLIC]).await, StatusCode::OK);
 
         let off = self::app(RateLimits::OFF);
         for _ in 0..50 {
@@ -375,6 +434,10 @@ mod tests {
         let b: IpAddr = "2001:db8:1:2:bbbb::2".parse().unwrap();
         assert_eq!(per_network(a), per_network(b));
         assert!(is_local("::ffff:10.0.0.1".parse().unwrap()));
+        assert!(is_local("100.64.0.1".parse().unwrap()));
+        assert!(is_local("100.127.255.254".parse().unwrap()));
+        assert!(!is_local("100.128.0.1".parse().unwrap()));
+        assert!(!is_local("100.63.255.255".parse().unwrap()));
     }
 
     #[test]

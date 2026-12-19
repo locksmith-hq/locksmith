@@ -13,7 +13,7 @@ use ls_service::rate_limit::{RateLimiter, RateLimits};
 use crate::client_meta::ClientMeta;
 
 /// The OAuth routes the gateway passes on to the control plane: a stricter bucket per address.
-const SIGN_IN: &[&str] = &["/v1/oauth/"];
+const SIGN_IN: &[&str] = &["/v1/oauth/register", "/v1/oauth/token"];
 
 /// Put the limits in front of `router`. Needs [`crate::client_meta::capture`] outside it.
 pub fn layer(router: axum::Router, limits: RateLimits) -> axum::Router {

@@ -407,7 +407,7 @@ export const settings = [
     group: "server",
     default: "`1200`",
     meaning:
-      "Requests a minute the API accepts from one client address before it answers `429` with `Retry-After`. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback and private addresses are not limited. `0` turns the limit off.",
+      "Requests a minute the API accepts from one client address without a token, or with a token it refuses, before it answers `429` with `Retry-After`. Requests with a valid token count only against that token. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback, private and shared (`100.64.0.0/10`) addresses are not limited. `0` turns the limit off.",
   },
   {
     name: "LOCKSMITH_RATE_LIMIT_PER_TOKEN",
@@ -420,7 +420,7 @@ export const settings = [
     group: "server",
     default: "`60`",
     meaning:
-      "Requests a minute to the sign-in routes (sign-in, OAuth, password reset, invites, 2FA codes) from one client address. `0` turns the limit off.",
+      "Requests a minute from one client address to the routes that sign in or check a code (console sign-in, OAuth authorize, token and register, password reset, invites, 2FA codes; not discovery or JWKS). `0` turns the limit off.",
   },
   {
     name: "LOCKSMITH_HSTS",
@@ -728,7 +728,8 @@ export const settings = [
     name: "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP",
     group: "gateway",
     default: "`1200`",
-    meaning: "Requests a minute the gateway accepts from one client address. `0` turns the limit off.",
+    meaning:
+      "Requests a minute the gateway accepts from one client address without a token, or with a token it refuses. `0` turns the limit off.",
   },
   {
     name: "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN",
@@ -740,7 +741,8 @@ export const settings = [
     name: "LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN",
     group: "gateway",
     default: "`60`",
-    meaning: "Requests a minute to the gateway's OAuth routes from one client address. `0` turns the limit off.",
+    meaning:
+      "Requests a minute from one client address to the gateway's OAuth token and register routes. `0` turns the limit off.",
   },
   {
     name: "LOCKSMITH_GATEWAY_PUBLIC_URL",

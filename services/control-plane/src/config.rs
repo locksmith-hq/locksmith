@@ -278,7 +278,7 @@ pub struct Config {
     pub workload_issuers: IssuerAccess,
     /// Replay cache size and rate limits for the workload token exchange (D4 decision 6).
     pub workload_limits: AbuseLimits,
-    /// Per-caller rate limits of every route ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
+    /// Per-caller rate limits of every route but `/internal/` ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
     pub rate_limits: ls_service::rate_limit::RateLimits,
     /// The `Strict-Transport-Security` value ([`ENV_HSTS`]); `None` for an http console.
     pub hsts: Option<axum::http::HeaderValue>,

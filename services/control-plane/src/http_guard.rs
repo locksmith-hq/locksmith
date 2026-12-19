@@ -12,15 +12,26 @@ use ls_service::rate_limit::{RateLimiter, RateLimits, client_ip};
 use crate::app::AppState;
 use crate::problem::{ApiError, Kind};
 
-/// The routes that sign someone in or check a code: a stricter bucket per address.
+/// The routes that sign someone in or check a code, exactly: a stricter bucket per address. Discovery documents and
+/// JWKS are not among them.
 const SIGN_IN: &[&str] = &[
-    "/v1/auth/",
-    "/v1/oauth/",
-    "/oauth/token",
+    "/v1/auth/login",
+    "/v1/auth/callback",
+    "/v1/auth/sign-in",
+    "/v1/oauth/authorize",
+    "/v1/oauth/authorize/extra",
+    "/v1/oauth/token",
+    "/v1/oauth/register",
     "/v1/password-reset",
-    "/v1/invites/",
+    "/v1/password-reset/request",
+    "/v1/invites/accept",
+    "/v1/invites/preview",
     "/v1/me/sign-in-code/verify",
 ];
+
+/// Service-to-service routes (the gateway and the core, with the service token): not limited, because one gateway
+/// calls them for every agent of the install.
+const INTERNAL: &str = "/internal/";
 
 pub struct HttpGuard {
     limiter: RateLimiter,
@@ -34,6 +45,11 @@ impl HttpGuard {
             hsts,
         }
     }
+
+    /// The guard the server's settings ask for.
+    pub fn from_config(config: &crate::config::Config) -> Self {
+        Self::new(config.rate_limits, config.hsts.clone())
+    }
 }
 
 /// Middleware: refuse a caller over its limit with `429` and `Retry-After`, and add HSTS when configured.
@@ -46,7 +62,12 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(a)| a.ip());
     let ip = client_ip(peer, req.headers());
-    let mut res = match g.limiter.run(ip, req, next).await {
+    let limited = if req.uri().path().starts_with(INTERNAL) {
+        Ok(next.run(req).await)
+    } else {
+        g.limiter.run(ip, req, next).await
+    };
+    let mut res = match limited {
         Ok(res) => res,
         Err(wait) => {
             let mut res = ApiError::new(
@@ -93,6 +114,9 @@ mod tests {
         }
         Router::new()
             .route("/v1/thing", get(|| async { "ok" }))
+            .route("/internal/v1/material", get(|| async { "ok" }))
+            .route("/v1/oauth/jwks.json", get(|| async { "ok" }))
+            .route("/v1/oauth/token", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(
                 state.clone(),
                 self::guard,
@@ -149,5 +173,84 @@ mod tests {
                     .contains_key(header::STRICT_TRANSPORT_SECURITY)
             );
         }
+    }
+
+    fn get_from(path: &str, peer: &str, auth: Option<&str>) -> Request {
+        let mut req = Request::get(path);
+        if let Some(a) = auth {
+            req = req.header("authorization", a);
+        }
+        let mut req = req.body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo::<SocketAddr>(peer.parse().unwrap()));
+        req
+    }
+
+    #[tokio::test]
+    async fn internal_routes_are_not_limited_and_discovery_is_not_sign_in() {
+        let limits = RateLimits {
+            per_ip: 2,
+            per_token: 2,
+            sign_in: 1,
+        };
+        let app = app(Some(HttpGuard::new(limits, None))).await;
+        // The gateway's service token on many internal calls, from a public socket address.
+        for _ in 0..20 {
+            let req = get_from(
+                "/internal/v1/material",
+                "198.51.100.4:4000",
+                Some("Bearer svc"),
+            );
+            assert_eq!(
+                app.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::OK
+            );
+        }
+        // JWKS uses the address bucket only; the token route uses the sign-in bucket too.
+        for _ in 0..2 {
+            let req = get_from("/v1/oauth/jwks.json", "203.0.113.9:5000", None);
+            assert_eq!(
+                app.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::OK
+            );
+        }
+        let token = |n: u8| get_from("/v1/oauth/token", &format!("192.0.2.{n}:6000"), None);
+        assert_eq!(
+            app.clone().oneshot(token(1)).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let second = app.oneshot(token(1)).await.unwrap();
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn the_server_settings_reach_the_guard() {
+        let env = [
+            (crate::config::ENV_DATABASE_URL, "postgres://u:p@h/db"),
+            (crate::config::ENV_DATABASE_OWNER_URL, "postgres://o:p@h/db"),
+            (crate::config::ENV_CONSOLE_URL, "https://ls.example.com"),
+            (crate::config::ENV_RATE_LIMIT_PER_IP, "1"),
+        ];
+        let lookup = |k: &str| {
+            env.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        };
+        let config = crate::config::Config::from_lookup(lookup).ok().unwrap();
+        let app = app(Some(HttpGuard::from_config(&config))).await;
+        let first = app
+            .clone()
+            .oneshot(get_from("/v1/thing", "203.0.113.1:1", None))
+            .await
+            .unwrap();
+        assert_eq!(
+            first.headers()[header::STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000"
+        );
+        let second = app
+            .oneshot(get_from("/v1/thing", "203.0.113.1:2", None))
+            .await
+            .unwrap();
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 }

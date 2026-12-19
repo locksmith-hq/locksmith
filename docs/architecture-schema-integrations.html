@@ -103,9 +103,9 @@
     </nav>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 920" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-integrations-title architecture-schema-integrations-desc">
+      <svg viewBox="0 0 1280 1000" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-integrations-title architecture-schema-integrations-desc">
         <title id="architecture-schema-integrations-title">Locksmith schema: integrations</title>
-        <desc id="architecture-schema-integrations-desc">Database schema diagram of the integration_connections, integration_syncs, integration_sync_jobs, integration_checks and integration_credentials tables with their column types and constraints; a sync references its connection, and both reference orgs, projects and environments on other diagrams. A check row holds a connection's settings for the one minute the gateway needs to sign in with them before the connection is saved (integration_connections.checked_at records the last pass, and status, status_reason and status_at its health from Check now and each sync run: ok, failing or unchecked). A credential row is a connection token typed in the connect dialog and sealed in the browser to an environment seal key; a connection sign-in field names it by credential_ref, and only the gateway opens it.</desc>
+        <desc id="architecture-schema-integrations-desc">Database schema diagram of the integration_connections, integration_connection_projects, integration_syncs, integration_sync_jobs, integration_checks and integration_credentials tables with their column types and constraints; a sync references its connection, and both reference orgs, projects and environments on other diagrams. A check row holds a connection's settings for the one minute the gateway needs to sign in with them before the connection is saved (integration_connections.checked_at records the last pass, and status, status_reason and status_at its health from Check now and each sync run: ok, failing or unchecked). A connection_projects row shares a connection with another project of the workspace, whose syncs may then use it; the connection stays in its own project. A credential row is a connection token typed in the connect dialog and sealed in the browser to an environment seal key; a connection sign-in field names it by credential_ref, and only the gateway opens it.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -332,6 +332,41 @@
         <rect x="328" y="688" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="338" y="697" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="508" y="696" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <!-- Table: public.integration_connection_projects -->
+        <rect x="180" y="740" width="340" height="148" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="180" y="740" width="340" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="180" y="760" width="340" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="180" y1="768" x2="520" y2="768" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="192" y="758" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.integration_connection_projects</text>
+        <rect x="468" y="748" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="488" y="757" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="180" y="768" width="340" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="192" y="784" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="328" y="776" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="338" y="785" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="352" y="776" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="362" y="785" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="508" y="784" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <text x="192" y="808" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">connection_id</text>
+        <rect x="328" y="800" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="338" y="809" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="352" y="800" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="362" y="809" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="508" y="808" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → connections</text>
+        <rect x="180" y="816" width="340" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="192" y="832" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">project_id</text>
+        <rect x="328" y="824" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="338" y="833" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="352" y="824" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="362" y="833" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="508" y="832" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → projects</text>
+        <text x="192" y="856" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">created_by</text>
+        <text x="508" y="856" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <rect x="180" y="864" width="340" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="192" y="880" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">created_at</text>
+        <rect x="328" y="872" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="338" y="881" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="508" y="880" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
         <!-- Table: public.integration_credentials -->
         <rect x="760" y="652" width="340" height="172" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="760" y="652" width="340" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
@@ -374,15 +409,15 @@
         <text x="918" y="817" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="1088" y="816" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text, seal:&lt;seal key&gt;</text>
         <!-- Legend strip -->
-        <line x1="40" y1="848" x2="1240" y2="848" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="40" y="868" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-        <rect x="40" y="888" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="68" y="897" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
-        <rect x="140" y="888" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="150" y="897" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
-        <text x="168" y="897" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
-        <text x="420" y="897" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
-        <text x="492" y="897" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
+        <line x1="40" y1="928" x2="1240" y2="928" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="948" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="968" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="977" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <rect x="140" y="968" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="150" y="977" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="168" y="977" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
+        <text x="420" y="977" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
+        <text x="492" y="977" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
       </svg>
     </div>
   </div>

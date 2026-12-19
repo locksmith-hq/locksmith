@@ -1,7 +1,8 @@
 // Integrations (its own sidebar item, under Notifications) on a real workspace: every project's connections to other systems in one list. A
 // connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
 // that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
-// out: the API refuses their connections. Each row shows whether its sign-in last worked, with Check now.
+// out: the API refuses their connections. A connection shared with other projects is listed once, under its own
+// project, and Share sets the list. Each row shows whether its sign-in last worked, with Check now.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -10,13 +11,32 @@ import type { Connection, IntegrationProvider } from "@locksmith/control-plane-c
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
+import { ShareConnection } from "../ShareConnection";
 import { projects } from "../data";
-import { send } from "../live";
+import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
 import { SyncModal } from "./syncs";
 import { Empty, Head, Icon, plural } from "../kit";
 
-type Row = Connection & { project: string };
+/** A connection with its own project's name (`project`) and the names of the projects it is shared with. */
+type Row = Connection & { project: string; sharedNames: string[] };
+
+/** One row per connection, though a shared one is listed by every project it serves. */
+const rowsOf = (lists: { project: string; items: Connection[] }[]): Row[] => {
+  const byId = new Map<string, Row>();
+  for (const l of lists)
+    for (const c of l.items) {
+      if (byId.has(c.id)) continue;
+      byId.set(c.id, withNames(c, l.project));
+    }
+  return [...byId.values()].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+};
+
+const withNames = (c: Connection, listedIn: string): Row => ({
+  ...c,
+  project: projectNameOf(c.project_id) ?? listedIn,
+  sharedNames: (c.shared_with ?? []).map((id) => projectNameOf(id) ?? "a project you cannot open"),
+});
 
 /** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
 const urls = (c: Connection) => Object.values(c.config).filter((v) => /^https?:\/\//.test(v));
@@ -31,6 +51,7 @@ export function LiveIntegrations() {
   const [adding, setAdding] = useState(false);
   // The connection just made: its sync is set up next, in the same flow.
   const [syncTo, setSyncTo] = useState<Row>();
+  const [sharing, setSharing] = useState<Row>();
 
   useEffect(() => {
     let live = true;
@@ -48,11 +69,7 @@ export function LiveIntegrations() {
       setProviders(pr ?? []);
       const mine = lists.filter((l): l is { project: string; items: Connection[] } => l !== null);
       setManaged(mine.map((l) => l.project));
-      setRows(
-        mine
-          .flatMap((l) => l.items.map((c) => ({ ...c, project: l.project })))
-          .sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name)),
-      );
+      setRows(rowsOf(mine));
       setLoaded(true);
     });
     return () => {
@@ -81,12 +98,11 @@ export function LiveIntegrations() {
           onConnect={async ({ project, body }) => {
             const c = await send((r) => r.createConnection(project, body));
             if (c) {
+              const row = withNames(c, project);
               setRows((rs) =>
-                [...rs, { ...c, project }].sort(
-                  (a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name),
-                ),
+                [...rs, row].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name)),
               );
-              setSyncTo({ ...c, project });
+              setSyncTo(row);
             }
           }}
         />
@@ -104,6 +120,24 @@ export function LiveIntegrations() {
             setSyncTo(undefined);
             // Its first run starts now, as on the project's Syncs page.
             send((r) => r.runSync(syncTo.project, y.id)).catch(() => {});
+          }}
+        />
+      )}
+      {sharing && (
+        <ShareConnection
+          connection={sharing}
+          home={sharing.project}
+          shared={sharing.shared_with ?? []}
+          projects={managed}
+          onClose={() => setSharing(undefined)}
+          onShared={(c) => {
+            setRows((rs) => rs.map((x) => (x.id === c.id ? withNames(c, x.project) : x)));
+            setSharing(undefined);
+            toast(
+              c.shared_with.length
+                ? `${c.name} is shared with ${plural(c.shared_with.length, "project")}`
+                : `${c.name} is no longer shared`,
+            );
           }}
         />
       )}
@@ -143,7 +177,14 @@ export function LiveIntegrations() {
                     )}
                   </div>
                 </TableCell>
-                <TableCell>{c.project}</TableCell>
+                <TableCell>
+                  <div className="grid gap-0.5">
+                    <span>{c.project}</span>
+                    {c.sharedNames.length > 0 && (
+                      <span className="text-xs text-muted-foreground">Shared with {c.sharedNames.join(", ")}</span>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell>
                   <HealthBadge c={c} />
                 </TableCell>
@@ -154,11 +195,24 @@ export function LiveIntegrations() {
                       <CheckNow
                         c={c}
                         onChecked={(got) => {
-                          setRows((rs) => rs.map((x) => (x.id === got.id ? got : x)));
+                          setRows((rs) =>
+                            rs.map((x) => (x.id === got.id ? { ...got, sharedNames: x.sharedNames } : x)),
+                          );
                           toast(got.status === "ok" ? `${got.name} signed in` : `${got.name}: sign-in failing`);
                         }}
                         onError={(m) => toast.error(m)}
                       />
+                    )}
+                    {managed.includes(c.project) && managed.length > 1 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        aria-label={`Share ${c.name} with projects`}
+                        onClick={() => setSharing(c)}
+                      >
+                        Share
+                      </Button>
                     )}
                     <Button variant="outline" size="sm" asChild>
                       <a href={`#/secrets/${c.project}/syncs`} aria-label={`Open ${c.name} in ${c.project}'s syncs`}>

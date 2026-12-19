@@ -61,6 +61,9 @@ const polling = { allowed: true };
 vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
+  // Every connection here is the page's own project's.
+  projectNameOf: () => undefined,
+  projectIdOf: () => undefined,
   pollingAllowed: () => polling.allowed,
 }));
 

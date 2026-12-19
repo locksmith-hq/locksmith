@@ -2272,6 +2272,13 @@
           "provider": {
             "type": "string"
           },
+          "shared_with": {
+            "description": "The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change\nor remove the connection.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "status": {
             "description": "Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.",
             "example": "ok",
@@ -2300,7 +2307,7 @@
             ]
           },
           "syncs": {
-            "description": "How many syncs use it.",
+            "description": "How many syncs use it, in every project it is shared with.",
             "format": "int64",
             "type": "integer"
           },
@@ -2318,6 +2325,7 @@
           "config",
           "credentials",
           "syncs",
+          "shared_with",
           "status",
           "created_at",
           "updated_at"
@@ -2340,6 +2348,23 @@
         "required": [
           "items",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "ConnectionProjects": {
+        "additionalProperties": false,
+        "description": "The projects a connection is shared with, as a whole list.",
+        "properties": {
+          "project_ids": {
+            "description": "Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_ids"
         ],
         "type": "object"
       },
@@ -18424,7 +18449,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project)",
+        "summary": "Remove a connection and its syncs, in every project it is shared with; what they wrote stays in the other system (those who manage the project and each project with a sync on it)",
         "tags": [
           "integrations"
         ]
@@ -18712,6 +18737,126 @@
           }
         ],
         "summary": "List what a sync's target field may name, through the connection (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/connections/{connection_id}/projects": {
+      "put": {
+        "operationId": "share_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionProjects"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "Shared; the connection with its new list"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A project taken off the list still has syncs on the connection"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off)",
         "tags": [
           "integrations"
         ]
@@ -30361,7 +30506,7 @@
             "dev_org": []
           }
         ],
-        "summary": "A project's connections to other systems (those who manage the project)",
+        "summary": "A project's connections to other systems, its own and those shared with it (those who manage the project)",
         "tags": [
           "integrations"
         ]

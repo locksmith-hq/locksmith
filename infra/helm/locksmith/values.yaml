@@ -21,7 +21,8 @@ keycloakImage:
   repository: ghcr.io/locksmith-hq/locksmith-keycloak
   # Empty: the same tag as image.tag. Always run the two images at the same version.
   tag: ""
-  pullPolicy: 
+  # Empty: Kubernetes' default, as for image.pullPolicy.
+  pullPolicy: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -216,8 +217,9 @@ networkPolicy:
   # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]. Empty: from anywhere.
   ingressFrom: []
 
-# A scheduled database dump: `pg_dumpall --clean --if-exists --no-role-passwords` (Locksmith's database, sign-in's
-# and their roles; the restore in the backup docs loads it). Each run writes locksmith-db-<UTC time>.sql.gz, readable
+# A scheduled database dump: `pg_dump --clean --if-exists` of Locksmith's database and sign-in's, by name, and with
+# the bundled Postgres its roles too (`pg_dumpall --globals-only --no-role-passwords`); the restore in the backup docs
+# loads it. Other databases on a shared server are left out. Each run writes locksmith-db-<UTC time>.sql.gz, readable
 # by its owner only, to a volume (persistence) or to an S3-compatible bucket (s3.bucket). Nothing is ever pruned: remove
 # old dumps by your own retention rule. The dump holds secrets only as ciphertext, and sign-in's password hashes: keep
 # the target private and encrypted at rest.
@@ -226,12 +228,16 @@ backup:
   # Cron schedule, in the cluster's time zone (UTC unless timeZone is set).
   schedule: "0 3 * * *"
   timeZone: ""
+  # A run that takes longer is stopped (concurrencyPolicy is Forbid: a stuck run would block every later one).
+  activeDeadlineSeconds: 3600
+  # A run that could not start within this long after its time is skipped until the next one.
+  startingDeadlineSeconds: 3600
   # Also copy the data volume (the keys) into each run, as locksmith-data-<UTC time>.tgz. Off by default: with the
   # keys next to the dumps, whoever reads the backups can open every secret. Rather export the keys once (they never
   # change) and keep the file apart; see the backup docs. On: the job runs on the server pod's node to mount the
   # ReadWriteOnce volume read-only, which fails with ReadWriteOncePod or a volume that only one pod can attach.
   includeData: false
-  # The image with pg_dumpall. Its major version must be at least the database's. Empty: postgresql.image.
+  # The image with pg_dump. Its major version must be at least the database's. Empty: postgresql.image.
   image:
     repository: ""
     tag: ""

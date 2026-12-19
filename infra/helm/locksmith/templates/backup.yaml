@@ -25,7 +25,7 @@ spec:
       storage: {{ $b.persistence.size }}
 ---
 {{- end }}
-# A dump of the database (values backup), and the data volume when backup.includeData is true. Files are written under
+# A dump of Locksmith's database and sign-in's, by name (values backup), and the data volume when backup.includeData is true. Files are written under
 # a temporary name and renamed when complete, readable by their owner only. Nothing is printed but errors.
 apiVersion: batch/v1
 kind: CronJob
@@ -39,10 +39,13 @@ spec:
   {{- with $b.timeZone }}
   timeZone: {{ . | quote }}
   {{- end }}
+  # Forbid: a run never overlaps the last one. The deadlines stop a stuck run, so it cannot block every later one.
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $b.startingDeadlineSeconds }}
   jobTemplate:
     spec:
       backoffLimit: 2
+      activeDeadlineSeconds: {{ $b.activeDeadlineSeconds }}
       template:
         metadata:
           labels:
@@ -97,7 +100,17 @@ spec:
                   set -eu
                   umask 077
                   ts=$(date -u +%Y%m%dT%H%M%SZ)
-                  pg_dumpall --clean --if-exists --no-role-passwords -l "$PGDATABASE" -f "/backup/.locksmith-db-$ts.sql"
+                  # Only these two databases: on a shared server, never other apps' databases or roles. The roles too
+                  # when the release runs Postgres. One file: the \connect lines take psql from one database to the next.
+                  {
+                  {{- if $pg.bundled }}
+                    pg_dumpall --globals-only --clean --if-exists --no-role-passwords -l "$PGDATABASE"
+                  {{- end }}
+                    for db in "$PGDATABASE" "$KC_DATABASE"; do
+                      printf '\\connect %s\n' "$db"
+                      pg_dump --clean --if-exists -d "$db"
+                    done
+                  } > "/backup/.locksmith-db-$ts.sql"
                   gzip "/backup/.locksmith-db-$ts.sql"
                   mv "/backup/.locksmith-db-$ts.sql.gz" "/backup/locksmith-db-$ts.sql.gz"
                   {{- if $b.includeData }}
@@ -113,6 +126,8 @@ spec:
                   value: {{ $pg.auth.username | quote }}
                 - name: PGDATABASE
                   value: {{ $pg.auth.database | quote }}
+                - name: KC_DATABASE
+                  value: {{ $pg.auth.keycloakDatabase | quote }}
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:

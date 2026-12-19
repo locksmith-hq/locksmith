@@ -155,8 +155,8 @@ helm upgrade locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version <re
   --set backup.enabled=true
 ```
 
-Each run writes `locksmith-db-<UTC time>.sql.gz` (a `pg_dumpall` of Locksmith's database, sign-in's and their roles,
-without role passwords) to a volume the chart makes, `locksmith-backup`, kept when the release is
+Each run writes `locksmith-db-<UTC time>.sql.gz` (a `pg_dump` of Locksmith's database and sign-in's, by name, and
+with the bundled database their roles too, without role passwords; other databases on a shared server are left out) to a volume the chart makes, `locksmith-backup`, kept when the release is
 uninstalled. Other targets, all in the chart's `values.yaml` under `backup`:
 
 - `backup.persistence.existingClaim`: a claim of your own, for example one backed by a bucket through a CSI driver.
@@ -206,6 +206,7 @@ data volume before the server first starts (it would make new ones otherwise), t
 
    ```sh
    kubectl exec -i keys-restore -- tar xzpf - -C /data < locksmith-data-<time>.tgz
+   kubectl delete pod keys-restore
    ```
 
    From a keys export, copy it in, then import it with the server's own command (`--image` is the release you
@@ -240,8 +241,10 @@ data volume before the server first starts (it would make new ones otherwise), t
    gunzip -c locksmith-db-<time>.sql.gz | kubectl exec -i statefulset/locksmith-postgres -- psql -q -U locksmith -d postgres
    ```
 
-   Errors that the role `locksmith` cannot be dropped or already exists are expected, as on Docker. With your own
-   database, run the same `psql` against it from a machine that can reach it.
+   The dump drops and recreates the objects in both databases, which the install made. With the bundled database,
+   errors that the role `locksmith` cannot be dropped or already exists are expected, as on Docker. With your own
+   database, create both databases first if they are new, then run the same `psql` against it from a machine that can
+   reach it (`-h <host> -U <user> -d <locksmith database>`); it touches no other database or role.
 
 4. Start them again:
 

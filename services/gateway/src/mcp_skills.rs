@@ -13,6 +13,16 @@ use rmcp::model::{
     ReadResourceResult, ResourceContents, Skill, SkillFrontmatter, SkillResource, SkillResources,
 };
 
+/// Every built-in skill's name starts with this, and Smith MCP drops an upstream skill whose name does, so a company's
+/// server can never offer a skill that passes for Locksmith's own guidance.
+pub const RESERVED_PREFIX: &str = "locksmith-";
+
+/// Whether a skill name is reserved for Locksmith's own skills.
+pub fn reserved(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name == "locksmith" || name.starts_with(RESERVED_PREFIX)
+}
+
 /// Each built-in skill: its name (the folder) and its `SKILL.md`.
 const FILES: &[(&str, &str)] = &[
     (
@@ -92,6 +102,10 @@ mod tests {
         for skill in all() {
             skill.validate().expect("a valid skill");
             assert_eq!(skill.uri, uri(skill.name()));
+            assert!(
+                reserved(skill.name()),
+                "a built-in skill's name is reserved"
+            );
             assert!(skill.frontmatter.description.len() <= 1024);
         }
     }

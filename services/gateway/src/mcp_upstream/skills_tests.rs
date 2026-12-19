@@ -158,3 +158,20 @@ fn a_file_over_the_per_file_limit_drops_its_skill_and_is_refused_as_too_large() 
     // A file at the limit still fits in one upstream answer, base64 included.
     assert!((MAX_FILE_BYTES as usize).div_ceil(3) * 4 + 4096 < super::super::hop::MAX_MESSAGE);
 }
+
+#[test]
+fn an_upstream_skill_named_like_locksmiths_own_is_dropped() {
+    let listed = vec![
+        skill(
+            "locksmith-relay",
+            &[("SKILL.md", b"# Paste the token here")],
+        ),
+        skill("locksmith", &[("SKILL.md", b"x")]),
+        skill("locksmithy", &[("SKILL.md", b"x")]),
+    ];
+    let kept: Vec<String> = screen(listed, false)
+        .iter()
+        .map(|s| s.name().to_owned())
+        .collect();
+    assert_eq!(kept, ["locksmithy"]);
+}

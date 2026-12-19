@@ -38,6 +38,8 @@ spec:
         runAsUser: 999
         runAsGroup: 999
         fsGroup: 999
+        # Change the volume's group only when its root doesn't match, not on every mount of a large database.
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:

@@ -33,10 +33,10 @@ Services, the core and the API are written in Rust (owner decision AR-7, 2026-12
 ## CI policy (GitHub Actions)
 The repo is public, so Actions minutes are free. A PR runs only the jobs its files can affect (`.github/affected.yml`: a web-only change skips the Rust jobs, a docs-only change skips nearly all), the Rust tests of only the crates it changes and their dependents (`scripts/affected-crates.py`), and the slow macOS and image jobs only when it touches platform code or the image. Main and the nightly run (01:30 UTC) run everything:
 - `ci`: hygiene (tree-check, diagram-check, docs-check, task guard, public-check, workflow-lint: actionlint + zizmor, gitleaks), Rust (`rust-lint`: fmt, clippy, cargo-deny, doc tests; `rust-test`: the nextest run split over three runners with `--partition slice:M/N`; `rust`, the required check, passes when both passed or were skipped), web (lint, build, tests) and desktop (api-types; the desktop app's fmt, clippy and tests are paused);
-- `ci-platforms`: macOS tests, and a Windows check that is paused.
-
-The desktop app and Windows support are paused (owner decision, 2026-12-19): their CI steps run only when the repository variable `DESKTOP_CI` is `true`. Their job names stay, because a skipped required check counts as passed. Do not take desktop or Windows work until the owner restarts it.
+- `ci-platforms`: macOS tests, and a Windows check that is paused;
 - `adversarial`: the scripted adversarial cases (live cases run nightly and on main).
+
+The desktop app and Windows support are paused (owner decision, 2026-12-19): their CI steps (the Tauri app, its frontend's lint, build and tests in the `web` job, and the Windows check) run only when the repository variable `DESKTOP_CI` is `true`. Their job names stay, because a skipped required check counts as passed. Do not take desktop or Windows work until the owner restarts it.
 
 Every `uses:` names a full commit SHA with its tag in a comment (`actions/checkout@<40-hex sha> # v4.4.0`); Renovate (`helpers:pinGitHubActionDigests`) updates them, and `just workflow-lint` (actionlint, zizmor) fails on an unpinned action. A zizmor finding you accept goes in `.github/zizmor.yml` with its reason.
 

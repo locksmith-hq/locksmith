@@ -77,8 +77,9 @@ test-rust-portable:
     cargo nextest run --workspace --profile portable
     cargo test --workspace --exclude ls-e2e --doc
 
-test-web:
-    npm run build && npm test
+# Extra args go to turbo, e.g. --filter=!@locksmith/desktop.
+test-web *args:
+    npm run build -- {{args}} && npm test -- {{args}}
 
 # Tauri app: not in the root workspace, so fmt/lint/test-rust skip it.
 desktop-test:

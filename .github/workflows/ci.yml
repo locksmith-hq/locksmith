@@ -212,8 +212,13 @@ jobs:
           path: .turbo
           key: turbo-${{ runner.os }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-
-      - run: npm run lint
-      - run: just test-web
+      # The desktop app is paused (DESKTOP_CI, see the desktop job): leave its frontend out too.
+      - run: npm run lint -- ${DESKTOP_FILTER:+"$DESKTOP_FILTER"}
+        env:
+          DESKTOP_FILTER: ${{ vars.DESKTOP_CI != 'true' && '--filter=!@locksmith/desktop' || '' }}
+      - run: just test-web ${DESKTOP_FILTER:+"$DESKTOP_FILTER"}
+        env:
+          DESKTOP_FILTER: ${{ vars.DESKTOP_CI != 'true' && '--filter=!@locksmith/desktop' || '' }}
       - name: Docs site in a browser
         working-directory: tests/playwright
         run: npx playwright install --with-deps chromium

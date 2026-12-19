@@ -795,6 +795,41 @@ export const settings = [
       "That app's client secret. Only the gateway holds it: it exchanges the code and refreshes the tokens, and seals the tokens to the project's environment key, so the server and the browser never see them. Set both halves or neither.",
   },
   {
+    name: "LOCKSMITH_GITHUB_APP_ID",
+    group: "gateway",
+    default: "unset: GitHub connects with a token only",
+    meaning:
+      "The GitHub App this install registered, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets (organization, read and write). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
+  },
+  {
+    name: "LOCKSMITH_GITHUB_APP_SLUG",
+    group: "gateway",
+    default: "unset",
+    meaning: "The app's name in its URL: `locksmith-acme` for `https://github.com/apps/locksmith-acme`.",
+  },
+  {
+    name: "LOCKSMITH_GITHUB_APP_CLIENT_ID",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "The app's client ID, used once per install to check that the person who installed it can reach that installation.",
+  },
+  {
+    name: "LOCKSMITH_GITHUB_APP_CLIENT_SECRET",
+    group: "gateway",
+    secret: true,
+    default: "unset",
+    meaning: "The app's client secret. Only the gateway holds it.",
+  },
+  {
+    name: "LOCKSMITH_GITHUB_APP_PRIVATE_KEY",
+    group: "gateway",
+    secret: true,
+    default: "unset",
+    meaning:
+      "The app's private key (PEM; `\\n` written out is read as a line break). Only the gateway holds it: it mints a short-lived token for the connection's installation on each run.",
+  },
+  {
     name: "LOCKSMITH_GATEWAY_MCP_STATE_KEY",
     group: "gateway",
     secret: true,

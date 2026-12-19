@@ -271,6 +271,47 @@ export const sampleProviders: IntegrationProvider[] = [
     available: true,
   },
   {
+    id: "github",
+    name: "GitHub",
+    category: "ci",
+    docs: "https://docs.github.com/en/rest/actions/secrets",
+    capabilities: {
+      import: false,
+      sync_out: true,
+      delete: true,
+      write_only: true,
+      granularity: ["per-key"],
+    },
+    auth: [
+      {
+        method: "github-app",
+        label: "Install the GitHub App",
+        fields: [{ name: "token", label: "GitHub App installation", sealed: true, required: true }],
+      },
+      {
+        method: "api-key",
+        label: "Access token",
+        fields: [{ name: "token", label: "Fine-grained access token", sealed: true, required: true }],
+      },
+    ],
+    config: [
+      {
+        name: "api_url",
+        label: "GitHub API URL",
+        sealed: false,
+        required: true,
+        default: "https://api.github.com",
+      },
+    ],
+    scope: [
+      { name: "owner", label: "Organization or user", sealed: false, required: true, example: "acme" },
+      { name: "repository", label: "Repository", sealed: false, required: false, example: "web" },
+    ],
+    check_scope: ["owner", "repository"],
+    options: ["repository"],
+    available: true,
+  },
+  {
     id: "render",
     name: "Render",
     category: "hosting",

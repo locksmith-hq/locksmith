@@ -148,7 +148,7 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
             .with_sync_runner(runner)
             .with_integration_check(checker)
             .with_oauth_apps(Arc::new(FixedOAuthApps {
-                providers: vec!["gitlab".into(), "render".into()],
+                providers: vec!["github".into(), "gitlab".into(), "render".into()],
                 public: "https://gw.example".into(),
             }))
             .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
@@ -2002,7 +2002,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(apps, json!({ "providers": ["gitlab"] }));
+    assert_eq!(apps, json!({ "providers": ["github", "gitlab"] }));
     let flows = format!("/v1/projects/{}/oauth-flows", s.project);
     let start = |provider: &str| {
         me().post(
@@ -2295,4 +2295,94 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         (Some("failed"), Some("denied"))
     );
     assert!(failed.get("credential_ref").is_none());
+}
+
+#[tokio::test]
+async fn a_github_app_install_is_used_only_by_a_github_app_connection_to_github_com() {
+    let s = setup("int-github-app").await;
+    let mut c = s.w.pg.admin().await;
+    let key = seal_key(&s, &mut c).await;
+    let me = || s.w.anonymous().dev(s.org);
+    let as_gateway = || {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &s.org.to_string())
+    };
+    let started = me()
+        .post(
+            &format!("/v1/projects/{}/oauth-flows", s.project),
+            json!({ "provider": "github", "environment_id": s.env }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let flow = flow_id(&s, &started).await;
+    let url = url::Url::parse(started["start_url"].as_str().unwrap()).unwrap();
+    let state = url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    as_gateway()
+        .post(
+            "/internal/v1/oauth-flows/start",
+            json!({ "state": state, "binding": started["binding"] }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    as_gateway()
+        .post(
+            "/internal/v1/oauth-flows/exchange",
+            json!({ "state": state }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let credential = Uuid::from_u128(0x0198_c0de_9999_7000_8000_0000_0000_0001);
+    as_gateway()
+        .put(
+            &format!("/internal/v1/oauth-flows/{flow}"),
+            json!({ "token_set": token_set(credential, key) }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let by_ref = json!({ "credential_ref": ls_control_plane::public_id::to_ref(credential) });
+    let conn = |method: &str, cred: Value, config: Value| {
+        json!({
+            "project_id": s.project,
+            "name": "GitHub",
+            "provider": "github",
+            "auth_method": method,
+            "config": config,
+            "credentials": { "token": cred },
+            "check_scope": { "owner": "acme", "repository": "web" },
+        })
+    };
+    // Never as a typed token, never from a project secret, never toward another host than GitHub's own API.
+    for bad in [
+        conn("api-key", by_ref.clone(), json!({})),
+        conn(
+            "github-app",
+            json!({ "secret_id": s.token_secret }),
+            json!({}),
+        ),
+        conn(
+            "github-app",
+            by_ref.clone(),
+            json!({ "api_url": "https://github.attacker.example/api/v3" }),
+        ),
+    ] {
+        let refused = me()
+            .post("/v1/connections", bad)
+            .await
+            .expect(StatusCode::BAD_REQUEST)
+            .body;
+        assert!(
+            !refused["detail"].as_str().unwrap().contains("check_scope"),
+            "{refused}"
+        );
+    }
+    me().post("/v1/connections", conn("github-app", by_ref, json!({})))
+        .await
+        .expect(StatusCode::CREATED);
 }

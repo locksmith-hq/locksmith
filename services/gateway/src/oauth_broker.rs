@@ -52,6 +52,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::decrypt::{ControlPlane, Decryptor, Unwrapper};
+use crate::github_app::{self, GithubApp};
 use crate::reseal::ResealStore;
 use crate::sync_run::ManifestLookup;
 
@@ -75,10 +76,11 @@ pub struct App {
     pub client_secret: SecretString,
 }
 
-/// The install's OAuth apps, by provider id. No `Debug`.
+/// The install's OAuth apps, by provider id, and its GitHub App. No `Debug`.
 #[derive(Default)]
 pub struct Apps {
     apps: BTreeMap<String, App>,
+    github: Option<GithubApp>,
 }
 
 /// `LOCKSMITH_OAUTH_GITLAB` for `gitlab`.
@@ -121,7 +123,19 @@ impl Apps {
                 (Some(_), None) => return Err(secret_var),
             }
         }
-        Ok(Self { apps })
+        let github = GithubApp::from_lookup(&get)?;
+        Ok(Self { apps, github })
+    }
+
+    /// The GitHub App given directly (tests).
+    pub fn with_github(mut self, app: GithubApp) -> Self {
+        self.github = Some(app);
+        self
+    }
+
+    /// The install's GitHub App, if it has one.
+    pub fn github(&self) -> Option<&GithubApp> {
+        self.github.as_ref()
     }
 
     /// Apps given directly (tests).
@@ -136,8 +150,14 @@ impl Apps {
         self
     }
 
+    /// The providers a connection can sign in to through this gateway: OAuth apps, and `github` with the GitHub App.
     pub fn ids(&self) -> Vec<String> {
-        self.apps.keys().cloned().collect()
+        let mut ids: Vec<String> = self.apps.keys().cloned().collect();
+        if self.github.is_some() && !ids.iter().any(|i| i == github_app::PROVIDER) {
+            ids.push(github_app::PROVIDER.to_owned());
+            ids.sort();
+        }
+        ids
     }
 
     pub fn get(&self, provider: &str) -> Option<&App> {
@@ -145,7 +165,7 @@ impl Apps {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.apps.is_empty()
+        self.apps.is_empty() && self.github.is_none()
     }
 }
 
@@ -230,6 +250,11 @@ struct CallbackQuery {
     code: Option<String>,
     #[serde(default)]
     error: Option<String>,
+    /// GitHub App installs: the installation GitHub says was made, and `install`, `update` or `request`.
+    #[serde(default)]
+    installation_id: Option<String>,
+    #[serde(default)]
+    setup_action: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -363,6 +388,15 @@ async fn start(
         Err("expired") => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
+    if let (github_app::PROVIDER, Some(app)) = (flow.provider.as_str(), state.apps.github()) {
+        let Ok(location) = app.install_url(&open.state) else {
+            return StatusCode::CONFLICT.into_response();
+        };
+        tracing::info!(org.id = %org, flow.id = %flow.flow_id, provider = %flow.provider, "github app install sent to github");
+        let mut resp = Json(Location { location }).into_response();
+        no_store(resp.headers_mut());
+        return resp;
+    }
     let (Some(app), Some(m)) = (
         state.apps.get(&flow.provider),
         (state.manifests)(&flow.provider),
@@ -480,6 +514,9 @@ async fn exchange(
         (Some(c), None) if !c.is_empty() && c.len() <= 2048 => c,
         _ => return Err("provider_error"),
     };
+    if flow.provider == github_app::PROVIDER {
+        return install(state, cp, org, flow, q, code).await;
+    }
     let app = state.apps.get(&flow.provider).ok_or("not_configured")?;
     let m = (state.manifests)(&flow.provider).ok_or("not_configured")?;
     let ep = endpoints(&m).ok_or("not_configured")?;
@@ -499,6 +536,46 @@ async fn exchange(
     .await
     .map_err(|e| if e == "auth" { "exchange" } else { e })?;
     seal_token_set(cp, state.unwrapper.as_ref(), org, flow.environment_id, &set).await
+}
+
+/// A GitHub App install coming back: keep the installation the user can reach (see [`crate::github_app`]).
+async fn install(
+    state: &BrokerState,
+    cp: &ControlPlane,
+    org: Uuid,
+    flow: &FlowExchange,
+    q: &CallbackQuery,
+    code: &str,
+) -> Result<SealedSet, &'static str> {
+    let app = state.apps.github().ok_or("not_configured")?;
+    // An organization member who may not install asks an owner to; nothing is installed yet.
+    if q.setup_action.as_deref() == Some("request") {
+        return Err("requested");
+    }
+    let installation_id = q
+        .installation_id
+        .as_deref()
+        .and_then(|i| i.parse::<u64>().ok())
+        .filter(|i| *i > 0)
+        .ok_or("provider_error")?;
+    let id = app.verify(&state.http, code, installation_id).await?;
+    let mut out = Zeroizing::new(Vec::with_capacity(64));
+    serde_json::to_writer(
+        &mut *out,
+        &github_app::Installation {
+            github_installation_id: id,
+        },
+    )
+    .map_err(|_| "seal")?;
+    let value = SecretBytes::new(std::mem::take(&mut *out));
+    seal_value(
+        cp,
+        state.unwrapper.as_ref(),
+        org,
+        flow.environment_id,
+        value,
+    )
+    .await
 }
 
 /// Claim a flow by its state at `path`: `Err` is the page's reason.
@@ -656,6 +733,17 @@ async fn seal_token_set(
     environment_id: Uuid,
     set: &TokenSet,
 ) -> Result<SealedSet, &'static str> {
+    seal_value(cp, unwrapper, org, environment_id, set.to_bytes()?).await
+}
+
+/// Seal `value` as version 1 of a fresh id to the environment's X-Wing seal key.
+async fn seal_value(
+    cp: &ControlPlane,
+    unwrapper: &dyn Unwrapper,
+    org: Uuid,
+    environment_id: Uuid,
+    value: SecretBytes,
+) -> Result<SealedSet, &'static str> {
     let credential_id = Uuid::new_v4();
     let binding = |purpose| Binding {
         org_id: *org.as_bytes(),
@@ -663,7 +751,6 @@ async fn seal_token_set(
         version: 1,
         purpose,
     };
-    let value = set.to_bytes()?;
     let sealed = seal_version(&binding(Purpose::SecretPayload), &value).map_err(|_| "seal")?;
     drop(value);
     let (ciphertext, dek) = sealed.into_parts();
@@ -928,6 +1015,14 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
         Err("not_configured") => (
             "Sign-in not set up",
             "This install has no OAuth app for this provider. Use a token instead.",
+        ),
+        Err("requested") => (
+            "Install requested",
+            "An owner of the organization must approve the install first. Connect again once they have.",
+        ),
+        Err("not_installed" | "not_this_app") => (
+            "Not connected",
+            "Your GitHub account cannot reach that installation. Start again from Locksmith.",
         ),
         Err(_) => (
             "Not signed in",

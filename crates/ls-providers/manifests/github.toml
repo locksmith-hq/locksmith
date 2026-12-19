@@ -18,6 +18,13 @@ write_only = true
 allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
 case = "upper"
 
+# Connect by installing the install's GitHub App on an organization or account (github.com only): the gateway mints a
+# short-lived installation token for each run with the app's key (services/gateway/src/github_app.rs).
+[[auth]]
+method = "github-app"
+label = "Install the GitHub App"
+fields = [{ name = "token", label = "GitHub App installation", secret = true }]
+
 [[auth]]
 method = "api-key"
 label = "Access token"

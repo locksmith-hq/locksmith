@@ -21,7 +21,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use ls_providers::Manifest;
-use ls_providers::manifest::{Adapter, AuthMode, Field, Granularity};
+use ls_providers::manifest::{Adapter, Field, Granularity};
 use ls_providers::runtime::{Deletion, Existing};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -323,7 +323,7 @@ fn check_credentials(
             Some(c) => {
                 let c = match (f.secret, &c.secret_id, &c.credential_ref, &c.text) {
                     // An OAuth sign-in is the token set the sign-in stored, never a secret of the project.
-                    (true, Some(_), None, None) if auth.method == AuthMode::Oauth2 => {
+                    (true, Some(_), None, None) if auth.method.is_brokered() => {
                         return Err(ApiError::validation(format!(
                             "`credentials.{}` is an OAuth sign-in: give the `credential_ref` the sign-in made",
                             f.name
@@ -446,6 +446,13 @@ pub(crate) struct SignIn<'a> {
     pub connection_id: Option<Uuid>,
 }
 
+/// Whether `method` of `m` is a sign-in made through the gateway's broker (OAuth or a GitHub App install).
+fn is_brokered(m: &Manifest, method: &str) -> bool {
+    m.auth
+        .iter()
+        .any(|a| a.method.as_str() == method && a.method.is_brokered())
+}
+
 /// An OAuth sign-in reaches only the provider's own hosts: a setting that names where requests go (`config:` in the
 /// manifest's `egress`) keeps its default, so no one who manages the project can point a token set someone else signed
 /// in for at a host of their own.
@@ -454,7 +461,7 @@ fn check_oauth_config(
     method: &str,
     config: &BTreeMap<String, String>,
 ) -> Result<(), ApiError> {
-    if method != AuthMode::Oauth2.as_str() {
+    if !is_brokered(m, method) {
         return Ok(());
     }
     for name in m.egress.iter().filter_map(|e| e.strip_prefix("config:")) {
@@ -490,7 +497,7 @@ async fn check_credential_secrets(
         connection_id,
     } = sign_in;
     check_oauth_config(&*manifest(provider)?, method, config)?;
-    let oauth = (method == AuthMode::Oauth2.as_str()).then_some(provider);
+    let oauth = is_brokered(&*manifest(provider)?, method).then_some(provider);
     let mut typed: Vec<Uuid> = creds
         .values()
         .filter_map(|c| c.credential_ref.as_deref().and_then(credential_id))

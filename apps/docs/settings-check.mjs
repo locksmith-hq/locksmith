@@ -37,6 +37,14 @@ const READ_ELSEWHERE = {
     "services/gateway/src/oauth_broker.rs",
     'format!("{prefix}_CLIENT_SECRET")',
   ],
+  LOCKSMITH_GITHUB_APP_ID: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_SLUG: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_CLIENT_ID: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_CLIENT_SECRET: [
+    "services/gateway/src/github_app.rs",
+    'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"',
+  ],
+  LOCKSMITH_GITHUB_APP_PRIVATE_KEY: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
   LOCKSMITH_LOG_REDACT_FIELDS: ["crates/ls-redact/src/shapes.rs", 'EXTRA_ENV: &str = "LOCKSMITH_LOG_REDACT_FIELDS"'],
   LOCKSMITH_LOG_PERSONAL_DATA: [
     "crates/ls-redact/src/shapes.rs",

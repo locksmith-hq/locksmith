@@ -20,6 +20,7 @@ pub mod decrypt;
 pub mod delivery;
 pub mod egress;
 pub mod git;
+pub mod github_app;
 pub mod grants;
 pub mod http_auth;
 pub mod http_client;

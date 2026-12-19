@@ -440,6 +440,10 @@ pub(crate) struct SignIn<'a> {
     pub method: &'a str,
     pub config: &'a BTreeMap<String, String>,
     pub creds: &'a BTreeMap<String, CredentialRef>,
+    /// Who saves or checks it: an OAuth sign-in acts as the person who signed in, so only they may name it.
+    pub caller: Option<Uuid>,
+    /// The saved connection it replaces or checks, whose own OAuth sign-ins stay usable by any manager.
+    pub connection_id: Option<Uuid>,
 }
 
 /// An OAuth sign-in reaches only the provider's own hosts: a setting that names where requests go (`config:` in the
@@ -482,6 +486,8 @@ async fn check_credential_secrets(
         method,
         config,
         creds,
+        caller,
+        connection_id,
     } = sign_in;
     check_oauth_config(&*manifest(provider)?, method, config)?;
     let oauth = (method == AuthMode::Oauth2.as_str()).then_some(provider);
@@ -492,19 +498,45 @@ async fn check_credential_secrets(
     typed.sort_unstable();
     typed.dedup();
     if !typed.is_empty() {
+        // An OAuth sign-in is a whole account at the provider: only the person who signed in may name it in a
+        // connection, or point it at another target. One the saved connection already names stays usable as it is.
+        let kept: Vec<Uuid> = match connection_id {
+            Some(id) if oauth.is_some() => {
+                let saved: Option<String> = sql::query_scalar(
+                    "SELECT credentials::text FROM integration_connections WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_optional(&mut *c)
+                .await?;
+                let saved: serde_json::Value = saved
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default();
+                saved
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|o| o.values())
+                    .filter_map(|v| v.get("credential_ref").and_then(|r| r.as_str()))
+                    .filter_map(credential_id)
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let found: i64 = sql::query_scalar(
             "SELECT count(*) FROM integration_credentials \
-             WHERE project_id = $1 AND id = ANY($2) AND provider IS NOT DISTINCT FROM $3",
+             WHERE project_id = $1 AND id = ANY($2) AND provider IS NOT DISTINCT FROM $3 \
+               AND ($3 IS NULL OR created_by IS NOT DISTINCT FROM $4 OR id = ANY($5))",
         )
         .bind(project_id)
         .bind(&typed)
         .bind(oauth)
+        .bind(caller)
+        .bind(&kept)
         .fetch_one(&mut *c)
         .await?;
         if usize::try_from(found).unwrap_or_default() != typed.len() {
             return Err(ApiError::validation(match oauth {
                 Some(_) => {
-                    "a `credential_ref` in `credentials` is not a sign-in to this provider for this project"
+                    "a `credential_ref` in `credentials` is not your own sign-in to this provider for this project"
                 }
                 None => {
                     "a `credential_ref` in `credentials` is not a token sealed for this project"
@@ -931,6 +963,7 @@ async fn verify(
         )
     })?;
     let org_id = org.org_id;
+    let me = org.user;
     let access = state.access(org);
     let picker = draft.options_field.is_some();
     let health = draft.health.then_some(draft.connection_id).flatten();
@@ -947,6 +980,8 @@ async fn verify(
                         method: &draft.auth_method,
                         config: &draft.config,
                         creds: &draft.credentials,
+                        caller: me,
+                        connection_id: draft.connection_id,
                     },
                 )
                 .await?;
@@ -1167,6 +1202,8 @@ pub async fn create_connection(
                         method: &input.auth_method,
                         config: &config,
                         creds: &creds,
+                        caller: me,
+                        connection_id: None,
                     },
                 )
                 .await?;
@@ -1351,6 +1388,7 @@ pub async fn update_connection(
 ) -> Result<Json<Connection>, ApiError> {
     let org_id = org.org_id;
     let actor = org.actor();
+    let me = org.user;
     let binder = org;
     // A change of settings or sign-in is checked first (CV-1): the gateway signs in with the new ones before they are
     // saved. A rename alone needs no check.
@@ -1451,6 +1489,8 @@ pub async fn update_connection(
                         method: &current.auth_method,
                         config: &config,
                         creds: &creds,
+                        caller: me,
+                        connection_id: Some(connection_id),
                     },
                 )
                 .await?;

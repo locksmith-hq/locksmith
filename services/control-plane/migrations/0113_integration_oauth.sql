@@ -24,6 +24,9 @@ CREATE TABLE integration_oauth_flows (
     provider       text        NOT NULL CHECK (provider ~ '^[a-z0-9-]{1,64}$'),
     -- SHA-256 of the state the popup carries: the state itself is never stored.
     state_hash     bytea       NOT NULL UNIQUE CHECK (length(state_hash) = 32),
+    -- SHA-256 of the binding the console hands the popup by `postMessage` from its own origin, so only the browser
+    -- that started the sign-in can send it to the provider (a forwarded start link goes nowhere).
+    binding_hash   bytea       NOT NULL CHECK (length(binding_hash) = 32),
     -- PKCE (RFC 7636): sent to the provider only with the code, by the gateway. Emptied when the flow ends.
     code_verifier  text        NOT NULL,
     -- `created`: waiting for the popup; `started`: at the provider; `exchanging`: the gateway is turning the code

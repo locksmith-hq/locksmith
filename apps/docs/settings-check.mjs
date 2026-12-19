@@ -31,6 +31,12 @@ const READ_ELSEWHERE = {
   RUST_LOG: ["crates/ls-service/src/telemetry/settings.rs", 'RUST_LOG_ENV: &str = "RUST_LOG"'],
   LOCKSMITH_ENVIRONMENT: ["crates/ls-service/src/telemetry/mod.rs", 'ENVIRONMENT_ENV: &str = "LOCKSMITH_ENVIRONMENT"'],
   LOCKSMITH_EDITION: ["crates/ls-service/src/telemetry/mod.rs", 'EDITION_ENV: &str = "LOCKSMITH_EDITION"'],
+  // One pair per provider with an OAuth sign-in, built from the provider id.
+  "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID": ["services/gateway/src/oauth_broker.rs", 'format!("{prefix}_CLIENT_ID")'],
+  "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET": [
+    "services/gateway/src/oauth_broker.rs",
+    'format!("{prefix}_CLIENT_SECRET")',
+  ],
   LOCKSMITH_LOG_REDACT_FIELDS: ["crates/ls-redact/src/shapes.rs", 'EXTRA_ENV: &str = "LOCKSMITH_LOG_REDACT_FIELDS"'],
   LOCKSMITH_LOG_PERSONAL_DATA: [
     "crates/ls-redact/src/shapes.rs",

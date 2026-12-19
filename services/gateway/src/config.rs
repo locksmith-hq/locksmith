@@ -1122,6 +1122,11 @@ impl Config {
         if !oauth_apps.is_empty() && public_url.is_none() {
             return Err(ConfigError::Missing(ENV_PUBLIC_URL));
         }
+        // ...and the console's origin: a sign-in goes on to the provider only with the binding the console hands the
+        // popup from that origin.
+        if !oauth_apps.is_empty() && console_url.is_none() {
+            return Err(ConfigError::Missing(ENV_CONSOLE_URL));
+        }
 
         Ok(Self {
             public_url,

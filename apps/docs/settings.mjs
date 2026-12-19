@@ -780,6 +780,21 @@ export const settings = [
       "The console's `https` address. Set, an agent whose call waits for approval gets a link to the request, and one whose server has no credential gets a link to the server's settings.",
   },
   {
+    name: "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID",
+    group: "gateway",
+    default: "unset: that provider signs in with a token only",
+    meaning:
+      "The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com.",
+  },
+  {
+    name: "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET",
+    group: "gateway",
+    secret: true,
+    default: "unset",
+    meaning:
+      "That app's client secret. Only the gateway holds it: it exchanges the code and refreshes the tokens, and seals the tokens to the project's environment key, so the server and the browser never see them. Set both halves or neither.",
+  },
+  {
     name: "LOCKSMITH_GATEWAY_MCP_STATE_KEY",
     group: "gateway",
     secret: true,

@@ -442,20 +442,20 @@ pub async fn authorize(
                 plans::room(c, org_id, Counted::Agents).await?;
                 let name = free_name(c, &a.client.name).await?;
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind, owner_user_id) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                    "INSERT INTO agents (id, org_id, name, description, kind, owner_user_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6)",
                 )
                 .bind(agent_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Connected from {} on the console", a.client.name))
-                .bind(enrollment_hash)
                 // The person who allowed it owns it; the dev org header has no person, so its agent is a
                 // service agent.
                 .bind(if org.user.is_some() { "user" } else { "service" })
                 .bind(org.user)
                 .execute(&mut *c)
                 .await?;
+                agents::new_secret(c, agent_id, &enrollment_hash, None).await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
                 // A person's agent that follows the person gets its keys from the person's access when it uses
                 // them (agent data model v2, DM-3): no copies. One narrowed to some keys, and a service agent (no
@@ -738,20 +738,17 @@ async fn exchange(
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
                 // The sign-in lasts the workspace's agent sign-in length, counted from now: a
                 // leaked refresh token still ends, however often it is used.
-                let updated = sql::query(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now(), \
-                       signed_in_until = now() + make_interval(days => \
-                         (SELECT agent_sign_in_days FROM orgs WHERE id = agents.org_id)), \
-                       sign_in_reminded_at = NULL \
-                     WHERE id = $1",
+                let days: Option<i32> = sql::query_scalar(
+                    "UPDATE agents SET updated_at = now() WHERE id = $1 \
+                     RETURNING (SELECT agent_sign_in_days FROM orgs WHERE id = agents.org_id)",
                 )
                 .bind(agent_id)
-                .bind(hash)
-                .execute(&mut *c)
+                .fetch_optional(&mut *c)
                 .await?;
-                if updated.rows_affected() == 0 {
+                let Some(days) = days else {
                     return Err(TokenError::Grant("the agent no longer exists"));
-                }
+                };
+                agents::new_secret(c, agent_id, &hash, Some(days)).await?;
                 // Fail closed: the refresh token is handed out only once the change is on the
                 // ledger.
                 let event = audit::agent_rotated(Actor::Agent(agent_id), agent_id);
@@ -761,7 +758,7 @@ async fn exchange(
                     .and_then(|s| s.mint(agent_id, org_id, OffsetDateTime::now_utc()).ok())
                     .ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
                 // A new sign-in is a new connection: its own session, on the credential the
-                // sign-in just started (the `agents` trigger made it, 0108).
+                // sign-in just started.
                 let credential: Option<Uuid> = sql::query_scalar(
                     "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL \
                        AND kind IN ('secret', 'oauth')",

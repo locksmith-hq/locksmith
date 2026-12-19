@@ -196,7 +196,7 @@ pub async fn member(w: &World, org: Uuid, subject: &str, role: &str) -> Uuid {
 pub async fn agent(w: &World, org: Uuid, name: &str, person: Option<Uuid>) -> Uuid {
     let mut c = w.pg.admin().await;
     let id: Uuid = sql::query_scalar(
-        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, $2, '$argon2id$stub') \
+        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
          RETURNING id",
     )
     .bind(org)
@@ -204,6 +204,12 @@ pub async fn agent(w: &World, org: Uuid, name: &str, person: Option<Uuid>) -> Uu
     .fetch_one(&mut c)
     .await
     .unwrap();
+    // Its secret, as an enrolled agent has.
+    sql::query("SELECT agent_new_secret($1, '$argon2id$stub', NULL)")
+        .bind(id)
+        .execute(&mut c)
+        .await
+        .unwrap();
     if let Some(p) = person {
         sql::query(
             "INSERT INTO agent_profiles (org_id, agent_id, connected_by, connected_at) \

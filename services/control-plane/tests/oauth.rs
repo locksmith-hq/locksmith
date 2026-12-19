@@ -662,17 +662,18 @@ async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
     // 90 days by default, from now.
     let mut c = w.pg.admin().await;
     let days: f64 = sql::query_scalar(
-        "SELECT extract(epoch FROM signed_in_until - now())::float8 / 86400 FROM agents WHERE id = $1",
+        "SELECT extract(epoch FROM expires_at - now())::float8 / 86400 FROM agent_credentials \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
     )
     .bind(a.agent)
     .fetch_one(&mut c)
     .await
     .unwrap();
     assert!((89.9..=90.0).contains(&days), "{days}");
-    // Agent data model v2: the sign-in is the agent's live `oauth` credential, ending with it.
+    // Agent data model v2: the sign-in is the agent's live `oauth` credential, with an end.
     let (kind, same_end): (String, bool) = sql::query_as(
-        "SELECT cr.kind, cr.expires_at = a.signed_in_until FROM agent_credentials cr \
-         JOIN agents a ON a.id = cr.agent_id WHERE cr.agent_id = $1 AND cr.revoked_at IS NULL",
+        "SELECT cr.kind, cr.expires_at IS NOT NULL FROM agent_credentials cr \
+         WHERE cr.agent_id = $1 AND cr.revoked_at IS NULL",
     )
     .bind(a.agent)
     .fetch_one(&mut c)
@@ -723,11 +724,14 @@ async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
     token(&w, &again).await.expect(StatusCode::OK);
 
     // Past its end: refused, and the agent must sign in again.
-    sql::query("UPDATE agents SET signed_in_until = now() - interval '1 second' WHERE id = $1")
-        .bind(a.agent)
-        .execute(&mut c)
-        .await
-        .unwrap();
+    sql::query(
+        "UPDATE agent_credentials SET expires_at = now() - interval '1 second' \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
     let r = token(&w, &again).await.expect(StatusCode::BAD_REQUEST);
     assert_eq!(
         r.body,

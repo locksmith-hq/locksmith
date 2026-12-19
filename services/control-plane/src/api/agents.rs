@@ -314,6 +314,23 @@ macro_rules! agent_cols {
     };
 }
 
+/// A new secret or sign-in for the agent (`agent_new_secret`, migration 0117): the live one is revoked and a new one
+/// starts, carrying its address allow-list. `oauth_days`: an MCP client's sign-in of that many days. Answers the new
+/// credential's id; none for a platform agent or one that is gone.
+pub(crate) async fn new_secret(
+    c: &mut sqlx_postgres::PgConnection,
+    agent_id: Uuid,
+    hash: &str,
+    oauth_days: Option<i32>,
+) -> sql::Result<Option<Uuid>> {
+    sql::query_scalar("SELECT agent_new_secret($1, $2, $3)")
+        .bind(agent_id)
+        .bind(hash)
+        .bind(oauth_days)
+        .fetch_one(c)
+        .await
+}
+
 /// Grant columns, from `agent_grants g` joined with `secrets s`.
 macro_rules! grant_cols {
     () => {
@@ -438,23 +455,22 @@ pub async fn create(
             Box::pin(async move {
                 plans::room(c, org.org_id, Counted::Agents).await?;
                 let row = sql::query(concat!(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, created_by, kind, expires_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, 'service', $7) RETURNING ",
+                    "INSERT INTO agents (id, org_id, name, description, created_by, kind, expires_at) \
+                     VALUES ($1, $2, $3, $4, $5, 'service', $6) RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
                 .bind(org.org_id)
                 .bind(input.name)
                 .bind(input.description)
-                .bind(hash)
                 .bind(org.user)
                 .bind(input.expires_at)
                 .fetch_one(&mut *c)
                 .await?;
                 let agent = agent_from_row(&row)?;
+                new_secret(c, agent_id, &hash, None).await?;
                 if let Some(cidrs) = cidrs {
-                    // On the secret credential the insert made (0108's trigger). A range with host bits set is
-                    // refused by the cast.
+                    // On the secret credential just made. A range with host bits set is refused by the cast.
                     sql::query(
                         "UPDATE agent_credentials SET allowed_cidrs = $2::text[]::cidr[] \
                          WHERE agent_id = $1 AND revoked_at IS NULL",
@@ -654,16 +670,14 @@ pub async fn rotate_enrollment(
             Box::pin(async move {
                 agent_rights::require_agent_remover(c, &org, agent_id).await?;
                 let row = sql::query(concat!(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now(), \
-                       signed_in_until = NULL, sign_in_reminded_at = NULL \
-                     WHERE id = $1 RETURNING ",
+                    "UPDATE agents SET updated_at = now() WHERE id = $1 RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
-                .bind(hash)
                 .fetch_optional(&mut *c)
                 .await?;
                 let agent = one(row, agent_from_row)?;
+                new_secret(c, agent_id, &hash, None).await?;
                 audit::append(c, org.org_id, &audit::agent_rotated(org.actor(), agent_id)).await?;
                 Ok::<_, ApiError>(agent)
             })

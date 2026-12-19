@@ -96,7 +96,7 @@ async fn one_agent_on_every_server_for_its_people_its_projects_and_admins_only()
     let carols = agent(&w, x.id, "carols", Some(carol)).await;
     let ci = agent(&w, x.id, "ci", None).await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id) \
          SELECT org_id, $2, id FROM projects WHERE id = $1",
         &[shop, ci],
     )

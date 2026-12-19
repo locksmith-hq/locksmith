@@ -85,7 +85,7 @@ async fn secrets_in(w: &World, id: Uuid) -> Org {
 async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, $2, '$argon2id$stub') \
+        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
          RETURNING id",
     )
     .bind(org)

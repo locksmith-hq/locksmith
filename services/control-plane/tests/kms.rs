@@ -65,7 +65,7 @@ async fn start_with(kms: bool) -> T {
     .await
     .unwrap();
     let agent: Uuid = sql::query_scalar(
-        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, 'billing-bot', '$argon2id$stub') RETURNING id",
+        "INSERT INTO agents (org_id, name) VALUES ($1, 'billing-bot') RETURNING id",
     )
     .bind(org)
     .fetch_one(&mut c)

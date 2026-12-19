@@ -116,10 +116,7 @@ impl Cast {
             .await
             .get("id");
         self.w
-            .exec(
-                "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, 'a', '$argon2id$placeholder')",
-                &[org],
-            )
+            .exec("INSERT INTO agents (org_id, name) VALUES ($1, 'a')", &[org])
             .await;
         self.w
             .exec(

@@ -474,7 +474,6 @@ async fn platform_agent(
     let platform_workspace = display_claim(claims, "workspace", 256);
     let nickname = display_claim(claims, "nickname", 64);
     let new_id = Uuid::now_v7();
-    let (_, enrollment_hash) = super::agents::new_enrollment(org_id, new_id).await?;
     let (registration, issuer) = (reg.id, issuer.to_owned());
     state
         .db()
@@ -538,14 +537,13 @@ async fn platform_agent(
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind) \
-                     VALUES ($1, $2, $3, $4, $5, 'platform')",
+                    "INSERT INTO agents (id, org_id, name, description, kind) \
+                     VALUES ($1, $2, $3, $4, 'platform')",
                 )
                 .bind(new_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Signs in with grants from {host}"))
-                .bind(enrollment_hash)
                 .execute(&mut *c)
                 .await?;
                 let actor = Actor::Service(ls_audit::Code::new("control_plane"));

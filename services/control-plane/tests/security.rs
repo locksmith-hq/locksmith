@@ -74,8 +74,8 @@ async fn setup() -> Setup {
         Uuid::now_v7(),
     );
     w.exec(
-        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
-         VALUES ($1, $2, 'deploy-bot', '$argon2id$stub')",
+        "INSERT INTO agents (org_id, id, name) \
+         VALUES ($1, $2, 'deploy-bot')",
         &[bob.org, agent],
     )
     .await;

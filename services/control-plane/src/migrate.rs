@@ -587,6 +587,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_approvals",
         include_str!("../migrations/0117_agent_approvals.sql"),
     ),
+    (
+        118,
+        "agent_data_contract",
+        include_str!("../migrations/0118_agent_data_contract.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

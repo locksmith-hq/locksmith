@@ -6,23 +6,16 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useState } from "react";
-import { agents } from "../data";
+import { Fragment, createContext, useContext, useState } from "react";
+import type { Agent } from "../data";
+import { blockOf, blockedUntil, type Block } from "../AgentBlock";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { mcpAddresses } from "../agentLogin";
 import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
-import {
-  KIND_LABEL,
-  clientLabel,
-  useAgentAccess,
-  useClients,
-  useServers,
-  useTools,
-  type Layer,
-  type Tool,
-} from "./platform-store";
-import { write } from "../live";
+import { KIND_LABEL, clientLabel, useClients, useServers, useTools, type Layer, type Tool } from "./platform-store";
+import { isLive, write } from "../live";
 import "../settings.css";
 import "./platform.css";
 
@@ -94,14 +87,16 @@ function Tabs({ at }: { at: string }) {
   );
 }
 
-export function Mcp({ sub, say }: PageProps) {
+export function Mcp({ sub, say, agents }: PageProps) {
   const at = sub && TABS.some(([k]) => k === sub) ? sub : "";
   return (
-    <section>
-      {at === "" && <Overview />}
-      {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
-      {at === "clients" && <Clients say={say} />}
-    </section>
+    <AgentControl.Provider value={agents}>
+      <section>
+        {at === "" && <Overview />}
+        {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
+        {at === "clients" && <Clients say={say} />}
+      </section>
+    </AgentControl.Provider>
   );
 }
 
@@ -252,16 +247,21 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
         <SettingRow
           title={`${NAME[layer]} is ${on ? "on" : "off"}`}
           about={
-            on
-              ? `Turning it off: ${OFFING[layer]}`
-              : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
+            isLive()
+              ? "The console cannot turn the whole server off yet. Turn off its tools below instead."
+              : on
+                ? `Turning it off: ${OFFING[layer]}`
+                : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
           }
         >
-          <Switch
-            label={`${NAME[layer]} server`}
-            checked={on}
-            onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
-          />
+          {/* No endpoint turns a whole layer on or off: connected, the console offers no switch it cannot keep. */}
+          {!isLive() && (
+            <Switch
+              label={`${NAME[layer]} server`}
+              checked={on}
+              onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
+            />
+          )}
         </SettingRow>
         {offAsk && (
           <Alert variant="destructive">
@@ -365,16 +365,33 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
   );
 }
 
-function AgentTable() {
-  const [access, setAccess] = useAgentAccess();
+/** The console's agents and its block and unblock (`PageProps["agents"]`), handed past the layer tab to AgentTable. */
+export const AgentControl = createContext<PageProps["agents"]>(undefined);
+
+/**
+ * Whether each agent may use the Agent MCP. Off is the agent's block, through the console's own block (as on the
+ * Agents page), which the gateway enforces: it refuses every call the agent makes, MCP and relay, within 10 seconds.
+ */
+export function AgentTable() {
+  const control = useContext(AgentControl);
+  // A block or an unblock waiting for its confirmation: the agent, and the block it would lift.
+  const [asking, setAsking] = useState<{ name: string; lift?: NonNullable<Block> } | null>(null);
+  if (!control) return null;
+  const flip = (a: Agent, on: boolean) => {
+    const b = blockOf(a);
+    if (!on) setAsking({ name: a.name });
+    // A timed block ends on its own, so lifting it early is asked; one until unblocked is what this switch set.
+    else if (b?.until) setAsking({ name: a.name, lift: b });
+    else control.unblock(a.name);
+  };
   return (
     <>
       <h2 className="pf-h">
-        Agents <span className="n">{agents.length}</span>
+        Agents <span className="n">{control.list.length}</span>
       </h2>
       <p className="pf-lead">
-        Which enrolled agents may connect to the Agent MCP. An agent that may not connect gets no Locksmith tools at
-        all.
+        Which enrolled agents may use the Agent MCP. Turning one off blocks it until someone turns it back on: it stays
+        signed in, but the gateway refuses every call it makes within 10 seconds and its live sessions end.
       </p>
       <div className="table-wrap pf-scroll">
         <Table>
@@ -386,7 +403,7 @@ function AgentTable() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {agents.map((a) => (
+            {control.list.map((a) => (
               <TableRow key={a.name}>
                 <TableCell>
                   <span className="strong">{a.name}</span>
@@ -395,17 +412,33 @@ function AgentTable() {
                 </TableCell>
                 <TableCell className="mono">{a.machine}</TableCell>
                 <TableCell>
-                  <Switch
-                    label={`${a.name} may connect`}
-                    checked={access[a.name] ?? false}
-                    onChange={(v) => setAccess((s) => ({ ...s, [a.name]: v }))}
-                  />
+                  <Switch label={`${a.name} may connect`} checked={!blockOf(a)} onChange={(v) => flip(a, v)} />
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
+      <ConfirmDialog
+        danger={!asking?.lift}
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => {
+          if (!asking) return;
+          if (asking.lift) control.unblock(asking.name);
+          else control.block(asking.name, { duration: "indefinite" });
+        }}
+        title={
+          asking?.lift
+            ? `Lift the block on ${asking.name} ${blockedUntil(asking.lift)}?`
+            : `Block ${asking?.name ?? ""} until someone unblocks it?`
+        }
+        confirmLabel={asking?.lift ? "Unblock agent" : "Block agent"}
+      >
+        {asking?.lift
+          ? "It may use the Agent MCP and the gateway again right away, before its block would have ended."
+          : "Within 10 seconds its live sessions end and the gateway refuses every call it makes. It stays connected and signed in, and works again as soon as someone unblocks it."}
+      </ConfirmDialog>
     </>
   );
 }

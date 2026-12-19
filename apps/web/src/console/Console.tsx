@@ -1516,7 +1516,7 @@ export function Console() {
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                       )
                     ) : HubPage ? (
-                      <HubPage sub={route[1]} say={say} />
+                      <HubPage sub={route[1]} say={say} agents={{ list: agents, block, unblock }} />
                     ) : page === "upgrade" && offersUpgrade() ? (
                       <Upgrade
                         plan={planOf[at]!}
@@ -2207,7 +2207,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       </span>
                     </TableCell>
                     <TableCell>
-                      {!mayManage(u) ? (
+                      {/* No endpoint changes a pending invite's role: connected, it is shown, not offered. */}
+                      {!mayManage(u) || (u.invited && isLive()) ? (
                         u.role
                       ) : (
                         <Dropdown
@@ -2215,10 +2216,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                           value={u.role}
                           onChange={(e) =>
                             write(
-                              (r) =>
-                                u.invited
-                                  ? r.unsupported("Changing the role of a pending invite")
-                                  : r.setRole(u.email, e),
+                              (r) => r.setRole(u.email, e),
                               () => setUsers((us) => us.map((x) => (x === u ? { ...x, role: e } : x))),
                               warn,
                             )

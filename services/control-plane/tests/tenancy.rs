@@ -1038,6 +1038,57 @@ async fn updates_are_kept_with_project_and_transaction() {
         "the old rows, under their project and transaction"
     );
 
+    // A sync's runs write only bookkeeping columns, which are not kept; a change to its settings is.
+    db.with_org(a, move |c| {
+            Box::pin(async move {
+                let conn: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_connections (org_id, project_id, name, provider, auth_method)
+                     VALUES ($1, $2, 'gh', 'github', 'token') RETURNING id",
+                )
+                .bind(a)
+                .bind(pa)
+                .fetch_one(&mut *c)
+                .await?;
+                let sync: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_syncs (org_id, project_id, environment_id, connection_id, name)
+                     VALUES ($1, $2, $3, $4, 'to gh') RETURNING id",
+                )
+                .bind(a)
+                .bind(pa)
+                .bind(ea)
+                .bind(conn)
+                .fetch_one(&mut *c)
+                .await?;
+                sql::query(
+                    "UPDATE integration_syncs SET state = 'ok', stale = false, stale_since = NULL,
+                            last_run_at = now(), last_error = NULL, last_report = '{\"created\": 1}',
+                            attempts = attempts + 1, retry_at = NULL, managed = '[\"A\"]', updated_at = now()
+                      WHERE id = $1",
+                )
+                .bind(sync)
+                .execute(&mut *c)
+                .await?;
+                sql::query("UPDATE integration_syncs SET options = '{\"prefix\": \"APP_\"}' WHERE id = $1")
+                    .bind(sync)
+                    .execute(&mut *c)
+                    .await?;
+                Ok::<(), sql::Error>(())
+            })
+        })
+        .await
+        .unwrap();
+    let syncs: Vec<(String, String)> = sql::query_as(
+        "SELECT row->>'options', row->>'state' FROM changed_rows WHERE table_name = 'integration_syncs'",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        syncs,
+        [("{}".to_owned(), "ok".to_owned())],
+        "a run keeps nothing; a settings change keeps the row before it"
+    );
+
     // Deleting the project keeps the project, its environment, secret and version, each under the
     // project and the one transaction, though the cascade removed the secret before its version.
     let delete_xact: String = db

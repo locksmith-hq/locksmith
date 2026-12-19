@@ -35,8 +35,9 @@ ALTER TABLE deleted_rows
     ADD COLUMN xact_id xid8;
 ALTER TABLE deleted_rows ALTER COLUMN xact_id SET DEFAULT pg_current_xact_id();
 CREATE INDEX deleted_rows_project_idx ON deleted_rows (org_id, project_id, deleted_at) WHERE project_id IS NOT NULL;
--- Finds a row kept earlier in the same transaction (a cascade's parent) and the rows of one change.
-CREATE INDEX deleted_rows_xact_idx ON deleted_rows (xact_id) WHERE xact_id IS NOT NULL;
+-- Finds a row kept earlier in the same transaction (a cascade's parent) in one step, so a large cascade stays linear,
+-- and the rows of one change (its leading column).
+CREATE INDEX deleted_rows_xact_idx ON deleted_rows (xact_id, table_name, (row->>'id')) WHERE xact_id IS NOT NULL;
 
 CREATE TABLE changed_rows (
     id         uuid        PRIMARY KEY DEFAULT uuidv7(),
@@ -120,6 +121,10 @@ DECLARE
     i int;
 BEGIN
     FOR i IN 0 .. TG_NARGS - 1 LOOP
+        -- A misspelled or renamed column would make every bookkeeping update kept, with nothing to show it.
+        IF NOT old_row ? TG_ARGV[i] THEN
+            RAISE EXCEPTION 'keep_changed_row on %: no column %', TG_TABLE_NAME, TG_ARGV[i];
+        END IF;
         old_cmp := old_cmp - TG_ARGV[i];
         new_cmp := new_cmp - TG_ARGV[i];
     END LOOP;
@@ -155,10 +160,11 @@ $$;
 -- A secret's use stamps `last_used_at` (the gateway, on every relay).
 CREATE TRIGGER keep_changed_row AFTER UPDATE ON secrets FOR EACH ROW
     WHEN (OLD.* IS DISTINCT FROM NEW.*) EXECUTE FUNCTION keep_changed_row('last_used_at');
--- A sync's runs write its state; only its settings are restorable.
+-- A sync's runs write its state and `managed` (the remote names it wrote, which a restore does not change); only
+-- its settings are restorable.
 CREATE TRIGGER keep_changed_row AFTER UPDATE ON integration_syncs FOR EACH ROW
     WHEN (OLD.* IS DISTINCT FROM NEW.*) EXECUTE FUNCTION keep_changed_row(
-        'state', 'stale', 'stale_since', 'last_run_at', 'last_error', 'last_report', 'attempts', 'retry_at'
+        'managed', 'state', 'stale', 'stale_since', 'last_run_at', 'last_error', 'last_report', 'attempts', 'retry_at'
     );
 
 RESET ROLE;

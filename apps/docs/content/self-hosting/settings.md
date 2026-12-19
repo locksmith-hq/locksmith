@@ -41,7 +41,7 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | `LOCKSMITH_PORT` | `127.0.0.1:8080` | Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port. |
 | `LOCKSMITH_AUTH_PORT` | `127.0.0.1:8180` | Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port. |
 | `LOCKSMITH_GATEWAY_PORT` | `127.0.0.1:8081` | Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port. |
-| `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET` *secret* | unset: single sign-on off | Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](single-sign-on.md). |
+| `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET` *secret* | unset: single sign-on off | Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](../sign-in/single-sign-on.md). |
 
 ## Server
 
@@ -63,6 +63,17 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
+| `LOCKSMITH_OIDC_CLIENT_ID` | unset | The console's client at the issuer, for cookie sign-in: set, the server signs the console in itself and keeps the issuer's tokens in a session, so the browser holds only an `HttpOnly` cookie. Needs the issuer settings, `LOCKSMITH_CONSOLE_URL`, `LOCKSMITH_OIDC_AUTHORIZE_URL` and `LOCKSMITH_OIDC_TOKEN_URL`; the issuer must allow `LOCKSMITH_CONSOLE_URL/v1/auth/callback` as a redirect. Unset: the console signs in with bearer tokens. |
+| `LOCKSMITH_OIDC_CLIENT_SECRET` *secret* | unset | That client's secret, for a confidential client. Unset: a public client. |
+| `LOCKSMITH_OIDC_AUTHORIZE_URL` | unset | The issuer's authorization endpoint, as the browser reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_TOKEN_URL` | unset | The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_REVOKE_URL` | unset | The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional. |
+| `LOCKSMITH_OIDC_RESOURCE` | unset | The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience. |
+| `LOCKSMITH_REDIS_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | The Redis or Valkey store for short-lived data: today console sessions, sign-in state and 2FA codes. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade signs no one out. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. |
+| `LOCKSMITH_REDIS_KEY` *secret* | file `redis-key` | Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Made on first start, in `/data/keys`; the store sees only ciphertext. |
+| `LOCKSMITH_REDIS_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
+| `LOCKSMITH_REDIS_CLUSTER` | `false`: one server | `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none. |
+| `LOCKSMITH_REDIS_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no password (`rediss://<user>@<endpoint>:6379`), and each connection signs a short-lived token with the server's AWS credentials. |
 | `LOCKSMITH_ISSUER_ADMIN_URL` | *compose*: Keycloak inside the compose network | Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset. |
 | `LOCKSMITH_ISSUER_ADMIN_REALM` | *compose*: `locksmith` | The realm the server sets passwords in. |
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_ID` | *compose*: `locksmith-server` | The server's admin client at the sign-in service. It may only manage users. |
@@ -72,6 +83,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |
 | `LOCKSMITH_CONSOLE_OIDC_SIGNUP` | unset | `1` or `0` to show or hide the sign-up link on the sign-in page. |
+| `LOCKSMITH_CONSOLE_FAVICONS` | on | `0` turns off the Bindings page's domain icons. When on, the viewer's browser asks Google's favicon service for the icon of each public domain that has a binding; private names, IP addresses and AWS accounts are never sent. |
 | `LOCKSMITH_CONSOLE_OIDC_PROVIDERS` | `email` | The ways to sign in the console offers, comma-separated from `email`, `github` and `google`. Add `github` or `google` only after setting that provider up in the sign-in service. |
 | `LOCKSMITH_CONSOLE_DIR` | *image*: `/usr/share/locksmith/console` | Where the built web console is. Unset and missing: only the API is served. |
 | `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
@@ -80,7 +92,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
-| `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too. |
+| `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment.name`, also sent as `deployment.environment`), for example `production`. The critical-flow alerts are kept apart per environment by it. The gateway reads it too. |
 | `LOCKSMITH_EDITION` | `free` | The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too. |
 | `LOCKSMITH_UPDATE_CHECK` | `1` | `1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet. |
 | `LOCKSMITH_MCP_REGISTRY` | `1` | `1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only. |
@@ -133,6 +145,7 @@ The server makes each of these once, in `/data/keys` on the `data` volume, and r
 | `LOCKSMITH_LOCAL_CHECKPOINT_KEY` *secret* | file `checkpoint-ed25519` | Signs audit log checkpoints (Ed25519). |
 | `LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED` *secret* | file `checkpoint-ml-dsa` | Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature. |
 | `LOCKSMITH_GATEWAY_SERVICE_TOKEN` *secret* | file `gateway-service-token` | The token the gateway presents to the server. Both read the same file. At least 32 characters. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY` *secret* | file `short-lived-store-key` | Names and seals the agents' short-lived credentials the gateway keeps in the store (`LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`). At least 32 characters. |
 | `LOCKSMITH_APP_DB_PASSWORD` *secret* | file `db-app-password` | The request role's database password, set on the role at each start. Not used when `DATABASE_URL` is set. |
 
 ## Gateway
@@ -143,6 +156,10 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 |---|---|---|
 | `LOCKSMITH_GATEWAY_BIND` | *image*: `0.0.0.0:8081` | Address and port the gateway listens on inside the container. |
 | `LOCKSMITH_CONTROL_PLANE_URL` | *compose*: `http://locksmith:8080` | Where the gateway reaches the server. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | Where the gateway keeps agents' short-lived credentials and their revocations, so a restart or an upgrade neither drops them nor brings a revoked one back. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER` | `false`: one server | `true` when that store speaks only the cluster protocol (a Redis or Valkey cluster with cluster mode on). |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. |
 | `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in, and `/mcp` accepts its host in the `Host` header. |

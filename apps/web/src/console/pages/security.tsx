@@ -62,10 +62,7 @@ function FindingList() {
 
   return (
     <section>
-      <Head
-        title="Findings"
-        sub="Secrets that were found in code, builds and agent sessions, and what to do about each one."
-      />
+      <Head title="Findings" />
       <p className="sec-status" role="status">
         {open.length === 0 ? "No open findings." : `${plural(open.length, "open finding")}, ${crit} critical.`}
       </p>
@@ -185,7 +182,7 @@ function Sources({ say }: PageProps) {
   };
   return (
     <section>
-      <Head title="Sources" sub="Repositories, build logs and agent sessions that are checked for exposed secrets.">
+      <Head title="Sources">
         <Button
           variant="outline"
           type="button"
@@ -357,7 +354,7 @@ function Rules({ say }: PageProps) {
   };
   return (
     <section>
-      <Head title="Rules" sub="Decide what counts as a secret: the built-in detectors and the paths to skip." />
+      <Head title="Rules" />
       <h2 className="group-h">Built-in detectors</h2>
       <div className="table-wrap">
         <Table>
@@ -485,21 +482,7 @@ function SecuritySettings({ say }: PageProps) {
         say("Security settings saved");
       }}
     >
-      <Head
-        title="Settings"
-        sub={
-          <>
-            Choose when scans run and what happens automatically. Who is alerted about a finding is set in{" "}
-            <a
-              className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-              href="#/notifications/rules"
-            >
-              Notification rules
-            </a>
-            .
-          </>
-        }
-      />
+      <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="sec-when">
         <h2 id="sec-when">When to scan</h2>
         <SettingRow title="Scan on every push" about="Checks the new commits on every branch as soon as they arrive.">

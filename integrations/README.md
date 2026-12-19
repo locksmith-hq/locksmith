@@ -39,7 +39,7 @@ command needs.
 
 ## Claude plugin for a Locksmith gateway (no local install)
 
-`integrations/claude-gateway` is a second Claude plugin, `locksmith-gateway`, for working through a hosted or self-hosted Locksmith gateway instead of a local vault. It needs no binary: the gateway's `/mcp` is an OAuth-protected MCP server, and Claude signs in through the console's Connect page (the agent is created for the app and granted the secrets its person may use). Each deployment lists its own copy in its own marketplace with its gateway address built into `.mcp.json`, so nobody types a URL. See its README.
+`integrations/claude-gateway` is a second Claude plugin, `locksmith-gateway`, for working through a hosted or self-hosted Locksmith gateway instead of a local vault. It needs no binary: the gateway's `/mcp` is an OAuth-protected MCP server, and Claude signs in through the console's Connect page (the agent is created for the app and granted the secrets its person may use). This repository's marketplace lists it for Locksmith Cloud (`/plugin install locksmith-gateway@locksmith`); a test or self-hosted deployment lists its own copy in its own marketplace with its gateway address built into `.mcp.json`, so nobody types a URL. See its README.
 
 ## Supported agents
 

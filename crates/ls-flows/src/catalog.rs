@@ -89,6 +89,8 @@ register!(AUDIT_CHECKPOINT);
 
 /// A person signs in: the console's sign-in marker (`POST /v1/auth/sign-in`), which verifies
 /// the person's token with the issuer and records the sign-in in the audit ledger.
+/// With cookie sign-in, also the callback (`GET /v1/auth/callback`) that exchanges the issuer's
+/// code and starts the session.
 pub static AUTH_SIGN_IN: CriticalFlow = CriticalFlow {
     id: "auth.sign_in",
     name: "Sign in",

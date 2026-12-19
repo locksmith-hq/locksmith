@@ -107,10 +107,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
   };
   return (
     <section>
-      <Head
-        title="Environments"
-        sub="New projects start with these environments, in this order. Each project then keeps its own copy."
-      >
+      <Head title="Environments">
         <Button onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add environment
@@ -429,17 +426,7 @@ function EnvironmentPage({
   return (
     <section>
       <Crumbs trail={[["Environments", "#/environments"], [env]]} />
-      <Head
-        title={env}
-        sub={
-          <span className="flex flex-wrap items-center gap-2">
-            {production && <Badge className="tag-prod">Production</Badge>}
-            {isDefault
-              ? "A default environment: new projects start with it."
-              : "Not a default environment: only projects that added it have it."}
-          </span>
-        }
-      >
+      <Head title={env}>
         {!settings && (
           <Button
             onClick={() => setLinking(true)}

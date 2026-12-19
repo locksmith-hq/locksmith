@@ -13,8 +13,8 @@ the same kind of token as for a password sign-in.
 
 You need:
 
-- the [Enterprise image and a licence](enterprise.md);
-- the install on https addresses behind a [TLS proxy](reverse-proxy.md), with `LOCKSMITH_URL` and `LOCKSMITH_AUTH_URL`
+- the [Enterprise image and a licence](../self-hosting/enterprise.md);
+- the install on https addresses behind a [TLS proxy](../self-hosting/reverse-proxy.md), with `LOCKSMITH_URL` and `LOCKSMITH_AUTH_URL`
   set to them;
 - an OpenID Connect provider reachable over **https** from the `keycloak` container. A plain `http` issuer is refused;
 - a DNS domain you control, for the users who sign in through it.

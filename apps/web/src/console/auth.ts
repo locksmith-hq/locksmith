@@ -55,7 +55,7 @@ interface SignedInUser {
 }
 
 export interface AuthService {
-  /** Sign-in choices this deployment offers; all three when omitted. Cognito has no GitHub provider. */
+  /** Sign-in choices this deployment offers; all three when omitted. */
   providers?: Provider[];
   /** Handles a redirect callback if the URL carries one, then reports the state. */
   start(): Promise<void>;
@@ -74,8 +74,12 @@ export interface AuthService {
    */
   singleSignOn?: (email: string) => Promise<boolean>;
   signOut(): Promise<void>;
-  /** Current access token, or undefined when signed out or expired. */
+  /** Current access token, or undefined when signed out or expired. Always undefined with a session cookie. */
   token(): string | undefined;
+  /** Signed in by the API's session cookie (`createCookieAuth`): requests carry no token. */
+  cookie?: boolean;
+  /** The API answered 401: the session cookie ended. Back to the sign-in page. */
+  ended?: () => void;
   getState(): AuthState;
   subscribe(fn: (s: AuthState) => void): () => void;
 }
@@ -99,7 +103,7 @@ interface AuthConfig {
   apiBase?: string;
   /**
    * The ways to sign in this issuer has, from `github`, `google` and `email` (a self-hosted install's bundled sign-in
-   * has only email). Unset: every way the issuer kind can have.
+   * has only email). Unset: every way the issuer kind has by default (`offered`).
    */
   providers?: Provider[];
   /** The build has single sign-on (a paid build: its API answers `POST /v1/sso/discover`). */
@@ -186,7 +190,15 @@ const store = (s: Storage, k: string, v: string | null) => {
 };
 
 const IDP_HINTS: Partial<Record<Provider, string>> = { github: "github", google: "google" };
-const COGNITO_IDPS: Partial<Record<Provider, string>> = { google: "Google" };
+const COGNITO_IDPS: Partial<Record<Provider, string>> = { github: "GitHub", google: "Google" };
+
+/**
+ * The ways to sign in the page offers: the configured ones, else all three on Keycloak and Google and email on
+ * Cognito. Cognito brokers OIDC only, so its GitHub is a bridge a deployment adds to the pool as `GitHub` and then
+ * names in the console's providers setting.
+ */
+const offered = (configured: Provider[] | undefined, cognito: boolean): Provider[] =>
+  configured?.length ? PROVIDERS.filter((p) => configured.includes(p)) : cognito ? ["google", "email"] : [...PROVIDERS];
 
 export function createAuth(cfg: AuthConfig): AuthService {
   const base = cfg.issuer.replace(/\/$/, "");
@@ -304,9 +316,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
   };
 
   const service: AuthService = {
-    providers: (host ? (["google", "email"] as Provider[]) : [...PROVIDERS]).filter(
-      (p) => !cfg.providers?.length || cfg.providers.includes(p),
-    ),
+    providers: offered(cfg.providers, !!host),
     async start() {
       const q = new URLSearchParams(window.location.search);
       if (!(q.has("code") || q.has("error")) || !q.has("state")) {
@@ -413,6 +423,205 @@ export function createAuth(cfg: AuthConfig): AuthService {
       });
     },
     token: () => (user && !user.expired ? user.access_token : undefined),
+    getState: () => state,
+    subscribe(fn) {
+      subs.add(fn);
+      return () => {
+        subs.delete(fn);
+      };
+    },
+  };
+  current = service;
+  return service;
+}
+
+/** The header the API requires, with the session cookie, on every request that changes something (CSRF). */
+const CSRF_HEADER = "x-locksmith-csrf";
+
+/**
+ * Wraps `inner` so a request that changes something (not GET or HEAD) to `apiPrefix` on this origin carries
+ * `X-Locksmith-CSRF: 1`, which the API requires alongside the session cookie. A cross-site form or script cannot
+ * set it. Other origins (the issuer) are not touched.
+ */
+export function csrfFetch(inner: typeof fetch, apiPrefix: string, origin = location.origin): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), origin);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (url.origin !== origin || !url.pathname.startsWith(apiPrefix) || method === "GET" || method === "HEAD")
+      return inner(input, init);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    headers.set(CSRF_HEADER, "1");
+    return inner(input, { ...init, headers });
+  };
+}
+
+/** What the sign-in page says for each reason the API's callback gives (`?sign_in=`). */
+const REFUSALS: Record<string, string> = {
+  "not-invited": "This Locksmith lets in invited users only. Ask an admin for an invite, then sign in again.",
+  "email-unverified": "Verify your email address, then sign in again.",
+  failed: "Sign-in failed. Try again.",
+};
+
+/** What the sign-in page says when the API could not end the session. */
+export const SIGN_OUT_UNFINISHED =
+  "Locksmith could not end your session on this browser. Reload the page, then sign out again.";
+
+/** Set just before the browser goes to `/v1/auth/login`, so the page it comes back to records one sign-in. */
+const SIGNING_IN_KEY = "locksmith.console.signing-in";
+
+type CookieAuthConfig = Pick<
+  AuthConfig,
+  "issuer" | "clientId" | "redirectUri" | "hostedDomain" | "signUp" | "apiBase" | "providers" | "singleSignOn"
+> &
+  Pick<AuthConfig, "navigate" | "fetch" | "sleep" | "now">;
+
+/**
+ * Sign-in through the API's session cookie (the API is the OIDC client and keeps the tokens; locksmith#1189). The
+ * browser holds only an HttpOnly cookie, so a reload or a new tab is still signed in without a trip to the issuer,
+ * and the second step (2FA) proven in this session stays proven. Needs the API on this origin.
+ */
+export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
+  const api = (cfg.apiBase ?? "").replace(/\/$/, "");
+  const host = cfg.hostedDomain?.replace(/\/$/, "");
+  const navigate = cfg.navigate ?? ((u: string) => window.location.assign(u));
+  const call = cfg.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const now = cfg.now ?? (() => Date.now());
+  const post = (path: string) =>
+    call(`${api}${path}`, { method: "POST", headers: { [CSRF_HEADER]: "1" }, cache: "no-store" });
+  const here = () => safeReturnTo(window.location.pathname + window.location.search + window.location.hash);
+  let state: AuthState = { status: "loading" };
+  const subs = new Set<(s: AuthState) => void>();
+  const set = (s: AuthState) => {
+    state = s;
+    subs.forEach((f) => f(s));
+  };
+  /** Answers 503 while the API's database starts: asked again for up to `WAKE_WAIT_MS`; undefined if it never woke. */
+  const patiently = async (ask: () => Promise<Response>): Promise<Response | undefined> => {
+    const until = now() + WAKE_WAIT_MS;
+    for (let tries = 1; ; tries++) {
+      const r = await ask();
+      if (r.status !== 503) return r;
+      if (now() >= until) return undefined;
+      await sleep(Math.min(1000 * tries, 5000));
+    }
+  };
+
+  /** To the issuer through the API, `hints` being the provider hint and the login hint. */
+  const go = (hints: Record<string, string | undefined>) => {
+    const q = new URLSearchParams({ return_to: here() });
+    for (const [k, v] of Object.entries(hints)) if (v) q.set(k, v);
+    // The Locksmith Keycloak theme reads `ls_theme`; Cognito gets nothing it doesn't know.
+    if (!host) q.set("ls_theme", localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "system");
+    store(sessionStorage, SIGNING_IN_KEY, "1");
+    navigate(`${api}/v1/auth/login?${q}`);
+  };
+  const via = (provider: Provider | "sso", idp?: string) => {
+    const hint = idp ?? (provider === "sso" ? undefined : host ? COGNITO_IDPS[provider] : IDP_HINTS[provider]);
+    return hint ? { [host ? "identity_provider" : "kc_idp_hint"]: hint } : {};
+  };
+
+  const service: AuthService = {
+    cookie: true,
+    providers: offered(cfg.providers, !!host),
+    async start() {
+      // A token-era resume would send a reload to the issuer: the cookie makes it pointless.
+      store(localStorage, RESUME_KEY, null);
+      store(sessionStorage, RESUMING_KEY, null);
+      const fresh = stored(sessionStorage, SIGNING_IN_KEY) !== null;
+      store(sessionStorage, SIGNING_IN_KEY, null);
+      // The API's callback sends a sign-in it refused back here with its reason.
+      const q = new URLSearchParams(window.location.search);
+      const refused = q.get("sign_in");
+      if (refused !== null) {
+        q.delete("sign_in");
+        const rest = q.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`,
+        );
+        return set({ status: "signed-out", notice: REFUSALS[refused] ?? REFUSALS.failed });
+      }
+      try {
+        const me = await patiently(() => call(`${api}/v1/me`, { cache: "no-store" }));
+        if (!me) return set({ status: "signed-out", notice: NOT_STARTED });
+        if (me.status === 401) return set({ status: "signed-out", notice: fresh ? REFUSALS.failed : undefined });
+        // Back to a setup or invite link the install does not admit this person without: the link lets them in.
+        if (me.status === 403 && isAdmissionLink(here()))
+          return set({ status: "signed-in", user: { accessToken: "" } });
+        if (!me.ok) {
+          await post("/v1/auth/logout").catch(() => undefined);
+          return set({ status: "signed-out", notice: await rejectedNotice(me) });
+        }
+        const who = (await me.json()) as { email?: string; display_name?: string };
+        // Back from the issuer (not a reload): record auth.sign_in, which also admits a first-time user. Back from a
+        // setup or invite link, the console records it after using the link.
+        if (fresh && !isAdmissionLink(here())) {
+          const r = await patiently(() => post("/v1/auth/sign-in"));
+          if (!r || !r.ok) {
+            await post("/v1/auth/logout").catch(() => undefined);
+            return set({ status: "signed-out", notice: r ? await rejectedNotice(r) : NOT_STARTED });
+          }
+        }
+        set({ status: "signed-in", user: { accessToken: "", email: who.email, name: who.display_name } });
+      } catch {
+        set({ status: "signed-out", notice: fresh ? "Sign-in failed. Try again." : undefined });
+      }
+    },
+    signIn: async (p, loginHint) => go({ ...via(p), login_hint: loginHint }),
+    singleSignOn: cfg.singleSignOn
+      ? async (email: string) => {
+          const r = await call(`${api}/v1/sso/discover`, {
+            method: "POST",
+            headers: { "content-type": "application/json", [CSRF_HEADER]: "1" },
+            body: JSON.stringify({ email }),
+            cache: "no-store",
+          });
+          if (r.status === 400 || r.status === 422) return false;
+          if (!r.ok) throw new Error(`single sign-on lookup failed (${r.status})`);
+          const connection = ((await r.json()) as { connection?: unknown }).connection;
+          if (typeof connection !== "string" || !connection) return false;
+          go({ ...via("sso", connection), login_hint: email });
+          return true;
+        }
+      : undefined,
+    // Keycloak opens registration on `prompt=create`. Cognito serves it on its own /signup page, which the API's
+    // login does not reach: no sign-up there (the Cognito pool is invite-only by default).
+    signUp:
+      !host && (cfg.signUp ?? true)
+        ? async (loginHint?: string) => go({ prompt: "create", login_hint: loginHint })
+        : undefined,
+    async signOut() {
+      try {
+        await post("/v1/auth/sign-out"); // the audit marker, best effort
+      } catch {
+        /* best effort */
+      }
+      // Ends the session and revokes its refresh token. Until that has happened, going to the issuer's logout would
+      // bring the person back signed in, so a failure stops here and says so (a 401: the session had already ended).
+      let ended = false;
+      for (let tries = 1; tries <= 3 && !ended; tries++) {
+        const r = await post("/v1/auth/logout").catch(() => undefined);
+        ended = r !== undefined && (r.ok || r.status === 401);
+        if (!ended && tries < 3) await sleep(500 * tries);
+      }
+      if (!ended) return set({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
+      set({ status: "signed-out" });
+      // End the issuer's own session too, or the next sign-in on this browser goes through without asking. Cognito's
+      // /logout clears its domain's session for any client of the pool; it wants client_id and logout_uri.
+      const back = encodeURIComponent(cfg.redirectUri);
+      const client = encodeURIComponent(cfg.clientId);
+      navigate(
+        host
+          ? `${host}/logout?client_id=${client}&logout_uri=${back}`
+          : `${cfg.issuer.replace(/\/$/, "")}/protocol/openid-connect/logout?client_id=${client}&post_logout_redirect_uri=${back}`,
+      );
+    },
+    ended: () => {
+      if (state.status === "signed-in") set({ status: "signed-out", notice: "Your session expired. Sign in again." });
+    },
+    token: () => undefined,
     getState: () => state,
     subscribe(fn) {
       subs.add(fn);

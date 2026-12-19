@@ -145,9 +145,9 @@ function Sel({
 }
 
 /** Shown in place of a page whose reads the viewer may not make. */
-const Refused = ({ title, sub, children }: { title: string; sub: string; children: ReactNode }) => (
+const Refused = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="kms-page">
-    <Head title={title} sub={sub} />
+    <Head title={title} />
     <Empty icon="lock">{children}</Empty>
   </section>
 );
@@ -270,8 +270,6 @@ const Older = ({ log }: { log: ReturnType<typeof useKmsLog> }) =>
     </div>
   ) : null;
 
-const KEYS_SUB = "Encryption, signing and MAC keys held inside Locksmith. Agents use them without ever seeing one.";
-
 /** Every key the viewer can read, in the project in scope or in every project: a summary, filters and pages. */
 export function LiveKeys({ say, sub }: PageProps) {
   const scope = useScope().project;
@@ -313,7 +311,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   if (sub) return <LiveKeyDetail id={decodeURIComponent(sub)} say={say} />;
   if (denied)
     return (
-      <Refused title="Keys" sub={KEYS_SUB}>
+      <Refused title="Keys">
         <b>You cannot see this project&apos;s keys.</b> Ask a project admin for access.
       </Refused>
     );
@@ -370,7 +368,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   });
   return (
     <section className="kms-page">
-      <Head title="Keys" sub={KEYS_SUB}>
+      <Head title="Keys">
         <Button type="button" disabled={projectNames.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
@@ -439,7 +437,7 @@ export function LiveKeys({ say, sub }: PageProps) {
               </Field>
               <Field>
                 <FieldLabel>Rotation</FieldLabel>
-                <Dropdown name="rotation" aria-label="Rotation" defaultValue="0">
+                <Dropdown name="rotation" aria-label="Rotation" defaultValue="90">
                   {ROTATIONS.map(([n, t]) => (
                     <Option key={n} value={String(n)}>
                       {t}
@@ -546,7 +544,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
 
   if (denied)
     return (
-      <Refused title="Key" sub="A key held inside Locksmith.">
+      <Refused title="Key">
         <b>You cannot see this key.</b> Ask an admin of its project for access.
       </Refused>
     );
@@ -554,7 +552,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
     return (
       <section>
         <Crumbs trail={[["Keys", KEYS], [id]]} />
-        <Head title="No such key" sub="It may have been deleted, or the address is mistyped.">
+        <Head title="No such key">
           <Button asChild>
             <a href={KEYS}>Back to keys</a>
           </Button>
@@ -656,10 +654,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Keys", KEYS], [k.name]]} />
-        <Head
-          title={k.name}
-          sub={`${USAGE_LABEL[usage]} key, ${info.name}. It is held inside Locksmith and never shown.`}
-        >
+        <Head title={k.name}>
           <Button
             type="button"
             disabled={k.state !== "enabled" || !!busy}
@@ -971,8 +966,6 @@ function useAccess() {
   return { keys, grants, setGrants, loaded, denied, failed };
 }
 
-const CLIENTS_SUB = "The agents that may use keys, and what each one may do with them.";
-
 /** The workspace's agents, how many keys each may use and when each last used one. Names open the agent. */
 export function LiveClients({ say, sub }: PageProps) {
   const access = useAccess();
@@ -986,7 +979,7 @@ export function LiveClients({ say, sub }: PageProps) {
   if (sub) return <LiveClientDetail name={decodeURIComponent(sub)} say={say} access={access} />;
   if (access.denied)
     return (
-      <Refused title="Clients" sub={CLIENTS_SUB}>
+      <Refused title="Clients">
         <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
       </Refused>
     );
@@ -1013,7 +1006,7 @@ export function LiveClients({ say, sub }: PageProps) {
   }));
   return (
     <section className="kms-page">
-      <Head title="Clients" sub={CLIENTS_SUB}>
+      <Head title="Clients">
         <Button asChild variant="outline">
           <a href="#/access/agents">
             <Icon name="plus" />
@@ -1021,10 +1014,10 @@ export function LiveClients({ say, sub }: PageProps) {
           </a>
         </Button>
       </Head>
-      <Failed message={access.failed} />
       {access.loaded && names.length > 0 && (
         <ListFilters state={f} filters={clientFilters(all)} label="Search agents" placeholder="Agent name" />
       )}
+      <Failed message={access.failed} />
       {!access.loaded ? null : names.length === 0 ? (
         <Empty icon="s_terminal">No agents yet. Add one in Agents, then choose which keys it may use.</Empty>
       ) : shown.length === 0 ? (
@@ -1077,7 +1070,7 @@ function LiveClientDetail({
   }, [name, keys]);
   if (access.denied)
     return (
-      <Refused title={name} sub={CLIENTS_SUB}>
+      <Refused title={name}>
         <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
       </Refused>
     );
@@ -1085,7 +1078,7 @@ function LiveClientDetail({
     return (
       <section>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
-        <Head title={`No agent named ${name}`} sub="It may have been removed, or the address is mistyped.">
+        <Head title={`No agent named ${name}`}>
           <Button asChild>
             <a href={CLIENTS}>Back to clients</a>
           </Button>
@@ -1154,7 +1147,7 @@ function LiveClientDetail({
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
-        <Head title={name} sub="An agent of this workspace. It uses keys through the gateway and never holds one." />
+        <Head title={name} />
       </div>
       <Card variant="panel" className="panel block">
         <h2>About</h2>
@@ -1294,8 +1287,6 @@ function LiveClientDetail({
   );
 }
 
-const ACTIVITY_SUB = "Every operation agents ran on a key, and every change to keys and who may use them.";
-
 /** The ledger's KMS events, newest first, filtered and a page at a time over what has been read. */
 export function LiveActivity(_: PageProps) {
   const log = useKmsLog();
@@ -1310,14 +1301,14 @@ export function LiveActivity(_: PageProps) {
   }, [scope]);
   if (log.denied)
     return (
-      <Refused title="Activity" sub={ACTIVITY_SUB}>
+      <Refused title="Activity">
         <b>You cannot read the audit log.</b> Workspace owners and admins can.
       </Refused>
     );
   const { rows, links } = logOf(log.events, keys);
   return (
     <section className="kms-page">
-      <Head title="Activity" sub={ACTIVITY_SUB} />
+      <Head title="Activity" />
       <Failed message={log.failed} />
       {log.loaded && (
         <LogView
@@ -1334,12 +1325,27 @@ export function LiveActivity(_: PageProps) {
 }
 
 /** Used against a plan limit as a meter, or the count alone when the plan has no limit. */
-const PlanLine = ({ label, used, limit }: { label: string; used: number; limit: number | null }) =>
-  limit === null ? (
-    <Facts items={[{ label, value: `${used.toLocaleString()} (no limit)` }]} />
-  ) : (
-    <Meter label={label} value={used} max={limit} />
-  );
+const PlanLine = ({
+  title,
+  about,
+  used,
+  limit,
+}: {
+  title: string;
+  about: string;
+  used: number;
+  limit: number | null;
+}) => (
+  <SettingRow title={title} about={about}>
+    {limit === null ? (
+      <span className="set-fixed">
+        {used.toLocaleString()} <span className="text-muted-foreground">· No limit</span>
+      </span>
+    ) : (
+      <Meter className="w-48" label={title} value={used} max={limit} />
+    )}
+  </SettingRow>
+);
 
 /**
  * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page
@@ -1349,29 +1355,35 @@ export function LiveSettings(_: PageProps) {
   const usage = useUsage();
   return (
     <section className="kms-page kms-stack">
-      <Head title="Settings" sub="How keys are kept, and what your plan allows." />
+      <Head title="Settings" />
       <UsageNote usage={usage} />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
         <h2 id="kms-plan">Plan usage</h2>
         {usage ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
-            <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
-            {/* No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8). */}
-            {usage.operationsLimit !== null && (
-              <p className="text-muted-foreground sm:col-span-2">
-                The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
-              </p>
-            )}
-          </div>
+          <>
+            <PlanLine
+              title="Keys"
+              about="Keys in this workspace. Every key type is available on every plan."
+              used={usage.keys}
+              limit={usage.keysLimit}
+            />
+            <PlanLine
+              title="Operations this month"
+              about={
+                // No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8).
+                usage.operationsLimit === null
+                  ? "Only successful operations count."
+                  : `Only successful operations count. Resets on ${localDateTime(monthlyReset(NOW), { zone: true })}.`
+              }
+              used={usage.operations}
+              limit={usage.operationsLimit}
+            />
+          </>
         ) : (
           <p className="text-muted-foreground">
             Your plan&apos;s limits could not be read. The API still enforces them.
           </p>
         )}
-        <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan. Only successful operations count.
-        </p>
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
         <h2 id="kms-rules">Rotation and deletion</h2>

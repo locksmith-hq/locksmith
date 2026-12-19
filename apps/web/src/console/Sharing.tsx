@@ -373,14 +373,7 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
     );
   return (
     <section>
-      <Head
-        title="Secret sharing"
-        sub={
-          project
-            ? `Links to secrets in ${project}. Each link expires and has a view limit. Revoke a link to stop it working at once. Agents cannot use share links.`
-            : "Share a saved secret or a new value with someone outside this workspace through an expiring, view-limited link. Revoke a link to stop it working at once. Agents cannot use share links."
-        }
-      >
+      <Head title="Secret sharing">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Share a secret

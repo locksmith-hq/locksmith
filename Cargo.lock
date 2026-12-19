@@ -1153,6 +1153,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
+name = "crc16"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "338089f42c427b86394a5ee60ff321da23a5c89c9d89514c829687b26359fcff"
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3168,6 +3174,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "url",
  "zeroize",
 ]
@@ -3176,12 +3183,14 @@ dependencies = [
 name = "ls-control-plane"
 version = "0.1.1"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "der",
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "hmac 0.13.0",
  "http",
  "http-body-util",
  "jiff 1.0.3",
@@ -3203,6 +3212,7 @@ dependencies = [
  "ls-pki",
  "ls-providers",
  "ls-proxy",
+ "ls-redis",
  "ls-service",
  "ls-tenant-lint",
  "moka",
@@ -3409,12 +3419,12 @@ dependencies = [
  "ls-providers",
  "ls-proxy",
  "ls-redact",
+ "ls-redis",
  "ls-service",
  "pgwire",
  "proptest",
  "psl",
  "rcgen",
- "redis",
  "reqwest",
  "rmcp",
  "rustls",
@@ -3600,7 +3610,7 @@ dependencies = [
  "flate2",
  "httparse",
  "ls-redact",
- "md-5 0.10.6",
+ "md-5",
  "rcgen",
  "ring",
  "rustls",
@@ -3631,6 +3641,23 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "zeroize",
+]
+
+[[package]]
+name = "ls-redis"
+version = "0.1.1"
+dependencies = [
+ "hmac 0.13.0",
+ "ls-http",
+ "redis",
+ "rustls",
+ "sha2 0.11.1",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
  "zeroize",
 ]
 
@@ -3751,16 +3778,6 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
-
-[[package]]
-name = "md-5"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
-dependencies = [
- "cfg-if",
- "digest 0.10.7",
-]
 
 [[package]]
 name = "md-5"
@@ -4616,7 +4633,7 @@ dependencies = [
  "bytes",
  "fallible-iterator 0.2.0",
  "hmac 0.13.0",
- "md-5 0.11.0",
+ "md-5",
  "memchr",
  "rand 0.10.3",
  "sha2 0.11.1",
@@ -4933,10 +4950,14 @@ dependencies = [
  "bytes",
  "cfg-if",
  "combine",
+ "crc16",
+ "futures-channel",
  "futures-util",
  "itoa",
+ "log",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.3",
  "ryu",
  "sha1_smol",
  "socket2",
@@ -6041,7 +6062,7 @@ dependencies = [
  "hmac 0.13.0",
  "itoa",
  "log",
- "md-5 0.11.0",
+ "md-5",
  "memchr",
  "rand 0.10.3",
  "sha2 0.11.1",

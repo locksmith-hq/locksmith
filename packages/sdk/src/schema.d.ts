@@ -1032,6 +1032,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Finish a cookie sign-in */
+        get: operations["auth_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sign in to the console with a cookie session */
+        get: operations["auth_login"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the console's cookie session */
+        post: operations["auth_logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End all of the person's console sessions */
+        post: operations["auth_logout_all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/sign-in": {
         parameters: {
             query?: never;
@@ -5165,6 +5233,8 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
+            /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
+            sign_in_methods: components["schemas"]["SignInWay"][];
             /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
              *     show times in it. Null until a console saves one, and emails then show GMT.
@@ -7037,6 +7107,15 @@ export interface components {
              *     own "ask every sign-in" setting applies there.
              */
             personal: boolean;
+        };
+        /** @description One way the user can sign in: an identity of theirs at the issuer (`user_identities`). */
+        SignInWay: components["schemas"]["LoginMethod"] & {
+            /** Format: date-time */
+            added_at: string;
+            /** @description It is the one this request's token comes from. */
+            current: boolean;
+            /** @description The address its provider gave. */
+            email: string | null;
         };
         /** @description Slack is not available yet, so it is only ever `configured: false`. */
         SlackChannel: {
@@ -11531,6 +11610,173 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    auth_callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description Set by the issuer when the person did not sign in (cancelled, refused). */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_login: {
+        parameters: {
+            query?: {
+                /** @description Path on the console to come back to (`/…`); default `/`. */
+                return_to?: string;
+                /** @description Cognito: the provider to sign in with (`Google`). */
+                identity_provider?: string;
+                /** @description Keycloak: the provider to sign in with (`google`, `github`). */
+                kc_idp_hint?: string;
+                /** @description The email to fill in on the issuer's page. */
+                login_hint?: string;
+                /** @description `create` opens the issuer's sign-up page; `login` asks again even with a session there. */
+                prompt?: string;
+                /** @description The console's appearance for the issuer's page (`light`, `dark`, `system`). */
+                ls_theme?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the issuer's sign-in page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A hint or the return path is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out; the cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The CSRF header is missing */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_logout_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every session ended; the cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The CSRF header is missing */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

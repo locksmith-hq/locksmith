@@ -144,7 +144,7 @@ export function ListFilters({
 }) {
   return (
     <FilterBar key={state.gen} className="mb-4" filters={filters} defaultValue={state.picks} onChange={state.setPicks}>
-      <InputGroup className="h-8 w-64 max-[860px]:w-full">
+      <InputGroup className="h-8 w-full sm:w-64">
         <InputGroupAddon>
           <Icon name="search" />
         </InputGroupAddon>

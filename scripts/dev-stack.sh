@@ -53,7 +53,7 @@ if [ -z "$preset_file" ]; then
 fi
 
 # --- Preset keys and their defaults ------------------------------------------------------------------------------
-DESCRIPTION="" INFRA=none RUST=0 WEB=0 SITE=0 AUTH=0
+DESCRIPTION="" INFRA=none RUST=0 WEB=0 SITE=0 AUTH=0 GATEWAY=0 MOCKS=0
 API_PROXY="" KEYCLOAK_PROXY=""
 COMPOSE_FILES="" ENV_FILES="" REQUIRE_ENV="" CHECK_URLS=""
 # shellcheck disable=SC1090
@@ -85,6 +85,19 @@ for v in $REQUIRE_ENV; do [ -n "${!v:-}" ] || missing+=("$v"); done
 
 API_PROXY="${API_PROXY:-http://127.0.0.1:8080}"
 
+# The console's build settings, unless an env file set them: the dev seal key the local core signs with (only when
+# this stack runs that core; against a remote API the console must not pin it), the Keycloak issuer when dev auth is
+# off, and the gateway's address when the preset runs one.
+if [ "$WEB" = 1 ]; then
+  if [ "$INFRA" != none ]; then
+    export VITE_SEAL_VERIFYING_KEY="${VITE_SEAL_VERIFYING_KEY:-$(cat tests/playwright/stacks/dev-seal-verifying-key.b64)}"
+  fi
+  if [ "$AUTH" = 1 ]; then
+    export VITE_OIDC_ISSUER="${VITE_OIDC_ISSUER:-$LOCKSMITH_OIDC_ISSUER}" VITE_OIDC_CLIENT_ID="${VITE_OIDC_CLIENT_ID:-locksmith-web}"
+  fi
+  if [ "$GATEWAY" = 1 ]; then export VITE_GATEWAY_URL="${VITE_GATEWAY_URL:-$LOCKSMITH_GATEWAY_PUBLIC_URL}"; fi
+fi
+
 # --- Preflight: one stack at a time, every port free, every tool present -----------------------------------------
 pidfile="$logs/dev-stack.pid"
 if [ -f "$pidfile" ]; then
@@ -100,8 +113,9 @@ if [ "$INFRA" != none ]; then
   command -v docker >/dev/null || fail "docker is required for the '$preset' preset"
   docker info >/dev/null 2>&1 || fail "the Docker daemon is not running"
 fi
-if [ "$RUST" = 1 ]; then command -v cargo >/dev/null || fail "cargo is required for the '$preset' preset"; fi
+if [ "$RUST$GATEWAY" != 00 ]; then command -v cargo >/dev/null || fail "cargo is required for the '$preset' preset"; fi
 if [ "$WEB$SITE" != 00 ]; then command -v npx >/dev/null || fail "npm/npx is required for the '$preset' preset"; fi
+if [ "$MOCKS" = 1 ]; then for tool in openssl python3; do command -v "$tool" >/dev/null || fail "$tool is required for the '$preset' preset"; done; fi
 
 # Who holds a TCP port: "docker:<project>/<container>" or "<command> (pid N)"; empty when free. Docker is asked first:
 # on Linux a published port belongs to root's docker-proxy (or to no process at all), which a non-root lsof cannot see.
@@ -134,6 +148,8 @@ app_ports=()
 if [ "$RUST" = 1 ]; then app_ports+=(8080); fi
 if [ "$WEB" = 1 ]; then app_ports+=(5173); fi
 if [ "$SITE" = 1 ]; then app_ports+=(5174); fi
+if [ "$GATEWAY" = 1 ]; then app_ports+=(8090); fi
+if [ "$MOCKS" = 1 ]; then app_ports+=(9443 9444); fi
 infra_ports=()
 case "$INFRA" in
   lite) infra_ports=(5432 8200 "${LOCKSMITH_CORE_PORT:-8091}") ;;
@@ -172,7 +188,7 @@ done
 
 if [ "$plan_only" = 1 ]; then
   echo "preset $preset ($preset_file)"
-  echo "  infra=$INFRA rust=$RUST web=$WEB site=$SITE auth=$AUTH"
+  echo "  infra=$INFRA rust=$RUST web=$WEB site=$SITE auth=$AUTH gateway=$GATEWAY mocks=$MOCKS"
   if [ "$WEB" = 1 ]; then echo "  web /v1 -> $API_PROXY"; fi
   echo "  app ports free: ${app_ports[*]:-none}; infra ports: ${infra_ports[*]:-none}"
   exit 0
@@ -235,14 +251,14 @@ if [ "$INFRA" != none ]; then
   bash scripts/audit-verifier-config.sh
 fi
 
-# Run the control plane and restart it when Rust files change (watchexec or cargo-watch).
-watch_rust() { # log
+# Run a Rust server and restart it when Rust files change (watchexec or cargo-watch).
+watch_rust() { # log package bin
   local log="$1"
-  local cmd=(cargo run -q -p ls-control-plane --bin locksmith-api)
+  local cmd=(cargo run -q -p "$2" --bin "$3")
   if command -v watchexec >/dev/null; then
     watchexec -q -r -w crates -w services -w Cargo.toml -e rs,toml,sql -- "${cmd[@]}" >"$log" 2>&1 &
   elif command -v cargo-watch >/dev/null; then
-    cargo watch -q -w crates -w services -x 'run -q -p ls-control-plane --bin locksmith-api' >"$log" 2>&1 &
+    cargo watch -q -w crates -w services -x "run -q -p $2 --bin $3" >"$log" 2>&1 &
   else
     echo "dev-stack: no watchexec or cargo-watch found (brew install watchexec); the Rust side will not reload." >&2
     "${cmd[@]}" >"$log" 2>&1 &
@@ -258,27 +274,50 @@ if [ "$RUST" = 1 ]; then
   # Build in the foreground first: a cold build can take longer than the readiness wait, and its progress shows here.
   echo "dev-stack: building the control plane"
   cargo build -q -p ls-control-plane --bin locksmith-api || fail "the control plane did not build"
-  watch_rust "$logs/control-plane.log"
+  watch_rust "$logs/control-plane.log" ls-control-plane locksmith-api
   wait_for http://127.0.0.1:8080/readyz "the control plane" "$logs/control-plane.log"
+fi
+
+if [ "$MOCKS" = 1 ]; then
+  bash scripts/dev-mocks.sh --certs
+  bash scripts/dev-mocks.sh >"$logs/mocks.log" 2>&1 &
+  pids+=($!)
+fi
+
+if [ "$GATEWAY" = 1 ]; then
+  echo "dev-stack: building the gateway"
+  cargo build -q -p ls-gateway --bin locksmith-gateway || fail "the gateway did not build"
+  # One gateway for every workspace, as hosted. With the mocks it may also reach 127.0.0.1, which only a
+  # single-workspace install allows; first-use key bindings still never reach it.
+  (
+    export LOCKSMITH_GATEWAY_ORG_MODE=token OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+    if [ "$MOCKS" = 1 ]; then export LOCKSMITH_INSTALL=single LOCKSMITH_GATEWAY_INTERNAL_HOSTS=127.0.0.1; fi
+    watch_rust "$logs/gateway.log" ls-gateway locksmith-gateway
+    wait
+  ) &
+  pids+=($!)
+  wait_for http://127.0.0.1:8090/readyz "the gateway" "$logs/gateway.log"
 fi
 
 if [ "$WEB" = 1 ]; then
   (cd apps/web && VITE_API_URL=/ API_PROXY="$API_PROXY" ${KEYCLOAK_PROXY:+KEYCLOAK_PROXY="$KEYCLOAK_PROXY"} \
     exec npx vite --port 5173 --strictPort) >"$logs/web.log" 2>&1 &
   pids+=($!)
-  wait_for http://127.0.0.1:5173/ "the web console" "$logs/web.log"
+  wait_for http://localhost:5173/ "the web console" "$logs/web.log"
 fi
 
 if [ "$SITE" = 1 ]; then
   (cd apps/site && exec npm run dev) >"$logs/site.log" 2>&1 &
   pids+=($!)
-  wait_for http://127.0.0.1:5174/ "the site" "$logs/site.log"
+  wait_for http://localhost:5174/ "the site" "$logs/site.log"
 fi
 
 echo "dev-stack '$preset' is up. Logs: $logs/*.log"
 if [ "$WEB" = 1 ]; then echo "  console        http://localhost:5173  (/v1 -> $API_PROXY)"; fi
 if [ "$SITE" = 1 ]; then echo "  site           http://localhost:5174"; fi
 if [ "$RUST" = 1 ]; then echo "  control plane  http://127.0.0.1:8080"; fi
+if [ "$GATEWAY" = 1 ]; then echo "  gateway        $LOCKSMITH_GATEWAY_PUBLIC_URL  (agents: /mcp, Smith MCP: /mcp/upstream/<slug>)"; fi
+if [ "$MOCKS" = 1 ]; then echo "  mock MCP       https://127.0.0.1:9443/mcp   echo API  https://127.0.0.1:9444"; fi
 if [ "$AUTH" = 1 ]; then echo "  mail catcher   http://127.0.0.1:8025"; fi
 echo "Ctrl-C stops what this script started."
 wait

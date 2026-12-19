@@ -202,6 +202,8 @@ pub struct AppState {
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
+    console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
+    code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
 }
 
 impl AppState {
@@ -237,6 +239,8 @@ impl AppState {
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
+            console_sessions: None,
+            code_store: None,
         }
     }
 
@@ -490,6 +494,33 @@ impl AppState {
         self
     }
 
+    /// Sign the console in with cookie sessions ([`crate::console_sessions::web`]). Without it the
+    /// `/v1/auth/login` routes answer `404` and a session cookie is ignored.
+    pub fn with_console_sessions(
+        mut self,
+        sessions: crate::console_sessions::web::ConsoleSessions,
+    ) -> Self {
+        self.console_sessions = Some(Arc::new(sessions));
+        self
+    }
+
+    /// The console's cookie sessions, if configured.
+    pub fn console_sessions(&self) -> Option<&crate::console_sessions::web::ConsoleSessions> {
+        self.console_sessions.as_deref()
+    }
+
+    /// Keep 2FA codes, and the sends their limits count, in the shared session store instead of
+    /// Postgres ([`crate::second_step`]).
+    pub fn with_code_store(mut self, store: Arc<crate::console_sessions::RedisSessions>) -> Self {
+        self.code_store = Some(store);
+        self
+    }
+
+    /// The shared store 2FA codes are kept in, if any.
+    pub fn code_store(&self) -> Option<&crate::console_sessions::RedisSessions> {
+        self.code_store.as_deref()
+    }
+
     /// The agent sign-in's addresses, if configured.
     pub fn agent_oauth(&self) -> Option<&AgentOAuth> {
         self.agent_oauth.as_deref()
@@ -724,6 +755,11 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             edge.clone(),
             crate::public_id_layer::translate,
+        ))
+        // A console session cookie becomes the request's bearer token before anything reads it.
+        .layer(axum::middleware::from_fn_with_state(
+            edge.clone(),
+            crate::console_sessions::web::attach,
         ));
     #[cfg(feature = "test-uuid-responses")]
     let outer = outer.layer(axum::middleware::from_fn_with_state(
@@ -732,7 +768,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     ));
     #[cfg(not(feature = "test-uuid-responses"))]
     drop(edge);
-    outer
+    // Outermost: on Lambda, push the request's metrics before the function is frozen (no-op elsewhere).
+    outer.layer(axum::middleware::from_fn(
+        ls_service::telemetry::flush_metrics_after,
+    ))
 }
 
 /// The full application.

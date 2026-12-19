@@ -285,15 +285,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
           </span>
         );
       })(),
-      // A person's agent holds what its person may use now (GP-2); a service agent holds what it was given.
-      access: (
-        <span className="grid justify-items-start gap-0.5">
-          <Badge variant="secondary">{r.access}</Badge>
-          <span className="small text-muted-foreground">
-            {r.agent?.profile?.type === "person" ? "Through its user's access" : "Given to this agent"}
-          </span>
-        </span>
-      ),
+      access: <Badge variant="secondary">{r.access}</Badge>,
       given: <span className="text-muted-foreground">{r.g.given ? ago(r.g.given) : "Unknown"}</span>,
       expires: (
         <span
@@ -333,10 +325,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
 
   return (
     <section>
-      <Head
-        title="Grants"
-        sub="Who may use which secret: users and their agents, and service agents. A grant never hands anyone the value."
-      >
+      <Head title="Grants">
         <Button type="button" onClick={() => setGiving(true)}>
           <Icon name="plus" />
           Give access

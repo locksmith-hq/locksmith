@@ -106,7 +106,7 @@ export function Notifications({ sub, say }: PageProps) {
               <Channels say={say} unread={unread} />
             ) : (
               <>
-                <Head title="Notifications" sub="Where notifications can go. The in-app inbox is always on." />
+                <Head title="Notifications" />
                 <Tabs at="channels" unread={unread} />
                 <Locked feature="channels" />
               </>
@@ -192,69 +192,69 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     return (
       <li
         key={x.id}
-        className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border pf-row"
+        className="row grid grid-cols-[32px_minmax(0,1fr)] gap-3.5 px-4 py-3.5 not-first:border-t not-first:border-border pf-row"
         data-unread={!x.read}
         data-leaving={leaving.has(x.id) || undefined}
       >
-        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground mt-0.5">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
           <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
         </span>
-        <div>
+        <div className="pf-main">
+          {/* Where it came from and how urgent, then what happened; the actions sit beside the first line, or last on a phone. */}
+          <div className="pf-meta">
+            <span className="pf-when">
+              {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
+            </span>
+            {x.level === "urgent" && (
+              <span className="pf-flag" data-l="urgent">
+                Urgent
+              </span>
+            )}
+            {x.level === "action" && (
+              <span className="pf-flag" data-l="action">
+                Needs action
+              </span>
+            )}
+            {many && <span className="pf-flag">{many.count} times</span>}
+          </div>
           <a className="pf-title" href={`#/notifications/${x.id}`}>
             {x.title}
           </a>
-          {many && <span className="pf-flag">{many.count} times</span>}
-          {x.level === "urgent" && (
-            <span className="pf-flag" data-l="urgent">
-              Urgent
-            </span>
-          )}
-          {x.level === "action" && (
-            <span className="pf-flag" data-l="action">
-              Needs action
-            </span>
-          )}
-          <p>{x.body}</p>
-          <p className="pf-when">
-            {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
-          </p>
+          <p className="pf-body">{x.body}</p>
+          <span className="pf-acts">
+            {x.href && (
+              <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
+                <a href={x.href}>{meta.action}</a>
+              </Button>
+            )}
+            {many?.more}
+            {many && many.unread > 0 && (
+              <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
+                Mark all read
+              </Button>
+            )}
+            {/* Connected, read is for good: the API keeps no "mark unread". */}
+            {!many && !(live.on && x.read) && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
+                title={x.read ? "Move back to the inbox" : "Mark read"}
+                onClick={() => clear([x.id], !x.read)}
+              >
+                {x.read ? <Undo2 /> : <Check />}
+              </Button>
+            )}
+          </span>
         </div>
-        <span className="pf-acts">
-          {x.href && (
-            <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
-              <a href={x.href}>{meta.action}</a>
-            </Button>
-          )}
-          {many?.more}
-          {many && many.unread > 0 && (
-            <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
-              Mark all read
-            </Button>
-          )}
-          {/* Connected, read is for good: the API keeps no "mark unread". */}
-          {!many && !(live.on && x.read) && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              type="button"
-              aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
-              title={x.read ? "Move back to the inbox" : "Mark read"}
-              onClick={() => clear([x.id], !x.read)}
-            >
-              {x.read ? <Undo2 /> : <Check />}
-            </Button>
-          )}
-        </span>
       </li>
     );
   };
 
   return (
     <>
-      <Head
-        title="Notifications"
-        sub="What needs your attention across every product, newest first. Open one to see who else was told."
-      >
+      <Head title="Notifications">
         <Button
           variant="outline"
           type="button"
@@ -322,7 +322,7 @@ function Detail({ id }: { id: string }) {
   if (!x) {
     return (
       <>
-        <Head title="Notification not found" sub="It may have been removed, or the address is wrong." />
+        <Head title="Notification not found" />
         <Empty icon="search">
           <b>No notification with that address.</b> <a href="#/notifications">Back to the inbox</a>.
         </Empty>
@@ -334,7 +334,7 @@ function Detail({ id }: { id: string }) {
   return (
     <>
       <Crumbs trail={[["Notifications", "#/notifications"], [x.title]]} />
-      <Head title={x.title} sub={x.body}>
+      <Head title={x.title}>
         {x.href && (
           <Button asChild>
             <a href={x.href}>{meta.action}</a>
@@ -396,7 +396,7 @@ function Rules({ unread }: { unread: number }) {
   const setWho = (ev: string, who: Who) => setRules((r) => ({ ...r, [ev]: { on: r[ev]?.on ?? [], who } }));
   return (
     <>
-      <Head title="Notifications" sub="Which events are sent where, and to whom. Changes apply as you make them." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       <div className="table-wrap pf-scroll">
         <Table className="pf-matrix">
@@ -620,7 +620,7 @@ function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
   const email = state?.channels.email;
   return (
     <>
-      <Head title="Notifications" sub="Which events reach the workspace owners, in the inbox and by email." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       {error ? (
         <Alert variant="destructive">

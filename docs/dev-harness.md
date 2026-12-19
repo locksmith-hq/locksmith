@@ -6,7 +6,8 @@ Local stack that makes the system observable to agents. Start it with `just up`;
 
 | Service | Image | Port | Purpose |
 |---|---|---|---|
-| postgres | `postgres:18.7` | 5432 | the only datastore |
+| postgres | `postgres:18.7` | 5432 | the durable datastore |
+| valkey | `valkey/valkey:8.1.4-alpine` | 6379 | short-lived data with a TTL (console sessions, sign-in state, the gateway's short-lived credentials); kept in memory only |
 | lgtm | `grafana/otel-lgtm:0.41.1` | 3000 Grafana, 4317 OTLP gRPC, 4318 OTLP HTTP | logs (Loki), traces (Tempo), metrics (Prometheus); provisions the critical-flow alert rules and the Critical flows dashboard from `infra/observability` |
 | openbao | `openbao/openbao:2.7.3` (dev mode) | 8200 | stand-in KMS (transit engine) |
 | upstream | `wiremock/wiremock:3.13.2` | 8089 | mock third-party API that records requests |

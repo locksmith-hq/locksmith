@@ -90,6 +90,21 @@ describe("console client", () => {
     expect(headers(f)["x-locksmith-org"]).toBeUndefined();
   });
 
+  it("signed in by the session cookie, names the organization with no token or dev header, and reports a 401", async () => {
+    const headers = (f: ReturnType<typeof stub>) =>
+      (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
+    const ended = vi.fn();
+    let f = stub(json({ items: [] }));
+    await createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects();
+    expect(headers(f)).toMatchObject({ "x-locksmith-org": "o2" });
+    expect(headers(f)["x-locksmith-dev-org"]).toBeUndefined();
+    expect(headers(f)["authorization"]).toBeUndefined();
+    expect(ended).not.toHaveBeenCalled();
+    f = stub(json({ type: "about:blank", title: "Unauthorized", status: 401 }, 401));
+    await expect(createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects()).rejects.toThrow();
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
   it("sends a request to a route it has no method for, with the same headers and errors", async () => {
     const f = stub(
       json({ id: "g1" }, 201),

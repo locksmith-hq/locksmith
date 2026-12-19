@@ -98,7 +98,7 @@ where
     E: FnOnce() -> F,
     F: Future<Output = Result<Embedded, StartFailed>>,
 {
-    let config = match config {
+    let mut config = match config {
         Ok(c) => c,
         Err(e) => {
             tracing_subscriber::fmt()
@@ -406,6 +406,50 @@ where
             "{} is not set: the agent sign-in (/v1/oauth) is not served",
             config::ENV_CONSOLE_URL
         ),
+    }
+    if let Some(cs) = config.console_sessions.take() {
+        let Some(console) = state.console_url().map(str::to_owned) else {
+            tracing::error!("cookie sign-in needs the console URL");
+            return ExitCode::FAILURE;
+        };
+        let store: Arc<dyn crate::console_sessions::SessionStore> = match &config.redis {
+            None => {
+                tracing::info!("console sessions are kept in this process's memory");
+                Arc::new(crate::console_sessions::MemorySessions::default())
+            }
+            Some(s) => match crate::console_sessions::RedisSessions::new(
+                s.url.expose_secret(),
+                s.ca_pem.as_deref(),
+                s.mode,
+                s.iam.clone(),
+                &s.key,
+            ) {
+                Ok(r) => {
+                    tracing::info!(
+                        store = %ls_redis::host(s.url.expose_secret()),
+                        mode = ?s.mode,
+                        "console sessions and 2FA codes are kept in the shared Redis store"
+                    );
+                    let r = Arc::new(r);
+                    state = state.with_code_store(r.clone());
+                    r
+                }
+                Err(e) => {
+                    tracing::error!(setting = ?e, "invalid shared Redis store configuration");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        match crate::console_sessions::web::ConsoleSessions::new(store, cs.client, &console) {
+            Ok(sessions) => {
+                tracing::info!("cookie sign-in for the console configured (/v1/auth/login)");
+                state = state.with_console_sessions(sessions);
+            }
+            Err(what) => {
+                tracing::error!(setting = what, "invalid cookie sign-in configuration");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     let Ok(embedded) = embed().await else {
         return ExitCode::FAILURE;

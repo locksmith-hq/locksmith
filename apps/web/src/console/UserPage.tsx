@@ -200,11 +200,11 @@ function PasswordReset({ name, userId }: { name: string; userId?: string }) {
   );
 }
 
-function Panel({ title, sub, label, children }: { title: string; sub: string; label?: string; children: ReactNode }) {
+function Panel({ title, sub, label, children }: { title?: string; sub?: string; label?: string; children: ReactNode }) {
   return (
     <Card variant="panel" className="min-w-0 p-5" role="region" aria-label={label ?? title}>
-      <h2 className="m-0 text-base font-semibold">{title}</h2>
-      <p className="m-0 mt-1 mb-4 text-[13px] text-muted-foreground">{sub}</p>
+      {title && <h2 className="m-0 text-base font-semibold">{title}</h2>}
+      {sub && <p className="m-0 mt-1 mb-4 text-[13px] text-muted-foreground">{sub}</p>}
       {children}
     </Card>
   );
@@ -438,7 +438,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
       Active
     </Badge>
   );
-  const facts: { label: string; value: ReactNode }[] = [{ label: "Name", value: u.name }];
+  const facts: { label: string; value: ReactNode }[] = [];
   if (u.id) facts.push({ label: "User ID", value: <CopyableId value={u.id} label="user id" /> });
   facts.push(
     {
@@ -461,13 +461,9 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
   return (
     <section>
       <Crumbs trail={trail} />
-      <Head title={u.name} sub="This user's details, the projects they can open, their groups and their agents." />
+      <Head title={u.name} icon={<PictureAvatar name={u.name} src={u.avatar} />} />
       <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
-        <Panel title="Details" sub="Membership in this workspace" label="Details">
-          <div className="mb-4 flex items-center gap-3">
-            <PictureAvatar name={u.name} src={u.avatar} />
-            <span className="min-w-0 font-semibold wrap-anywhere">{u.name}</span>
-          </div>
+        <Panel label="Details">
           <Facts items={facts} />
           {canManage && !u.invited && u.email !== viewerEmail && !seed.signInRules.personal && (
             <SignInPass name={u.name} userId={u.id} />

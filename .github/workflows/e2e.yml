@@ -1,10 +1,12 @@
-name: e2e-web
+name: e2e
 
-# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev): the console in Chromium against
-# Keycloak and the Rust API, and requests across the services, from the local stack (`just e2e-web`). Nothing is mocked.
+# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev, `just e2e`): the console in Chromium,
+# the API, and agents on the gateway. The services are real (compose and the Rust API); only what we do not run in
+# production is faked (upstream services, MCP servers, agents). One workflow, tiered by trigger:
+#   - main (after every merge), nightly, by hand: every project and every test;
+#   - a pull request with the `e2e` label: the fast tier, the console and the API (no `gateway` project, no `@slow`).
+# The selfhost and upgrade stacks run in the `image` workflow, with the image they test.
 on:
-  # Not on every pull request: it is the slowest job. Nightly and on main it runs in full; a pull request runs it only
-  # when it carries the `e2e` label (add the label to run it, e.g. for a change to sign-in or the console's flows).
   pull_request:
     types: [labeled, synchronize, opened, reopened]
   push:
@@ -14,20 +16,20 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: e2e-web-${{ github.event.pull_request.number || github.sha }}
+  group: e2e-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  e2e-web:
+  e2e:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
-      # Prebuilt core and Keycloak images by inputs hash (scripts/e2e-web.sh): every run reads, main and nightly write.
+      # Prebuilt core and Keycloak images by inputs hash (scripts/e2e-images.sh): every run reads, main and nightly write.
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -52,8 +54,12 @@ jobs:
       - run: npx turbo run build --filter=@locksmith/web^...
       - run: npx playwright install --with-deps chromium
         working-directory: tests/playwright
-      - run: just e2e-web
+      - run: |
+          read -ra tier <<<"$TIER"
+          just e2e dev "${tier[@]}"
         env:
+          # The pull-request tier; empty (everything) on main, nightly and by hand.
+          TIER: ${{ github.event_name == 'pull_request' && '--project=web --project=mobile --project=api --grep-invert @slow' || '' }}
           CI: "1"
           E2E_IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}/locksmith-dev
           # Only main and the nightly publish: a pull request's image never becomes another run's.
@@ -61,9 +67,9 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-web
+          name: e2e
           path: |
             tests/playwright/playwright-report/
             tests/playwright/test-results/
-            target/e2e-web/
+            target/e2e-dev/
           retention-days: 7

@@ -3,7 +3,8 @@
 // here), and each file there calls registerPaid. Nothing in this repository may import from ./paid: the open
 // build must work with the folder empty, and then every paid page shows its upgrade notice.
 // One file name is part of the seam: `./paid/sso.tsx`. Its presence alone (checked before sign-in, without loading it)
-// tells the sign-in page that the build has single sign-on and shows "Continue with single sign-on" (./main.tsx).
+// tells the sign-in page that the build has single sign-on and shows "Continue with SSO" (./main.tsx).
+// Another is `./paid/gate.tsx`: loaded before sign-in, it registers the `Gate` a signed-out visitor sees.
 import type { Client, Entitlements } from "@locksmith/control-plane-client";
 import type { ComponentType } from "react";
 import type { Plan, PlanId } from "./plans";
@@ -48,6 +49,13 @@ export interface Paid {
    * these key owners out, so a held workspace never reads the same thing twice.
    */
   holdOwners?: string[];
+  /**
+   * What a signed-out visitor sees in place of the sign-in page, such as the cloud's waiting list before launch. It
+   * offers a way to the sign-in page (`showSignIn`) for the people who may already use the product, and gets the
+   * sign-in page's `notice` (a refused sign-up comes back as one). Without it the sign-in page shows, as self-hosted.
+   * A build that has one ships it as `./paid/gate.tsx`, which is loaded before sign-in (./main.tsx).
+   */
+  Gate?: ComponentType<{ notice?: string; showSignIn: () => void }>;
 }
 
 /** A user or group given a role in a new project. `key` is the user's email or the group's id. */
@@ -84,5 +92,6 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.inviteGroups) paid.inviteGroups = more.inviteGroups;
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
+  if (more.Gate) paid.Gate = more.Gate;
   if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];
 }

@@ -8,7 +8,7 @@ export function workerEmail(index: number): string {
 
 /**
  * The users tests sign in as. `alice` is this worker's own verified user (worker 0 is the realm's alice, the
- * others are made by stacks/dev.global-setup.ts), so parallel tests never share a workspace. Bob is the realm's
+ * others are made by stacks/dev.setup.ts), so parallel tests never share a workspace. Bob is the realm's
  * unverified user (infra/compose/keycloak/locksmith-realm.json).
  */
 export const USERS = {

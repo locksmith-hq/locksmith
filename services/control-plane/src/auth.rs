@@ -372,6 +372,14 @@ impl SignInMethod {
         }
     }
 
+    /// The method a stored provider name stands for (`user_identities.provider`: `password` or a provider's name).
+    pub fn named(provider: &str) -> Self {
+        match provider {
+            "password" => Self::Password,
+            p => Self::of(&human::LoginProvider::Federated(p.to_owned())),
+        }
+    }
+
     /// Whether `rules` let this method in.
     pub fn allowed_by(self, rules: &users::SignInRules) -> bool {
         match self {
@@ -438,7 +446,7 @@ pub(crate) async fn sign_in_gate(
 
 /// Verify the bearer token in an `Authorization` value and resolve its user (T1): `401` for any
 /// bad token, `403` for an unverified email. A first sign-in creates the user and personal org.
-async fn human_login(
+pub(crate) async fn human_login(
     state: &AppState,
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {

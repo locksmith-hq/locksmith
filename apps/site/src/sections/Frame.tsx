@@ -53,7 +53,10 @@ export function Frame() {
     <section id="product" className="ground-surface" aria-labelledby="product-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="product-h">{FRAME.title}</h2>
+          <h2 id="product-h" className="icon-title">
+            <Activity aria-hidden="true" />
+            {FRAME.title}
+          </h2>
           <p>{FRAME.lead}</p>
         </div>
         <div className="app-corners">

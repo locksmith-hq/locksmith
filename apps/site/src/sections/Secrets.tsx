@@ -76,7 +76,10 @@ export function Secrets() {
     <section id="secrets" className="ground-surface" aria-labelledby="secrets-h">
       <div className="wrap">
         <div className="head">
-          <h2 id="secrets-h">{SECRETS.title}</h2>
+          <h2 id="secrets-h" className="icon-title">
+            <KeyRound aria-hidden="true" />
+            {SECRETS.title}
+          </h2>
         </div>
         <div className="annotated">
           <div className="panel sheet" data-ui>

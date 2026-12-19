@@ -200,6 +200,31 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
 }
 
 #[tokio::test]
+async fn an_inbox_read_does_not_wait_for_a_fanout_pass_that_holds_the_cursor() {
+    let Setup { w, bob, .. } = setup().await;
+    inbox(&w, "bob").await;
+    // Another pass (a second tab, the minute timer) holds the org's cursor.
+    let mut other = w.pg.admin().await;
+    sql::query("BEGIN").execute(&mut other).await.unwrap();
+    let held: Option<i64> =
+        sql::query_scalar("SELECT last_seq FROM notification_cursors WHERE org_id = $1 FOR UPDATE")
+            .bind(bob.org)
+            .fetch_optional(&mut other)
+            .await
+            .unwrap();
+    assert!(held.is_some(), "the org has a cursor to hold");
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    // The read answers well inside the 10 s request limit instead of queueing behind the lock.
+    let page = tokio::time::timeout(std::time::Duration::from_secs(3), inbox(&w, "bob"))
+        .await
+        .expect("the inbox answered while the cursor was held");
+    assert!(!has_kind(&page, "agents.paused"));
+    sql::query("COMMIT").execute(&mut other).await.unwrap();
+    // Once the other pass is done, the next read catches up.
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
+}
+
+#[tokio::test]
 async fn ignores_kinds_that_are_not_notifiable_and_never_writes_an_item_twice() {
     let Setup { w, outbox, bob, .. } = setup().await;
     let before = items(&inbox(&w, "bob").await).len();

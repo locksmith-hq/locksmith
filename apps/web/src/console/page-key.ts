@@ -15,6 +15,8 @@ export function pageKey(route: string[]): string {
   const first = (product: string) => spaces[product]?.[0]?.[0] ?? "";
   if (page === "access") return `access/${rest[0] ?? first("access")}`;
   if (page === "secrets" && rest[0]) return `secrets/${rest[0]}/${rest[1] ?? first("secrets")}`;
+  // One environment's page draws its own tabs (Projects, Settings): moving between them is the same page.
+  if (page === "environments" && rest[0]) return `environments/${rest[0]}`;
   return route.slice(0, 3).join("/");
 }
 

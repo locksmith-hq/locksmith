@@ -670,9 +670,10 @@
   .pq-kicker { display: flex; flex-wrap: wrap; gap: 8px; }
   .pq-kicker code { padding: 3px 10px; border: 1px solid color-mix(in oklab, var(--brand) 50%, var(--border)); border-radius: var(--radius-full); background: color-mix(in oklab, var(--brand) 10%, transparent); color: var(--brand-text); font-size: 12px; line-height: 18px; letter-spacing: 0.04em; }
   /* A section title with an icon before it, in the brand colour (it sets its own colour, since the quantum
-     title's colour is clipped to its gradient). */
-  .icon-title { display: flex; align-items: center; gap: 0.3em; }
-  .icon-title > svg { flex: none; width: 0.85em; height: 0.85em; color: var(--brand-text); stroke-width: 2.25; }
+     title's colour is clipped to its gradient).
+     The icon sits on the first line, so a title that wraps (most do on a phone) keeps it there. */
+  .icon-title { display: flex; align-items: flex-start; gap: 0.3em; }
+  .icon-title > svg { flex: none; width: 0.85em; height: 0.85em; margin-top: calc((1lh - 0.85em) / 2); color: var(--brand-text); stroke-width: 2.25; }
   .pq h2 { font-size: 40px; line-height: 1.02; letter-spacing: -0.03em; }
   /* The owner's choice: the title fades from the text colour into the brand and agent colours, and the light moves
      slowly across it. */

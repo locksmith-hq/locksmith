@@ -132,6 +132,9 @@ pub mod kind {
     pub const AUTH_PASSWORD_RESET_EMAILED: Code = Code::new("auth.password_reset.emailed");
     /// A user chose a new password with a reset link; their sessions at the sign-in service ended.
     pub const AUTH_PASSWORD_RESET_DONE: Code = Code::new("auth.password_reset.done");
+    /// A new way to sign in was added to an existing user, by its verified email (`method`: `password`, `google`,
+    /// `github` or `other`). The user is told by email.
+    pub const AUTH_IDENTITY_LINKED: Code = Code::new("auth.identity_linked");
     /// A first sign-in created the user's personal org.
     pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
     /// A signed-in user created a team org and became its owner (T6).
@@ -433,6 +436,7 @@ pub mod kind {
         AUTH_PASSWORD_RESET_LINK_MADE,
         AUTH_PASSWORD_RESET_EMAILED,
         AUTH_PASSWORD_RESET_DONE,
+        AUTH_IDENTITY_LINKED,
         ORG_PERSONAL_CREATED,
         ORG_CREATED,
         ORG_RENAMED,

@@ -139,7 +139,7 @@ function Overview({ say }: PageProps) {
 
   return (
     <section>
-      <Head title="Overview" sub="What to look at first across all your projects, and how each project stands." />
+      <Head title="Overview" />
       <SectionHead>
         <h2>Needs attention</h2>
         <span className="n">{plural(open.length, "item")}</span>

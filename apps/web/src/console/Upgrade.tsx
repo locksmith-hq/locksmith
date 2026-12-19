@@ -24,12 +24,10 @@ const PLANS: { id: PlanId; who: string }[] = [
 const ORDER: PlanId[] = ["Free", "Team", "Enterprise"];
 
 export function Upgrade({
-  name,
   plan,
   setPlan,
   say,
 }: {
-  name: string;
   plan: PlanId;
   setPlan: (p: PlanId) => void;
   say: (note: string) => void;
@@ -50,7 +48,7 @@ export function Upgrade({
   };
   return (
     <section>
-      <Head title="Upgrade" sub={`${name} is on the ${plan} plan. What the other plans add:`} />
+      <Head title="Upgrade" />
       {seed.live.on && !paid.billing && !changePlan && plan !== "Enterprise" && (
         <Alert className="mb-4">
           <AlertDescription>
@@ -90,7 +88,12 @@ export function Upgrade({
                   </Button>
                 )}
                 {above &&
-                  (p.id === "Enterprise" ? (
+                  // The plan switch reaches every plan, Enterprise too; without it Enterprise is a sales talk.
+                  (changePlan && seed.live.on && !paid.billing ? (
+                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
+                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
+                    </Button>
+                  ) : p.id === "Enterprise" ? (
                     salesLink() && (
                       <Button asChild variant="outline">
                         <a href={salesLink()}>Talk to us</a>
@@ -99,10 +102,6 @@ export function Upgrade({
                   ) : paid.billing ? (
                     <Button asChild>
                       <a href="#/billing">Upgrade to {p.id}</a>
-                    </Button>
-                  ) : changePlan && seed.live.on ? (
-                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
-                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
                     </Button>
                   ) : seed.live.on ? null : (
                     <Button type="button" onClick={() => setPlan(p.id)}>

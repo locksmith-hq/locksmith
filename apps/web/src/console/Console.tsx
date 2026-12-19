@@ -480,7 +480,7 @@ function Account({
   };
   return (
     <section>
-      <Head title="User settings" sub="These follow you across every workspace you belong to." />
+      <Head title="User settings" />
       <Card variant="panel" className="panel form mb-4">
         <h2>Picture</h2>
         <p className="text-muted-foreground">Shown in the sidebar and to the other users of your workspaces.</p>
@@ -547,6 +547,27 @@ function Account({
         <h2 id="account-security">Authentication</h2>
         <p className="text-muted-foreground">How you prove it's you when you sign in, in every workspace.</p>
         <div style={{ marginTop: 16 }}>
+          <SettingRow
+            title="Sign-in methods"
+            about="Every way you have signed in with your verified email opens this same account. We email you when a new one is added."
+          >
+            <ul className="flex flex-col gap-1.5" data-testid="sign-in-methods">
+              {(seed.account.signInMethods ?? []).map((m, i) => (
+                <li key={i} className="flex items-center gap-2 text-[13px] [&_svg]:size-4">
+                  {LOGIN_ICON[m.kind] ?? <Icon name="shield" />}
+                  <span>{m.name}</span>
+                  {m.current && (
+                    <span
+                      className="size-[7px] shrink-0 rounded-full bg-(--live)"
+                      role="img"
+                      aria-label="This sign-in"
+                      title="This sign-in"
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </SettingRow>
           <SettingRow
             title="Two-factor authentication (2FA)"
             about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
@@ -758,6 +779,8 @@ export function Console() {
   // One copy of secrets and grants for the whole console, shared with the Grants, Policies and Overview pages.
   const [secrets, setSecrets] = useSecrets();
   const [agents, setAgents] = useState(seed.agents);
+  // Pages that read the shared list (Smith MCP's rule and check forms) see an agent created or removed here.
+  useEffect(() => void seed.agents.splice(0, seed.agents.length, ...agents), [agents]);
   const [paused, setPaused] = useState(seed.agentPause.on);
   // The workspace's live holds: the notice under the top bar, the agents pill and Settings > Holds read them.
   const [holds, setHolds] = useState(seed.holds.items);
@@ -875,7 +898,7 @@ export function Console() {
       return "all";
     }
   });
-  // A project's own settings live under Administration: #/projects/<project>/<environments|settings>, for its admins.
+  // A project's own settings live under Projects: #/projects/<project>/<environments|settings>, for its admins.
   const settingsOf =
     page === "projects" && route[1] && route[1] !== "new"
       ? seed.projects.find((p) => p.id === route[1] && acl.roleIn(p.id) === "Admin")
@@ -909,7 +932,7 @@ export function Console() {
     if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${part(scope)}`);
   }, [page, route[1], scope]);
   // Old addresses of a project's settings (#/secrets/<project>/environments|settings, #/projects/<project>/environments)
-  // move to its one Project Settings page under Administration.
+  // move to its one Project Settings page under Projects.
   useEffect(() => {
     if (
       (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings")) ||
@@ -943,12 +966,12 @@ export function Console() {
     holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
-  // A page no project scopes, so the project switcher would change nothing there: Administration (but a project's own
+  // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
   // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
   // Broker, Security), and creating or switching a workspace.
   const workspaceWide =
-    (here?.product?.id === "workspace" && here.page !== nav.projectSettings) ||
-    here?.section.id === "integrations" ||
+    here?.product?.id === "workspace" ||
+    ["integrations", "projects"].includes(here?.section.id ?? "") ||
     (here?.product?.id === "access" && here.page.id === "settings") ||
     ["certs", "broker", "scan"].includes(here?.product?.id ?? "") ||
     ["welcome", "switch"].includes(route[0] ?? "");
@@ -1160,7 +1183,14 @@ export function Console() {
             <SidebarMenuItem key={t.id}>
               {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
               <SidebarMenuButton asChild tooltip={t.label}>
-                <a href={t.href} aria-current={here?.section === t ? "page" : undefined}>
+                <a
+                  href={t.href}
+                  aria-current={
+                    here?.section === t || (t.id === "projects" && here?.page === nav.projectSettings)
+                      ? "page"
+                      : undefined
+                  }
+                >
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
@@ -1185,10 +1215,7 @@ export function Console() {
                 </SidebarGroupLabel>
               )}
               {list.map((p) => {
-                const open = (pg: (typeof p.pages)[number]) =>
-                  here?.page === pg || (pg.id === "projects" && here?.page === nav.projectSettings)
-                    ? "page"
-                    : undefined;
+                const open = (pg: (typeof p.pages)[number]) => (here?.page === pg ? "page" : undefined);
                 return (
                   // Only the product holding the open page is open: opening another closes it, both animated.
                   <Collapsible key={p.id} asChild open={here?.product === p}>
@@ -1489,10 +1516,9 @@ export function Console() {
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                       )
                     ) : HubPage ? (
-                      <HubPage sub={route[1]} say={say} />
+                      <HubPage sub={route[1]} say={say} agents={{ list: agents, block, unblock }} />
                     ) : page === "upgrade" && offersUpgrade() ? (
                       <Upgrade
-                        name={ws.name}
                         plan={planOf[at]!}
                         setPlan={(p) => {
                           setPlanOf((x) => x.map((v, i) => (i === at ? p : v)));
@@ -1550,10 +1576,7 @@ export function Console() {
                       <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
                     ) : page === "sm" && route[1] === "activity" ? (
                       <section>
-                        <Head
-                          title="Activity"
-                          sub="Changes to secrets and who may read them, across the projects you can open. Agent activity is in the Agent Gateway."
-                        />
+                        <Head title="Activity" />
                         <ActivityLog area="secrets" scope={visible.map((p) => p.id)} />
                       </section>
                     ) : page === "sm" ? (
@@ -1735,14 +1758,7 @@ function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
     <section className="hub">
-      <Head
-        title={org ? `${name} home` : "Your home"}
-        sub={
-          org
-            ? `What your agents and secrets are doing across the ${orgNoun()}.`
-            : "What your agents and secrets are doing. Only you can see this workspace."
-        }
-      />
+      <Head title={org ? `${name} home` : "Your home"} />
       <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
@@ -1808,7 +1824,7 @@ function Soon({
   const what = item ? `${item[1]} in ${p.name}` : p.name;
   return (
     <section>
-      <Head title={item ? item[1] : p.name} sub={seed.about[`${key}/${tab}`] ?? p.blurb} />
+      <Head title={item ? item[1] : p.name} />
       <EmptyState
         title={offline ? `${what} is not available in this release` : `${what} is planned and not available yet`}
       >
@@ -1845,10 +1861,7 @@ function Integrations({ say }: { say: (note: string) => void }) {
   };
   return (
     <section>
-      <Head
-        title="Integrations"
-        sub="Connections to the systems outside Locksmith. Set one up here once; each product then picks it from a list."
-      >
+      <Head title="Integrations">
         <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
           <Icon name="plus" />
           Add connection
@@ -2053,10 +2066,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   };
   return (
     <section>
-      <Head
-        title="User Management"
-        sub={`Who is in this ${orgNoun()}, what their role lets them do, and which projects they can open.`}
-      >
+      <Head title="User Management">
         {at === "users" && manager && (
           <Button
             type="button"
@@ -2197,7 +2207,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       </span>
                     </TableCell>
                     <TableCell>
-                      {!mayManage(u) ? (
+                      {/* No endpoint changes a pending invite's role: connected, it is shown, not offered. */}
+                      {!mayManage(u) || (u.invited && isLive()) ? (
                         u.role
                       ) : (
                         <Dropdown
@@ -2205,10 +2216,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                           value={u.role}
                           onChange={(e) =>
                             write(
-                              (r) =>
-                                u.invited
-                                  ? r.unsupported("Changing the role of a pending invite")
-                                  : r.setRole(u.email, e),
+                              (r) => r.setRole(u.email, e),
                               () => setUsers((us) => us.map((x) => (x === u ? { ...x, role: e } : x))),
                               warn,
                             )
@@ -2365,7 +2373,7 @@ function ProjectMembers({ acl, id }: { acl: Acl; id: string }) {
   if (!locked && Page) return <Page acl={acl} id={id} />;
   return (
     <section>
-      <Head title="Members" sub={`Users who can open ${id}, and their role in it.`} />
+      <Head title="Members" />
       <Locked feature="groups" />
     </section>
   );
@@ -2451,10 +2459,7 @@ function SignInTo({ at, from, signIn }: { at: number; from: string; signIn: (i: 
     );
   return (
     <section>
-      <Head
-        title={`Sign in to ${w.name}`}
-        sub={`${w.name} is ${w.org ? "an organization" : "a personal workspace"} with its own account. You are signed out of ${from} and sign in again to continue.`}
-      />
+      <Head title={`Sign in to ${w.name}`} />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" onClick={() => signIn(at)}>
           Sign in to {w.name}
@@ -2480,10 +2485,7 @@ function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => 
         location.hash = "#/home";
       }}
     >
-      <Head
-        title="Create a workspace"
-        sub="A workspace holds your projects, agents and users. You can add users later, so start with whichever fits today."
-      />
+      <Head title="Create a workspace" />
       <ToggleGroup type="single" value={String(who)} aria-label="Who is this workspace for">
         {WHO.map((w, i) => (
           <ToggleGroupItem key={w} size="sm" value={String(i)} onClick={() => setWho(i)}>
@@ -2642,10 +2644,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
   const { view, pager } = usePaging(rows, q, "secret");
   return (
     <section>
-      <Head
-        title="Secrets"
-        sub="Every secret in the projects you can open. Pick a project in the switcher at the top to work in one."
-      />
+      <Head title="Secrets" />
       {mine.length === 0 ? (
         acl.isAdmin ? (
           <EmptyState
@@ -2736,7 +2735,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
   const [revoking, setRevoking] = useState<(typeof rows)[number] | null>(null);
   return (
     <section>
-      <Head title="Access" sub={`Every agent that can use a secret in ${id}, across its environments.`} />
+      <Head title="Access" />
       {revoking && (
         <ConfirmDialog
           danger
@@ -2801,7 +2800,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
 }
 
 function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
-  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [name, setName] = useState(p.id);
   const [description, setDescription] = useState(p.description);
   const [busy, setBusy] = useState(false);
@@ -2858,10 +2857,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   return (
     // As wide as the workspace's Settings page: a name field the width of the screen reads as a paragraph.
     <section className="max-w-[860px]">
-      <Head
-        title="Project Settings"
-        sub={`The name, picture, description and environments of ${p.id}, and deleting it.`}
-      />
+      <Head title="Project Settings" />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
           <h2>Name and description</h2>
@@ -2932,18 +2928,23 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
         <p className="text-muted-foreground">
           Deletes every secret and grant in {p.id}. Agents lose access at once. This cannot be undone.
         </p>
-        <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-          <Input
-            aria-label={`Type ${p.id} to confirm`}
-            placeholder={`Type ${p.id} to confirm`}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            autoComplete="off"
-          />
-          <Button variant="destructive" type="button" disabled={confirm !== p.id} onClick={remove}>
+        <div style={{ marginTop: 12 }}>
+          <Button variant="destructive" type="button" onClick={() => setDeleting(true)}>
             Delete project
           </Button>
         </div>
+        {/* The name is typed in the dialog, so nothing on the page itself can delete. */}
+        <ConfirmDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          title={`Delete ${p.id}?`}
+          confirmLabel="Delete project"
+          confirmText={p.id}
+          danger
+          onConfirm={remove}
+        >
+          Every secret and grant in it goes, and agents lose access at once. This cannot be undone.
+        </ConfirmDialog>
       </Card>
     </section>
   );
@@ -3176,14 +3177,7 @@ function Projects({
   }, [startNaming]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section>
-      <Head
-        title={all ? "Projects" : "Secret Management"}
-        sub={
-          acl.isAdmin
-            ? `A project groups the secrets of one codebase, split by environment. As ${orgNoun() === "workspace" ? "a workspace" : "an organization"} admin you see every project.`
-            : `A project groups the secrets of one codebase, split by environment. You see the ${plural(mine.length, "project")} you were added to.`
-        }
-      >
+      <Head title={all ? "Projects" : "Secret Management"}>
         {acl.isAdmin && (
           <Button
             type="button"
@@ -3243,7 +3237,7 @@ function Projects({
               <a
                 key={p.id}
                 className="row proj-row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
-                // Administration's Projects list opens a project's settings; Secret Management opens its secrets.
+                // The Projects list opens a project's settings; Secret Management opens its secrets.
                 href={all ? `#/projects/${part(p.id)}/settings` : `#/secrets/${part(p.id)}`}
               >
                 <PictureAvatar name={p.id} src={p.avatar} shape="square" />
@@ -3272,6 +3266,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   const [open, setOpen] = useState<string | null>(null);
   // What the row's menu asked the open detail to start with; `n` remounts it when the same row is picked again.
   const [start, setStart] = useState<{ step?: DetailStep; n: number }>({ n: 0 });
+  // What the name field holds, so the form can say what the secret will be called before it is saved.
+  const [typedName, setTypedName] = useState("");
+  // A menu's step opens the row once: cleared after it mounts, so a row that a search hides and shows again opens closed
+  // and does not take the focus from the search box.
+  useEffect(() => {
+    if (start.step) setStart((x) => ({ n: x.n }));
+  }, [start.step]);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -3327,7 +3328,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   if (tab === "activity")
     return (
       <section>
-        <Head title="Activity" sub={`Changes to the secrets in ${id} and who may read them.`} />
+        <Head title="Activity" />
         <ActivityLog area="secrets" scope={[id]} />
       </section>
     );
@@ -3346,9 +3347,9 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         A secret lives in an environment, such as development or production. Add one to start.
       </EmptyState>
     );
-  // With none named, the project opens on its first environment.
+  // With none named, the project opens on its production environment, or its first one if it has none.
   const asked = envParam && decodePart(envParam);
-  const env = asked && p.envs.includes(asked) ? asked : p.envs[0]!;
+  const env = asked && p.envs.includes(asked) ? asked : (p.prod.find((e) => p.envs.includes(e)) ?? p.envs[0]!);
   const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
   const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
   const rows = db.secrets.filter(
@@ -3395,10 +3396,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     if (saving) return;
     const form = e.currentTarget;
     const data = new FormData(form);
-    const name = String(data.get("name"))
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_]/g, "_");
+    const name = secretKey(String(data.get("name")));
     // The value is read once, sent once, and the field is cleared now: the console never keeps what was typed.
     // The name stays, so a failed save only needs the value pasted again.
     const field = form.elements.namedItem("value") as HTMLInputElement;
@@ -3447,7 +3445,28 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 
   return (
     <section>
-      <Head title="Secrets">
+      <Head
+        title="Secrets"
+        tools={
+          <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
+            {p.envs.map((v) => (
+              <ToggleGroupItem
+                key={v}
+                size="sm"
+                value={v}
+                aria-label={`${v}, ${plural(db.secrets.filter((s) => s.project === id && s.env === v).length, "secret")}`}
+                onClick={() => {
+                  location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
+                  setOpen(null);
+                }}
+              >
+                <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+                <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        }
+      >
         <Button
           type="button"
           variant="outline"
@@ -3471,6 +3490,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           type="button"
           onClick={() => {
             setAdding(true);
+            setTypedName("");
             warmSeal(id, env);
           }}
           disabled={adding || !canEdit || prodLocked}
@@ -3486,23 +3506,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           Add secret
         </Button>
       </Head>
-      <div className="mb-4 flex flex-wrap items-center gap-4">
-        <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
-          {p.envs.map((v) => (
-            <ToggleGroupItem
-              key={v}
-              size="sm"
-              value={v}
-              onClick={() => {
-                location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
-                setOpen(null);
-              }}
-            >
-              <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
-              <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+      <div className="mb-4 flex">
         <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
           <span className="sr-only">Find a secret</span>
           <Icon name="search" />
@@ -3567,6 +3571,8 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                   placeholder="STRIPE_SECRET_KEY"
                   autoComplete="off"
                   spellCheck={false}
+                  aria-describedby="new-secret-name"
+                  onChange={(e) => setTypedName(e.target.value)}
                 />
               </Label>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
@@ -3594,6 +3600,11 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                 Cancel
               </Button>
             </div>
+            <p id="new-secret-name" className="hint empty:hidden" aria-live="polite">
+              {typedName.trim() && secretKey(typedName) !== typedName.trim()
+                ? `It will be called ${secretKey(typedName)}.`
+                : ""}
+            </p>
             <p className="hint">
               The value is encrypted in this browser before it is sent. After you save it, nobody can read it back here:
               not you, not an agent. It can only be replaced by a new version.
@@ -3715,6 +3726,13 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 }
 
 type DetailStep = "rotate";
+
+/** A secret's name as it is saved: upper case, with anything but letters, digits and `_` turned into `_`. */
+const secretKey = (typed: string) =>
+  typed
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_]/g, "_");
 
 /** A secret's row, opened: its versions, a new version, and delete. Never a value: nobody can read one back here. */
 function SecretDetail({
@@ -3867,7 +3885,9 @@ function SecretDetail({
           >
             <span className="mono w-10 font-semibold">v{v.version}</span>
             {i === 0 ? <Badge variant="secondary">Current</Badge> : null}
-            <span className="ml-auto text-muted-foreground">{v.at === null ? "Earlier" : `Saved ${ago(v.at)}`}</span>
+            <span className="ml-auto text-muted-foreground">
+              {v.at !== null ? `Saved ${ago(v.at)}` : isLive() ? "" : "Earlier"}
+            </span>
           </li>
         ))}
         {shown.length > 5 && (
@@ -4293,11 +4313,36 @@ export function Agents({ db }: { db: Db }) {
   const a = chosen;
   return (
     <section>
+      {/* With no agent the empty state carries the one next step, and there is nothing to filter. */}
       <Head
         title="Agents"
-        sub="An agent is a user's coding tool connected from its MCP client, or a service you enroll. It uses secrets through the gateway and never receives a value."
+        tools={
+          db.agents.length === 0 ? null : (
+            <FilterBar
+              defaultValue={filters}
+              onChange={setFilters}
+              filters={[
+                { key: "person", label: "User", options: options(personOf) },
+                { key: "type", label: "Agent", options: [AGENT_TYPE.person, "Service"] },
+                { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
+                { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
+              ]}
+            >
+              <InputGroup className="h-8 w-64">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search agents"
+                  placeholder="Agent, user or client"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </InputGroup>
+            </FilterBar>
+          )
+        }
       >
-        {/* With no agent the empty state carries the one next step, and there is nothing to filter. */}
         {db.agents.length ? (
           <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
             <Icon name="plus" />
@@ -4379,31 +4424,6 @@ export function Agents({ db }: { db: Db }) {
             I have copied it
           </Button>
         </Card>
-      )}
-      {db.agents.length === 0 ? null : (
-        <FilterBar
-          className="mb-4"
-          defaultValue={filters}
-          onChange={setFilters}
-          filters={[
-            { key: "person", label: "User", options: options(personOf) },
-            { key: "type", label: "Agent", options: [AGENT_TYPE.person, "Service"] },
-            { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
-            { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
-          ]}
-        >
-          <InputGroup className="h-8 w-64">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              aria-label="Search agents"
-              placeholder="Agent, user or client"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </InputGroup>
-        </FilterBar>
       )}
       {db.agents.length === 0 ? (
         adding || once ? null : (

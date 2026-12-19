@@ -128,6 +128,7 @@ pub fn login_workload(
     let resp = client()?
         .post(format!("{control_plane}/v1/workload-tokens"))
         .header("content-type", "application/json")
+        .header("x-amz-content-sha256", crate::body_sha256(&req))
         .body(std::mem::take(&mut *req))
         .send()
         .map_err(|e| transport(&e))?;

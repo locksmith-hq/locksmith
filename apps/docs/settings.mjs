@@ -127,7 +127,7 @@ export const settings = [
     group: "compose",
     default: "unset: single sign-on off",
     meaning:
-      "Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](single-sign-on.md).",
+      "Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](../sign-in/single-sign-on.md).",
     secret: true,
   },
 
@@ -228,6 +228,82 @@ export const settings = [
     meaning: "Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach.",
   },
   {
+    name: "LOCKSMITH_OIDC_CLIENT_ID",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The console's client at the issuer, for cookie sign-in: set, the server signs the console in itself and keeps the issuer's tokens in a session, so the browser holds only an `HttpOnly` cookie. Needs the issuer settings, `LOCKSMITH_CONSOLE_URL`, `LOCKSMITH_OIDC_AUTHORIZE_URL` and `LOCKSMITH_OIDC_TOKEN_URL`; the issuer must allow `LOCKSMITH_CONSOLE_URL/v1/auth/callback` as a redirect. Unset: the console signs in with bearer tokens.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_CLIENT_SECRET",
+    group: "server",
+    secret: true,
+    default: "unset",
+    meaning: "That client's secret, for a confidential client. Unset: a public client.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_AUTHORIZE_URL",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The issuer's authorization endpoint, as the browser reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_TOKEN_URL",
+    group: "server",
+    default: "unset",
+    meaning: "The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_REVOKE_URL",
+    group: "server",
+    default: "unset",
+    meaning: "The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional.",
+  },
+  {
+    name: "LOCKSMITH_OIDC_RESOURCE",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_URL",
+    group: "server",
+    secret: true,
+    default: "*image*: `redis://127.0.0.1:6379`, the install's Valkey",
+    meaning:
+      "The Redis or Valkey store for short-lived data: today console sessions, sign-in state and 2FA codes. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade signs no one out. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_KEY",
+    group: "server",
+    secret: true,
+    default: "file `redis-key`",
+    meaning:
+      "Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Made on first start, in `/data/keys`; the store sees only ciphertext.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_CA_PEM",
+    group: "server",
+    default: "unset: the system's trusted CAs",
+    meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_CLUSTER",
+    group: "server",
+    default: "`false`: one server",
+    meaning:
+      "`true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none.",
+  },
+  {
+    name: "LOCKSMITH_REDIS_IAM_CACHE",
+    group: "server",
+    default: "unset: the URL's password, if any",
+    meaning:
+      "Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no password (`rediss://<user>@<endpoint>:6379`), and each connection signs a short-lived token with the server's AWS credentials.",
+  },
+  {
     name: "LOCKSMITH_ISSUER_ADMIN_URL",
     group: "server",
     default: "*compose*: Keycloak inside the compose network",
@@ -286,6 +362,13 @@ export const settings = [
     meaning: "`1` or `0` to show or hide the sign-up link on the sign-in page.",
   },
   {
+    name: "LOCKSMITH_CONSOLE_FAVICONS",
+    group: "server",
+    default: "on",
+    meaning:
+      "`0` turns off the Bindings page's domain icons. When on, the viewer's browser asks Google's favicon service for the icon of each public domain that has a binding; private names, IP addresses and AWS accounts are never sent.",
+  },
+  {
     name: "LOCKSMITH_CONSOLE_OIDC_PROVIDERS",
     group: "server",
     default: "`email`",
@@ -342,7 +425,7 @@ export const settings = [
     group: "server",
     default: "`development`",
     meaning:
-      "The environment name on exported telemetry (`deployment.environment`), for example `production`. The gateway reads it too.",
+      "The environment name on exported telemetry (`deployment.environment.name`, also sent as `deployment.environment`), for example `production`. The critical-flow alerts are kept apart per environment by it. The gateway reads it too.",
   },
   {
     name: "LOCKSMITH_EDITION",
@@ -544,6 +627,14 @@ export const settings = [
     secret: true,
   },
   {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY",
+    group: "keys",
+    default: "file `short-lived-store-key`",
+    meaning:
+      "Names and seals the agents' short-lived credentials the gateway keeps in the store (`LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`). At least 32 characters.",
+    secret: true,
+  },
+  {
     name: "LOCKSMITH_APP_DB_PASSWORD",
     group: "keys",
     default: "file `db-app-password`",
@@ -564,6 +655,34 @@ export const settings = [
     group: "gateway",
     default: "*compose*: `http://locksmith:8080`",
     meaning: "Where the gateway reaches the server.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL",
+    group: "gateway",
+    secret: true,
+    default: "*image*: `redis://127.0.0.1:6379`, the install's Valkey",
+    meaning:
+      "Where the gateway keeps agents' short-lived credentials and their revocations, so a restart or an upgrade neither drops them nor brings a revoked one back. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine).",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM",
+    group: "gateway",
+    default: "unset: the system's trusted CAs",
+    meaning: "PEM certificates to trust for that store, when its provider signs with its own CA.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER",
+    group: "gateway",
+    default: "`false`: one server",
+    meaning:
+      "`true` when that store speaks only the cluster protocol (a Redis or Valkey cluster with cluster mode on).",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE",
+    group: "gateway",
+    default: "unset: the URL's password, if any",
+    meaning:
+      "Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`.",
   },
   {
     name: "LOCKSMITH_GATEWAY_ORG_MODE",

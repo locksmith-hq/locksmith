@@ -7,8 +7,8 @@ nav: Kubernetes (Helm)
 
 Each release publishes a Helm chart next to its images, at `oci://ghcr.io/locksmith-hq/charts/locksmith`. The chart's
 version is the release's version, and it runs the images of that release. It runs the same services as the compose
-bundle: the server and its gateway in one pod sharing the `data` volume, sign-in (Keycloak), and Postgres unless you
-bring your own.
+bundle: the server, its gateway and Valkey in one pod sharing the `data` volume, sign-in (Keycloak), and Postgres unless
+you bring your own.
 
 ## Install
 

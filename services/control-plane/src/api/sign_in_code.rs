@@ -77,7 +77,14 @@ pub async fn get(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    let code = second_step::state(
+        state.db(),
+        state.code_store(),
+        s.org_id,
+        s.user_id,
+        s.sign_in,
+    )
+    .await?;
     Ok(Json(view(&state, &s, code, s.email_code_on)))
 }
 
@@ -109,7 +116,16 @@ pub async fn send(
     let to = s.email.clone().ok_or_else(|| {
         ApiError::unprocessable("Your account has no email address to send a code to.")
     })?;
-    match second_step::issue(state.db(), s.org_id, s.user_id, to, s.sign_in).await? {
+    match second_step::issue(
+        state.db(),
+        state.code_store(),
+        s.org_id,
+        s.user_id,
+        to,
+        s.sign_in,
+    )
+    .await?
+    {
         Sent::Proven(code) => Ok(Json(view(&state, &s, code, s.email_code_on))),
         Sent::TooSoon(code) => {
             let wait = code
@@ -171,7 +187,16 @@ pub async fn verify(
         return Err(ApiError::validation("Enter the 6 digits from the email."));
     };
     drop(body);
-    match second_step::check(state.db(), s.org_id, s.user_id, s.sign_in, code).await? {
+    match second_step::check(
+        state.db(),
+        state.code_store(),
+        s.org_id,
+        s.user_id,
+        s.sign_in,
+        code,
+    )
+    .await?
+    {
         Checked::Proven => {
             let event = audit::auth_email_code(
                 ls_audit::kind::AUTH_EMAIL_CODE_PASSED,
@@ -180,7 +205,14 @@ pub async fn verify(
                 &s.issuer,
             );
             audit_append(&state, s.org_id, event).await?;
-            let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+            let code = second_step::state(
+                state.db(),
+                state.code_store(),
+                s.org_id,
+                s.user_id,
+                s.sign_in,
+            )
+            .await?;
             Ok(Json(view(&state, &s, code, s.email_code_on)))
         }
         Checked::Wrong { tries_left } => Err(ApiError::validation(format!(
@@ -229,7 +261,14 @@ pub async fn set(
     s: HumanSession,
     ApiJson(body): ApiJson<AskEverySignIn>,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    let code = second_step::state(
+        state.db(),
+        state.code_store(),
+        s.org_id,
+        s.user_id,
+        s.sign_in,
+    )
+    .await?;
     if !code.proven {
         return Err(ApiError::second_step_required());
     }

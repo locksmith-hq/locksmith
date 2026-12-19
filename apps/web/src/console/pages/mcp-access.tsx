@@ -7,6 +7,7 @@ import { pickedDate, timeTitle } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
@@ -19,16 +20,7 @@ import { apiIdOf, apiNameOf, isLive } from "../live";
 import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages } from "../kit";
 import { paid } from "../paid";
 import { useLocked } from "../plans";
-import {
-  callReason,
-  callResult,
-  cellText,
-  cellTone,
-  filterCalls,
-  mapTotals,
-  toCalls,
-  type ToolCall,
-} from "./mcp-access-data";
+import { callReason, callResult, cellText, cellTone, filterCalls, toCalls, type ToolCall } from "./mcp-access-data";
 import { Problem, call, subjectName, viewerIsAdmin } from "./mcp-servers";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
 import { ServerLogo } from "./mcp-logo";
@@ -90,7 +82,7 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             {map.servers.map((s) => (
               <TableHead key={s.server_id}>
                 <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
-                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} />
+                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
                   {s.display_name}
                 </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
@@ -154,7 +146,6 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
                       catalogKey={serverOf(r.server_id)?.catalog_key}
                       icon={serverOf(r.server_id)?.icon}
                       name={serverOf(r.server_id)?.display_name ?? ""}
-                      size={16}
                     />
                   )}
                   {serverOf(r.server_id)?.display_name ?? "A server"}
@@ -189,20 +180,16 @@ export function AccessMapPage(_: PageProps) {
   if (!admin)
     return (
       <section>
-        <Head title="Access map" sub="Which agents reach which MCP tools, across every server." />
+        <Head title="Access map" />
         <Empty icon="token">
           Owners and admins see the whole map. Your own agents are under <a href="#/access/mcp-mine">My access</a>, and
           a project's under its MCP tab.
         </Empty>
       </section>
     );
-  const totals = map ? mapTotals(map) : null;
   return (
     <section>
-      <Head
-        title="Access map"
-        sub="Which agents reach which MCP tools, across every server, as the rules decide now. Open an agent to see each tool, or a server to change its rules."
-      />
+      <Head title="Access map" />
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field className="w-64">
           <FieldLabel htmlFor="map-project">Project</FieldLabel>
@@ -215,11 +202,6 @@ export function AccessMapPage(_: PageProps) {
             ))}
           </Dropdown>
         </Field>
-        {totals && (
-          <p className="m-0 pb-2 text-muted-foreground small">
-            {plural(totals.reaching, "agent")} reach at least one server; {totals.none} reach none.
-          </p>
-        )}
       </div>
       <Problem message={failed} />
       {!map && !failed ? <Loader /> : map && <AccessGrid map={map} label="Agents by MCP servers" />}
@@ -239,10 +221,7 @@ export function McpMine(_: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head
-        title="My access"
-        sub="What your agents may call on each MCP server, and the rules that name you, your groups or your agents."
-      >
+      <Head title="My access">
         {ask && (
           <Button asChild variant="outline">
             <a href="#/access/mcp-requests">Ask for access</a>
@@ -287,10 +266,7 @@ export function ProjectMcp({ project }: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head
-        title="MCP tools"
-        sub={`The MCP tools ${name}'s agents reach, and the rules that name ${name}. A rule for a project covers every agent working in it.`}
-      />
+      <Head title="MCP tools" />
       <Problem message={failed} />
       {!data && !failed && <Loader />}
       {rules && map && (
@@ -331,18 +307,22 @@ function ResultBadge({ c }: { c: ToolCall }) {
 
 /** Page: the gateway's MCP tool calls, newest first, with what the rules decided and how each call ended. */
 export function McpActivity({ sub }: PageProps) {
-  const [agent, setAgent] = useState(decodeURIComponent(sub ?? ""));
-  const [server, setServer] = useState("");
+  const start: FilterValue = sub ? { agent: [decodeURIComponent(sub)] } : {};
+  const [picks, setPicks] = useState<FilterValue>(start);
+  const picked = picks.agent ?? [];
   const [result, setResult] = useState<ResultFilter>("all");
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
   const { data: servers } = useLoad("servers", () => call((r) => r.listMcpServers()));
+  const serverSlugs = (servers ?? []).filter((s) => picks.server?.includes(s.display_name)).map((s) => s.slug);
+  // The API searches one server by name; more than one are narrowed here.
+  const server = serverSlugs.length === 1 ? serverSlugs[0]! : "";
 
   // The server narrows by the agent and the server's name; the page joins each call with its outcome.
   const filter = () => ({
-    ...(agent && isLive() ? { actor: [`agent:${apiIdOf("agent", agent) ?? agent}`] } : {}),
+    ...(picked.length && isLive() ? { actor: picked.map((a) => `agent:${apiIdOf("agent", a) ?? a}`) } : {}),
     ...(server && isLive() ? { q: server } : {}),
   });
   useEffect(() => {
@@ -366,7 +346,7 @@ export function McpActivity({ sub }: PageProps) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent, server]);
+  }, [picked.join("\n"), server]);
   const older = () =>
     call((r) => r.mcpCallEvents(filter(), next)).then(
       (p) => {
@@ -378,43 +358,26 @@ export function McpActivity({ sub }: PageProps) {
 
   const calls = filterCalls(
     toCalls(events).map((c) => ({ ...c, agent: agentName(c.agent) })),
-    { agent: agent || undefined, server: server || undefined, result },
+    { agents: picked, servers: serverSlugs, result },
   );
   const serverName = (slug: string) => servers?.find((s) => s.slug === slug)?.display_name ?? slug;
   const serverLogo = (slug: string) => {
     const s = servers?.find((x) => x.slug === slug);
-    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} /> : null;
+    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} /> : null;
   };
   const serverId = (slug: string) => servers?.find((s) => s.slug === slug)?.id;
   return (
     <section>
-      <Head
-        title="Tool calls"
-        sub="Every MCP tool call agents made through the gateway, what the rules decided, and how it ended. The gateway never records arguments or results."
-      />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <Field className="w-56">
-          <FieldLabel htmlFor="calls-agent">Agent</FieldLabel>
-          <Dropdown id="calls-agent" value={agent || ALL} onChange={(v) => setAgent(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every agent</Option>
-            {agents.map((a) => (
-              <Option key={a.name} value={a.name}>
-                {a.name}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-        <Field className="w-56">
-          <FieldLabel htmlFor="calls-server">Server</FieldLabel>
-          <Dropdown id="calls-server" value={server || ALL} onChange={(v) => setServer(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every server</Option>
-            {(servers ?? []).map((s) => (
-              <Option key={s.id} value={s.slug}>
-                {s.display_name}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
+      <Head title="Tool calls" />
+      <FilterBar
+        className="mb-4"
+        defaultValue={start}
+        onChange={setPicks}
+        filters={[
+          { key: "agent", label: "Agent", options: agents.map((a) => a.name) },
+          { key: "server", label: "Server", options: (servers ?? []).map((s) => s.display_name) },
+        ]}
+      >
         <ToggleGroup
           type="single"
           variant="outline"
@@ -422,7 +385,6 @@ export function McpActivity({ sub }: PageProps) {
           value={result}
           onValueChange={(v) => v && setResult(v as ResultFilter)}
           aria-label="What became of the call"
-          className="pb-1"
         >
           {RESULTS.map((r) => (
             <ToggleGroupItem key={r.id} value={r.id}>
@@ -430,7 +392,7 @@ export function McpActivity({ sub }: PageProps) {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-      </div>
+      </FilterBar>
       <Problem message={failed} />
       {!loaded ? (
         <Loader />
@@ -471,7 +433,8 @@ export function McpActivity({ sub }: PageProps) {
                       <ResultBadge c={c} />
                     </TableCell>
                     <TableCell className="small text-muted-foreground">
-                      {callReason(c.reason) || (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
+                      {callReason(c.reason, c.ruleId) ||
+                        (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
                       {/* A held call is released by a review (a changed tool) or a rule change (an approve rule). */}
                       {callResult(c).tone === "held" && id && (
                         <>

@@ -68,6 +68,7 @@ const KIND_LABEL: Record<string, string> = {
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
   "auth.verify_failed": "Sign-in refused",
+  "auth.identity_linked": "Sign-in method added",
   "auth.email_code.sent": "2FA code sent",
   "auth.email_code.passed": "2FA code entered",
   "auth.email_code.failed": "2FA code used up by wrong tries",
@@ -676,10 +677,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
   const { project } = useScope();
   return (
     <section>
-      <Head
-        title="Activity"
-        sub="What agents did through the gateway, and changes to agents, sessions, grants and bindings. Filters search the whole ledger."
-      />
+      <Head title="Activity" />
       <ActivityLog
         key={`${session ?? ""}${blocked ? ":blocked" : ""}`}
         area="gateway"
@@ -695,10 +693,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
 export function WorkspaceActivity() {
   return (
     <section>
-      <Head
-        title="Activity"
-        sub="Sign-ins, users and invites, groups and roles, and workspace settings. Secrets and the agent gateway each have their own Activity."
-      />
+      <Head title="Activity" />
       <ActivityLog area="workspace" />
     </section>
   );

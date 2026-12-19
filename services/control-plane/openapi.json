@@ -5261,6 +5261,13 @@
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
           },
+          "sign_in_methods": {
+            "description": "Every way the user can sign in, oldest first: one per provider their verified email was seen with.",
+            "items": {
+              "$ref": "#/components/schemas/SignInWay"
+            },
+            "type": "array"
+          },
           "time_zone": {
             "description": "The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails\nshow times in it. Null until a console saves one, and emails then show GMT.",
             "type": [
@@ -5280,6 +5287,7 @@
           "display_name",
           "avatar",
           "login",
+          "sign_in_methods",
           "time_zone",
           "ask_every_sign_in",
           "issuer",
@@ -10506,6 +10514,40 @@
           }
         ],
         "description": "A workspace's sign-in rules, with what this Locksmith can do."
+      },
+      "SignInWay": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LoginMethod",
+            "description": "How it signs in, as [`LoginMethod`] names it. `unknown` with the name \"Sign-in service\" until an identity\nthat was there before this list existed signs in again."
+          },
+          {
+            "properties": {
+              "added_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "current": {
+                "description": "It is the one this request's token comes from.",
+                "type": "boolean"
+              },
+              "email": {
+                "description": "The address its provider gave.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "email",
+              "current",
+              "added_at"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One way the user can sign in: an identity of theirs at the issuer (`user_identities`)."
       },
       "SlackChannel": {
         "description": "Slack is not available yet, so it is only ever `configured: false`.",
@@ -17040,6 +17082,178 @@
         "summary": "Get the audit chain status",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/v1/auth/callback": {
+      "get": {
+        "operationId": "auth_callback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set by the issuer when the person did not sign in (cancelled, refused).",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          }
+        },
+        "summary": "Finish a cookie sign-in",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "get": {
+        "operationId": "auth_login",
+        "parameters": [
+          {
+            "description": "Path on the console to come back to (`/…`); default `/`.",
+            "in": "query",
+            "name": "return_to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cognito: the provider to sign in with (`Google`).",
+            "in": "query",
+            "name": "identity_provider",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keycloak: the provider to sign in with (`google`, `github`).",
+            "in": "query",
+            "name": "kc_idp_hint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The email to fill in on the issuer's page.",
+            "in": "query",
+            "name": "login_hint",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`create` opens the issuer's sign-up page; `login` asks again even with a session there.",
+            "in": "query",
+            "name": "prompt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The console's appearance for the issuer's page (`light`, `dark`, `system`).",
+            "in": "query",
+            "name": "ls_theme",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To the issuer's sign-in page"
+          },
+          "400": {
+            "description": "A hint or the return path is not valid"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "Sign in to the console with a cookie session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {
+            "description": "Signed out; the cookie is cleared"
+          },
+          "403": {
+            "description": "The CSRF header is missing"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "End the console's cookie session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/logout-all": {
+      "post": {
+        "operationId": "auth_logout_all",
+        "responses": {
+          "204": {
+            "description": "Every session ended; the cookie is cleared"
+          },
+          "401": {
+            "description": "No live session"
+          },
+          "403": {
+            "description": "The CSRF header is missing"
+          },
+          "404": {
+            "description": "Cookie sign-in is not configured"
+          },
+          "503": {
+            "description": "The session store is unavailable"
+          }
+        },
+        "summary": "End all of the person's console sessions",
+        "tags": [
+          "auth"
         ]
       }
     },

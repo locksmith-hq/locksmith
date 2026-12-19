@@ -117,6 +117,17 @@ service:
   # Port of the sign-in Service.
   authPort: 8080
 
+# Valkey: a third container of the server's pod, holding short-lived state (console sessions, sign-in state, 2FA codes,
+# agents' short-lived credentials) on the data volume, so a restart or an upgrade keeps them. Always on. To use a store
+# of your own instead, set LOCKSMITH_REDIS_URL (api.extraEnv) and LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL
+# (gateway.extraEnv) to its rediss:// address.
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: "8.1.4-alpine"
+    pullPolicy: IfNotPresent
+  resources: {}
+
 # Sign-in (Keycloak 26). It keeps its own database, `keycloak`, next to Locksmith's.
 keycloak:
   resources: {}

@@ -394,6 +394,9 @@ impl CheckpointJob {
                         tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
                     }
                 }
+                // On Lambda the instance may freeze before the next request flushes: push the
+                // pass's flow sample now (a no-op off Lambda).
+                ls_service::telemetry::flush_metrics().await;
             }
         })
     }

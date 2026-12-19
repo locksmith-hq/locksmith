@@ -1,6 +1,6 @@
 // Shared sample data for the workspace-level Notifications and MCP pages (and the top-bar bell).
 // Lives outside React so switches and disconnections survive moving between pages.
-import { agents, createStore, DAY, HOUR, MIN, NOW } from "../kit";
+import { createStore, DAY, HOUR, MIN, NOW } from "../kit";
 
 /* ---------- Notification center ---------- */
 
@@ -433,11 +433,6 @@ export const useTools = createStore<Tool[]>([
 ]);
 
 export const useServers = createStore<Record<Layer, boolean>>({ hub: true, agent: true, local: true });
-
-/** Per agent name: may it connect to the Agent MCP. */
-export const useAgentAccess = createStore<Record<string, boolean>>(
-  Object.fromEntries(agents.map((a) => [a.name, true])),
-);
 
 export type App = "Claude Code" | "Cursor" | "Codex" | "Gemini CLI" | "Other";
 export const APPS: App[] = ["Claude Code", "Cursor", "Codex", "Gemini CLI", "Other"];

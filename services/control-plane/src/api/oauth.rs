@@ -763,13 +763,14 @@ async fn exchange(
 async fn refresh(
     state: &AppState,
     mut f: HashMap<String, SecretString>,
+    ip: Option<String>,
 ) -> Result<Response, TokenError> {
     let token = f
         .remove("refresh_token")
         .filter(|t| t.expose_secret().len() <= MAX_REFRESH_TOKEN)
         .ok_or(TokenError::Grant(BAD_REFRESH))?;
     let presented = EnrollmentInput::from(SecretString::from(token.expose_secret().to_owned()));
-    match agents::mint_for(state, presented).await {
+    match agents::mint_for(state, presented, ip).await {
         Ok(minted) => Ok(token_response(minted, RefreshToken::Same(Presented(token)))),
         // The secret was right, so the client may hear why: a person signs it in again.
         Err(agents::Outcome::SignInEnded) => Err(TokenError::Grant(SIGN_IN_ENDED)),
@@ -798,6 +799,7 @@ async fn refresh(
 )]
 pub async fn token(
     State(state): State<AppState>,
+    from: Caller,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
@@ -806,7 +808,7 @@ pub async fn token(
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
     let outcome = match grant.as_deref() {
         Some("authorization_code") => exchange(&state, &f).await,
-        Some("refresh_token") => refresh(&state, f).await,
+        Some("refresh_token") => refresh(&state, f, from.ip).await,
         Some(oauth_wag::GRANT_TYPE) if oauth_wag::enabled(&state) => {
             return oauth_wag::token(&state, &oauth, f).await;
         }

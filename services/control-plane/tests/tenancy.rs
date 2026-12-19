@@ -133,6 +133,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
         [
             "access_grants",
             "agent_budget_usage",
+            "agent_credentials",
             "agent_grants",
             "agent_oauth_codes",
             "agent_profiles",
@@ -225,7 +226,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 78);
+    assert_eq!(policies, 79);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -865,6 +866,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
         [
             "access_grants",
             "agent_budget_usage",
+            "agent_credentials",
             "agent_grants",
             "agent_oauth_codes",
             "agent_profiles",

@@ -669,6 +669,53 @@ async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
     .await
     .unwrap();
     assert!((89.9..=90.0).contains(&days), "{days}");
+    // Agent data model v2: the sign-in is the agent's live `oauth` credential, ending with it.
+    let (kind, same_end): (String, bool) = sql::query_as(
+        "SELECT cr.kind, cr.expires_at = a.signed_in_until FROM agent_credentials cr \
+         JOIN agents a ON a.id = cr.agent_id WHERE cr.agent_id = $1 AND cr.revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), same_end), ("oauth", true));
+    drop(c);
+    token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::OK);
+    // Idle past the workspace's limit (30 days by default): signed out, as at the end.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET last_used_at = now() - interval '31 days' \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let idle = token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+    assert_eq!(idle.body["error"], "invalid_grant", "{:?}", idle.body);
+    sql::query(
+        "UPDATE agent_credentials SET last_used_at = now() WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
     let again = [
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh.as_str()),

@@ -529,8 +529,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         106,
+        "version_restores",
+        include_str!("../migrations/0106_version_restores.sql"),
+    ),
+    (
+        107,
         "integration_credentials",
-        include_str!("../migrations/0106_integration_credentials.sql"),
+        include_str!("../migrations/0107_integration_credentials.sql"),
     ),
 ];
 

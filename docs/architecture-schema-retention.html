@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Locksmith schema: deleted and changed rows, and public ids</title>
+  <title>Locksmith schema: deleted and changed rows, public ids and version restores</title>
   <!--
     A detail of docs/architecture.html, drawn with the diagram-design skill (default skin, 1280 wide).
     To update: "/diagram-design:diagram-design update docs/architecture-schema-retention.html: <what changed>".
@@ -70,8 +70,8 @@
 </head>
 <body>
   <div class="frame">
-    <h1>Deleted and changed rows, and public ids: what is kept after a delete or an update</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057).</p>
+    <h1>Deleted and changed rows, public ids and version restores: what is kept after a delete or an update</h1>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057). <code>version_restores</code> records each restore of an older secret version (migration 0106).</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -103,9 +103,9 @@
     </nav>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 504" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-retention-title architecture-schema-retention-desc">
+      <svg viewBox="0 0 1280 796" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-retention-title architecture-schema-retention-desc">
         <title id="architecture-schema-retention-title">Locksmith schema: deleted and changed rows, and public ids</title>
-        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows and public_ids tables with their column types and constraints.</desc>
+        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows, public_ids and version_restores tables with their column types and constraints.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -214,16 +214,76 @@
         <text x="588" y="400" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid, unique</text>
         <text x="680" y="352" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">One row per public id ever given (usr_, org_, prj_, bnd_, pmb_ ...).</text>
         <text x="680" y="368" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">Filled by a trigger on insert; kept after a delete, so old ids still resolve.</text>
+        <!-- Table: public.version_restores -->
+        <rect x="280" y="432" width="320" height="268" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="280" y="432" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="280" y="452" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="280" y1="460" x2="600" y2="460" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="292" y="450" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.version_restores</text>
+        <rect x="548" y="440" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="568" y="449" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="280" y="460" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="292" y="476" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="428" y="468" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="477" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="588" y="476" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="292" y="500" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="428" y="492" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="501" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="452" y="492" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="462" y="501" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="500" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <rect x="280" y="508" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="292" y="524" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">project_id</text>
+        <rect x="428" y="516" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="525" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="524" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → environments</text>
+        <text x="292" y="548" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">environment_id</text>
+        <rect x="428" y="540" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="549" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="452" y="540" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="462" y="549" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="548" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → environments</text>
+        <rect x="280" y="556" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="292" y="572" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">secret_id</text>
+        <rect x="428" y="564" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="573" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="452" y="564" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="462" y="573" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="572" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → secrets</text>
+        <text x="292" y="596" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">from_version</text>
+        <rect x="428" y="588" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="597" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="596" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <rect x="280" y="604" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="292" y="620" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">to_version</text>
+        <rect x="428" y="612" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="621" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <text x="292" y="644" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">requested_by</text>
+        <rect x="428" y="636" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="645" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="588" y="644" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → users</text>
+        <rect x="280" y="652" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="292" y="668" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">created_at</text>
+        <rect x="428" y="660" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="438" y="669" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="588" y="668" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="292" y="692" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">stored_at</text>
+        <text x="588" y="692" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="680" y="452" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">One row per “Restore this version” (migration 0106): the version brought back and the one it becomes.</text>
+        <text x="680" y="468" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">The gateway reads it back within a minute, re-seals the old value and stores it as to_version;</text>
+        <text x="680" y="484" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">stored_at is then set and the row is never served again.</text>
         <!-- Legend strip -->
-        <line x1="40" y1="432" x2="1240" y2="432" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="40" y="452" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-        <rect x="40" y="472" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="68" y="481" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
-        <rect x="140" y="472" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="150" y="481" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
-        <text x="168" y="481" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
-        <text x="420" y="481" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
-        <text x="492" y="481" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
+        <line x1="40" y1="724" x2="1240" y2="724" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="744" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="764" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="773" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <rect x="140" y="764" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="150" y="773" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="168" y="773" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
+        <text x="420" y="773" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
+        <text x="492" y="773" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
       </svg>
     </div>
   </div>

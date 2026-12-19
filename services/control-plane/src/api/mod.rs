@@ -54,6 +54,7 @@ mod session;
 mod setup;
 mod shares;
 mod sign_in_code;
+mod version_restore;
 pub(crate) mod versions;
 /// Seals a value as a secret version: a paid build plants decoys with it.
 pub use versions::seal_and_wrap;
@@ -194,6 +195,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))
         .routes(routes!(secrets::usages))
         .routes(routes!(versions::create, versions::list))
+        .routes(routes!(version_restore::restore))
         .routes(routes!(oauth::metadata_rfc8414_appended))
         .routes(routes!(oauth::metadata_oidc_appended))
         .routes(routes!(oauth::metadata_rfc8414_inserted))
@@ -308,6 +310,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))
         .routes(routes!(reseal::store))
+        .routes(routes!(version_restore::target, version_restore::store))
         .routes(routes!(internal::agent_grants))
         .routes(routes!(internal::agent_tool_settings))
         .routes(routes!(internal::append_agent_mcp_call))

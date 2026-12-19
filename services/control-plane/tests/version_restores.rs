@@ -1,0 +1,349 @@
+//! Restore an older secret version as the newest one: the API records the request, the gateway reads it back,
+//! re-seals the old value for the new version and stores it.
+
+mod common;
+
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use common::people::World;
+use http_body_util::BodyExt as _;
+use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::db::sql;
+use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
+use ls_control_plane::version_restore::{ResealError, ResealFuture, VersionReseal};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+// Test-only token value.
+const TOKEN: &str = "test-only-gateway-service-token-0123456789";
+
+struct FakeCore;
+
+impl SealKeySource for FakeCore {
+    fn provision(&self, _org_id: Uuid, _environment_id: Uuid) -> SealKeyFuture<'_> {
+        Box::pin(async move {
+            Ok(ProvisionedSealKey {
+                key_id: Uuid::now_v7(),
+                public_key: vec![7; 1216],
+                wrapped_private_key: vec![8; 80],
+                wrap_key_id: "gateway:v1".to_owned(),
+                signature: vec![9; 64 + 3309],
+                signing_key_id: "seal-sign:0102030405060708".to_owned(),
+            })
+        })
+    }
+}
+
+const WORKS: u8 = 0;
+const DOWN: u8 = 1;
+/// Stores with a key that is not the environment's: the API answers 409.
+const WRONG_KEY: u8 = 2;
+
+/// Does what the gateway does, through the API's own internal routes.
+#[derive(Default)]
+struct FakeGateway {
+    app: OnceLock<Router>,
+    key: Mutex<Option<Uuid>>,
+    mode: AtomicU8,
+    asked: Mutex<Vec<(Uuid, Uuid)>>,
+    targets: Mutex<Vec<Value>>,
+}
+
+impl FakeGateway {
+    async fn call(
+        &self,
+        org: Uuid,
+        verb: Method,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut b = Request::builder()
+            .method(verb)
+            .uri(uri)
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", org.to_string());
+        let body = match body {
+            Some(v) => {
+                b = b.header("content-type", "application/json");
+                Body::from(serde_json::to_vec(&v).unwrap())
+            }
+            None => Body::empty(),
+        };
+        let resp = self
+            .app
+            .get()
+            .unwrap()
+            .clone()
+            .oneshot(b.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+}
+
+impl VersionReseal for FakeGateway {
+    fn reseal(&self, org_id: Uuid, restore_id: Uuid) -> ResealFuture<'_> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push((org_id, restore_id));
+            if self.mode.load(Ordering::SeqCst) == DOWN {
+                return Err(ResealError::Unavailable);
+            }
+            let uri = format!("/internal/v1/version-restores/{restore_id}");
+            let (status, target) = self.call(org_id, Method::GET, &uri, None).await;
+            assert_eq!(status, StatusCode::OK, "{target}");
+            self.targets.lock().unwrap().push(target);
+            let key = if self.mode.load(Ordering::SeqCst) == WRONG_KEY {
+                Uuid::now_v7()
+            } else {
+                self.key.lock().unwrap().unwrap()
+            };
+            let body = json!({
+                "key_id": key,
+                "ciphertext": blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
+                "wrapped_dek": blob(4, &key.to_string(), 1188),
+            });
+            match self.call(org_id, Method::PUT, &uri, Some(body)).await.0 {
+                StatusCode::NO_CONTENT => Ok(()),
+                StatusCode::CONFLICT => Err(ResealError::Conflict),
+                _ => Err(ResealError::Unavailable),
+            }
+        })
+    }
+}
+
+/// An A0-7 blob of `len` bytes: magic, format 1, the algorithm and a key id.
+fn blob(alg: u8, key: &str, len: usize) -> String {
+    let mut b = vec![0x4c, 0x53, 1, alg];
+    b.extend_from_slice(key.parse::<Uuid>().unwrap().as_bytes());
+    b.resize(len, 0xab);
+    B64.encode(b)
+}
+
+struct Setup {
+    w: World,
+    gw: Arc<FakeGateway>,
+    org: Uuid,
+    other: Uuid,
+    secret: Uuid,
+    /// `/v1/projects/{project}/environments/{environment}/secrets/{secret}`.
+    path: String,
+}
+
+impl Setup {
+    async fn restore(&self, org: Uuid, version: i32) -> common::people::Reply {
+        let uri = format!("{}/versions/{version}/restore", self.path);
+        self.w.anonymous().dev(org).post(&uri, json!({})).await
+    }
+
+    async fn versions(&self) -> Vec<(i32, String)> {
+        let mut c = self.w.pg.admin().await;
+        sql::query_as(
+            "SELECT version, key_id FROM secret_versions WHERE secret_id = $1 ORDER BY version",
+        )
+        .bind(self.secret)
+        .fetch_all(&mut c)
+        .await
+        .unwrap()
+    }
+}
+
+async fn new_org(w: &World, name: &str) -> Uuid {
+    let r = w
+        .anonymous()
+        .post("/v1/orgs", json!({ "name": name }))
+        .await;
+    w.internal_id(r.expect(StatusCode::CREATED).body["id"].as_str().unwrap())
+        .await
+}
+
+/// A secret with three sealed versions.
+async fn setup(name: &str) -> Setup {
+    let gw = Arc::new(FakeGateway::default());
+    let reseal: Arc<dyn VersionReseal> = gw.clone();
+    let w = World::start_with(|s| {
+        s.with_seal_keys(Arc::new(FakeCore))
+            .with_version_reseal(reseal)
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+    })
+    .await;
+    gw.app.set(w.app.clone()).ok().unwrap();
+    let org = new_org(&w, name).await;
+    let other = new_org(&w, &format!("{name}-other")).await;
+    let mut c = w.pg.admin().await;
+    let project: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
+            .bind(org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let env: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let secret: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name) \
+         VALUES ($1, $2, $3, 'API_KEY') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let env_path = format!("/v1/projects/{project}/environments/{env}");
+    let k = w
+        .anonymous()
+        .dev(org)
+        .get(&format!("{env_path}/seal-key"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let key = ls_control_plane::public_id::from_ref(k["key_ref"].as_str().unwrap()).unwrap();
+    *gw.key.lock().unwrap() = Some(key);
+    let path = format!("{env_path}/secrets/{secret}");
+    for version in 1..=3 {
+        let body = json!({
+            "version": version,
+            "key_ref": k["key_ref"],
+            "ciphertext": blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
+            "wrapped_dek": blob(4, &key.to_string(), 1188),
+        });
+        w.anonymous()
+            .dev(org)
+            .post(&format!("{path}/sealed-versions"), body)
+            .await
+            .expect(StatusCode::CREATED);
+    }
+    Setup {
+        w,
+        gw,
+        org,
+        other,
+        secret,
+        path,
+    }
+}
+
+#[tokio::test]
+async fn an_old_version_comes_back_as_the_next_one_and_is_recorded() {
+    let s = setup("restore-ok").await;
+    let r = s.restore(s.org, 1).await.expect(StatusCode::CREATED);
+    assert_eq!(r.body["version"], 4);
+    let text = r.text.clone();
+    assert!(
+        !text.contains("ciphertext") && !text.contains("wrapped_dek"),
+        "{text}"
+    );
+
+    let key = s.gw.key.lock().unwrap().unwrap();
+    let versions = s.versions().await;
+    assert_eq!(versions.len(), 4, "every older version stays");
+    assert_eq!(versions[3], (4, format!("seal:{key}")));
+
+    let target = s.gw.targets.lock().unwrap()[0].clone();
+    assert_eq!(target["secret_id"], s.secret.to_string());
+    assert_eq!(
+        (target["from_version"].clone(), target["to_version"].clone()),
+        (json!(1), json!(4))
+    );
+
+    let restored: Vec<_> =
+        s.w.ledger(s.org)
+            .await
+            .into_iter()
+            .filter(|e| e.0 == "secret.version_created")
+            .collect();
+    let (_, _, target, attrs) = restored.last().unwrap();
+    assert_eq!(
+        target.as_deref(),
+        Some(format!("secret:{}", s.secret).as_str())
+    );
+    let attrs: Value = serde_json::from_str(attrs).unwrap();
+    assert_eq!(
+        attrs,
+        json!({ "version": { "int": 4 }, "restored_from": { "int": 1 } })
+    );
+
+    // Read back once only: the restore no longer waits.
+    let restore_id = s.gw.asked.lock().unwrap()[0].1;
+    let uri = format!("/internal/v1/version-restores/{restore_id}");
+    assert_eq!(
+        s.gw.call(s.org, Method::GET, &uri, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn the_current_version_a_missing_one_and_another_org_are_refused_without_the_gateway() {
+    let s = setup("restore-refused").await;
+    s.restore(s.org, 3).await.expect(StatusCode::CONFLICT);
+    s.restore(s.org, 0).await.expect(StatusCode::NOT_FOUND);
+    s.restore(s.org, 9).await.expect(StatusCode::NOT_FOUND);
+    s.restore(s.other, 1).await.expect(StatusCode::NOT_FOUND);
+    assert!(s.gw.asked.lock().unwrap().is_empty());
+    assert_eq!(s.versions().await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_gateway_or_a_wrong_key_stores_nothing() {
+    let s = setup("restore-failed").await;
+    s.gw.mode.store(DOWN, Ordering::SeqCst);
+    s.restore(s.org, 1)
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    s.gw.mode.store(WRONG_KEY, Ordering::SeqCst);
+    s.restore(s.org, 1).await.expect(StatusCode::CONFLICT);
+    assert_eq!(s.versions().await.len(), 3);
+    let restored =
+        s.w.ledger(s.org)
+            .await
+            .into_iter()
+            .filter(|e| e.3.contains("restored_from"))
+            .count();
+    assert_eq!(restored, 0);
+
+    // Works again once the gateway does.
+    s.gw.mode.store(WORKS, Ordering::SeqCst);
+    let r = s.restore(s.org, 2).await.expect(StatusCode::CREATED);
+    assert_eq!(r.body["version"], 4);
+}
+
+#[tokio::test]
+async fn the_gateway_reads_a_waiting_restore_only_in_its_own_org() {
+    let s = setup("restore-org").await;
+    // The gateway is down, so the request stays waiting.
+    s.gw.mode.store(DOWN, Ordering::SeqCst);
+    s.restore(s.org, 1)
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    let restore_id = s.gw.asked.lock().unwrap()[0].1;
+    let uri = format!("/internal/v1/version-restores/{restore_id}");
+    assert_eq!(
+        s.gw.call(s.other, Method::GET, &uri, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.gw.call(s.org, Method::GET, &uri, None).await.0,
+        StatusCode::OK
+    );
+    // And without the service token, not at all.
+    let r = s.w.anonymous().dev(s.org).get(&uri).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.text);
+}

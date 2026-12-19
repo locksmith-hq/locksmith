@@ -129,7 +129,7 @@ curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install
 smith doctor
 ```
 
-The [installer](install.sh) picks your platform's binary from the newest release, checks its SHA-256 against the release manifest and, when `minisign` is installed, the manifest's signature. Set `LOCKSMITH_VERSION` to pin a release or `LOCKSMITH_BIN_DIR` to choose where it goes. To download and verify by hand, see [Install the CLI](apps/docs/content/get-started/install-the-cli.md). After that, `smith self update` finds, verifies and installs newer releases by itself.
+The [installer](install.sh) installs `smith` with the `locksmithd` daemon and `locksmith-mcp` server it runs beside it: it picks your platform's binaries from the newest release, checks each SHA-256 against the release manifest and, when `minisign` is installed, the manifest's signature. Set `LOCKSMITH_VERSION` to pin a release or `LOCKSMITH_BIN_DIR` to choose where it goes. To download and verify by hand, see [Install the CLI](apps/docs/content/get-started/install-the-cli.md). After that, `smith self update` finds, verifies and installs newer releases by itself.
 
 ### Connect an agent
 

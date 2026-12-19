@@ -4,9 +4,10 @@
 # Verifies a release directory as .github/workflows/release.yml builds it (the `sign` job's dist/):
 #   1. manifest.json.minisig verifies manifest.json with the minisign public key
 #      (default crates/ls-update/update-pubkey.txt, the key smith self-update and install.sh trust);
-#   2. every asset listed in manifest.json exists and matches its SHA-256, and all four smith triples are listed;
+#   2. every asset listed in manifest.json exists and matches its SHA-256, and all four smith triples are listed, each
+#      with the locksmithd-<triple> and locksmith-mcp-<triple> binaries smith runs beside it (under `files`);
 #      compose.yaml, env.example, images.txt, smith.rb, sbom.cdx.json and the Helm chart (locksmith-VERSION.tgz) are
-#      listed under `files` and match too, as does every other file listed there (the locksmith-audit binaries);
+#      listed under `files` and match too, as does every other file listed there (locksmithd, locksmith-mcp and locksmith-audit);
 #   3. manifest.json.bundle is a cosign keyless signature by the release workflow (identity regexp, GitHub OIDC issuer);
 #   4. sbom.cdx.json is CycloneDX JSON;
 #   5. smith.rb (Homebrew formula) names every asset's SHA-256;
@@ -86,6 +87,9 @@ done < <(jq -r '.targets | to_entries[] | [.value.name, .value.sha256] | @tsv' "
 [ "$checked" -gt 0 ] || bad "manifest.json lists no verifiable assets"
 for t in "${TRIPLES[@]}"; do
   jq -e --arg t "$t" '.targets[$t].name // empty' "$MANIFEST" >/dev/null || bad "manifest.json lacks target $t"
+  for b in locksmithd locksmith-mcp; do
+    jq -e --arg n "$b-$t" '.files[$n].sha256 // empty' "$MANIFEST" >/dev/null || bad "manifest.json lacks $b-$t"
+  done
 done
 # 2b. the other release files a customer runs or reads are in the signed manifest too, and match it.
 for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json "locksmith-$VERSION.tgz"; do
@@ -102,7 +106,7 @@ for name in compose.yaml env.example images.txt smith.rb sbom.cdx.json "locksmit
     bad "$name sha256 mismatch"
   fi
 done
-# 2c. every other file the manifest lists (the locksmith-audit binaries from 0.1.1) is there and matches.
+# 2c. every other file the manifest lists (locksmithd, locksmith-mcp and locksmith-audit binaries) is there and matches.
 while IFS=$'\t' read -r name want; do
   [ -n "$name" ] || continue
   case "$name" in compose.yaml|env.example|images.txt|smith.rb|sbom.cdx.json|"locksmith-$VERSION.tgz") continue ;; esac

@@ -271,6 +271,19 @@ async fn the_provider_list_has_the_built_in_providers() {
     assert_eq!(render["auth"][0]["method"], "api-key");
     assert_eq!(render["auth"][0]["fields"][0]["sealed"], true);
     assert_eq!(render["scope"][0]["name"], "service_id");
+    // GitHub runs on a native adapter: available, checked on its target, with repository and environment pickers.
+    let github = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "github")
+        .expect("github is listed");
+    assert_eq!(github["available"], true);
+    assert_eq!(
+        github["check_scope"],
+        json!(["environment", "owner", "repository"])
+    );
+    assert_eq!(github["options"], json!(["repository", "environment"]));
 }
 
 #[tokio::test]

@@ -18,6 +18,7 @@
 pub const MAX_CHOICES: usize = 500;
 
 pub mod error;
+pub mod github;
 pub mod http;
 pub mod manifest;
 pub mod model;
@@ -30,6 +31,7 @@ pub mod testing;
 use async_trait::async_trait;
 
 pub use error::{ManifestError, ProviderError};
+pub use github::GithubProvider;
 pub use http::HttpProvider;
 pub use manifest::Manifest;
 pub use model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope, SecretBytes};
@@ -66,4 +68,44 @@ pub trait Provider: Send + Sync {
 
     /// Remove keys. Only called when the manifest's `capabilities.delete` is set.
     async fn delete(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<(), ProviderError>;
+}
+
+/// The native adapters this build has, by manifest id.
+const NATIVE: &[&str] = &["github"];
+
+/// Whether this build can run the provider: every HTTP manifest, and the native ones it has an adapter for.
+pub fn runs(m: &Manifest) -> bool {
+    match m.adapter {
+        manifest::Adapter::Http => true,
+        manifest::Adapter::Native => NATIVE.contains(&m.id.as_str()),
+    }
+}
+
+/// The provider for a connection: the native adapter a manifest names, or the HTTP adapter. `allow_http` lets it
+/// call plain `http` (local tests against a mock server only).
+pub fn build(
+    manifest: std::sync::Arc<Manifest>,
+    client: reqwest::Client,
+    auth: AuthContext,
+    allow_http: bool,
+) -> Result<Box<dyn Provider>, ProviderError> {
+    match (manifest.adapter, manifest.id.as_str()) {
+        (manifest::Adapter::Native, "github") => {
+            let p = GithubProvider::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }
+        (manifest::Adapter::Native, _) => Err(ProviderError::Unsupported),
+        (manifest::Adapter::Http, _) => {
+            let p = HttpProvider::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }
+    }
 }

@@ -153,6 +153,18 @@ pub enum Adapter {
     Native,
 }
 
+/// A native adapter's check and pickers, for the connect flow.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Native {
+    /// The scope fields its check is made on (as `[ops.check]`'s request names them).
+    #[serde(default)]
+    pub check_scope: Vec<String>,
+    /// The scope fields it offers a picker for (as `[[ops.options]]`).
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BodyFormat {
@@ -298,6 +310,9 @@ pub struct Manifest {
     pub scope: ScopeSpec,
     #[serde(default)]
     pub adapter: Adapter,
+    /// What a native adapter can do beyond the four operations (HTTP providers say it in `[ops]`).
+    #[serde(default)]
+    pub native: Native,
     pub base_url: Option<String>,
     pub ops: Option<Ops>,
     #[serde(default)]
@@ -401,8 +416,18 @@ impl Manifest {
                 if self.ops.is_some() {
                     return Err(bad("a native adapter has no [ops]"));
                 }
+                for f in self.native.check_scope.iter().chain(&self.native.options) {
+                    if !names.scope.contains(f) {
+                        return Err(bad(format!("native: no scope field {f}")));
+                    }
+                }
             }
-            Adapter::Http => self.validate_ops(&names)?,
+            Adapter::Http => {
+                if !self.native.check_scope.is_empty() || !self.native.options.is_empty() {
+                    return Err(bad("[native] is for native adapters"));
+                }
+                self.validate_ops(&names)?
+            }
         }
         Ok(())
     }
@@ -577,6 +602,9 @@ impl Manifest {
     /// The scope fields the connection check names: a connection to this provider is checked on a target, so the
     /// connect flow asks for them. Empty when the check needs only the connection's settings and sign-in.
     pub fn check_scope_fields(&self) -> BTreeSet<String> {
+        if self.adapter == Adapter::Native {
+            return self.native.check_scope.iter().cloned().collect();
+        }
         self.ops
             .as_ref()
             .and_then(|o| o.check.as_ref())
@@ -586,6 +614,9 @@ impl Manifest {
 
     /// The scope fields the console can offer a picker for.
     pub fn option_fields(&self) -> Vec<String> {
+        if self.adapter == Adapter::Native {
+            return self.native.options.clone();
+        }
         self.ops
             .as_ref()
             .map(|o| o.options.iter().map(|x| x.field.clone()).collect())

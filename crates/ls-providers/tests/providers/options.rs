@@ -131,7 +131,16 @@ async fn pickers_list_what_a_sync_may_name_with_one_read() {
     }
     let with: Vec<&str> = registry::BUILTIN
         .iter()
-        .filter(|(id, _)| !registry::find(id).unwrap().option_fields().is_empty())
+        .map(|(id, _)| registry::find(id).unwrap())
+        // Native adapters (GitHub) test their pickers with their own fake.
+        .filter(|m| m.adapter == ls_providers::manifest::Adapter::Http)
+        .filter(|m| !m.option_fields().is_empty())
+        .map(|m| {
+            registry::BUILTIN
+                .iter()
+                .find(|(id, _)| *id == m.id)
+                .unwrap()
+        })
         .map(|(id, _)| *id)
         .collect();
     assert_eq!(

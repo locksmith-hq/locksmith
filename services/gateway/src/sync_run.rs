@@ -30,9 +30,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_providers::manifest::{Granularity, Manifest};
 use ls_providers::runtime::{self, Deletion, Existing, Retry, SyncNames, SyncOptions};
-use ls_providers::{
-    AuthContext, Choice, HttpProvider, Provider, ProviderError, Scope, SecretBytes,
-};
+use ls_providers::{AuthContext, Choice, ProviderError, Scope, SecretBytes};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -325,10 +323,8 @@ async fn carry_out_check(
         auth = auth.with(&c.field, value);
     }
     let http = client(state.local_test_provider, internal, refused.clone())?;
-    let mut provider = HttpProvider::new(manifest, http, auth).map_err(|e| e.slug())?;
-    if state.local_test_provider {
-        provider = provider.allow_http_for_tests();
-    }
+    let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
+        .map_err(|e| e.slug())?;
     let mut scope = Scope::new();
     for (k, v) in &spec.scope {
         scope = scope.field(k, v);
@@ -558,10 +554,8 @@ async fn carry_out(
     }
 
     let http = client(state.local_test_provider, internal, refused.clone())?;
-    let mut provider = HttpProvider::new(manifest.clone(), http, auth).map_err(|e| e.slug())?;
-    if state.local_test_provider {
-        provider = provider.allow_http_for_tests();
-    }
+    let provider = ls_providers::build(manifest.clone(), http, auth, state.local_test_provider)
+        .map_err(|e| e.slug())?;
     let mut scope = Scope::new();
     for (k, v) in &spec.scope {
         scope = scope.field(k, v);
@@ -618,7 +612,7 @@ async fn carry_out(
     )
     .map_err(|e| e.slug())?;
     let report = runtime::apply_sync(
-        &provider,
+        provider.as_ref(),
         &scope,
         &plan,
         &desired,

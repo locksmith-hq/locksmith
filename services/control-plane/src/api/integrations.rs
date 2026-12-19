@@ -172,7 +172,7 @@ fn provider_info(m: &Manifest) -> ProviderInfo {
         scope: m.scope.fields.iter().map(field_info).collect(),
         check_scope: m.check_scope_fields().into_iter().collect(),
         options: m.option_fields(),
-        available: m.adapter == Adapter::Http,
+        available: ls_providers::runs(m),
     }
 }
 
@@ -770,14 +770,18 @@ fn check_target(
         let v = given
             .get(&name)
             .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| {
-                ApiError::validation(format!(
-                    "`check_scope.{name}` is required: {} checks the sign-in on the {} it writes to",
-                    m.name,
-                    f.label.to_lowercase()
-                ))
-            })?;
+            .filter(|v| !v.is_empty());
+        // An optional field may stay empty (GitHub: no repository is the organization's secrets).
+        if v.is_none() && !f.required {
+            continue;
+        }
+        let v = v.ok_or_else(|| {
+            ApiError::validation(format!(
+                "`check_scope.{name}` is required: {} checks the sign-in on the {} it writes to",
+                m.name,
+                f.label.to_lowercase()
+            ))
+        })?;
         check_value(f, &v, "check_scope")?;
         out.insert(name, v);
     }

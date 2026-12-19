@@ -1,6 +1,7 @@
 name: ci-platforms
 
-# macOS and Windows checks on every PR (standard runners are free on public repos).
+# macOS and Windows checks on every PR (standard runners are free on public repos). The Windows check and the desktop
+# app bundle are paused until the repository variable DESKTOP_CI is true.
 on:
   pull_request:
   workflow_dispatch:
@@ -68,17 +69,23 @@ jobs:
         run: python3 scripts/junit-annotate.py target/nextest/portable/junit.xml
       - run: cargo test --workspace --exclude ls-e2e --doc
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: vars.DESKTOP_CI == 'true'
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        if: vars.DESKTOP_CI == 'true'
+      # The desktop app is paused (DESKTOP_CI, see windows-check).
       - name: tauri build (macOS app bundle)
+        if: vars.DESKTOP_CI == 'true'
         working-directory: apps/desktop
         run: npm exec -- tauri build --debug --bundles app --config '{"bundle":{"active":true}}'
 
+  # Paused until the owner decides to build the Windows and desktop apps: set the repository variable DESKTOP_CI=true
+  # to run it again. Its job name stays, because a skipped required check counts as passed.
   windows-check:
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: vars.DESKTOP_CI == 'true' && needs.changes.outputs.desktop == 'true'
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

@@ -3,13 +3,15 @@
 //! The app is this gateway's setting: `LOCKSMITH_GITHUB_APP_ID`, `_SLUG`, `_CLIENT_ID`, `_CLIENT_SECRET` and
 //! `_PRIVATE_KEY` (PEM). Register it with "Request user authorization (OAuth) during installation" on, the callback URL
 //! `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the repository permissions Secrets and Environments (read and
-//! write) plus the organization permission Secrets (read and write).
+//! write) plus the organization permissions Secrets (read and write) and Members (read, for the owner check).
 //!
 //! It rides on the OAuth broker ([`crate::oauth_broker`]): the console starts a flow for the `github` provider, the
 //! start page sends the browser to `https://github.com/apps/<slug>/installations/new` with the flow's state, and GitHub
 //! comes back to `/oauth/callback` with the state, a `code` and the `installation_id`. GitHub's docs say not to trust
 //! that id on its own, so the code is turned into a user token, used once to list the installations that user can
-//! reach (`GET /user/installations`), and dropped: only an installation of this app that the user can reach is kept.
+//! reach (`GET /user/installations`) and to check that the user administers the installation's account (is that user,
+//! or an owner of that organization: `GET /user/memberships/orgs/{org}`), and dropped. Only an installation of this
+//! app whose account the user administers is kept.
 //! What is sealed (as an OAuth token set is) is that installation's id and nothing else; it is no secret, but sealing
 //! it ties it to the environment like any sign-in.
 //!
@@ -168,17 +170,68 @@ impl GithubApp {
             let list: InstallationList =
                 serde_json::from_slice(&body).map_err(|_| "provider_error")?;
             if let Some(i) = list.installations.iter().find(|i| i.id == installation_id) {
-                return if i.app_id == self.app_id {
-                    Ok(i.id)
-                } else {
-                    Err("not_this_app")
-                };
+                if i.app_id != self.app_id {
+                    return Err("not_this_app");
+                }
+                self.administers(http, &auth, &i.account).await?;
+                return Ok(i.id);
             }
             if list.installations.len() < 100 {
                 break;
             }
         }
         Err("not_installed")
+    }
+
+    /// The installation's token can write secrets wherever the app is installed, so only who administers its account
+    /// may connect it: the account itself, or an owner of the organization. Merely reaching the installation (a member
+    /// with read access to one of its repositories) is not enough.
+    async fn administers(
+        &self,
+        http: &reqwest::Client,
+        auth: &str,
+        account: &Account,
+    ) -> Result<(), &'static str> {
+        let refused = |status: u16| match status {
+            401 | 403 | 404 => "not_admin",
+            _ => "provider_error",
+        };
+        match account.kind.as_str() {
+            "User" => {
+                let (status, body) = send(
+                    http.get(Self::join(&self.api, "/user")?)
+                        .header(header::AUTHORIZATION, auth),
+                )
+                .await?;
+                if status != 200 {
+                    return Err(refused(status));
+                }
+                let me: Login = serde_json::from_slice(&body).map_err(|_| "provider_error")?;
+                if me.login.eq_ignore_ascii_case(&account.login) {
+                    Ok(())
+                } else {
+                    Err("not_admin")
+                }
+            }
+            "Organization" => {
+                let url = Self::join(
+                    &self.api,
+                    &format!("/user/memberships/orgs/{}", utf8_segment(&account.login)),
+                )?;
+                let (status, body) =
+                    send(http.get(url).header(header::AUTHORIZATION, auth)).await?;
+                if status != 200 {
+                    return Err(refused(status));
+                }
+                let m: Membership = serde_json::from_slice(&body).map_err(|_| "provider_error")?;
+                if m.state == "active" && m.role == "admin" {
+                    Ok(())
+                } else {
+                    Err("not_admin")
+                }
+            }
+            _ => Err("not_admin"),
+        }
     }
 
     async fn user_token(
@@ -279,6 +332,39 @@ struct InstallationList {
 struct InstallationRow {
     id: u64,
     app_id: u64,
+    account: Account,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    login: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Login {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct Membership {
+    state: String,
+    role: String,
+}
+
+/// A GitHub login as one path segment (logins are letters, digits and dashes; anything else is escaped).
+fn utf8_segment(login: &str) -> String {
+    login
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b == b'-' {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]

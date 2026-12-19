@@ -67,6 +67,7 @@ const OAUTH_REASONS: Record<string, string> = {
   denied: "The sign-in was turned down.",
   requested: "An owner of the organization must approve the install first. Connect again once they have.",
   not_installed: "Your account cannot reach that installation. Try again.",
+  not_admin: "Only an owner of that organization, or the account itself, can connect its installation.",
   not_this_app: "Your account cannot reach that installation. Try again.",
   expired: "The sign-in took too long. Try again.",
   not_configured: "This install has no OAuth app for this provider. Use a token instead.",

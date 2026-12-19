@@ -799,7 +799,7 @@ export const settings = [
     group: "gateway",
     default: "unset: GitHub connects with a token only",
     meaning:
-      "The GitHub App this install registered, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets (organization, read and write). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
+      "The GitHub App this install registered, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets and Members (organization, read and write; Members read only, to check the installer is an owner). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
   },
   {
     name: "LOCKSMITH_GITHUB_APP_SLUG",

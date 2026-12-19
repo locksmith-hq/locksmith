@@ -914,17 +914,44 @@ async fn mount_github_exchange(server: &MockServer) {
         )
         .mount(server)
         .await;
-    // The user reaches this app's installation 4242 and another app's 5151.
+    // The user reaches this app's installations 4242 (on acme, which they own), 6161 (on their own account), 7171 (on
+    // beta, where they are a member only), 8181 (on another user's account) and another app's 5151.
     Mock::given(method("GET"))
         .and(path("/user/installations"))
         .and(has_header("authorization", "Bearer canary-user-token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "total_count": 2,
+            "total_count": 5,
             "installations": [
-                { "id": 5151, "app_id": 1, "account": { "login": "acme" } },
-                { "id": INSTALLATION, "app_id": APP_ID, "account": { "login": "acme" } },
+                { "id": 5151, "app_id": 1, "account": { "login": "acme", "type": "Organization" } },
+                { "id": INSTALLATION, "app_id": APP_ID, "account": { "login": "acme", "type": "Organization" } },
+                { "id": 6161, "app_id": APP_ID, "account": { "login": "Octo-Cat", "type": "User" } },
+                { "id": 7171, "app_id": APP_ID, "account": { "login": "beta", "type": "Organization" } },
+                { "id": 8181, "app_id": APP_ID, "account": { "login": "someone-else", "type": "User" } },
             ],
         })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/user"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "login": "octo-cat" })),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/user/memberships/orgs/acme"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "state": "active", "role": "admin" })),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/user/memberships/orgs/beta"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "state": "active", "role": "member" })),
+        )
         .mount(server)
         .await;
 }
@@ -942,7 +969,7 @@ async fn finished(server: &MockServer) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn an_install_keeps_only_an_installation_of_this_app_the_user_can_reach() {
+async fn an_install_keeps_an_installation_of_this_app_on_an_organization_the_user_owns() {
     let Some(key) = rsa_key() else {
         return;
     };
@@ -974,7 +1001,30 @@ async fn an_install_keeps_only_an_installation_of_this_app_the_user_can_reach() 
 }
 
 #[tokio::test]
-async fn an_installation_the_user_cannot_reach_another_apps_a_bad_code_or_a_request_keep_nothing() {
+async fn an_install_on_the_users_own_account_is_kept() {
+    let Some(key) = rsa_key() else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let sealed = testkit::seal(ORG, ENV, 0, b"unused");
+    mount_github_exchange(&server).await;
+    mount_seal_key(&server, &sealed).await;
+    let app = github_broker(&server, sealed.dek, &key);
+    let s = state_of(ORG);
+    let resp = send(
+        &app,
+        &format!(
+            "{CALLBACK_PATH}?state={s}&code=code-123&installation_id=6161&setup_action=install"
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(finished(&server).await.get("token_set").is_some());
+}
+
+#[tokio::test]
+async fn an_installation_the_user_cannot_reach_or_administer_another_apps_a_bad_code_or_a_request_keep_nothing()
+ {
     let Some(key) = rsa_key() else {
         return;
     };
@@ -986,6 +1036,15 @@ async fn an_installation_the_user_cannot_reach_another_apps_a_bad_code_or_a_requ
         (
             "code=code-123&installation_id=5151&setup_action=install",
             "not_this_app",
+        ),
+        // A member of the organization who can reach the installation, and an installation on another user's account.
+        (
+            "code=code-123&installation_id=7171&setup_action=install",
+            "not_admin",
+        ),
+        (
+            "code=code-123&installation_id=8181&setup_action=install",
+            "not_admin",
         ),
         (
             "code=stolen&installation_id=4242&setup_action=install",

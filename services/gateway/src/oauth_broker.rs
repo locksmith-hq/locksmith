@@ -1020,6 +1020,10 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
             "Install requested",
             "An owner of the organization must approve the install first. Connect again once they have.",
         ),
+        Err("not_admin") => (
+            "Not connected",
+            "Only an owner of that organization, or the account itself, can connect its installation.",
+        ),
         Err("not_installed" | "not_this_app") => (
             "Not connected",
             "Your GitHub account cannot reach that installation. Start again from Locksmith.",

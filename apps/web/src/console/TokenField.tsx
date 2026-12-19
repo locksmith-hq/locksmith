@@ -3,7 +3,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import type { IntegrationProvider } from "@locksmith/control-plane-client";
+import type { IntegrationProvider, OAuthFlowStarted } from "@locksmith/control-plane-client";
 import { useEffect, useRef, useState } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { secrets } from "./kit";
@@ -89,72 +89,105 @@ export function OAuthSignIn({
 }) {
   const [state, setState] = useState<OAuthState>({ at: "idle" });
   const stop = useRef<() => void>(() => {});
-  useEffect(() => () => stop.current(), []);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stop.current();
+    };
+  }, []);
 
-  const watch = (flowId: string, origin: string, popup: Window | null) => {
+  /**
+   * Waits for the sign-in in `popup`. The gateway's start page asks this window for the flow's binding before it
+   * sends the popup on to the provider, so a start link opened anywhere else starts nothing.
+   */
+  const watch = (flow: OAuthFlowStarted, popup: Window) => {
+    const origin = new URL(flow.start_url).origin;
     const until = Date.now() + OAUTH_WAIT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let over = false;
     let closedReads = 0;
+    let bound = false;
     const finish = (next: OAuthState) => {
       over = true;
       stop.current();
       setState(next);
     };
+    const later = () => {
+      if (Date.now() > until) return finish({ at: "failed", why: OAUTH_REASONS.expired! });
+      timer = setTimeout(read, OAUTH_POLL_MS);
+    };
     const read = () => {
       if (over) return;
       clearTimeout(timer);
-      send((r) => r.oauthSignIn(flowId))
-        .then((flow) => {
+      send((r) => r.oauthSignIn(flow.id))
+        .then((now) => {
           if (over) return;
-          if (flow?.status === "done" && flow.credential_ref) return finish({ at: "done", ref: flow.credential_ref });
-          if (flow?.status === "failed")
+          if (now?.status === "done" && now.credential_ref) return finish({ at: "done", ref: now.credential_ref });
+          if (now?.status === "failed")
             return finish({
               at: "failed",
-              why: OAUTH_REASONS[flow.reason ?? ""] ?? "The sign-in did not finish. Try again.",
+              why: OAUTH_REASONS[now.reason ?? ""] ?? "The sign-in did not finish. Try again.",
             });
-          if (Date.now() > until) return finish({ at: "failed", why: OAUTH_REASONS.expired! });
           // The last page closes the popup after the flow is done, so a popup closed on two reads in a row while the
           // flow still waits was closed by the user.
-          closedReads = popup?.closed ? closedReads + 1 : 0;
+          closedReads = popup.closed ? closedReads + 1 : 0;
           if (closedReads >= 2) return finish({ at: "failed", why: "The sign-in window was closed. Try again." });
-          timer = setTimeout(read, OAUTH_POLL_MS);
+          later();
         })
-        .catch((e: Error) => finish({ at: "failed", why: e.message }));
+        .catch((e: Error & { status?: number }) => {
+          if (over) return;
+          // A refusal ends the sign-in; a dropped connection or a server error is read again.
+          if (e.status !== undefined && e.status < 500) return finish({ at: "failed", why: e.message });
+          later();
+        });
     };
-    // The popup's last page posts `{type: "locksmith-oauth"}` to this window: read the flow at once. It carries no
-    // token and is only a hint; the API's answer decides.
     const onMessage = (e: MessageEvent) => {
-      if (e.origin === origin && (e.data as { type?: unknown } | null)?.type === "locksmith-oauth") read();
+      if (e.origin !== origin || e.source !== popup) return;
+      const type = (e.data as { type?: unknown } | null)?.type;
+      if (type === "locksmith-oauth-ready" && !bound) {
+        bound = true;
+        popup.postMessage({ type: "locksmith-oauth-binding", binding: flow.binding }, origin);
+      }
+      // The popup's last page posts `{type: "locksmith-oauth"}`: read the flow at once. It carries no token and is
+      // only a hint; the API's answer decides.
+      if (type === "locksmith-oauth") read();
     };
     window.addEventListener("message", onMessage);
     stop.current = () => {
       over = true;
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
-      if (popup && !popup.closed) popup.close();
+      if (!popup.closed) popup.close();
     };
+    popup.location.href = flow.start_url;
     timer = setTimeout(read, OAUTH_POLL_MS);
   };
 
   const begin = () => {
     stop.current();
-    // Opened now, in the click, so the browser lets it through; it goes to the provider once the flow exists.
+    // Opened now, in the click, so the browser lets it through; it goes to the gateway once the flow exists.
     const popup = window.open("", "locksmith-oauth", "popup,width=600,height=720");
+    let dropped = false;
+    stop.current = () => {
+      dropped = true;
+      popup?.close();
+    };
     setState({ at: "waiting" });
     send((r) => r.startOAuthSignIn(project, provider))
       .then((flow) => {
+        if (dropped || !mounted.current) return popup?.close();
         if (!flow) {
           popup?.close();
           return setState({ at: "failed", why: "Signing in needs a live workspace." });
         }
         if (!popup) return setState({ at: "failed", why: "Allow pop-ups for this site, then try again." });
-        popup.location.href = flow.start_url;
-        watch(flow.id, new URL(flow.start_url).origin, popup);
+        watch(flow, popup);
       })
       .catch((e: Error) => {
         popup?.close();
-        setState({ at: "failed", why: e.message });
+        if (!dropped && mounted.current) setState({ at: "failed", why: e.message });
       });
   };
 

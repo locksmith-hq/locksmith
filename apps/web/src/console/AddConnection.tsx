@@ -22,7 +22,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
@@ -250,7 +250,13 @@ function ConnectDialog({
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
   const offersOAuth = !!p?.auth.some((a) => a.method === OAUTH);
-  const [method, setMethod] = useState(p?.auth.find((a) => a.method !== OAUTH)?.method ?? "");
+  const [method, setMethodNow] = useState(p?.auth.find((a) => a.method !== OAUTH)?.method ?? "");
+  // A method the user picked, or a form they started filling in, stays as it is when the OAuth apps answer late.
+  const touched = useRef(false);
+  const setMethod = (m: string) => {
+    touched.current = true;
+    setMethodNow(m);
+  };
   useEffect(() => {
     if (!p || !offersOAuth) return;
     let live = true;
@@ -258,7 +264,7 @@ function ConnectDialog({
       .then((apps) => {
         if (!live || !apps?.includes(p.id)) return;
         setOAuthApp(true);
-        setMethod(OAUTH);
+        if (!touched.current) setMethodNow(OAUTH);
       })
       .catch(() => {});
     return () => {
@@ -307,7 +313,13 @@ function ConnectDialog({
   return (
     <Dialog open onOpenChange={(o) => !o && onBack()}>
       <DialogContent className="sm:max-w-lg">
-        <form className="grid gap-5" onSubmit={submit} aria-label={`Connect ${entry.name}`}>
+        <form
+          className="grid gap-5"
+          onSubmit={submit}
+          // Typing into the form before the OAuth apps answer keeps the sign-in the user is filling in.
+          onChange={() => (touched.current = true)}
+          aria-label={`Connect ${entry.name}`}
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2.5">
               <CompanyMark id={entry.id} name={entry.name} size={24} />

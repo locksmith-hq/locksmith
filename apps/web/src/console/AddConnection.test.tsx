@@ -1,13 +1,19 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { AddConnection } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
 
 // A typed token is sealed in the browser (live's `sealConnectionToken`); here the seal answers with a fixed ref. An
-// OAuth sign-in is started and read through live too; here GitLab has an OAuth app and its sign-in is done on the
-// second read.
+// OAuth sign-in is started and read through live too; here GitLab has an OAuth app and each read of the flow takes the
+// next answer from `oauth.reads` (the last one repeats).
+type Read = { status: string; credential_ref?: string; reason?: string } | { error: number };
 const sealed = vi.hoisted(() => [] as string[]);
-const oauth = vi.hoisted(() => ({ apps: ["gitlab"], reads: 0, started: [] as string[] }));
+const oauth = vi.hoisted(() => ({
+  apps: ["gitlab"] as string[],
+  appsGate: null as Promise<void> | null,
+  reads: [] as Read[],
+  started: [] as string[],
+}));
 vi.mock("./live", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./live")>()),
   send: async (call: (r: Record<string, (...a: string[]) => Promise<unknown>>) => Promise<unknown>) =>
@@ -16,17 +22,34 @@ vi.mock("./live", async (importOriginal) => ({
         sealed.push(`${project}:${value}`);
         return "sealed-ref";
       },
-      listOAuthApps: async () => oauth.apps,
+      listOAuthApps: async () => {
+        await oauth.appsGate;
+        return oauth.apps;
+      },
       startOAuthSignIn: async (project, provider) => {
         oauth.started.push(`${project}:${provider}`);
-        return { id: "oaf_1", start_url: "https://gw.example/oauth/start?state=s", expires_at: "" };
+        return {
+          id: "oaf_1",
+          start_url: "https://gw.example/oauth/start?state=s",
+          binding: "the-binding",
+          expires_at: "",
+        };
       },
-      oauthSignIn: async () =>
-        ++oauth.reads < 2
-          ? { id: "oaf_1", provider: "gitlab", status: "pending" }
-          : { id: "oaf_1", provider: "gitlab", status: "done", credential_ref: "oauth-ref" },
+      oauthSignIn: async () => {
+        const next = (oauth.reads.length > 1 ? oauth.reads.shift() : oauth.reads[0])!;
+        if ("error" in next) throw Object.assign(new Error(`HTTP ${next.error}`), { status: next.error });
+        return { id: "oaf_1", provider: "gitlab", ...next };
+      },
     }),
 }));
+
+beforeEach(() => {
+  oauth.apps = ["gitlab"];
+  oauth.appsGate = null;
+  oauth.reads = [{ status: "pending" }, { status: "done", credential_ref: "oauth-ref" }];
+  oauth.started = [];
+  sealed.length = 0;
+});
 
 const open = (onConnect = vi.fn(async () => {})) =>
   render(
@@ -103,10 +126,27 @@ it("encrypts a typed token in the browser and sends only its ref", async () => {
   expect(Object.values(draft.body.credentials)).toEqual([{ credential_ref: "sealed-ref" }]);
 });
 
+type Popup = { closed: boolean; close: () => void; location: { href: string }; postMessage: ReturnType<typeof vi.fn> };
+const fakePopup = (): Popup => ({ closed: false, close: vi.fn(), location: { href: "" }, postMessage: vi.fn() });
+const fromGateway = (type: string, source: unknown) => {
+  const e = new MessageEvent("message", { origin: "https://gw.example", data: { type } });
+  Object.defineProperty(e, "source", { value: source });
+  window.dispatchEvent(e);
+};
+/** Opens GitLab's form and starts the OAuth sign-in in `popup`. */
+const startSignIn = async (popup: Popup, onConnect = vi.fn(async () => {})) => {
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  open(onConnect);
+  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitLab" }));
+  await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
+  return onConnect;
+};
+
 it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", async () => {
-  const popup = { closed: false, close: vi.fn(), location: { href: "" } };
-  const opened = vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  const popup = fakePopup();
   const onConnect = vi.fn(async () => {});
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
   fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
   // Without a sign-in yet, Connect asks for one.
@@ -114,15 +154,18 @@ it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", asy
   expect(await screen.findByText("Sign in with GitLab first.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Sign in with GitLab" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
-  expect(opened).toHaveBeenCalled();
   expect(oauth.started).toEqual(["acme-api:gitlab"]);
+  // The gateway's start page asks for the binding; only the popup this dialog opened gets it, and only once.
+  fromGateway("locksmith-oauth-ready", window);
+  expect(popup.postMessage).not.toHaveBeenCalled();
+  fromGateway("locksmith-oauth-ready", popup);
+  fromGateway("locksmith-oauth-ready", popup);
+  expect(popup.postMessage.mock.calls).toEqual([
+    [{ type: "locksmith-oauth-binding", binding: "the-binding" }, "https://gw.example"],
+  ]);
   // The popup's last page tells the dialog to read the flow now.
-  window.dispatchEvent(
-    new MessageEvent("message", { origin: "https://gw.example", data: { type: "locksmith-oauth" } }),
-  );
-  window.dispatchEvent(
-    new MessageEvent("message", { origin: "https://gw.example", data: { type: "locksmith-oauth" } }),
-  );
+  fromGateway("locksmith-oauth", popup);
+  fromGateway("locksmith-oauth", popup);
   expect(await screen.findByText("Signed in to GitLab")).toBeTruthy();
   fireEvent.submit(screen.getByRole("form", { name: /Connect GitLab/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
@@ -131,7 +174,54 @@ it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", asy
   ];
   expect(draft.body.auth_method).toBe("oauth2");
   expect(draft.body.credentials).toEqual({ token: { credential_ref: "oauth-ref" } });
-  opened.mockRestore();
+  vi.restoreAllMocks();
+});
+
+it("says why an OAuth sign-in was turned down", async () => {
+  oauth.reads = [{ status: "failed", reason: "denied" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("The sign-in was turned down.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in with GitLab" })).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("stops waiting when the sign-in window is closed", async () => {
+  oauth.reads = [{ status: "pending" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  popup.closed = true;
+  fromGateway("locksmith-oauth", popup);
+  await waitFor(() => expect(oauth.reads).toHaveLength(1));
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("The sign-in window was closed. Try again.")).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("reads the sign-in again after a server error", async () => {
+  oauth.reads = [{ error: 503 }, { status: "done", credential_ref: "oauth-ref" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  fromGateway("locksmith-oauth", popup);
+  await waitFor(() => expect(oauth.reads).toHaveLength(1));
+  expect(screen.queryByText("HTTP 503")).toBeNull();
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("Signed in to GitLab")).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("keeps the sign-in method the user picked when the OAuth apps answer late", async () => {
+  let answer = () => {};
+  oauth.appsGate = new Promise((r) => (answer = r));
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Project or personal access token/), { target: { value: "typed" } });
+  answer();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Sign in with" })).toBeTruthy());
+  expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in with GitLab" })).toBeNull();
 });
 
 it("offers a token instead of OAuth", async () => {

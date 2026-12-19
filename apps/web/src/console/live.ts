@@ -986,7 +986,7 @@ export const remote = {
    * Starts an OAuth sign-in for a connection of this project. The gateway seals the token set it gets to the same
    * environment key a typed token is sealed to, so the API and this browser never see it.
    */
-  startOAuthSignIn(project: string, provider: string): Promise<OAuthFlowStarted> {
+  async startOAuthSignIn(project: string, provider: string): Promise<OAuthFlowStarted> {
     const { pid, eid } = tokenEnv(project);
     return api!.startOAuthFlow(pid, provider, eid);
   },

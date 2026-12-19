@@ -507,6 +507,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "terms_acceptance",
         include_str!("../migrations/0101_terms_acceptance.sql"),
     ),
+    (
+        102,
+        "integration_checks",
+        include_str!("../migrations/0102_integration_checks.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

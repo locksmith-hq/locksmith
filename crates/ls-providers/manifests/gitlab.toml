@@ -35,6 +35,10 @@ fields = [
   { name = "environment", label = "Environment scope", default = "*" },
 ]
 
+# The token itself (personal, project and group access tokens all answer it).
+[ops.check]
+request = { path = "/personal_access_tokens/self" }
+
 [ops.list]
 request = { path = "/projects/{{scope.project_id}}/variables", query = { per_page = "100" } }
 items = "$[*]"

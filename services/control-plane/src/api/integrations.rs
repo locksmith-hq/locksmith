@@ -104,6 +104,9 @@ pub struct ProviderInfo {
     pub config: Vec<ProviderField>,
     /// What a sync picks on the provider's side (a repository, an app, a path).
     pub scope: Vec<ProviderField>,
+    /// The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
+    /// connection gives them in `check_scope`. Empty when the sign-in is checked alone.
+    pub check_scope: Vec<String>,
     /// The gateway can run syncs for it today.
     pub available: bool,
 }
@@ -163,6 +166,7 @@ fn provider_info(m: &Manifest) -> ProviderInfo {
             .collect(),
         config: m.config.iter().map(field_info).collect(),
         scope: m.scope.fields.iter().map(field_info).collect(),
+        check_scope: m.check_scope_fields().into_iter().collect(),
         available: m.adapter == Adapter::Http,
     }
 }
@@ -450,6 +454,11 @@ pub struct Connection {
     pub credentials: BTreeMap<String, CredentialRef>,
     /// How many syncs use it.
     pub syncs: i64,
+    /// When the gateway last signed in with its current settings. Unset for a connection saved before connections
+    /// were checked.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub checked_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -479,6 +488,10 @@ pub struct NewConnection {
     pub config: BTreeMap<String, String>,
     #[serde(default)]
     pub credentials: BTreeMap<String, CredentialRef>,
+    /// Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's
+    /// scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
+    #[serde(default)]
+    pub check_scope: BTreeMap<String, String>,
 }
 
 /// Only the fields given change; `config` and `credentials` are replaced as a whole.
@@ -491,11 +504,15 @@ pub struct ConnectionUpdate {
     pub config: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub credentials: Option<BTreeMap<String, CredentialRef>>,
+    /// As for a new connection. Without it, a provider that checks on a target is checked on the scope of the
+    /// connection's oldest sync.
+    #[serde(default)]
+    pub check_scope: Option<BTreeMap<String, String>>,
 }
 
 const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
      c.credentials::text AS credentials, \
-     c.created_at, c.updated_at, \
+     c.checked_at, c.created_at, c.updated_at, \
      (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs \
      FROM integration_connections c";
 
@@ -509,6 +526,9 @@ fn connection_row(r: &PgRow) -> sql::Result<Connection> {
         config: from_json(r.try_get("config")?),
         credentials: from_json(r.try_get("credentials")?),
         syncs: r.try_get("syncs")?,
+        checked_at: r
+            .try_get::<Option<OffsetDateTime>, _>("checked_at")?
+            .map(|t| t.to_offset(time::UtcOffset::UTC)),
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
@@ -581,6 +601,234 @@ fn decides_targets(org: OrgBinding) -> bool {
     org.is_owner_or_admin()
 }
 
+// ---- connect means verified (CV-1) ----
+
+/// How long the gateway may take to read a check after it was written.
+const CHECK_WINDOW_SECS: f64 = 60.0;
+
+/// The target a check signs in on: the scope fields the provider's check names, from `given`. Empty when the provider
+/// checks the sign-in alone.
+fn check_target(
+    m: &Manifest,
+    given: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, ApiError> {
+    let mut out = BTreeMap::new();
+    for name in m.check_scope_fields() {
+        let f = m
+            .scope
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| ApiError::bare(Kind::Internal))?;
+        let v = given
+            .get(&name)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                ApiError::validation(format!(
+                    "`check_scope.{name}` is required: {} checks the sign-in on the {} it writes to",
+                    m.name,
+                    f.label.to_lowercase()
+                ))
+            })?;
+        check_value(f, &v, "check_scope")?;
+        out.insert(name, v);
+    }
+    Ok(out)
+}
+
+/// What a person reads when the gateway could not sign in: the provider's name and what to look at, never the
+/// provider's own text.
+fn check_refused(provider: &str, reason: &str) -> String {
+    match reason {
+        "auth" => format!(
+            "{provider} refused the sign-in: check that the token is right, has not expired and may reach these settings"
+        ),
+        "not_found" => format!(
+            "{provider} found nothing at these settings: check the account, team or project id"
+        ),
+        "rate_limited" => format!("{provider} is limiting requests: try again in a minute"),
+        "transient" => format!("{provider} did not answer in time: try again"),
+        "egress_denied" => {
+            "that address is private or internal, and this gateway may not reach it".to_owned()
+        }
+        "decrypt" => {
+            "the gateway could not open the sign-in secret: check that it has a value".to_owned()
+        }
+        "expired" => "the check took too long to start: try again".to_owned(),
+        "unsupported" => format!("{provider} connections cannot be checked by this gateway yet"),
+        _ => format!("the gateway could not sign in to {provider}"),
+    }
+}
+
+/// What the check signs in with: a draft of a connection, owned by `project_id`.
+struct Draft {
+    project_id: Uuid,
+    connection_id: Option<Uuid>,
+    provider: String,
+    auth_method: String,
+    config: BTreeMap<String, String>,
+    credentials: BTreeMap<String, CredentialRef>,
+    scope: BTreeMap<String, String>,
+    /// Whether the check may reach the install's internal hosts: what the saved connection will allow, so a check
+    /// never reaches further, or less far, than the syncs that follow it.
+    target_by_admin: bool,
+}
+
+/// Has the gateway sign in with `draft` (CV-1): `Ok` when it did, a 422 naming what to fix when the provider refused,
+/// a 503 when no gateway answered. The try is kept in `integration_checks`.
+async fn verify(
+    state: &AppState,
+    org: OrgBinding,
+    m: &Manifest,
+    draft: Draft,
+) -> Result<(), ApiError> {
+    let checker = state.integration_check().cloned().ok_or_else(|| {
+        ApiError::new(
+            Kind::Unavailable,
+            "connecting another system needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)",
+        )
+    })?;
+    let org_id = org.org_id;
+    let access = state.access(org);
+    let check_id = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, draft.project_id).await?;
+                check_credential_secrets(c, draft.project_id, &draft.credentials).await?;
+                let id: Uuid = sql::query_scalar(
+                    "INSERT INTO integration_checks (org_id, project_id, connection_id, provider, auth_method, \
+                         config, credentials, scope, target_by_admin, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10) RETURNING id",
+                )
+                .bind(org_id)
+                .bind(draft.project_id)
+                .bind(draft.connection_id)
+                .bind(&draft.provider)
+                .bind(&draft.auth_method)
+                .bind(to_json(&draft.config)?)
+                .bind(to_json(&draft.credentials)?)
+                .bind(to_json(&draft.scope)?)
+                .bind(draft.target_by_admin)
+                .bind(org.user)
+                .fetch_one(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(id)
+            })
+        })
+        .await?;
+    let (outcome, result) = match checker.run(org_id, check_id).await {
+        Ok(crate::integration_check::Outcome::Passed) => ("ok".to_owned(), Ok(())),
+        Ok(crate::integration_check::Outcome::Failed(reason)) => {
+            let msg = check_refused(&m.name, &reason);
+            (reason, Err(ApiError::unprocessable(msg)))
+        }
+        Err(e) => {
+            tracing::warn!(reason = e.reason(), "integration check failed");
+            (
+                "gateway_unavailable".to_owned(),
+                Err(ApiError::new(
+                    Kind::Unavailable,
+                    "the gateway did not answer, so the connection could not be checked: try again",
+                )),
+            )
+        }
+    };
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                sql::query("UPDATE integration_checks SET outcome = $2 WHERE id = $1")
+                    .bind(check_id)
+                    .bind(&outcome)
+                    .execute(&mut *c)
+                    .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    result
+}
+
+/// A connection being checked, as the gateway gets it: settings and sign-in secrets by id, never a value.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CheckSpec {
+    pub check_id: Uuid,
+    /// The workspace's public id, for the gateway's log (never a uuid there).
+    pub org_public_id: String,
+    pub provider: String,
+    pub auth_method: String,
+    pub config: BTreeMap<String, String>,
+    pub credentials: Vec<SpecCredential>,
+    /// The target the check signs in on, when the provider checks on one.
+    pub scope: BTreeMap<String, String>,
+    /// An owner or admin set where the connection points, so the gateway may reach a host on the install's internal
+    /// list for it.
+    pub internal_allowed: bool,
+}
+
+#[utoipa::path(
+    get,
+    path = "/internal/v1/integration-checks/{check_id}",
+    operation_id = "get_integration_check",
+    tag = "internal",
+    summary = "A connection being checked, for the gateway to sign in with (gateway only)",
+    params(
+        ("check_id" = Uuid, Path, description = "Check id"),
+        ("X-Locksmith-Org" = Uuid, Header, description = "The org the gateway acts for"),
+    ),
+    responses(
+        (status = 200, description = "What to sign in with", body = CheckSpec),
+        (status = 404, description = "No such check waiting in this org"),
+    ),
+    security(("service_token" = []))
+)]
+pub async fn integration_check_spec(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiPath(check_id): ApiPath<Uuid>,
+) -> Result<Json<CheckSpec>, ApiError> {
+    let org_id = org.org_id;
+    let spec = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                // Served once per check (claimed in the same statement), while it waits for its answer and within
+                // the minute after it was written.
+                let row = sql::query(
+                    "UPDATE integration_checks k SET served_at = now() FROM orgs o \
+                     WHERE o.id = k.org_id AND k.id = $1 AND k.org_id = $2 \
+                       AND k.served_at IS NULL AND k.outcome IS NULL \
+                       AND k.created_at > now() - make_interval(secs => $3) \
+                     RETURNING k.provider, k.auth_method, k.config::text AS config, \
+                         k.credentials::text AS credentials, k.scope::text AS scope, k.target_by_admin, \
+                         o.public_id AS org_public_id",
+                )
+                .bind(check_id)
+                .bind(org_id)
+                .bind(CHECK_WINDOW_SECS)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                let creds: BTreeMap<String, CredentialRef> = from_json(row.try_get("credentials")?);
+                Ok::<_, ApiError>(CheckSpec {
+                    check_id,
+                    org_public_id: row.try_get("org_public_id")?,
+                    provider: row.try_get("provider")?,
+                    auth_method: row.try_get("auth_method")?,
+                    config: from_json(row.try_get("config")?),
+                    credentials: spec_credentials(c, &creds).await?,
+                    scope: from_json(row.try_get("scope")?),
+                    internal_allowed: row.try_get("target_by_admin")?,
+                })
+            })
+        })
+        .await?;
+    tracing::info!(provider = %spec.provider, "integration check served");
+    Ok(Json(spec))
+}
+
 #[utoipa::path(
     post,
     path = "/v1/connections",
@@ -603,7 +851,25 @@ pub async fn create_connection(
     let name = check_name(&input.name)?;
     let config = check_plain(&m.config, &input.config, "config")?;
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
+    let target = check_target(&m, &input.check_scope)?;
     let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    // Connect means verified (CV-1): the gateway signs in with it before anything is saved.
+    verify(
+        &state,
+        org,
+        &m,
+        Draft {
+            project_id: input.project_id,
+            connection_id: None,
+            provider: input.provider.clone(),
+            auth_method: input.auth_method.clone(),
+            config: config.clone(),
+            credentials: creds.clone(),
+            scope: target,
+            target_by_admin: decides_targets(org),
+        },
+    )
+    .await?;
     let binder = org;
     let org_id = org.org_id;
     let actor = org.actor();
@@ -618,8 +884,8 @@ pub async fn create_connection(
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
                          (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
-                          target_by_admin) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9) RETURNING id",
+                          target_by_admin, checked_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now()) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
@@ -674,6 +940,75 @@ pub async fn update_connection(
     let org_id = org.org_id;
     let actor = org.actor();
     let binder = org;
+    // A change of settings or sign-in is checked first (CV-1): the gateway signs in with the new ones before they are
+    // saved. A rename alone needs no check.
+    let checked = input.config.is_some() || input.credentials.is_some();
+    if checked {
+        let access = state.access(org);
+        let (config, credentials, given) = (
+            input.config.clone(),
+            input.credentials.clone(),
+            input.check_scope.clone(),
+        );
+        let (m, draft) = state
+            .db()
+            .with_org(org, move |c| {
+                Box::pin(async move {
+                    let current = read_connection(c, connection_id).await?;
+                    require_manager(c, &access, current.project_id).await?;
+                    let m = manifest(&current.provider)?;
+                    // The saved permission changes only with the settings (see the UPDATE below), so a check of new
+                    // credentials alone runs with the permission the connection already has.
+                    let target_by_admin = if config.is_some() {
+                        decides_targets(org)
+                    } else {
+                        sql::query_scalar::<_, bool>(
+                            "SELECT target_by_admin FROM integration_connections WHERE id = $1",
+                        )
+                        .bind(connection_id)
+                        .fetch_one(&mut *c)
+                        .await?
+                    };
+                    let config = match &config {
+                        Some(cfg) => check_plain(&m.config, cfg, "config")?,
+                        None => current.config.clone(),
+                    };
+                    let creds = match &credentials {
+                        Some(cr) => check_credentials(&m, &current.auth_method, cr)?,
+                        None => current.credentials.clone(),
+                    };
+                    // Without a target given, the oldest sync's: it is where the connection is used.
+                    let given = match given {
+                        Some(g) => g,
+                        None => sql::query_scalar::<_, String>(
+                            "SELECT scope::text FROM integration_syncs WHERE connection_id = $1 \
+                             ORDER BY created_at LIMIT 1",
+                        )
+                        .bind(connection_id)
+                        .fetch_optional(&mut *c)
+                        .await?
+                        .map(|t| from_json(Some(t)))
+                        .unwrap_or_default(),
+                    };
+                    let scope = check_target(&m, &given)?;
+                    Ok::<_, ApiError>((
+                        m,
+                        Draft {
+                            project_id: current.project_id,
+                            connection_id: Some(connection_id),
+                            provider: current.provider,
+                            auth_method: current.auth_method,
+                            config,
+                            credentials: creds,
+                            scope,
+                            target_by_admin,
+                        },
+                    ))
+                })
+            })
+            .await?;
+        verify(&state, org, &m, draft).await?;
+    }
     let access = state.access(org);
     let conn = state
         .db()
@@ -698,7 +1033,7 @@ pub async fn update_connection(
                 sql::query(
                     "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
                          target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
-                         updated_at = now() \
+                         checked_at = CASE WHEN $6 THEN now() ELSE checked_at END, updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
@@ -707,6 +1042,7 @@ pub async fn update_connection(
                 .bind(to_json(&creds)?)
                 // A change of settings (where the connection points) takes the role of whoever made it.
                 .bind(input.config.as_ref().map(|_| decides_targets(binder)))
+                .bind(checked)
                 .execute(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -1564,6 +1900,51 @@ pub struct SyncSpec {
     pub internal_allowed: bool,
 }
 
+/// The sign-in fields as the gateway gets them: each secret with its current version (a decoy or a secret with no
+/// value cannot sign in), or the plain value.
+async fn spec_credentials(
+    c: &mut PgConnection,
+    creds: &BTreeMap<String, CredentialRef>,
+) -> Result<Vec<SpecCredential>, ApiError> {
+    let cred_ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
+    let versions: Vec<(Uuid, i32)> = sql::query_as(
+        "SELECT s.id, max(v.version) FROM secrets s \
+                     JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
+                     WHERE s.id = ANY($1) AND s.kind <> 'honey' GROUP BY s.id",
+    )
+    .bind(&cred_ids)
+    .fetch_all(&mut *c)
+    .await?;
+    let version_of = |id: Uuid| {
+        versions
+            .iter()
+            .find(|(s, _)| *s == id)
+            .and_then(|(_, v)| u32::try_from(*v).ok())
+    };
+    let mut credentials = Vec::new();
+    for (field, cr) in creds {
+        match (cr.secret_id, &cr.text) {
+            (Some(id), _) => credentials.push(SpecCredential {
+                field: field.clone(),
+                secret_id: Some(id),
+                // A sign-in secret with no value (or since deleted) cannot run.
+                version: Some(version_of(id).ok_or_else(|| {
+                    ApiError::unprocessable("a sign-in secret of this connection has no value")
+                })?),
+                text: None,
+            }),
+            (None, Some(v)) => credentials.push(SpecCredential {
+                field: field.clone(),
+                secret_id: None,
+                version: None,
+                text: Some(v.clone()),
+            }),
+            (None, None) => {}
+        }
+    }
+    Ok(credentials)
+}
+
 #[utoipa::path(
     get,
     path = "/internal/v1/syncs/{sync_id}/spec",
@@ -1612,41 +1993,7 @@ pub async fn sync_spec(
                 let environment_id: Uuid = row.try_get("environment_id")?;
                 let creds: BTreeMap<String, CredentialRef> = from_json(row.try_get("credentials")?);
                 let cred_ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
-                let versions: Vec<(Uuid, i32)> = sql::query_as(
-                    "SELECT s.id, max(v.version) FROM secrets s \
-                     JOIN secret_versions v ON v.org_id = s.org_id AND v.secret_id = s.id \
-                     WHERE s.id = ANY($1) AND s.kind <> 'honey' GROUP BY s.id",
-                )
-                .bind(&cred_ids)
-                .fetch_all(&mut *c)
-                .await?;
-                let version_of = |id: Uuid| {
-                    versions
-                        .iter()
-                        .find(|(s, _)| *s == id)
-                        .and_then(|(_, v)| u32::try_from(*v).ok())
-                };
-                let mut credentials = Vec::new();
-                for (field, cr) in &creds {
-                    match (cr.secret_id, &cr.text) {
-                        (Some(id), _) => credentials.push(SpecCredential {
-                            field: field.clone(),
-                            secret_id: Some(id),
-                            // A sign-in secret with no value (or since deleted) cannot run.
-                            version: Some(version_of(id).ok_or_else(|| {
-                                ApiError::unprocessable("a sign-in secret of this connection has no value")
-                            })?),
-                            text: None,
-                        }),
-                        (None, Some(v)) => credentials.push(SpecCredential {
-                            field: field.clone(),
-                            secret_id: None,
-                            version: None,
-                            text: Some(v.clone()),
-                        }),
-                        (None, None) => {}
-                    }
-                }
+                let credentials = spec_credentials(c, &creds).await?;
                 // Every secret of the environment with a value, except the connection's own sign-in secrets and
                 // decoys: a decoy is never pushed to a provider, and the gateway's fetch of it would trip it. (A decoy
                 // picked as a sign-in secret reads as having no value, above.)
@@ -1758,6 +2105,9 @@ fields = [{ name = "app", label = "App" }]
 
 [ops.put]
 request = { method = "PUT", path = "/apps/{{scope.app}}/env/{{key}}", body = { value = "{{value}}" } }
+
+[ops.check]
+request = { path = "/me" }
 
 [ops.list]
 request = { path = "/apps/{{scope.app}}/env" }

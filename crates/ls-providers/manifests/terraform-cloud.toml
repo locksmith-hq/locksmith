@@ -24,6 +24,10 @@ headers = { Authorization = "Bearer {{auth.token}}", Content-Type = "application
 [scope]
 fields = [{ name = "workspace_id", label = "Workspace ID", pattern = "ws-[A-Za-z0-9]+", example = "ws-a1b2c3d4" }]
 
+# Team and organization tokens have no user, so the check reads the workspace the sync writes to.
+[ops.check]
+request = { path = "/workspaces/{{scope.workspace_id}}" }
+
 [ops.list]
 request = { path = "/workspaces/{{scope.workspace_id}}/vars" }
 items = "$.data[*]"

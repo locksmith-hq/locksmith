@@ -44,4 +44,5 @@ check_scope = ["owner", "repository", "environment"]
 options = ["repository", "environment"]
 
 [limits]
-rps = 5
+# GitHub allows about 80 content-creating requests a minute; writes are kept a second apart.
+rps = 1

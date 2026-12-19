@@ -6,8 +6,9 @@
 //! and `environment` on top one of its environments'. The sign-in is a bearer token: a fine-grained or classic
 //! token, or an installation token the gateway mints for the GitHub App. Values are write-only on GitHub.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -17,6 +18,7 @@ use reqwest::Method;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, RETRY_AFTER, USER_AGENT};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::Provider;
@@ -48,6 +50,11 @@ pub struct GithubProvider {
     /// The token is a GitHub App installation's (`github-app` sign-in).
     app: bool,
     allow_http: bool,
+    /// When the last write left: GitHub limits content-creating requests per minute, so writes keep the manifest's
+    /// `rps` apart.
+    pace: Mutex<Option<Instant>>,
+    /// Each target's public key, read once per run (a sync puts one secret at a time).
+    keys: Mutex<HashMap<String, Arc<PublicKey>>>,
 }
 
 /// Where the secrets live.
@@ -141,6 +148,8 @@ impl GithubProvider {
             client,
             token,
             allow_http: false,
+            pace: Mutex::new(None),
+            keys: Mutex::new(HashMap::new()),
         })
     }
 
@@ -185,6 +194,9 @@ impl GithubProvider {
         url: url::Url,
         body: Option<Value>,
     ) -> Result<Value, ProviderError> {
+        if method != Method::GET {
+            self.pace().await;
+        }
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.as_str()))
             .map_err(|_| ProviderError::Auth)?;
         auth.set_sensitive(true);
@@ -207,12 +219,13 @@ impl GithubProvider {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .map(Duration::from_secs);
-            // GitHub answers a spent rate limit with 403 and `x-ratelimit-remaining: 0`.
+            // GitHub answers a spent rate limit with 403 and `x-ratelimit-remaining: 0`, and a secondary rate limit
+            // (too many writes a minute) with 403 and `retry-after`.
             let spent = resp
                 .headers()
                 .get("x-ratelimit-remaining")
                 .is_some_and(|v| v.as_bytes() == b"0");
-            if status.as_u16() == 403 && spent {
+            if status.as_u16() == 403 && (spent || retry.is_some()) {
                 return Err(ProviderError::RateLimited { retry_after: retry });
             }
             return Err(ProviderError::from_status(status.as_u16(), retry));
@@ -264,10 +277,44 @@ impl GithubProvider {
         Ok(out)
     }
 
-    async fn public_key(&self, scope: &Scope, t: &Target<'_>) -> Result<PublicKey, ProviderError> {
+    async fn pace(&self) {
+        let Some(rps) = self.manifest.limits.rps.filter(|r| *r > 0.0) else {
+            return;
+        };
+        let gap = Duration::from_secs_f64(1.0 / rps);
+        let mut last = self.pace.lock().await;
+        if let Some(t) = *last {
+            let since = t.elapsed();
+            if since < gap {
+                tokio::time::sleep(gap - since).await;
+            }
+        }
+        *last = Some(Instant::now());
+    }
+
+    async fn public_key(
+        &self,
+        scope: &Scope,
+        t: &Target<'_>,
+    ) -> Result<Arc<PublicKey>, ProviderError> {
         let url = self.url(scope, &format!("{}/public-key", t.secrets()))?;
-        serde_json::from_value(self.send(Method::GET, url, None).await?)
-            .map_err(|_| ProviderError::Invalid)
+        let at = url.as_str().to_owned();
+        if let Some(k) = self.keys.lock().await.get(&at) {
+            return Ok(k.clone());
+        }
+        let key: Arc<PublicKey> = Arc::new(
+            serde_json::from_value(self.send(Method::GET, url, None).await?)
+                .map_err(|_| ProviderError::Invalid)?,
+        );
+        self.keys.lock().await.insert(at, key.clone());
+        Ok(key)
+    }
+
+    /// Forgets a target's key, so the next put reads it again (GitHub may have rotated it).
+    async fn forget_key(&self, scope: &Scope, t: &Target<'_>) {
+        if let Ok(url) = self.url(scope, &format!("{}/public-key", t.secrets())) {
+            self.keys.lock().await.remove(url.as_str());
+        }
     }
 }
 
@@ -386,7 +433,10 @@ impl Provider for GithubProvider {
             }
             drop(item);
             let url = self.url(scope, &format!("{}/{}", t.secrets(), seg(&name)))?;
-            self.send(Method::PUT, url, Some(body)).await?;
+            if let Err(e) = self.send(Method::PUT, url, Some(body)).await {
+                self.forget_key(scope, &t).await;
+                return Err(e);
+            }
             out.push(PutResult {
                 name,
                 remote_id: None,

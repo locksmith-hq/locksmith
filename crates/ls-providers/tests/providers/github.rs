@@ -246,6 +246,77 @@ async fn seals_each_value_to_the_target_key_and_sends_no_plain_value() {
 }
 
 #[tokio::test]
+async fn reads_the_target_key_once_and_keeps_writes_a_second_apart() {
+    let fake = Github::new(&[REPO]);
+    let server = serve(fake.clone()).await;
+    let scope = at(&server)
+        .field("owner", "acme")
+        .field("repository", "web");
+    let p = p();
+    let started = std::time::Instant::now();
+    // A sync puts one secret at a time.
+    for name in ["A", "B", "C"] {
+        p.put(
+            &scope,
+            vec![Item::new(
+                RemoteKey::named(name),
+                SecretBytes::new(b"v".to_vec()),
+            )],
+        )
+        .await
+        .unwrap();
+    }
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2));
+    let reqs = server.received_requests().await.unwrap();
+    let key_reads = reqs
+        .iter()
+        .filter(|r| r.url.path().ends_with("/public-key"))
+        .count();
+    assert_eq!(key_reads, 1);
+    assert_eq!(fake.value(REPO, "C").as_deref(), Some("v"));
+}
+
+#[tokio::test]
+async fn a_secondary_rate_limit_is_rate_limited_not_a_refused_sign_in() {
+    use wiremock::Mock;
+    use wiremock::matchers::method;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "key_id": KEY_ID,
+            "key": B64.encode([7u8; 32]),
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(
+            message(403, "You have exceeded a secondary rate limit")
+                .insert_header("retry-after", "60")
+                .insert_header("x-ratelimit-remaining", "4999"),
+        )
+        .mount(&server)
+        .await;
+    let scope = at(&server)
+        .field("owner", "acme")
+        .field("repository", "web");
+    let e = err(p()
+        .put(
+            &scope,
+            vec![Item::new(
+                RemoteKey::named("A"),
+                SecretBytes::new(b"v".to_vec()),
+            )],
+        )
+        .await);
+    assert_eq!(
+        e,
+        ProviderError::RateLimited {
+            retry_after: Some(std::time::Duration::from_secs(60))
+        }
+    );
+}
+
+#[tokio::test]
 async fn lists_every_page_and_never_reads_a_value() {
     let fake = Github::new(&[REPO]);
     for i in 0..230 {

@@ -68,6 +68,9 @@ pub struct Limits {
     pub kms_keys: Option<i64>,
     #[schema(required = true)]
     pub kms_operations_per_month: Option<i64>,
+    /// Single sign-on connections (counted by the paid build, which has them).
+    #[schema(required = true)]
+    pub sso_connections: Option<i64>,
 }
 
 impl Limits {
@@ -83,6 +86,7 @@ impl Limits {
             Limit::Decoys => self.decoys,
             Limit::KmsKeys => self.kms_keys,
             Limit::KmsOperationsPerMonth => self.kms_operations_per_month,
+            Limit::SsoConnections => self.sso_connections,
         }
     }
 
@@ -98,6 +102,7 @@ impl Limits {
             Limit::Decoys => &mut self.decoys,
             Limit::KmsKeys => &mut self.kms_keys,
             Limit::KmsOperationsPerMonth => &mut self.kms_operations_per_month,
+            Limit::SsoConnections => &mut self.sso_connections,
         }
     }
 
@@ -372,6 +377,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::Decoys => ("decoy secret", "decoy secrets"),
         Limit::KmsKeys => ("key", "keys"),
         Limit::KmsOperationsPerMonth => ("key operation a month", "key operations a month"),
+        Limit::SsoConnections => ("single sign-on connection", "single sign-on connections"),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the

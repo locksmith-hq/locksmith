@@ -4746,6 +4746,11 @@ export interface components {
             projects: number | null;
             /** Format: int64 */
             relayed_requests_per_month: number | null;
+            /**
+             * Format: int64
+             * @description Single sign-on connections (counted by the paid build, which has them).
+             */
+            sso_connections: number | null;
             /** Format: int64 */
             users: number | null;
             /** Format: int64 */

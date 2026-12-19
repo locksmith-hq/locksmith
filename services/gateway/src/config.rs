@@ -91,6 +91,12 @@ pub const ENV_MCP_STATE_KEY: &str = "LOCKSMITH_GATEWAY_MCP_STATE_KEY";
 /// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
 /// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
 pub const ENV_INTERNAL_HOSTS: &str = "LOCKSMITH_GATEWAY_INTERNAL_HOSTS";
+/// Requests a minute from one address without a credential, or with a refused one (`0` disables).
+pub const ENV_RATE_LIMIT_PER_IP: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP";
+/// Requests a minute with one agent credential (`0` disables).
+pub const ENV_RATE_LIMIT_PER_TOKEN: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN";
+/// Requests a minute from one address to the OAuth routes (`0` disables).
+pub const ENV_RATE_LIMIT_SIGN_IN: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a
 /// guessable credential.
@@ -195,6 +201,8 @@ pub struct Config {
     pub control_plane_sigv4: Option<String>,
     /// [`ENV_INTERNAL_HOSTS`]: what a self-hosted install may reach besides public addresses.
     pub internal_hosts: crate::internal_hosts::InternalHosts,
+    /// Per-caller rate limits ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
+    pub rate_limits: ls_service::rate_limit::RateLimits,
     /// The store short-lived credentials share across instances
     /// ([`crate::short_lived_redis::ENV_URL`]); `None`: this process's memory.
     pub short_lived_store: Option<crate::short_lived_redis::StoreSettings>,
@@ -1036,6 +1044,15 @@ impl Config {
 
         // Internal hosts are for a self-hosted install only: a fixed-org gateway, or the shared
         // gateway of a single-workspace install. The hosted service refuses to start with them.
+        let rate_limits = ls_service::rate_limit::RateLimits::from_lookup(
+            &get,
+            [
+                ENV_RATE_LIMIT_PER_IP,
+                ENV_RATE_LIMIT_PER_TOKEN,
+                ENV_RATE_LIMIT_SIGN_IN,
+            ],
+        )
+        .map_err(ConfigError::Invalid)?;
         let internal_hosts = match get(ENV_INTERNAL_HOSTS).filter(|v| !v.trim().is_empty()) {
             None => crate::internal_hosts::InternalHosts::default(),
             Some(v) => {
@@ -1103,6 +1120,7 @@ impl Config {
             upkeep,
             control_plane_sigv4,
             internal_hosts,
+            rate_limits,
             short_lived_store,
         })
     }

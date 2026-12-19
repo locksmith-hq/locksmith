@@ -89,6 +89,10 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
 | `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings. |
 | `LOCKSMITH_WEB_ORIGINS` | unset | Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin. |
+| `LOCKSMITH_RATE_LIMIT_PER_IP` | `1200` | Requests a minute the API accepts from one client address without a token, or with a token it refuses, before it answers `429` with `Retry-After`. Requests with a valid token count only against that token. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback, private and shared (`100.64.0.0/10`) addresses are not limited. `0` turns the limit off. |
+| `LOCKSMITH_RATE_LIMIT_PER_TOKEN` | `1200` | Requests a minute the API accepts with one token or console session. `0` turns the limit off. |
+| `LOCKSMITH_RATE_LIMIT_SIGN_IN` | `60` | Requests a minute from one client address to the routes that sign in or check a code (console sign-in, OAuth authorize, token and register, password reset, invites, 2FA codes; not discovery or JWKS). `0` turns the limit off. |
+| `LOCKSMITH_HSTS` | `1` | `1` sends `Strict-Transport-Security: max-age=31536000` with every answer when `LOCKSMITH_CONSOLE_URL` is `https`. `0` never sends it. See [Reverse proxy and TLS](reverse-proxy.md). |
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
@@ -162,6 +166,9 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 | `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. |
 | `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP` | `1200` | Requests a minute the gateway accepts from one client address without a token, or with a token it refuses. `0` turns the limit off. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN` | `1200` | Requests a minute the gateway accepts with one agent token. `0` turns the limit off. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN` | `60` | Requests a minute from one client address to the gateway's OAuth token and register routes. `0` turns the limit off. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in, and `/mcp` accepts its host in the `Host` header. |
 | `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
 | `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` | More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, besides loopback and the public URL's host. |

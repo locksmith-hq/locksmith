@@ -122,6 +122,14 @@ pub const ENV_WORKLOAD_RATE_PER_POLICY: &str = "LOCKSMITH_WORKLOAD_RATE_PER_POLI
 pub const ENV_WORKLOAD_RATE_PER_SOURCE: &str = "LOCKSMITH_WORKLOAD_RATE_PER_SOURCE";
 /// D4: how many external-token `jti` values the replay cache remembers (default 100000).
 pub const ENV_WORKLOAD_JTI_ENTRIES: &str = "LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES";
+/// Requests a minute from one address without a credential, or with a refused one (`0` disables).
+pub const ENV_RATE_LIMIT_PER_IP: &str = "LOCKSMITH_RATE_LIMIT_PER_IP";
+/// Requests a minute with one credential (`0` disables).
+pub const ENV_RATE_LIMIT_PER_TOKEN: &str = "LOCKSMITH_RATE_LIMIT_PER_TOKEN";
+/// Requests a minute from one address to the sign-in routes (`0` disables).
+pub const ENV_RATE_LIMIT_SIGN_IN: &str = "LOCKSMITH_RATE_LIMIT_SIGN_IN";
+/// `1` (default): send `Strict-Transport-Security` when [`ENV_CONSOLE_URL`] is https; `0`: never.
+pub const ENV_HSTS: &str = "LOCKSMITH_HSTS";
 
 /// M1 2.1: the canonical public URL of the hub `/mcp` route (RFC 8707 resource). MCP tokens must
 /// carry it as `aud`. Needs the `LOCKSMITH_OIDC_*` issuer settings; unset leaves `/mcp` answering `401`.
@@ -270,6 +278,10 @@ pub struct Config {
     pub workload_issuers: IssuerAccess,
     /// Replay cache size and rate limits for the workload token exchange (D4 decision 6).
     pub workload_limits: AbuseLimits,
+    /// Per-caller rate limits of every route but `/internal/` ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
+    pub rate_limits: ls_service::rate_limit::RateLimits,
+    /// The `Strict-Transport-Security` value ([`ENV_HSTS`]); `None` for an http console.
+    pub hsts: Option<axum::http::HeaderValue>,
     /// The canonical hub MCP resource URL (M1 2.1). `None` when unset. Public value only.
     pub mcp_resource_url: Option<String>,
     /// The issuer admin client for the consent revoke (M1 4.2). `None` when
@@ -553,6 +565,17 @@ impl Config {
             },
         };
 
+        let rate_limits = ls_service::rate_limit::RateLimits::from_lookup(
+            &get,
+            [
+                ENV_RATE_LIMIT_PER_IP,
+                ENV_RATE_LIMIT_PER_TOKEN,
+                ENV_RATE_LIMIT_SIGN_IN,
+            ],
+        )
+        .map_err(ConfigError::Invalid)?;
+        let hsts = hsts_from(&get)?;
+
         // Exact origins only: a path, a wildcard or another scheme is a configuration error, never
         // a silently wider rule.
         let web_origins = get(ENV_WEB_ORIGINS)
@@ -612,6 +635,8 @@ impl Config {
             human_auth,
             workload_issuers,
             workload_limits,
+            rate_limits,
+            hsts,
             mcp_resource_url,
             issuer_admin,
             core,
@@ -622,6 +647,21 @@ impl Config {
             web_origins,
         })
     }
+}
+
+/// The `Strict-Transport-Security` value ([`ENV_HSTS`]). Also read by the server for the console's own files.
+pub fn hsts_from(
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Option<axum::http::HeaderValue>, ConfigError> {
+    let on = match get(ENV_HSTS).as_deref().map(str::trim) {
+        None | Some("" | "1") => true,
+        Some("0") => false,
+        Some(_) => return Err(ConfigError::Invalid(ENV_HSTS)),
+    };
+    Ok(ls_service::rate_limit::hsts(
+        get(ENV_CONSOLE_URL).as_deref(),
+        on,
+    ))
 }
 
 /// All three `LOCKSMITH_OIDC_*` variables or none; an unset or empty issuer means none.
@@ -978,6 +1018,28 @@ mod tests {
         assert_eq!(
             err,
             ConfigError::Invalid(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS)
+        );
+    }
+
+    #[test]
+    fn rate_limits_and_hsts_from_env() {
+        let c = Config::from_lookup(lookup(&DB)).ok().unwrap();
+        assert_eq!(c.rate_limits, ls_service::rate_limit::RateLimits::DEFAULT);
+        assert!(c.hsts.is_none());
+        let https = (ENV_CONSOLE_URL, "https://locksmith.example.com");
+        let c = Config::from_lookup(lookup(&with(&[https, (ENV_RATE_LIMIT_PER_TOKEN, "0")])))
+            .ok()
+            .unwrap();
+        assert_eq!(c.rate_limits.per_token, 0);
+        assert_eq!(c.hsts.unwrap(), "max-age=31536000");
+        let c = Config::from_lookup(lookup(&with(&[https, (ENV_HSTS, "0")])))
+            .ok()
+            .unwrap();
+        assert!(c.hsts.is_none());
+        let bad = Config::from_lookup(lookup(&with(&[(ENV_RATE_LIMIT_SIGN_IN, "lots")])));
+        assert_eq!(
+            bad.err(),
+            Some(ConfigError::Invalid(ENV_RATE_LIMIT_SIGN_IN))
         );
     }
 

@@ -20,6 +20,11 @@ lint:
     npm run lint
     bash scripts/old-ui-check.sh
 
+# Fails on a high or critical advisory in the npm lockfile (gap H-24). A finding with no fix yet is accepted with an
+# override in package.json, or a reason in the pull request that adds it.
+npm-audit:
+    npm audit --package-lock-only --audit-level=high
+
 # a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:
     just test-rust-part all

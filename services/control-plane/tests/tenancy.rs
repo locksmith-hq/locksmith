@@ -936,7 +936,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
     db.close().await;
 }
 
-/// Point-in-time recovery P0 (migration 0103): an update of a restorable table keeps the old row in
+/// Point-in-time recovery P0 (migration 0104): an update of a restorable table keeps the old row in
 /// `changed_rows`, and every kept row (changed or deleted, cascades included) names its project and the
 /// transaction that made the change. Bookkeeping-only updates are not kept.
 #[tokio::test]

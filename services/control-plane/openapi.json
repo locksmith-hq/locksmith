@@ -400,11 +400,37 @@
           "description": {
             "type": "string"
           },
+          "expires_at": {
+            "description": "The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/AgentKind"
+          },
+          "last_used_at": {
+            "description": "The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "owner_user_id": {
+            "description": "The user a `user` agent acts for; `null` for the other kinds.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -415,6 +441,7 @@
           "id",
           "name",
           "description",
+          "kind",
           "created_at",
           "updated_at"
         ],
@@ -586,6 +613,15 @@
           "items"
         ],
         "type": "object"
+      },
+      "AgentKind": {
+        "description": "Whose agent it is (agent data model v2, DM-1).",
+        "enum": [
+          "user",
+          "service",
+          "platform"
+        ],
+        "type": "string"
       },
       "AgentMcpAccess": {
         "description": "What an agent gets on every server, by slug.",
@@ -5616,6 +5652,14 @@
           "description": {
             "type": "string"
           },
+          "expires_at": {
+            "description": "Optional absolute end, in the future. After it the agent can never get a token again.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           }
@@ -7650,11 +7694,37 @@
                 "description": {
                   "type": "string"
                 },
+                "expires_at": {
+                  "description": "The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "id": {
                   "type": "string"
                 },
+                "kind": {
+                  "$ref": "#/components/schemas/AgentKind"
+                },
+                "last_used_at": {
+                  "description": "The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
+                },
+                "owner_user_id": {
+                  "description": "The user a `user` agent acts for; `null` for the other kinds.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "updated_at": {
                   "format": "date-time",
@@ -7665,6 +7735,7 @@
                 "id",
                 "name",
                 "description",
+                "kind",
                 "created_at",
                 "updated_at"
               ],

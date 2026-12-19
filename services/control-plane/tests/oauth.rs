@@ -333,6 +333,30 @@ async fn connecting_a_client_makes_one_agent_grants_the_persons_secrets_and_give
     assert_eq!(mine["connected"]["user_agent"], "Mozilla/5.0 (test)");
     assert_eq!(mine["connected"]["ip"], "203.0.113.7");
 
+    // Agent data model v2: the agent says itself that it is the approving user's agent.
+    let mut c = w.pg.admin().await;
+    let (kind, owner, approver): (String, Option<Uuid>, Option<Uuid>) = sql::query_as(
+        "SELECT a.kind, a.owner_user_id, \
+           (SELECT o.created_by FROM agent_oauth_codes o WHERE o.agent_id = a.id LIMIT 1) \
+         FROM agents a WHERE a.id = $1",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    // A console sign-in makes it the approving user's agent; the dev org header has no user, so there it is a
+    // service agent.
+    assert_eq!(
+        kind,
+        if approver.is_some() {
+            "user"
+        } else {
+            "service"
+        }
+    );
+    assert_eq!(owner, approver);
+
     let exchange = [
         ("grant_type", "authorization_code"),
         ("code", a.code.as_str()),

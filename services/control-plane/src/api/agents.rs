@@ -51,6 +51,17 @@ pub struct Agent {
     pub id: Uuid,
     pub name: String,
     pub description: String,
+    pub kind: AgentKind,
+    /// The user a `user` agent acts for; `null` for the other kinds.
+    pub owner_user_id: Option<Uuid>,
+    /// The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
+    /// The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_used_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -59,12 +70,39 @@ pub struct Agent {
     pub updated_at: OffsetDateTime,
 }
 
+/// Whose agent it is (agent data model v2, DM-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentKind {
+    /// A user's agent, connected from the console; acts for `owner_user_id`.
+    User,
+    /// The workspace's own agent: an enrollment secret or a CI or cluster workload.
+    Service,
+    /// One agent of a trusted agent platform (workload authorization grant).
+    Platform,
+}
+
+impl AgentKind {
+    fn from_db(v: &str) -> Option<Self> {
+        match v {
+            "user" => Some(Self::User),
+            "service" => Some(Self::Service),
+            "platform" => Some(Self::Platform),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewAgent {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Optional absolute end, in the future. After it the agent can never get a token again.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
 }
 
 /// The response that shows an enrollment secret, once. No `Debug`.
@@ -217,7 +255,7 @@ pub struct AgentToken {
 
 macro_rules! agent_cols {
     () => {
-        "id, name, description, created_at, updated_at"
+        "id, name, description, kind, owner_user_id, expires_at, last_used_at, created_at, updated_at"
     };
 }
 
@@ -234,6 +272,14 @@ fn agent_from_row(r: &sql::PgRow) -> sql::Result<Agent> {
         id: r.try_get("id")?,
         name: r.try_get("name")?,
         description: r.try_get("description")?,
+        kind: {
+            let v: String = r.try_get("kind")?;
+            AgentKind::from_db(&v)
+                .ok_or_else(|| sql::Error::Decode(format!("unknown agent kind {v:?}").into()))?
+        },
+        owner_user_id: r.try_get("owner_user_id")?,
+        expires_at: optional_utc(r, "expires_at")?,
+        last_used_at: optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
@@ -312,6 +358,12 @@ pub async fn create(
     let ApiJson(input) = input?;
     validate_name(&input.name)?;
     validate_description(&input.description)?;
+    if input
+        .expires_at
+        .is_some_and(|t| t <= OffsetDateTime::now_utc())
+    {
+        return Err(ApiError::validation("`expires_at` must be in the future"));
+    }
     let agent_id = Uuid::now_v7();
     let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
     let agent = state
@@ -320,8 +372,8 @@ pub async fn create(
             Box::pin(async move {
                 plans::room(c, org.org_id, Counted::Agents).await?;
                 let row = sql::query(concat!(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6) RETURNING ",
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, created_by, kind, expires_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, 'service', $7) RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
@@ -330,6 +382,7 @@ pub async fn create(
                 .bind(input.description)
                 .bind(hash)
                 .bind(org.user)
+                .bind(input.expires_at)
                 .fetch_one(&mut *c)
                 .await?;
                 let agent = agent_from_row(&row)?;
@@ -923,6 +976,8 @@ pub(super) enum Outcome {
     PersonLeft,
     /// The MCP client's sign-in reached the workspace's sign-in length ([`super::agent_sign_in`]).
     SignInEnded,
+    /// The agent passed its absolute end (`agents.expires_at`): nothing renews it.
+    Expired,
     Database(Kind),
     Internal,
 }
@@ -937,6 +992,7 @@ impl Outcome {
             Outcome::Held => "workspace_held",
             Outcome::PersonLeft => "person_not_member",
             Outcome::SignInEnded => "sign_in_ended",
+            Outcome::Expired => "agent_expired",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -952,6 +1008,7 @@ impl Outcome {
                 | Outcome::WrongSecret
                 | Outcome::PersonLeft
                 | Outcome::SignInEnded
+                | Outcome::Expired
         )
     }
 
@@ -964,7 +1021,8 @@ impl Outcome {
             | Outcome::UnknownAgent
             | Outcome::WrongSecret
             | Outcome::PersonLeft
-            | Outcome::SignInEnded => ApiError::unauthenticated(),
+            | Outcome::SignInEnded
+            | Outcome::Expired => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -999,12 +1057,13 @@ pub(super) async fn mint_for(
     span.record("agent.id", tracing::field::display(agent_id));
     span.record("org.id", tracing::field::display(org_id));
 
-    let row: Option<(String, bool)> = state
+    let row: Option<(String, bool, bool)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query_as(
-                    "SELECT enrollment_hash, coalesce(signed_in_until <= now(), false) FROM agents WHERE id = $1",
+                    "SELECT enrollment_hash, coalesce(signed_in_until <= now(), false), \
+                       coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
                 )
                 .bind(agent_id)
                 .fetch_optional(c)
@@ -1013,8 +1072,9 @@ pub(super) async fn mint_for(
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
-    let ended = row.as_ref().is_some_and(|(_, ended)| *ended);
-    let hash = row.map(|(hash, _)| hash);
+    let ended = row.as_ref().is_some_and(|(_, ended, _)| *ended);
+    let expired = row.as_ref().is_some_and(|(_, _, expired)| *expired);
+    let hash = row.map(|(hash, _, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1025,6 +1085,10 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified && expired {
+        // Checked only once the secret is proven, like the sign-in length below.
+        return Err(Outcome::Expired);
+    }
     if verified && ended {
         // Checked only once the secret is proven, so a guess learns nothing about the agent.
         return Err(Outcome::SignInEnded);

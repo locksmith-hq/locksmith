@@ -264,8 +264,8 @@ async fn scoped_audience(
             match agent {
                 Some(agent) => {
                     sql::query_scalar(
-                        "SELECT connected_by FROM agent_profiles \
-                     WHERE org_id = $1 AND agent_id = $2 AND connected_by IS NOT NULL",
+                        "SELECT owner_user_id FROM agents \
+                     WHERE org_id = $1 AND id = $2 AND owner_user_id IS NOT NULL",
                     )
                     .bind(org_id)
                     .bind(agent)

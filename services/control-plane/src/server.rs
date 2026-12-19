@@ -540,6 +540,10 @@ where
         tracing::info!("{}=0: no MCP Registry mirror", config::ENV_MCP_REGISTRY);
         None
     };
+    // A server shared by many workspaces may cap the workspaces one person owns (abuse control).
+    if let Some(max) = config.max_owned_workspaces {
+        state = state.with_max_owned_workspaces(max);
+    }
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let mut update_check = None;
     let setup_announce = match &config.install {

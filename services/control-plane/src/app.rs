@@ -197,6 +197,8 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    /// The most workspaces one person may own, their Personal one included; `None` is no limit.
+    max_owned_workspaces: Option<u32>,
     update_check: Option<crate::update_check::UpdateCheck>,
     diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,
     holds: crate::holds::HoldGate,
@@ -234,6 +236,7 @@ impl AppState {
             agent_oauth: None,
             mailer: None,
             single: None,
+            max_owned_workspaces: None,
             update_check: None,
             diagnostics: None,
             holds: crate::holds::HoldGate::default(),
@@ -560,6 +563,17 @@ impl AppState {
     /// emails no links; links the console shows for copying use the address in the browser instead.
     pub fn emailed_console_url(&self) -> Option<&str> {
         self.console_url().filter(|u| !is_loopback_url(u))
+    }
+
+    /// Cap how many workspaces one person may own (`LOCKSMITH_MAX_OWNED_WORKSPACES`): `POST /v1/orgs` refuses one more.
+    pub fn with_max_owned_workspaces(mut self, max: u32) -> Self {
+        self.max_owned_workspaces = Some(max);
+        self
+    }
+
+    /// The most workspaces one person may own, when capped.
+    pub fn max_owned_workspaces(&self) -> Option<u32> {
+        self.max_owned_workspaces
     }
 
     /// Run as a self-hosted install with one workspace ([`crate::install`]): setup link, invite-only sign-up, no

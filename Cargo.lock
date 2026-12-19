@@ -3610,6 +3610,7 @@ dependencies = [
  "httparse",
  "ls-redact",
  "md-5",
+ "percent-encoding",
  "rcgen",
  "ring",
  "rustls",

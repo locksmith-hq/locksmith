@@ -1,4 +1,5 @@
-//! The signed-in user's own profile: `GET` and `PATCH /v1/me`, `PUT` and `DELETE /v1/me/avatar`.
+//! The signed-in user's own profile: `GET` and `PATCH /v1/me`, `PUT` and `DELETE /v1/me/avatar`, and
+//! `POST /v1/me/terms` to accept the terms of service ([`crate::terms`]).
 //!
 //! The profile belongs to the identity (one `users` row per issuer and subject), so it follows the
 //! user into every workspace. Email is read-only: it is what the issuer says, refreshed at each
@@ -83,6 +84,32 @@ pub struct SignInWay {
     pub added_at: OffsetDateTime,
 }
 
+/// The terms of service this install asks users to accept, and what the user accepted.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TermsState {
+    /// The current version of the terms.
+    pub version: String,
+    /// Where they are published.
+    pub url: String,
+    /// The user has accepted the current version.
+    pub accepted: bool,
+    /// The last version the user accepted; null until they accept one.
+    #[schema(required = true)]
+    pub accepted_version: Option<String>,
+    /// When they accepted it.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub accepted_at: Option<OffsetDateTime>,
+}
+
+/// Body of `POST /v1/me/terms`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptTerms {
+    /// The version the user read and accepts: the current one, as `GET /v1/me` gives it.
+    pub version: String,
+}
+
 /// The signed-in user's profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
@@ -109,6 +136,9 @@ pub struct Me {
     pub time_zone: Option<String>,
     /// The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`).
     pub ask_every_sign_in: bool,
+    /// The terms of service and whether the user accepted them; null on an install without terms.
+    #[schema(required = true)]
+    pub terms: Option<TermsState>,
     /// The issuer that vouched for the user (its URL).
     pub issuer: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -202,12 +232,13 @@ async fn profile_row(
         Option<String>,
         Option<String>,
         OffsetDateTime,
+        Option<(String, OffsetDateTime)>,
     ),
     ApiError,
 > {
     let r = sql::query(
-        "SELECT public_id, email, email_verified, display_name, avatar, time_zone, created_at \
-         FROM users WHERE id = $1",
+        "SELECT public_id, email, email_verified, display_name, avatar, time_zone, created_at, \
+         terms_version, terms_accepted_at FROM users WHERE id = $1",
     )
     .bind(user_id)
     .fetch_optional(c)
@@ -221,6 +252,10 @@ async fn profile_row(
         r.try_get("avatar")?,
         r.try_get("time_zone")?,
         utc(&r, "created_at")?,
+        match r.try_get::<Option<String>, _>("terms_version")? {
+            Some(v) => Some((v, utc(&r, "terms_accepted_at")?)),
+            None => None,
+        },
     ))
 }
 
@@ -270,6 +305,8 @@ enum Change {
         time_zone: Option<Option<String>>,
     },
     Avatar(Option<String>),
+    /// Accept this version of the terms, now.
+    Terms(String),
 }
 
 async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<Me>, ApiError> {
@@ -284,7 +321,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
     } = s;
     let (issuer_now, subject_now) = (issuer.clone(), subject.clone());
     let (
-        (public_id, email, email_verified, display_name, avatar, time_zone, created_at),
+        (public_id, email, email_verified, display_name, avatar, time_zone, created_at, accepted),
         sign_in_methods,
     ) = state
         .db()
@@ -313,6 +350,15 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
                                 .await?;
                         }
                     }
+                    Change::Terms(version) => {
+                        sql::query(
+                            "UPDATE users SET terms_version = $2, terms_accepted_at = now() WHERE id = $1",
+                        )
+                        .bind(user_id)
+                        .bind(version)
+                        .execute(&mut *c)
+                        .await?;
+                    }
                     Change::Avatar(avatar) => {
                         sql::query("UPDATE users SET avatar = $2 WHERE id = $1")
                             .bind(user_id)
@@ -337,6 +383,13 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         login: LoginMethod::from(&login_provider),
         sign_in_methods,
         ask_every_sign_in: email_code_on,
+        terms: state.terms().map(|t| TermsState {
+            version: t.version.clone(),
+            url: t.url.clone(),
+            accepted: accepted.as_ref().is_some_and(|(v, _)| *v == t.version),
+            accepted_version: accepted.as_ref().map(|(v, _)| v.clone()),
+            accepted_at: accepted.as_ref().map(|(_, at)| *at),
+        }),
         issuer,
         created_at,
     }))
@@ -457,6 +510,39 @@ pub async fn delete_avatar(
     session: HumanSession,
 ) -> Result<Json<Me>, ApiError> {
     run(&state, session, Change::Avatar(None)).await
+}
+
+/// `POST /v1/me/terms`: accept the current terms of service. `404` on an install without terms; `409` when the
+/// version sent is not the current one (the terms changed while the user read them).
+#[utoipa::path(
+    post,
+    path = "/v1/me/terms",
+    operation_id = "accept_terms",
+    tag = "me",
+    summary = "Accept the current terms of service",
+    request_body = AcceptTerms,
+    responses((status = 200, description = "OK", body = Me), WriteErrors),
+    security(("bearer" = [])),
+)]
+pub async fn accept_terms(
+    State(state): State<AppState>,
+    session: HumanSession,
+    ApiJson(input): ApiJson<AcceptTerms>,
+) -> Result<Json<Me>, ApiError> {
+    let Some(terms) = state.terms() else {
+        return Err(ApiError::new(
+            Kind::NotFound,
+            "This install has no terms of service to accept",
+        ));
+    };
+    if input.version != terms.version {
+        return Err(ApiError::new(
+            Kind::Conflict,
+            "These terms have changed since you opened them: read the current version and accept it",
+        ));
+    }
+    let version = terms.version.clone();
+    run(&state, session, Change::Terms(version)).await
 }
 
 #[cfg(test)]

@@ -2002,6 +2002,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept the current terms of service */
+        post: operations["accept_terms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notification-channels": {
         parameters: {
             query?: never;
@@ -3329,6 +3346,11 @@ export interface components {
         AcceptInvite: {
             /** Format: password */
             token: string;
+        };
+        /** @description Body of `POST /v1/me/terms`. */
+        AcceptTerms: {
+            /** @description The version the user read and accepts: the current one, as `GET /v1/me` gives it. */
+            version: string;
         };
         AcceptedInvite: {
             /** @description The joined org's public id. */
@@ -5240,6 +5262,7 @@ export interface components {
             login: components["schemas"]["LoginMethod"];
             /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
             sign_in_methods: components["schemas"]["SignInWay"][];
+            terms: components["schemas"]["TermsState"] | null;
             /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
              *     show times in it. Null until a console saves one, and emails then show GMT.
@@ -7252,6 +7275,22 @@ export interface components {
             scope?: {
                 [key: string]: string;
             } | null;
+        };
+        /** @description The terms of service this install asks users to accept, and what the user accepted. */
+        TermsState: {
+            /** @description The user has accepted the current version. */
+            accepted: boolean;
+            /**
+             * Format: date-time
+             * @description When they accepted it.
+             */
+            accepted_at: string | null;
+            /** @description The last version the user accepted; null until they accept one. */
+            accepted_version: string | null;
+            /** @description Where they are published. */
+            url: string;
+            /** @description The current version of the terms. */
+            version: string;
         };
         /** @enum {string} */
         TestState: "queued" | "unavailable";
@@ -16423,6 +16462,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInCode"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTerms"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
                 };
             };
             /** @description Invalid request */

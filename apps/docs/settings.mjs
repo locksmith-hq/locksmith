@@ -786,6 +786,8 @@ export const notForSelfHosting = {
   LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4: "the hosted server sits behind an AWS-signed endpoint",
   LOCKSMITH_GATEWAY_UPKEEP: "`request` is for hosts that freeze the process between requests",
   LOCKSMITH_GATEWAY_MCP_STATELESS: "for several gateway instances behind one address",
+  LOCKSMITH_TERMS_VERSION: "the hosted service's terms of service, which its users accept in the console",
+  LOCKSMITH_TERMS_URL: "the hosted service's terms of service, which its users accept in the console",
   // The core runs inside the server process and takes the server's settings.
   LOCKSMITH_CORE_BIND: "the core runs inside the server and needs no listener",
   LOCKSMITH_CORE_SERVICE_TOKEN: "the core runs inside the server and needs no listener",

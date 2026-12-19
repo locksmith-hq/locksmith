@@ -149,6 +149,11 @@ pub const ENV_CORE_URL: &str = "LOCKSMITH_CORE_URL";
 /// gateway seals the version's data key to the link (`/internal/v1/shares/{id}/rewrap`, with
 /// [`ENV_GATEWAY_SERVICE_TOKEN`]). Optional.
 pub const ENV_GATEWAY_URL: &str = "LOCKSMITH_GATEWAY_URL";
+/// The current version of this install's terms of service (`2027-02-01`), which the console asks each user to
+/// accept ([`crate::terms`]). Set with [`ENV_TERMS_URL`]. Unset (a self-hosted install): nothing is asked.
+pub const ENV_TERMS_VERSION: &str = "LOCKSMITH_TERMS_VERSION";
+/// Where those terms are published (`https://www.withlocksmith.com/terms/`). Required with [`ENV_TERMS_VERSION`].
+pub const ENV_TERMS_URL: &str = "LOCKSMITH_TERMS_URL";
 /// The gateway's base URL as this API reaches it, when that differs from the public one (`http://gateway:8081` in
 /// the compose bundle, where `localhost` inside the server's container is the server itself). Optional.
 pub const ENV_GATEWAY_INTERNAL_URL: &str = "LOCKSMITH_GATEWAY_INTERNAL_URL";
@@ -299,6 +304,8 @@ pub struct Config {
     pub update_check: bool,
     /// `LOCKSMITH_MCP_REGISTRY` (default on).
     pub mcp_registry: bool,
+    /// The terms of service users accept ([`ENV_TERMS_VERSION`], [`ENV_TERMS_URL`]). `None`: nothing is asked.
+    pub terms: Option<crate::terms::Terms>,
     /// [`ENV_MAX_OWNED_WORKSPACES`], at least 1.
     pub max_owned_workspaces: Option<u32>,
 }
@@ -497,6 +504,7 @@ impl Config {
 
         let issuer_admin = issuer_admin_from(&get, human_auth.is_some())?;
         let core = core_from(&get)?;
+        let terms = terms_from(&get)?;
         let gateway_url = match get(ENV_GATEWAY_URL).map(|v| v.trim().to_owned()) {
             None => None,
             Some(v) if v.is_empty() => None,
@@ -606,6 +614,7 @@ impl Config {
             install,
             update_check,
             mcp_registry,
+            terms,
             max_owned_workspaces,
             database_url,
             database_owner_url,
@@ -943,6 +952,27 @@ fn is_origin(s: &str) -> bool {
         .is_some_and(|rest| {
             !rest.is_empty() && !rest.contains(['/', '?', '#', '*', '@', ' ']) && is_http_url(s)
         })
+}
+
+/// [`ENV_TERMS_VERSION`] and [`ENV_TERMS_URL`]: both or neither; the version a plain name, the address http(s).
+fn terms_from(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<crate::terms::Terms>, ConfigError> {
+    let read = |k| {
+        get(k)
+            .map(|v: String| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    match (read(ENV_TERMS_VERSION), read(ENV_TERMS_URL)) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Missing(ENV_TERMS_URL)),
+        (None, Some(_)) => Err(ConfigError::Missing(ENV_TERMS_VERSION)),
+        (Some(v), _) if !crate::terms::is_version(&v) => {
+            Err(ConfigError::Invalid(ENV_TERMS_VERSION))
+        }
+        (_, Some(u)) if !is_http_url(&u) => Err(ConfigError::Invalid(ENV_TERMS_URL)),
+        (Some(version), Some(url)) => Ok(Some(crate::terms::Terms { version, url })),
+    }
 }
 
 fn is_http_url(s: &str) -> bool {
@@ -1676,6 +1706,45 @@ mod tests {
         .ok()
         .unwrap();
         assert_eq!(c.audit_checkpoint.unwrap().key, "other-key");
+    }
+
+    #[test]
+    fn terms_need_both_a_plain_version_and_an_address() {
+        let c = Config::from_lookup(lookup(&with(&[]))).ok().unwrap();
+        assert!(c.terms.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (ENV_TERMS_VERSION, "2027-02-01"),
+            (ENV_TERMS_URL, "https://www.withlocksmith.com/terms/"),
+        ])))
+        .ok()
+        .unwrap();
+        assert_eq!(c.terms.unwrap().version, "2027-02-01");
+        for (pairs, err) in [
+            (
+                &[(ENV_TERMS_VERSION, "1")][..],
+                ConfigError::Missing(ENV_TERMS_URL),
+            ),
+            (
+                &[(ENV_TERMS_URL, "https://x.test/terms")][..],
+                ConfigError::Missing(ENV_TERMS_VERSION),
+            ),
+            (
+                &[
+                    (ENV_TERMS_VERSION, "v 1"),
+                    (ENV_TERMS_URL, "https://x.test/terms"),
+                ][..],
+                ConfigError::Invalid(ENV_TERMS_VERSION),
+            ),
+            (
+                &[
+                    (ENV_TERMS_VERSION, "1"),
+                    (ENV_TERMS_URL, "javascript:alert(1)"),
+                ][..],
+                ConfigError::Invalid(ENV_TERMS_URL),
+            ),
+        ] {
+            assert_eq!(Config::from_lookup(lookup(&with(pairs))).err(), Some(err));
+        }
     }
 
     #[test]

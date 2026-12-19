@@ -16,6 +16,20 @@
         ],
         "type": "object"
       },
+      "AcceptTerms": {
+        "additionalProperties": false,
+        "description": "Body of `POST /v1/me/terms`.",
+        "properties": {
+          "version": {
+            "description": "The version the user read and accepts: the current one, as `GET /v1/me` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "AcceptedInvite": {
         "properties": {
           "org_id": {
@@ -5283,6 +5297,17 @@
             },
             "type": "array"
           },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsState",
+                "description": "The terms of service and whether the user accepted them; null on an install without terms."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "time_zone": {
             "description": "The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails\nshow times in it. Null until a console saves one, and emails then show GMT.",
             "type": [
@@ -5305,6 +5330,7 @@
           "sign_in_methods",
           "time_zone",
           "ask_every_sign_in",
+          "terms",
           "issuer",
           "created_at"
         ],
@@ -10951,6 +10977,46 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "TermsState": {
+        "description": "The terms of service this install asks users to accept, and what the user accepted.",
+        "properties": {
+          "accepted": {
+            "description": "The user has accepted the current version.",
+            "type": "boolean"
+          },
+          "accepted_at": {
+            "description": "When they accepted it.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accepted_version": {
+            "description": "The last version the user accepted; null until they accept one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Where they are published.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The current version of the terms.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "url",
+          "accepted",
+          "accepted_version",
+          "accepted_at"
+        ],
         "type": "object"
       },
       "TestState": {
@@ -23332,6 +23398,112 @@
           }
         ],
         "summary": "Enter the code sent by email",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/terms": {
+      "post": {
+        "operationId": "accept_terms",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accept the current terms of service",
         "tags": [
           "me"
         ]

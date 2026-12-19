@@ -27,6 +27,7 @@ import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth"
 import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
 import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
+import { TermsPage, type TermsState } from "./Terms";
 import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
@@ -280,6 +281,23 @@ async function open(): Promise<boolean> {
       // Anything else surfaces where it did before: in the load below.
       break;
     }
+  }
+  // The terms of service, on an install that has them (Locksmith Cloud): accepted once per version, before the
+  // console. The API, the CLI and agents never wait on this, so it never keeps anyone from their secrets.
+  const me = await personal.send<{ terms?: TermsState | null }>("GET", "/v1/me").catch(() => null);
+  if (me?.terms && !me.terms.accepted) {
+    const terms = me.terms;
+    await new Promise<void>((done) =>
+      root.render(
+        <TermsPage
+          terms={terms}
+          accept={(version) => personal.send("POST", "/v1/me/terms", { version })}
+          done={done}
+          signOut={() => void auth.signOut()}
+        />,
+      ),
+    );
+    root.render(<Loader fill label="Signing in" />);
   }
   // An MCP client signing its agent in (c1-connect-agent): the Connect page instead of the console.
   if (location.pathname === "/connect") {

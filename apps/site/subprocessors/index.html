@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-type="software">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sub-processors: Locksmith</title>
+    <meta
+      name="description"
+      content="The providers that process personal data for Locksmith Cloud, what each does, the data it receives and where."
+    />
+    <meta property="og:title" content="Sub-processors: Locksmith" />
+    <meta property="og:description" content="The providers that process personal data for Locksmith Cloud, what each does, the data it receives and where." />
+    <meta property="og:site_name" content="Locksmith" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://www.withlocksmith.com/subprocessors/" />
+    <meta property="og:image" content="https://www.withlocksmith.com/share.png" />
+    <link rel="canonical" href="https://www.withlocksmith.com/subprocessors/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#1b1a18" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Paint the page in its theme before any script or stylesheet loads: dark, unless the visitor picked light.
+         Colours are --background from design-system/ui/styles/tokens.css. -->
+    <script>
+      var t = "dark";
+      try {
+        if (localStorage.getItem("locksmith-appearance") === "light") t = "light";
+      } catch (e) {}
+      document.documentElement.dataset.theme = t;
+    </script>
+    <style>
+      html { background: #1b1a18; color-scheme: dark; }
+      html[data-theme="light"] { background: #f4f4f2; color-scheme: light; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/legal-page.tsx"></script>
+  </body>
+</html>

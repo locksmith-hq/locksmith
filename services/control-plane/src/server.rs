@@ -177,6 +177,9 @@ where
     };
 
     let mut state = AppState::new(config.dev_auth, readiness.clone(), database.clone());
+    if let Some(terms) = &config.terms {
+        state = state.with_terms(terms.clone());
+    }
     let wrapper = match (&config.kms, &config.aws_kms, &config.local_kek) {
         (Some(k), _, _) => Some(("OpenBao transit", kms::openbao(k))),
         (None, Some(k), _) => Some(("AWS KMS", kms::aws(k))),

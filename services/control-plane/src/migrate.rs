@@ -502,6 +502,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "workspace_limits",
         include_str!("../migrations/0100_workspace_limits.sql"),
     ),
+    (
+        101,
+        "terms_acceptance",
+        include_str!("../migrations/0101_terms_acceptance.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

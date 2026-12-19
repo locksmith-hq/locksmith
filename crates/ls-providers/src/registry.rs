@@ -15,6 +15,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../manifests/cloudflare-workers.toml"),
     ),
     ("databricks", include_str!("../manifests/databricks.toml")),
+    ("github", include_str!("../manifests/github.toml")),
     ("gitlab", include_str!("../manifests/gitlab.toml")),
     ("render", include_str!("../manifests/render.toml")),
     ("supabase", include_str!("../manifests/supabase.toml")),

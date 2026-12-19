@@ -163,10 +163,17 @@ async fn server_for(c: &Case) -> MockServer {
 #[tokio::test]
 async fn every_builtin_manifest_checks_its_sign_in_with_one_read() {
     let cases = cases();
+    // Native adapters (GitHub) test their check with their own fake.
+    let http = registry::BUILTIN
+        .iter()
+        .filter(|(id, _)| {
+            registry::find(id).unwrap().adapter == ls_providers::manifest::Adapter::Http
+        })
+        .count();
     assert_eq!(
         cases.len(),
-        registry::BUILTIN.len(),
-        "every built-in manifest has a check case"
+        http,
+        "every built-in HTTP manifest has a check case"
     );
     for c in &cases {
         let server = server_for(c).await;

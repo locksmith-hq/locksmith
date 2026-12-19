@@ -534,18 +534,23 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         107,
-        "agent_credentials",
-        include_str!("../migrations/0107_agent_credentials.sql"),
+        "integration_credentials",
+        include_str!("../migrations/0107_integration_credentials.sql"),
     ),
     (
         108,
-        "agent_credential_limits",
-        include_str!("../migrations/0108_agent_credential_limits.sql"),
+        "agent_credentials",
+        include_str!("../migrations/0108_agent_credentials.sql"),
     ),
     (
         109,
+        "agent_credential_limits",
+        include_str!("../migrations/0109_agent_credential_limits.sql"),
+    ),
+    (
+        110,
         "agent_workload_credentials",
-        include_str!("../migrations/0109_agent_workload_credentials.sql"),
+        include_str!("../migrations/0110_agent_workload_credentials.sql"),
     ),
 ];
 
@@ -895,7 +900,8 @@ mod tests {
             }
             // 19: C1 `oauth_token_material`, sealed OAuth token sets (gateway role only).
             // 51: `secret_shares`, values sealed to a link key only the link holds.
-            if !matches!(version, 3 | 19 | 51) {
+            // 107: `integration_credentials`, connection tokens sealed in the browser to an environment's key.
+            if !matches!(version, 3 | 19 | 51 | 107) {
                 assert!(!code.contains("ciphertext"), "migration {version}");
             }
         }

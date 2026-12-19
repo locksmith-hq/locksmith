@@ -98,16 +98,16 @@ fn header(blob: &[u8], alg: u8) -> Option<[u8; 16]> {
 }
 
 /// What a request body can be checked for without any key.
-struct Checked {
+pub(crate) struct Checked {
     version: i32,
     number: u32,
-    key_id: Uuid,
-    ciphertext: Vec<u8>,
-    wrapped_dek: Vec<u8>,
+    pub(crate) key_id: Uuid,
+    pub(crate) ciphertext: Vec<u8>,
+    pub(crate) wrapped_dek: Vec<u8>,
     service: Option<&'static service_catalog::Service>,
 }
 
-fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
+pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
     let number = u32::try_from(input.version)
         .ok()
         .filter(|v| *v >= 1)
@@ -153,8 +153,8 @@ fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
 }
 
 /// The active seal key, and whether it is an X25519 key made before X-Wing (to be replaced).
-struct Active {
-    key: SealKey,
+pub(crate) struct Active {
+    pub(crate) key: SealKey,
     x25519: bool,
 }
 
@@ -180,7 +180,10 @@ fn seal_key(r: &PgRow) -> Result<Active, ApiError> {
 }
 
 /// The environment's active seal key, if it has one.
-async fn active(c: &mut PgConnection, environment_id: Uuid) -> Result<Option<Active>, ApiError> {
+pub(crate) async fn active(
+    c: &mut PgConnection,
+    environment_id: Uuid,
+) -> Result<Option<Active>, ApiError> {
     sql::query(
         "SELECT id, org_id, environment_id, public_key, signature, signing_key_id \
          FROM environment_seal_keys WHERE environment_id = $1 AND status = 'active'",

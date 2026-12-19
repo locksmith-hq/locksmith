@@ -933,6 +933,40 @@ export const remote = {
       project_id: id("project", project),
     });
   },
+  /**
+   * Seals a token typed in a connect dialog in this browser and stores it for the project. Returns the ref a
+   * connection's secret sign-in field names it with (`{ credential_ref }`). It is sealed like a secret's first version,
+   * to the key of the project's first environment that is not production (anyone who manages the project can fetch
+   * that key), and bound to a fresh ref, so only the gateway opens it, and only for this project's connections.
+   */
+  async sealConnectionToken(project: string, value: string): Promise<string> {
+    const p = seed.projects.find((x) => x.id === project);
+    const env = p?.envs.find((e) => !p.prod.includes(e)) ?? p?.envs[0];
+    if (!env) throw new Error("This project has no environment to encrypt the token with.");
+    const pid = id("project", project);
+    const eid = id("env", `${project}/${env}`);
+    const verifyingKey = pinnedSealKey();
+    const [{ sealValue, newBindRef }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
+    const credentialRef = newBindRef();
+    try {
+      const sealed = await sealValue({
+        value,
+        verifyingKey,
+        key,
+        environmentId: eid,
+        secretRef: credentialRef,
+        version: 1,
+      });
+      return await api!.createIntegrationCredential(pid, eid, {
+        credential_ref: credentialRef,
+        key_ref: key.key_ref,
+        ...sealed,
+      });
+    } catch (e) {
+      sealKeys.delete(eid);
+      throw e;
+    }
+  },
   /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {
     return api!.updateConnection(connectionId, body);

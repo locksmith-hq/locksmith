@@ -57,9 +57,14 @@ The bundled stack does not load them. To use them in your Grafana:
 1. Send logs and metrics to it over OTLP, as above.
 2. Make sure its Loki data source has the uid `loki` and its Prometheus data source the uid `prometheus`: the rules
    and the dashboard name them by uid.
-3. Copy `rules/critical-flows.yaml` into Grafana's alerting provisioning folder and the dashboard files into its
-   dashboard provisioning folder (or import the dashboard in **Dashboards > New > Import**), then restart Grafana.
-4. Route the alerts with a Grafana contact point. The rules carry the labels `flow` and `priority` to match on.
+3. Copy `rules/critical-flows.yaml` into Grafana's `provisioning/alerting` folder.
+4. Load the dashboard in one of two ways:
+   - Import `dashboards/critical-flows.json` in **Dashboards > New > Import**.
+   - Or provision it: put `critical-flows.json` in a folder of your choice on the Grafana host, set `options.path`
+     in `dashboards/provisioning.yaml` to that folder (the path in the file is the bundled container's), and copy
+     the YAML into Grafana's `provisioning/dashboards` folder.
+5. Restart Grafana.
+6. Route the alerts with a Grafana contact point. The rules carry the labels `flow` and `priority` to match on.
 
 Take the files from the same release as your install. Each alert links to its runbook in
 [`docs/runbooks`](https://github.com/locksmith-hq/locksmith/tree/main/docs/runbooks).

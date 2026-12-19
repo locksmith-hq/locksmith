@@ -97,7 +97,7 @@ pub fn config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Con
 }
 
 /// Build the gateway from its configuration and bind its listener. Telemetry must already be up.
-pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
+pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
     let rate_limits = config.rate_limits;
     // The gateway has no database (AR-3): material, grants, audit and sessions all go through the
     // control plane's internal API. It is ready while it serves.
@@ -278,6 +278,32 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Signing in to another system with OAuth: the popup's start and callback, and refresh on use in syncs and checks.
+    let oauth_apps = Arc::new(std::mem::take(&mut config.oauth_apps));
+    if !oauth_apps.is_empty() {
+        tracing::info!(providers = %oauth_apps.ids().join(","), "oauth apps for connections are set");
+    }
+    let oauth_http = match crate::sync_run::client(
+        false,
+        Arc::new(crate::internal_hosts::InternalHosts::default()),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ) {
+        Ok(c) => c,
+        Err(_) => {
+            tracing::error!("oauth token client could not be built");
+            return Err(StartFailed);
+        }
+    };
+    let oauth = crate::oauth_broker::router(crate::oauth_broker::BrokerState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        apps: oauth_apps.clone(),
+        public_url: config.public_url.clone(),
+        console_url: config.console_url.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+        manifests: Arc::new(ls_providers::registry::find),
+        http: oauth_http,
+    });
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
     let syncs = crate::sync_run::router(
         crate::sync_run::SyncState::new(
@@ -285,7 +311,8 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
             shared.unwrapper.clone(),
             config.bindings.as_ref().map(|b| b.org_id),
         )
-        .with_internal_hosts(shared.internal_hosts.clone()),
+        .with_internal_hosts(shared.internal_hosts.clone())
+        .with_oauth_apps(oauth_apps.clone()),
     );
     // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
     let deliveries = crate::delivery::router(crate::delivery::DeliveryState {
@@ -351,7 +378,8 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
                 .merge(pki)
                 .merge(syncs)
                 .merge(deliveries)
-                .merge(mcp_checks),
+                .merge(mcp_checks)
+                .merge(oauth),
             rate_limits,
         ),
         pg_task,

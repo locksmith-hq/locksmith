@@ -193,6 +193,7 @@ pub struct AppState {
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
+    oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -236,6 +237,7 @@ impl AppState {
             version_reseal: None,
             mcp_check: None,
             integration_check: None,
+            oauth_apps: None,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -497,6 +499,16 @@ impl AppState {
 
     pub fn integration_check(&self) -> Option<&Arc<dyn IntegrationCheck>> {
         self.integration_check.as_ref()
+    }
+
+    /// The gateway's OAuth apps, for signing in to another system (S3). Without them, no OAuth sign-in starts.
+    pub fn with_oauth_apps(mut self, apps: Arc<dyn crate::oauth_apps::OAuthApps>) -> Self {
+        self.oauth_apps = Some(apps);
+        self
+    }
+
+    pub fn oauth_apps(&self) -> Option<&Arc<dyn crate::oauth_apps::OAuthApps>> {
+        self.oauth_apps.as_ref()
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.

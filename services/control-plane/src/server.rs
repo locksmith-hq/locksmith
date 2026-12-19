@@ -289,6 +289,16 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Signing in to another system with OAuth: the gateway holds the apps and the browser opens its public URL.
+        if let Some(public) = &config.gateway_url {
+            match crate::oauth_apps::GatewayOAuthApps::new(url, public, token) {
+                Ok(g) => state = state.with_oauth_apps(Arc::new(g)),
+                Err(e) => {
+                    tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
         match crate::pki::GatewayCaSigner::new(url, token) {
             Ok(g) => state = state.with_ca_signer(Arc::new(g)),

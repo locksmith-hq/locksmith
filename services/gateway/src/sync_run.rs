@@ -66,6 +66,8 @@ pub struct SyncState {
     pub local_test_provider: bool,
     /// The install's internal hosts: a self-managed GitLab on a private address is reachable when it is listed.
     pub internal_hosts: Arc<InternalHosts>,
+    /// The install's OAuth apps: an OAuth sign-in's expired access token is refreshed with its app.
+    pub oauth_apps: Arc<crate::oauth_broker::Apps>,
 }
 
 impl SyncState {
@@ -81,7 +83,14 @@ impl SyncState {
             manifests: Arc::new(ls_providers::registry::find),
             local_test_provider: false,
             internal_hosts: Arc::new(InternalHosts::default()),
+            oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
         }
+    }
+
+    /// Refresh OAuth sign-ins with these apps.
+    pub fn with_oauth_apps(mut self, apps: Arc<crate::oauth_broker::Apps>) -> Self {
+        self.oauth_apps = apps;
+        self
     }
 
     /// Syncs may reach these internal hosts too.
@@ -120,6 +129,8 @@ struct SpecOptions {
 #[derive(Deserialize)]
 struct Spec {
     sync_id: Uuid,
+    #[serde(default)]
+    connection_id: Option<Uuid>,
     #[serde(default)]
     sync_public_id: String,
     #[serde(default)]
@@ -221,6 +232,9 @@ struct CheckSpec {
     /// Set when the console asks for a picker's choices (`ops.options`) rather than a check.
     #[serde(default)]
     options_field: Option<String>,
+    /// The saved connection whose own sign-in the check uses.
+    #[serde(default)]
+    connection_id: Option<Uuid>,
 }
 
 /// The answer: the check, and a fixed reason when it did not pass. Never the provider's own text. A picker's run
@@ -315,15 +329,19 @@ async fn carry_out_check(
         state.unwrapper.clone(),
         Arc::new(DekCache::new(CacheSettings::default())),
     );
-    let mut auth = AuthContext::new(&spec.auth_method);
-    for c in &spec.credentials {
-        let value = match (c.secret_id, c.version, &c.text) {
-            (Some(id), Some(v), _) => text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?,
-            (None, _, Some(v)) => Zeroizing::new(v.clone()),
-            _ => return Err("spec"),
-        };
-        auth = auth.with(&c.field, value);
-    }
+    let auth = sign_in(
+        state,
+        SignIn {
+            cp: &cp,
+            org,
+            decryptor: &decryptor,
+            manifest: &manifest,
+            auth_method: &spec.auth_method,
+            connection_id: spec.connection_id,
+            credentials: &spec.credentials,
+        },
+    )
+    .await?;
     let http = client(state.local_test_provider, internal, refused.clone())?;
     let mut provider = HttpProvider::new(manifest, http, auth).map_err(|e| e.slug())?;
     if state.local_test_provider {
@@ -473,6 +491,67 @@ pub(crate) fn config_hosts_allowed(
     })
 }
 
+/// The connection's sign-in fields, opened: an OAuth sign-in's field is its access token, refreshed first when it is
+/// about to expire.
+async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'static str> {
+    let SignIn {
+        cp,
+        org,
+        decryptor,
+        manifest,
+        auth_method,
+        connection_id,
+        credentials,
+    } = sign;
+    let oauth = auth_method == ls_providers::manifest::AuthMode::Oauth2.as_str();
+    let http = if oauth {
+        Some(client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?)
+    } else {
+        None
+    };
+    let mut auth = AuthContext::new(auth_method);
+    for c in credentials {
+        let value = match (c.secret_id, c.version, &c.text, &http) {
+            (Some(id), Some(v), _, Some(http)) => {
+                let raw = decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?;
+                let refresher = crate::oauth_broker::Refresher {
+                    cp,
+                    unwrapper: state.unwrapper.as_ref(),
+                    decryptor,
+                    apps: &state.oauth_apps,
+                    manifest,
+                    org,
+                    connection_id,
+                    http,
+                };
+                crate::oauth_broker::access_token(&refresher, id, raw).await?
+            }
+            (Some(id), Some(v), _, None) => {
+                text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?
+            }
+            (None, _, Some(v), _) => Zeroizing::new(v.clone()),
+            _ => return Err("spec"),
+        };
+        auth = auth.with(&c.field, value);
+    }
+    Ok(auth)
+}
+
+/// What [`sign_in`] opens.
+struct SignIn<'a> {
+    cp: &'a ControlPlane,
+    org: Uuid,
+    decryptor: &'a Decryptor,
+    manifest: &'a Manifest,
+    auth_method: &'a str,
+    connection_id: Option<Uuid>,
+    credentials: &'a [SpecCredential],
+}
+
 fn text(v: SecretBytes) -> Result<Zeroizing<String>, &'static str> {
     std::str::from_utf8(v.expose())
         .map(|s| Zeroizing::new(s.to_owned()))
@@ -539,15 +618,19 @@ async fn carry_out(
         state.unwrapper.clone(),
         Arc::new(DekCache::new(CacheSettings::default())),
     );
-    let mut auth = AuthContext::new(&spec.auth_method);
-    for c in &spec.credentials {
-        let value = match (c.secret_id, c.version, &c.text) {
-            (Some(id), Some(v), _) => text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?,
-            (None, _, Some(v)) => Zeroizing::new(v.clone()),
-            _ => return Err("spec"),
-        };
-        auth = auth.with(&c.field, value);
-    }
+    let auth = sign_in(
+        state,
+        SignIn {
+            cp: &cp,
+            org,
+            decryptor: &decryptor,
+            manifest: &manifest,
+            auth_method: &spec.auth_method,
+            connection_id: spec.connection_id,
+            credentials: &spec.credentials,
+        },
+    )
+    .await?;
     let mut desired: Vec<(String, SecretBytes)> = Vec::with_capacity(spec.entries.len());
     for s in &spec.entries {
         let value = decryptor
@@ -733,6 +816,13 @@ write_only = true
 method = "api-key"
 fields = [{ name = "token", label = "Token", secret = true }]
 headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[auth]]
+method = "oauth2"
+fields = [{ name = "token", label = "Sign-in", secret = true }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+authorization_url = "https://fake.test/authorize"
+token_url = "https://fake.test/token"
 
 [ops.check]
 request = { path = "/apps/{{scope.app}}/env" }
@@ -957,6 +1047,76 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             serde_json::json!({ "check_id": CHECK, "choices": [
                 { "value": "a1", "label": "api" }, { "value": "a2", "label": "web" }
             ] })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oauth_sign_in_signs_in_with_the_access_token_of_its_sealed_token_set() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let set = br#"{"access_token":"canary-oauth-access","refresh_token":"canary-refresh","expires_at":99999999999}"#;
+        let sealed = testkit::seal(ORG, SECRET, 1, set);
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "provider": "fake",
+                "auth_method": "oauth2",
+                "config": { "url": uri },
+                "credentials": [{ "field": "token", "secret_id": SECRET, "version": 1 }],
+                "scope": { "app": "web" },
+                "connection_id": Uuid::from_u128(77),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/1/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 1)))
+            .mount(&server)
+            .await;
+        Mock::given(path("/apps/web/env"))
+            .and(header("authorization", "Bearer canary-oauth-access"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "items": [] })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "check_id": CHECK }),
+            "a token that is not about to expire is used as it is, with no refresh"
         );
     }
 

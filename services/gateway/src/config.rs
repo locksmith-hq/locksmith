@@ -132,6 +132,8 @@ pub enum ConfigError {
     InternalHost(crate::internal_hosts::BadEntry),
     /// [`ENV_INTERNAL_HOSTS`] is set on the hosted (multi-workspace) gateway.
     InternalHostsNotSingle,
+    /// An OAuth app's client id or secret is set without the other: names the missing variable.
+    OAuthAppHalf(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -157,6 +159,10 @@ impl fmt::Display for ConfigError {
             Self::InternalHost(bad) => write!(
                 f,
                 "{ENV_INTERNAL_HOSTS} (LOCKSMITH_INTERNAL_HOSTS in the compose .env): {bad}"
+            ),
+            Self::OAuthAppHalf(var) => write!(
+                f,
+                "environment variable {var} is not set, but the other half of that OAuth app is"
             ),
             Self::InternalHostsNotSingle => write!(
                 f,
@@ -210,6 +216,10 @@ pub struct Config {
     pub console_url: Option<Url>,
     /// [`ENV_MCP_STATE_KEY`], decoded.
     pub mcp_state_key: Option<SecretBytes>,
+    /// [`ENV_PUBLIC_URL`]: where browsers reach this gateway (the OAuth broker's redirect URI is under it).
+    pub public_url: Option<Url>,
+    /// The install's OAuth apps for connections (`LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`).
+    pub oauth_apps: crate::oauth_broker::Apps,
 }
 
 /// Bytes that are a secret: never printed.
@@ -1102,7 +1112,25 @@ impl Config {
             }
         };
 
+        let public_url = match nonempty(ENV_PUBLIC_URL) {
+            None => None,
+            Some(v) => Some(Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_PUBLIC_URL))?),
+        };
+        let oauth_apps =
+            crate::oauth_broker::Apps::from_lookup(&get).map_err(ConfigError::OAuthAppHalf)?;
+        // An OAuth app needs a redirect URI on this gateway.
+        if !oauth_apps.is_empty() && public_url.is_none() {
+            return Err(ConfigError::Missing(ENV_PUBLIC_URL));
+        }
+        // ...and the console's origin: a sign-in goes on to the provider only with the binding the console hands the
+        // popup from that origin.
+        if !oauth_apps.is_empty() && console_url.is_none() {
+            return Err(ConfigError::Missing(ENV_CONSOLE_URL));
+        }
+
         Ok(Self {
+            public_url,
+            oauth_apps,
             console_url,
             mcp_state_key,
             bind,

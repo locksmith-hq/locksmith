@@ -28,6 +28,7 @@ mod gateway_bindings;
 pub(crate) mod grant_batch;
 mod holds;
 mod install_update;
+pub(crate) mod integration_oauth;
 pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
@@ -286,6 +287,14 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::check_connection))
         .routes(routes!(integrations::share_connection))
         .routes(routes!(integrations::create_integration_credential))
+        .routes(routes!(integration_oauth::oauth_apps))
+        .routes(routes!(integration_oauth::start_flow))
+        .routes(routes!(integration_oauth::get_flow))
+        .routes(routes!(integration_oauth::internal_start))
+        .routes(routes!(integration_oauth::internal_exchange))
+        .routes(routes!(integration_oauth::internal_finish))
+        .routes(routes!(integration_oauth::refresh_lease))
+        .routes(routes!(integration_oauth::store_refreshed))
         .routes(routes!(integrations::list_syncs))
         .routes(routes!(integrations::create_sync))
         .routes(routes!(

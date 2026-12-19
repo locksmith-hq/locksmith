@@ -385,6 +385,43 @@ async fn require_manager(
     Ok(())
 }
 
+/// SQL for the `credential_ref` of `integration_credentials` row `t` ([`crate::public_id::to_ref`]).
+const TOKEN_REF_SQL: &str = "rtrim(translate(encode(uuid_send(t.id), 'base64'), '+/', '-_'), '=')";
+
+/// Whether a `credentials` column `col` names the token of row `t`.
+pub(crate) fn names_token(col: &str) -> String {
+    format!(
+        "jsonb_path_exists({col}, '$.*.credential_ref ? (@ == $r)', jsonb_build_object('r', {TOKEN_REF_SQL}))"
+    )
+}
+
+/// Deletes the project's typed-in tokens that no connection names and that are older than `grace_secs` (a connect
+/// that failed, a token since replaced). `deleted_rows` keeps the copy. `environment_id` narrows it to one
+/// environment's.
+pub(crate) async fn drop_unused_tokens(
+    c: &mut PgConnection,
+    project_id: Uuid,
+    environment_id: Option<Uuid>,
+    grace_secs: f64,
+) -> Result<(), ApiError> {
+    let named = names_token("n.credentials");
+    sql::query(AssertSqlSafe(format!(
+        "DELETE FROM integration_credentials t \
+         WHERE t.project_id = $1 AND ($2::uuid IS NULL OR t.environment_id = $2) \
+           AND t.created_at < now() - make_interval(secs => $3) \
+           AND NOT EXISTS (SELECT 1 FROM integration_connections n WHERE n.org_id = t.org_id AND {named})"
+    )))
+    .bind(project_id)
+    .bind(environment_id)
+    .bind(grace_secs)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+/// How long a typed-in token no connection names yet is kept: the connect that stored it runs its check in this time.
+const UNUSED_TOKEN_GRACE_SECS: f64 = 600.0;
+
 /// The id a typed-in token was sealed to, from its `credential_ref`.
 fn credential_id(r: &str) -> Option<Uuid> {
     crate::public_id::from_ref(r).filter(|id| !id.is_nil())
@@ -960,6 +997,7 @@ pub async fn create_connection(
                 .fetch_one(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
+                drop_unused_tokens(c, input.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
                 let conn = read_connection(c, id).await?;
                 audit::append(
                     c,
@@ -1230,6 +1268,8 @@ pub async fn update_connection(
                 .execute(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
+                // A token the new sign-in replaced is no longer named: it goes (after the grace a connect needs).
+                drop_unused_tokens(c, current.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
                 // New sign-in or settings: every sync of the connection should run again.
                 sql::query("UPDATE integration_syncs SET stale = true WHERE connection_id = $1")
                     .bind(connection_id)
@@ -1364,6 +1404,7 @@ pub async fn delete_connection(
                     .bind(connection_id)
                     .execute(&mut *c)
                     .await?;
+                drop_unused_tokens(c, conn.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
                 audit::append(
                     c,
                     org_id,

@@ -26,6 +26,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ls_audit::{Actor, Attrs, Code, Event, Host, Target, Text, attr, kind, outcome};
 use serde::{Deserialize, Serialize};
+use sqlx_core::sql_str::AssertSqlSafe;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -135,8 +136,9 @@ pub async fn material(
                 // A sealed version's key_id is `seal:<seal key id>`; its seal key must be the secret's environment's.
                 // A connection's typed-in token (`integration_credentials`) is read the same way, as version 1 of its
                 // id, sealed to its environment's key. An id is a secret's or a token's, never both (the token's
-                // store refuses a secret's id), and a secret comes first.
-                let row = sql::query(
+                // store refuses a secret's id), and a secret comes first. A token is served only to a connection
+                // that names it, or to the check that runs just before one is saved: an unused one is never opened.
+                let row = sql::query(AssertSqlSafe(format!(
                     "SELECT * FROM ( \
                        SELECT 0 AS pick, v.ciphertext, v.wrapped_dek, v.key_id, \
                             k.environment_id AS seal_environment_id, k.wrap_key_id AS seal_wrap_key_id, \
@@ -153,8 +155,15 @@ pub async fn material(
                        LEFT JOIN environment_seal_keys k ON k.org_id = t.org_id \
                             AND k.environment_id = t.environment_id AND 'seal:' || k.id::text = t.key_id \
                        WHERE t.org_id = $1 AND t.id = $2 AND $3 = 1 \
+                         AND (EXISTS (SELECT 1 FROM integration_connections n \
+                                      WHERE n.org_id = t.org_id AND {conn_names}) \
+                              OR EXISTS (SELECT 1 FROM integration_checks k \
+                                      WHERE k.org_id = t.org_id AND k.created_at > now() - interval '2 minutes' \
+                                        AND {check_names})) \
                      ) m ORDER BY pick LIMIT 1",
-                )
+                    conn_names = super::integrations::names_token("n.credentials"),
+                    check_names = super::integrations::names_token("k.credentials"),
+                )))
                 .bind(org_id)
                 .bind(secret_id)
                 .bind(stored)

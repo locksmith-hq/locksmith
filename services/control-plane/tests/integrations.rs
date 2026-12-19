@@ -1424,4 +1424,55 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
             .await
             .expect(StatusCode::NOT_FOUND);
     }
+
+    // A token no connection or recent check names (a connect that failed) is never opened.
+    let unused = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0002);
+    me().post(
+        &path,
+        sealed(&ls_control_plane::public_id::to_ref(unused), key),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    as_gateway(s.org)
+        .get(&format!(
+            "/internal/v1/secrets/{unused}/versions/1/material"
+        ))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // The environment holds the only key that opens the token: it is not deleted while a connection names one.
+    let env_path = format!("/v1/projects/{}/environments/{}", s.project, s.env);
+    // (The environment's secrets would hold it too.)
+    sql::query("DELETE FROM secrets WHERE environment_id = $1")
+        .bind(s.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let refused = me()
+        .delete(&env_path)
+        .await
+        .expect(StatusCode::CONFLICT)
+        .body;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("connection's token"),
+        "{refused}"
+    );
+    let conn_id = s.w.internal_id(made["id"].as_str().unwrap()).await;
+    me().delete(&format!("/v1/connections/{conn_id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    // With no connection naming them, the tokens go with the environment (kept in `deleted_rows`).
+    me().delete(&env_path).await.expect(StatusCode::NO_CONTENT);
+    assert_eq!(s.w.count("integration_credentials", s.org, "true").await, 0);
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE org_id = $1 AND table_name = 'integration_credentials'",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, 2);
 }

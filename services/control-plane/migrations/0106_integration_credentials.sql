@@ -5,6 +5,10 @@
 -- a secret of an environment: no agent can be granted it, no sync pushes it, and only the gateway opens it, as
 -- version 1 of the row's id, when it signs in for the connection.
 --
+-- A token no connection names is never opened: the gateway's read serves it only to a connection that names it, or to
+-- the check that runs in the minute before a connection is saved. Such tokens (a connect that failed, a token since
+-- replaced) are deleted the next time the project's connections change (`deleted_rows` keeps the copy).
+--
 -- `id` is made in the browser (a fresh 16 bytes), because the seal binds it before the API sees anything; a row is
 -- never changed (typing a new token makes a new row; the app role has no UPDATE), so it needs no `keep_changed_row`
 -- trigger (migration 0105): `deleted_rows` alone brings one back.
@@ -23,9 +27,10 @@ CREATE TABLE integration_credentials (
     created_by     uuid,
     created_at     timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id) ON DELETE CASCADE,
-    -- An environment of the same project.
+    -- An environment of the same project. Its seal key is the only way to open the token, so the environment is not
+    -- deleted from under a connection: the API refuses while a connection names a token sealed to it, and drops the
+    -- tokens no connection names first (a project's deletion drops its tokens before its environments).
     FOREIGN KEY (org_id, project_id, environment_id) REFERENCES environments (org_id, project_id, id)
-        ON DELETE CASCADE
 );
 CREATE INDEX integration_credentials_project_idx ON integration_credentials (org_id, project_id);
 

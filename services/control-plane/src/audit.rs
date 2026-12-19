@@ -657,10 +657,10 @@ pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     )
 }
 
-/// `org.service_credential_length_changed`: how many days a service agent's enrollment secret lasts.
-pub fn org_service_credential_length_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+/// `org.credential_days_changed`: how many days a service agent's enrollment secret lasts.
+pub fn org_credential_days_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     admin(
-        kind::ORG_SERVICE_CREDENTIAL_LENGTH_CHANGED,
+        kind::ORG_CREDENTIAL_DAYS_CHANGED,
         actor,
         Target::Org(org_id),
         Attrs::new().int(attr::DAYS, days),

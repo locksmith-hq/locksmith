@@ -137,7 +137,7 @@ async fn idle_sign_out_and_service_secret_length_take_standard_values() {
     let ledger = w.ledger(x.id).await;
     let count = |k: &str| ledger.iter().filter(|e| e.0 == k).count();
     assert_eq!(count("org.agent_idle_changed"), 2);
-    assert_eq!(count("org.service_credential_length_changed"), 1);
+    assert_eq!(count("org.credential_days_changed"), 1);
     assert_eq!(count("org.agent_sign_in_changed"), 0);
 }
 

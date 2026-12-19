@@ -231,7 +231,7 @@ pub async fn put(
                     audit::append(&mut *c, org.org_id, &event).await?;
                 }
                 if after.service_credential_days != before.service_credential_days {
-                    let event = audit::org_service_credential_length_changed(
+                    let event = audit::org_credential_days_changed(
                         org.actor(),
                         org.org_id,
                         i64::from(after.service_credential_days),

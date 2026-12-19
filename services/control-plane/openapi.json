@@ -4068,6 +4068,14 @@
               "null"
             ]
           },
+          "restore_days": {
+            "description": "How far back a project can be restored, in days (point-in-time recovery, paid build).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sso_connections": {
             "description": "Single sign-on connections (counted by the paid build, which has them).",
             "format": "int64",
@@ -4102,7 +4110,8 @@
           "decoys",
           "kms_keys",
           "kms_operations_per_month",
-          "sso_connections"
+          "sso_connections",
+          "restore_days"
         ],
         "type": "object"
       },

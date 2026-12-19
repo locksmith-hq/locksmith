@@ -4983,6 +4983,11 @@ export interface components {
             relayed_requests_per_month: number | null;
             /**
              * Format: int64
+             * @description How far back a project can be restored, in days (point-in-time recovery, paid build).
+             */
+            restore_days: number | null;
+            /**
+             * Format: int64
              * @description Single sign-on connections (counted by the paid build, which has them).
              */
             sso_connections: number | null;

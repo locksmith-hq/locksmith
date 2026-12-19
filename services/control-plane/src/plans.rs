@@ -71,6 +71,9 @@ pub struct Limits {
     /// Single sign-on connections (counted by the paid build, which has them).
     #[schema(required = true)]
     pub sso_connections: Option<i64>,
+    /// How far back a project can be restored, in days (point-in-time recovery, paid build).
+    #[schema(required = true)]
+    pub restore_days: Option<i64>,
 }
 
 impl Limits {
@@ -87,6 +90,7 @@ impl Limits {
             Limit::KmsKeys => self.kms_keys,
             Limit::KmsOperationsPerMonth => self.kms_operations_per_month,
             Limit::SsoConnections => self.sso_connections,
+            Limit::RestoreDays => self.restore_days,
         }
     }
 
@@ -103,6 +107,7 @@ impl Limits {
             Limit::KmsKeys => &mut self.kms_keys,
             Limit::KmsOperationsPerMonth => &mut self.kms_operations_per_month,
             Limit::SsoConnections => &mut self.sso_connections,
+            Limit::RestoreDays => &mut self.restore_days,
         }
     }
 
@@ -378,6 +383,10 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::KmsKeys => ("key", "keys"),
         Limit::KmsOperationsPerMonth => ("key operation a month", "key operations a month"),
         Limit::SsoConnections => ("single sign-on connection", "single sign-on connections"),
+        Limit::RestoreDays => (
+            "day of project history to restore",
+            "days of project history to restore",
+        ),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the

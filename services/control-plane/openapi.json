@@ -2240,6 +2240,33 @@
           "provider": {
             "type": "string"
           },
+          "status": {
+            "description": "Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.",
+            "example": "ok",
+            "type": "string"
+          },
+          "status_at": {
+            "description": "When the status was last learned.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status_message": {
+            "description": "What to fix, in words, when it is failing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status_reason": {
+            "description": "Why it is failing, as a fixed code (`auth`, `decrypt`, `not_found`...).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "syncs": {
             "description": "How many syncs use it.",
             "format": "int64",
@@ -2259,6 +2286,7 @@
           "config",
           "credentials",
           "syncs",
+          "status",
           "created_at",
           "updated_at"
         ],
@@ -18450,6 +18478,86 @@
           }
         ],
         "summary": "Rename a connection or change its settings or sign-in (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/connections/{connection_id}/check": {
+      "post": {
+        "operationId": "check_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "Checked; the connection with its status (a refused sign-in is `failing`, not an error)"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway answered; the status is unchanged"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Check now: the gateway signs in with the saved connection and records its status (those who manage the project)",
         "tags": [
           "integrations"
         ]

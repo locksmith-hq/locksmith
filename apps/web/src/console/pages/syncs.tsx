@@ -25,6 +25,7 @@ import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit"
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { TokenField, signInOf } from "../TokenField";
+import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
 type LiveSync = Sync & { env: string };
 type ProviderField = IntegrationProvider["config"][number];
@@ -716,6 +717,7 @@ export function LiveSyncs({ project, say }: PageProps) {
               <TableRow>
                 <TableHead>Connection</TableHead>
                 <TableHead>Signs in with</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Syncs</TableHead>
                 <TableHead className="text-right">
                   <span className="sr-only">Actions</span>
@@ -752,9 +754,22 @@ export function LiveSyncs({ project, say }: PageProps) {
                       )
                       .join(", ")}
                   </TableCell>
+                  <TableCell>
+                    <HealthBadge c={c} />
+                  </TableCell>
                   <TableCell>{c.syncs}</TableCell>
                   <TableCell className="text-right">
                     <span className="inline-flex items-center gap-1">
+                      {c.syncs > 0 && (
+                        <CheckNow
+                          c={c}
+                          onChecked={(got) => {
+                            setConnections((all) => all.map((x) => (x.id === got.id ? got : x)));
+                            say(got.status === "ok" ? `${got.name} signed in` : `${got.name}: sign-in failing`);
+                          }}
+                          onError={say}
+                        />
+                      )}
                       {pointsSomewhere(c) && workspaceAdmin() && (
                         <Button
                           variant="outline"

@@ -539,6 +539,19 @@ pub struct Connection {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub checked_at: Option<OffsetDateTime>,
+    /// Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.
+    #[schema(example = "ok")]
+    pub status: String,
+    /// Why it is failing, as a fixed code (`auth`, `decrypt`, `not_found`...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
+    /// What to fix, in words, when it is failing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_message: Option<String>,
+    /// When the status was last learned.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub status_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -592,7 +605,7 @@ pub struct ConnectionUpdate {
 
 const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
      c.credentials::text AS credentials, \
-     c.checked_at, c.created_at, c.updated_at, \
+     c.checked_at, c.status, c.status_reason, c.status_at, c.created_at, c.updated_at, \
      (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs \
      FROM integration_connections c";
 
@@ -608,6 +621,19 @@ fn connection_row(r: &PgRow) -> sql::Result<Connection> {
         syncs: r.try_get("syncs")?,
         checked_at: r
             .try_get::<Option<OffsetDateTime>, _>("checked_at")?
+            .map(|t| t.to_offset(time::UtcOffset::UTC)),
+        status: r.try_get("status")?,
+        status_message: r
+            .try_get::<Option<String>, _>("status_reason")?
+            .map(|reason| {
+                let provider: String = r.try_get("provider").unwrap_or_default();
+                let name =
+                    ls_providers::registry::find(&provider).map_or(provider, |m| m.name.clone());
+                check_refused(&name, &reason)
+            }),
+        status_reason: r.try_get("status_reason")?,
+        status_at: r
+            .try_get::<Option<OffsetDateTime>, _>("status_at")?
             .map(|t| t.to_offset(time::UtcOffset::UTC)),
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -755,6 +781,39 @@ struct Draft {
     /// Whether the check may reach the install's internal hosts: what the saved connection will allow, so a check
     /// never reaches further, or less far, than the syncs that follow it.
     target_by_admin: bool,
+    /// The run signs in with the saved connection as it is (Check now, a picker): its outcome is the connection's
+    /// health ([`HEALTH_FAILS`]).
+    health: bool,
+}
+
+/// The check outcomes that mean the saved connection is broken: the provider refused the sign-in or found nothing at
+/// its settings, the gateway could not open its sign-in secret, or may not reach its address. A slow or busy
+/// provider, or a gateway that did not answer, says nothing about the connection.
+const HEALTH_FAILS: &[&str] = &["auth", "not_found", "decrypt", "egress_denied"];
+
+/// Records what a run with the saved connection learned about it: `ok` (it signed in), `failing` with a reason from
+/// [`HEALTH_FAILS`], or nothing.
+pub(crate) async fn record_health(
+    c: &mut PgConnection,
+    connection_id: Uuid,
+    outcome: &str,
+) -> Result<(), sql::Error> {
+    let (status, reason) = match outcome {
+        "ok" => ("ok", None),
+        r if HEALTH_FAILS.contains(&r) => ("failing", Some(r)),
+        _ => return Ok(()),
+    };
+    sql::query(
+        "UPDATE integration_connections SET status = $2, status_reason = $3, status_at = now(), \
+             checked_at = CASE WHEN $2 = 'ok' THEN now() ELSE checked_at END \
+         WHERE id = $1",
+    )
+    .bind(connection_id)
+    .bind(status)
+    .bind(reason)
+    .execute(c)
+    .await?;
+    Ok(())
 }
 
 /// Has the gateway sign in with `draft` (CV-1): `Ok` when it did, a 422 naming what to fix when the provider refused,
@@ -774,6 +833,7 @@ async fn verify(
     let org_id = org.org_id;
     let access = state.access(org);
     let picker = draft.options_field.is_some();
+    let health = draft.health.then_some(draft.connection_id).flatten();
     let check_id = state
         .db()
         .with_org(org, move |c| {
@@ -837,6 +897,9 @@ async fn verify(
                     .bind(&outcome)
                     .execute(&mut *c)
                     .await?;
+                if let Some(connection_id) = health {
+                    record_health(c, connection_id, &outcome).await?;
+                }
                 Ok::<_, ApiError>(())
             })
         })
@@ -965,6 +1028,7 @@ pub async fn create_connection(
             scope: target,
             options_field: None,
             target_by_admin: decides_targets(org),
+            health: false,
         },
     )
     .await?;
@@ -982,8 +1046,8 @@ pub async fn create_connection(
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
                          (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
-                          target_by_admin, checked_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now()) RETURNING id",
+                          target_by_admin, checked_at, status, status_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now(), 'ok', now()) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
@@ -1224,6 +1288,7 @@ pub async fn update_connection(
                             scope,
                             options_field: None,
                             target_by_admin,
+                            health: false,
                         },
                     ))
                 })
@@ -1255,7 +1320,10 @@ pub async fn update_connection(
                 sql::query(
                     "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
                          target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
-                         checked_at = CASE WHEN $6 THEN now() ELSE checked_at END, updated_at = now() \
+                         checked_at = CASE WHEN $6 THEN now() ELSE checked_at END, \
+                         status = CASE WHEN $6 THEN 'ok' ELSE status END, \
+                         status_reason = CASE WHEN $6 THEN NULL ELSE status_reason END, \
+                         status_at = CASE WHEN $6 THEN now() ELSE status_at END, updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
@@ -1304,6 +1372,89 @@ pub struct ChoiceList {
 pub struct Choice {
     pub id: String,
     pub name: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/connections/{connection_id}/check",
+    operation_id = "check_connection",
+    tag = "integrations",
+    summary = "Check now: the gateway signs in with the saved connection and records its status (those who manage the project)",
+    params(("connection_id" = Uuid, Path, description = "Connection id")),
+    responses(
+        (status = 200, description = "Checked; the connection with its status (a refused sign-in is `failing`, not an error)", body = Connection),
+        ReadErrors,
+        (status = 503, description = "No gateway answered; the status is unchanged", body = crate::problem::Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn check_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(connection_id): ApiPath<Uuid>,
+) -> Result<Json<Connection>, ApiError> {
+    let access = state.access(org);
+    let (m, draft) = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let current = read_connection(c, connection_id).await?;
+                require_manager(c, &access, current.project_id).await?;
+                let m = manifest(&current.provider)?;
+                let target_by_admin: bool = sql::query_scalar(
+                    "SELECT target_by_admin FROM integration_connections WHERE id = $1",
+                )
+                .bind(connection_id)
+                .fetch_one(&mut *c)
+                .await?;
+                // A provider that checks on a target is checked where the connection is used: its oldest sync.
+                let used: BTreeMap<String, String> = sql::query_scalar::<_, String>(
+                    "SELECT scope::text FROM integration_syncs WHERE connection_id = $1 ORDER BY created_at LIMIT 1",
+                )
+                .bind(connection_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .map(|t| from_json(Some(t)))
+                .unwrap_or_default();
+                let scope = check_target(&m, &used).map_err(|_| {
+                    ApiError::unprocessable(format!(
+                        "{} checks the sign-in on what a sync writes to: add a sync first",
+                        m.name
+                    ))
+                })?;
+                Ok::<_, ApiError>((
+                    m,
+                    Draft {
+                        project_id: current.project_id,
+                        connection_id: Some(connection_id),
+                        provider: current.provider,
+                        auth_method: current.auth_method,
+                        config: current.config,
+                        credentials: current.credentials,
+                        scope,
+                        options_field: None,
+                        target_by_admin,
+                        health: true,
+                    },
+                ))
+            })
+        })
+        .await?;
+    // A refused sign-in is the answer, recorded as the connection's status: only a gateway that did not answer is an
+    // error here.
+    if let Err(e) = verify(&state, org, &m, draft).await
+        && e.kind == Kind::Unavailable
+    {
+        return Err(e);
+    }
+    let conn = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { read_connection(c, connection_id).await })
+        })
+        .await?;
+    tracing::info!(connection.status = %conn.status, "connection checked");
+    Ok(Json(conn))
 }
 
 #[utoipa::path(
@@ -1357,6 +1508,7 @@ pub async fn connection_options(
                         scope: BTreeMap::new(),
                         options_field: Some(field),
                         target_by_admin,
+                        health: true,
                     },
                 ))
             })
@@ -2038,6 +2190,12 @@ pub(crate) async fn finish_run(
             .bind(retry_after_secs(1))
             .execute(&mut *c)
             .await?;
+            // The run signed in with the connection, or found it broken: that is its health too.
+            let signed_in = matches!(&outcome, Ok(r) if r.error.is_none());
+            let health = if signed_in { Some("ok") } else { error.as_deref() };
+            if let Some(h) = health {
+                record_health(c, facts.connection_id, h).await?;
+            }
             let counts = match &outcome {
                 Ok(r) => RunCounts {
                     created: r.created.into(),

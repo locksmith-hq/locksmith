@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 const connection = (id: string, name: string, config: Record<string, string>) => ({
@@ -10,6 +10,10 @@ const connection = (id: string, name: string, config: Record<string, string>) =>
   config,
   credentials: {},
   syncs: 2,
+  status: "ok",
+  status_reason: null,
+  status_message: null,
+  status_at: "2026-12-10T08:00:00Z",
   created_at: "2026-12-10T08:00:00Z",
   updated_at: "2026-12-10T08:00:00Z",
 });
@@ -22,6 +26,12 @@ const fake = {
       return [connection("c1", "Company GitLab", { instance_url: "https://git.corp.example" })];
     return [];
   }),
+  checkConnection: vi.fn(async (id: string) => ({
+    ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
+    status: "failing",
+    status_reason: "auth",
+    status_message: "GitLab refused the sign-in. Check the token and its scopes.",
+  })),
 };
 
 vi.mock("../live", () => ({
@@ -39,6 +49,15 @@ test("every managed project's connections are listed with their address and a li
   const open = screen.getByRole("link", { name: "Open Company GitLab in acme-api's syncs" });
   expect(open.getAttribute("href")).toBe("#/secrets/acme-api/syncs");
   expect(screen.queryByText(/No connections yet/)).toBeNull();
+});
+
+test("a connection shows whether its sign-in works, and Check now shows what the provider said", async () => {
+  render(<LiveIntegrations />);
+  expect(await screen.findByText("Connected")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Check Company GitLab now" }));
+  expect(await screen.findByText("Sign-in failing")).toBeTruthy();
+  expect(screen.getByText(/GitLab refused the sign-in/)).toBeTruthy();
+  expect(fake.checkConnection).toHaveBeenCalledWith("c1");
 });
 
 test("a viewer who manages no project is told who sees connections, not that there are none", async () => {

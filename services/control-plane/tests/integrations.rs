@@ -1476,3 +1476,95 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
     .unwrap();
     assert_eq!(kept, 2);
 }
+
+#[tokio::test]
+async fn a_connection_keeps_its_health_from_checks_and_sync_runs() {
+    let s = setup("int-health").await;
+    let conn = make_connection(&s).await;
+    let list = async || -> Value {
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{}/connections", s.project))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"][0]
+            .clone()
+    };
+    let public = list().await["id"].as_str().unwrap().to_owned();
+    // A connection is saved only once it signed in, so it starts healthy.
+    let fresh = list().await;
+    assert_eq!(fresh["status"], "ok");
+    assert!(fresh["status_at"].is_string());
+    assert!(fresh["status_reason"].is_null());
+
+    // Check now: a refused sign-in is the answer, not an error, and the person reads what to fix.
+    let uri = format!("/v1/connections/{public}/check");
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Failed("auth".into())));
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&uri, json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(got["status"], "failing");
+    assert_eq!(got["status_reason"], "auth");
+    let message = got["status_message"].as_str().unwrap_or_default();
+    assert!(message.contains("Render refused the sign-in"), "{message}");
+    assert_eq!(list().await["status"], "failing");
+
+    // No gateway answered: an error, and the status stays as it was.
+    *s.checks.next.lock().unwrap() = Some(Err(CheckError::Unavailable));
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&uri, json!({}))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(list().await["status"], "failing");
+
+    // It signs in again: healthy.
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&uri, json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(got["status"], "ok");
+    assert!(got["status_reason"].is_null());
+
+    // A sync run that the provider refused marks the connection failing; one that worked marks it healthy.
+    let sync = make_sync(&s, conn).await;
+    *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
+        error: Some("auth".into()),
+        ..RunReport::default()
+    }));
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+        .await;
+    let after = list().await;
+    assert_eq!(after["status"], "failing");
+    assert_eq!(after["status_reason"], "auth");
+    // A failure that says nothing about the sign-in leaves the status alone.
+    *s.gw.next.lock().unwrap() = Some(transient());
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+        .await;
+    assert_eq!(list().await["status"], "failing");
+    *s.gw.next.lock().unwrap() = Some(worked());
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(list().await["status"], "ok");
+
+    // Another workspace cannot check it.
+    s.w.anonymous()
+        .dev(s.other)
+        .post(&uri, json!({}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}

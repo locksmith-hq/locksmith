@@ -19,6 +19,7 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { useState, type FormEvent } from "react";
@@ -88,10 +89,15 @@ export function AddConnection({
 }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Entry | null>(null);
+  // Systems that connect today come first; the ones still being built wait under "Coming".
+  const [which, setWhich] = useState<"ready" | "coming">("ready");
   const entries = entriesOf(providers);
   const needle = q.trim().toLowerCase();
+  const coming = entries.filter((e) => !e.provider).length;
   const shown = entries.filter(
-    (e) => !needle || e.name.toLowerCase().includes(needle) || e.category.toLowerCase().includes(needle),
+    (e) =>
+      (which === "coming" ? !e.provider : !!e.provider) &&
+      (!needle || e.name.toLowerCase().includes(needle) || e.category.toLowerCase().includes(needle)),
   );
   return (
     <>
@@ -115,9 +121,22 @@ export function AddConnection({
                 aria-label="Search systems"
               />
             </InputGroup>
+            {coming > 0 && (
+              <ToggleGroup
+                type="single"
+                value={which}
+                onValueChange={(v) => v && setWhich(v as typeof which)}
+                aria-label="Show systems"
+                size="sm"
+                className="w-fit"
+              >
+                <ToggleGroupItem value="ready">Available</ToggleGroupItem>
+                <ToggleGroupItem value="coming">Coming ({coming})</ToggleGroupItem>
+              </ToggleGroup>
+            )}
             {shown.length === 0 && (
               <EmptyState kind="no-results" size="compact" title="No system matches">
-                Try another name.
+                {which === "ready" && coming > 0 ? "Try another name, or look under Coming." : "Try another name."}
               </EmptyState>
             )}
             {SYNC_CATEGORIES.map((c) => {

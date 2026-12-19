@@ -78,11 +78,22 @@ pub async fn reached(
         let usable: BTreeSet<Uuid> = reach.iter().copied().collect();
         out.retain(|g| usable.contains(&g.secret_id));
         if follows {
-            let relayed: BTreeSet<Uuid> = out
-                .iter()
-                .filter(|g| g.mode == GrantMode::Relay)
-                .map(|g| g.secret_id)
-                .collect();
+            // A key it holds a relay grant on of its own is that grant's to give, even once the grant has ended: an
+            // ended grant keeps the key away, as a person meant by giving it an end.
+            let mut relayed: BTreeSet<Uuid> = sql::query_scalar(
+                "SELECT secret_id FROM agent_grants \
+                 WHERE agent_id = $1 AND mode = 'relay' AND secret_id IS NOT NULL",
+            )
+            .bind(agent_id)
+            .fetch_all(&mut *c)
+            .await?
+            .into_iter()
+            .collect();
+            relayed.extend(
+                out.iter()
+                    .filter(|g| g.mode == GrantMode::Relay)
+                    .map(|g| g.secret_id),
+            );
             out.extend(
                 reach
                     .into_iter()

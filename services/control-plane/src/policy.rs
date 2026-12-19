@@ -499,9 +499,10 @@ pub fn computed_grant_id(_agent_id: Uuid, secret_id: Uuid) -> Uuid {
 
 /// Narrow a user's agent that follows its user to its own grants: it gets a relay grant of its own for every secret
 /// its user may use now except `except`, and stops following. Run when one of its grants is revoked, so it keeps the
-/// rest instead of getting that one back. Each grant made is a ledger event by the `policy` service. Answers whether
-/// it was narrowed: `false` for an agent that does not follow its user, or when `except` is not a secret its user may
-/// use (everything is left as it was).
+/// rest instead of getting that one back (also when `except` is a key its user can no longer use: the rest still
+/// becomes its own). A key it already holds a relay grant on, even one that has ended, keeps that grant. Each grant
+/// made is a ledger event by the `policy` service. Answers whether it was narrowed: `false` for an agent that does
+/// not follow its user (everything is left as it was).
 pub async fn narrow_to_own_grants(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,
@@ -512,9 +513,6 @@ pub async fn narrow_to_own_grants(
     let Some((reach, true)) = person_reach(c, source, org_id, agent_id).await? else {
         return Ok(false);
     };
-    if except.is_some_and(|e| !reach.contains(&e)) {
-        return Ok(false);
-    }
     let added: Vec<(Uuid, Uuid)> = sql::query_as(
         "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode) \
          SELECT $1, $2, s.project_id, s.environment_id, s.id, 'relay' FROM secrets s \

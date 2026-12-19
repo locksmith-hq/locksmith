@@ -37,10 +37,12 @@ INSERT INTO agent_grants (id, public_id, org_id, agent_id, project_id, environme
 SELECT id, public_id, org_id, agent_id, project_id, environment_id, NULL, 'relay',
        includes_restricted, expires_at, reason, created_by, created_at
   FROM agent_scope_grants;
--- The copies: relay keys of a user's agent that follows its user (the sync gave it every key its user may use).
+-- The copies: relay keys of a user's agent that follows its user, as the sync gave them (no giver, no end). A key a
+-- person gave it on purpose, or with an end, stays: once it ends it keeps that key away from the agent, as before.
 DELETE FROM agent_grants g
  USING agents a
  WHERE a.id = g.agent_id AND a.owner_user_id IS NOT NULL AND g.secret_id IS NOT NULL AND g.mode = 'relay'
+   AND g.created_by IS NULL AND g.expires_at IS NULL
    AND coalesce((SELECT p.follows_person FROM agent_profiles p WHERE p.agent_id = a.id), true);
 ALTER TABLE secrets FORCE ROW LEVEL SECURITY;
 ALTER TABLE agents FORCE ROW LEVEL SECURITY;
@@ -55,10 +57,12 @@ ALTER TABLE agent_grants
     ADD FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id) ON DELETE CASCADE,
     ADD FOREIGN KEY (org_id, project_id, environment_id) REFERENCES environments (org_id, project_id, id)
         ON DELETE CASCADE,
-    DROP CONSTRAINT agent_grants_org_id_agent_id_secret_id_mode_key,
     ADD CONSTRAINT agent_grants_target_key
         UNIQUE NULLS NOT DISTINCT (org_id, agent_id, project_id, environment_id, secret_id, mode);
 CREATE INDEX agent_grants_project_idx ON agent_grants (org_id, project_id);
+-- `agent_grants_org_id_agent_id_secret_id_mode_key` stays until slice V7: a build from before this slice names it in
+-- `ON CONFLICT (org_id, agent_id, secret_id, mode)` while the rollout runs. It treats NULL as distinct, so the
+-- environment and project grants (no key) never clash on it.
 
 -- Giving a whole environment or project again replaces its end, reason and giver.
 GRANT UPDATE (expires_at, reason, includes_restricted, created_at) ON agent_grants TO locksmith_app;

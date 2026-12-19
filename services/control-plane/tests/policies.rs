@@ -24,7 +24,12 @@ fn configure(s: AppState) -> AppState {
     let signer = AgentTokenSigner::from_seed(Zeroizing::new([0x5b; 32])).unwrap();
     s.with_agent_signer(signer)
         .with_agent_oauth(AgentOAuth::new(CONSOLE, None))
+        .with_service_token(ls_control_plane::auth::ServiceToken::new(
+            secrecy::SecretString::from(SERVICE_TOKEN),
+        ))
 }
+
+const SERVICE_TOKEN: &str = "test-only-gateway-service-token-0123456789";
 
 /// A team workspace olga owns with bob as a member, and one project with its default
 /// environments (development, staging, production), each holding one secret.
@@ -191,6 +196,26 @@ impl Team {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// The secrets the gateway is told the agent may use now.
+    async fn gateway_sees(&self, agent: Uuid) -> Vec<Uuid> {
+        let r = self
+            .w
+            .anonymous()
+            .header("authorization", &format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", &self.org.to_string())
+            .get(&format!("/internal/v1/agents/{agent}/grants"))
+            .await
+            .expect(StatusCode::OK);
+        sorted(
+            r.body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|g| g["secret_id"].as_str().unwrap().parse().unwrap())
+                .collect(),
+        )
     }
 }
 
@@ -380,6 +405,61 @@ async fn revoking_one_key_of_a_following_agent_keeps_the_rest_as_its_own() {
     assert_eq!(own, [new_key]);
     let kinds: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.0).collect();
     assert!(kinds.iter().any(|k| k == "grant.revoked"), "{kinds:?}");
+}
+
+/// A following agent's own relay grant on a key decides that key, even once it has ended: an ended grant keeps the
+/// key away (as before slice V4, when the ended row stopped the sync from copying it again). Revoking an own grant on
+/// a key its person can no longer use still keeps every other key its person may use, as its own.
+#[tokio::test]
+async fn a_following_agents_own_grants_decide_their_keys() {
+    let t = Team::new().await;
+    let agent = t.connect("bob").await;
+    assert_eq!(t.grants(agent).await, [t.dev_key]);
+    let own = async |secret: Uuid, ended: bool| -> Uuid {
+        let mut c = t.w.pg.admin().await;
+        let id = sqlx_core::query_scalar::query_scalar(
+            "INSERT INTO agent_grants (org_id, agent_id, secret_id, expires_at) \
+             VALUES ($1, $2, $3, CASE WHEN $4 THEN now() - interval '1 minute' \
+                                      ELSE now() + interval '1 day' END) RETURNING id",
+        )
+        .bind(t.org)
+        .bind(agent)
+        .bind(secret)
+        .bind(ended)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        drop(c);
+        id
+    };
+    // Ended: the key is kept away, while a key it holds nothing on still follows its person.
+    own(t.dev_key, true).await;
+    let new_key = id(&t
+        .secret("olga", t.dev_env, "NEW_KEY")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+
+    // A grant on a key its person cannot use (production) relays nothing; revoking it still narrows the agent to
+    // the keys it had.
+    let prod = own(t.prod_key, false).await;
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+    let prod_p = t.w.pg.public_id("agent_grants", prod).await;
+    t.w.as_("olga")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{agent}/grants/{prod_p}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+    t.secret("olga", t.dev_env, "LATER_KEY")
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(
+        t.gateway_sees(agent).await,
+        [new_key],
+        "it no longer follows its person"
+    );
 }
 
 #[tokio::test]

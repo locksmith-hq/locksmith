@@ -1,6 +1,7 @@
 // Syncs on a real workspace (secrets-provider integrations, IN3/IN4): a project's connections to other systems and
-// the environments it copies there. A connection's secret sign-in fields name secrets of the project, so no sign-in
-// value is ever typed here; the gateway opens them when a sync runs. Only those who manage the project see this page.
+// the environments it copies there. A connection's secret sign-in field is a token encrypted in this browser
+// (TokenField) or a secret of the project, so the API never holds a sign-in value; the gateway opens it when a sync
+// runs. Only those who manage the project see this page.
 import { localTime } from "../time";
 import { DocsLink } from "../docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -8,7 +9,7 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
@@ -23,6 +24,7 @@ import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { TokenField, signInOf } from "../TokenField";
 
 type LiveSync = Sync & { env: string };
 type ProviderField = IntegrationProvider["config"][number];
@@ -217,37 +219,34 @@ function ConnectModal({
   const auth = provider?.auth.find((a) => a.method === method) ?? provider?.auth[0];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const own = secrets.filter((s) => s.project === project);
   // The target a provider checks the sign-in on (a repository): asked here so the connection is tested first.
   const target = provider?.scope.filter((f) => provider.check_scope.includes(f.name)) ?? [];
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!provider || !auth) return;
     const form = new FormData(e.currentTarget);
-    const credentials: Record<string, { secret_id?: string; text?: string }> = {};
-    for (const f of auth.fields) {
-      const v = String(form.get(`auth.${f.name}`) ?? "").trim();
-      if (!v) continue;
-      credentials[f.name] = f.sealed ? { secret_id: v } : { text: v };
-    }
     setBusy(true);
     setError("");
-    send((r) =>
-      r.createConnection(project, {
-        name: String(form.get("name") ?? "").trim(),
-        provider: provider.id,
-        auth_method: auth.method,
-        config: valuesOf(form, provider.config, "config"),
-        credentials,
-        ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
-      }),
-    ).then(
-      (c) => c && onMade(c),
-      (err: Error) => {
-        setError(err.message);
-        setBusy(false);
-      },
-    );
+    signInOf(form, auth.fields, project)
+      .then((credentials) =>
+        send((r) =>
+          r.createConnection(project, {
+            name: String(form.get("name") ?? "").trim(),
+            provider: provider.id,
+            auth_method: auth.method,
+            config: valuesOf(form, provider.config, "config"),
+            credentials,
+            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
+          }),
+        ),
+      )
+      .then(
+        (c) => c && onMade(c),
+        (err: Error) => {
+          setError(err.message);
+          setBusy(false);
+        },
+      );
   };
   return (
     <Modal onClose={onClose}>
@@ -255,8 +254,7 @@ function ConnectModal({
         <ModalHeader>
           <ModalTitle>Connect a system</ModalTitle>
           <ModalDescription>
-            Locksmith signs in with a secret you already keep in {project} and checks it before saving. You never paste
-            the key here.
+            Locksmith checks the sign-in before saving. Your token is encrypted in this browser.
           </ModalDescription>
           <DocsLink topic="integrations" />
         </ModalHeader>
@@ -314,23 +312,7 @@ function ConnectModal({
           )}
           {auth?.fields.map((f) =>
             f.sealed ? (
-              <Field key={`${providerId}.${f.name}`}>
-                <FieldLabel>{f.label}</FieldLabel>
-                {own.length === 0 ? (
-                  <FieldError>Add the {f.label.toLowerCase()} to this project as a secret first.</FieldError>
-                ) : (
-                  <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
-                    {own.map((s) => (
-                      <Option key={s.id} value={s.id}>
-                        {s.env} / {s.name}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                )}
-                <FieldDescription>
-                  {f.help ? `${f.help} ` : ""}The secret that holds it. It is not copied by this connection's syncs.
-                </FieldDescription>
-              </Field>
+              <TokenField key={`${providerId}.${f.name}`} f={f} project={project} />
             ) : (
               <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
             ),
@@ -762,7 +744,11 @@ export function LiveSyncs({ project, say }: PageProps) {
                   <TableCell className="mono text-sm">
                     {Object.values(c.credentials)
                       .map((v) =>
-                        v.secret_id ? (secrets.find((s) => s.id === v.secret_id)?.name ?? "A removed secret") : v.text,
+                        v.credential_ref
+                          ? "Encrypted token"
+                          : v.secret_id
+                            ? (secrets.find((s) => s.id === v.secret_id)?.name ?? "A removed secret")
+                            : v.text,
                       )
                       .join(", ")}
                   </TableCell>

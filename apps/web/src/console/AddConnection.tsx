@@ -16,15 +16,16 @@ import {
   DialogTitle,
 } from "@locksmith-hq/ui/dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
-import { Icon, secrets } from "./kit";
+import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
+import { TokenField, signInOf } from "./TokenField";
 
 type ProviderField = IntegrationProvider["config"][number];
 
@@ -227,7 +228,6 @@ function ConnectDialog({
   const auth = p?.auth.find((a) => a.method === method) ?? p?.auth[0];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const own = secrets.filter((s) => s.project === project);
   const id = `conn-${entry.id}`;
   // The target fields the provider checks the sign-in on (a repository, a workspace): asked here so the connection
   // is tested before it is saved.
@@ -236,28 +236,27 @@ function ConnectDialog({
     e.preventDefault();
     if (!p || !auth) return;
     const form = new FormData(e.currentTarget);
-    const credentials: Record<string, { secret_id?: string; text?: string }> = {};
-    for (const f of auth.fields) {
-      const v = String(form.get(`auth.${f.name}`) ?? "").trim();
-      if (v) credentials[f.name] = f.sealed ? { secret_id: v } : { text: v };
-    }
     setBusy(true);
     setError("");
-    onConnect({
-      project,
-      provider: p,
-      body: {
-        name: String(form.get("name") ?? "").trim(),
-        provider: p.id,
-        auth_method: auth.method,
-        config: valuesOf(form, p.config, "config"),
-        credentials,
-        ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
-      },
-    }).catch((err: Error) => {
-      setError(err.message);
-      setBusy(false);
-    });
+    signInOf(form, auth.fields, project)
+      .then((credentials) =>
+        onConnect({
+          project,
+          provider: p,
+          body: {
+            name: String(form.get("name") ?? "").trim(),
+            provider: p.id,
+            auth_method: auth.method,
+            config: valuesOf(form, p.config, "config"),
+            credentials,
+            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
+          },
+        }),
+      )
+      .catch((err: Error) => {
+        setError(err.message);
+        setBusy(false);
+      });
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onBack()}>
@@ -270,7 +269,7 @@ function ConnectDialog({
             </DialogTitle>
             <DialogDescription>
               {p
-                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project and checks it before saving.`
+                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith checks the sign-in before saving. Your token is encrypted in this browser.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
             <DocsLink topic="integrations" />
@@ -284,9 +283,7 @@ function ConnectDialog({
                     <Option key={x}>{x}</Option>
                   ))}
                 </Dropdown>
-                <FieldDescription>
-                  The connection belongs to this project and signs in with its secrets.
-                </FieldDescription>
+                <FieldDescription>The connection belongs to this project.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
@@ -314,25 +311,7 @@ function ConnectDialog({
               )}
               {auth.fields.map((f) =>
                 f.sealed ? (
-                  <Field key={`${project}.${method}.${f.name}`}>
-                    <FieldLabel>{f.label}</FieldLabel>
-                    {own.length === 0 ? (
-                      <FieldError>
-                        Add the {f.label.toLowerCase()} to {project} as a secret first.
-                      </FieldError>
-                    ) : (
-                      <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
-                        {own.map((s) => (
-                          <Option key={s.id} value={s.id}>
-                            {s.env} / {s.name}
-                          </Option>
-                        ))}
-                      </Dropdown>
-                    )}
-                    <FieldDescription>
-                      {f.help ? `${f.help} ` : ""}The secret that holds it. Syncs never copy it.
-                    </FieldDescription>
-                  </Field>
+                  <TokenField key={`${project}.${method}.${f.name}`} f={f} project={project} />
                 ) : (
                   <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} />
                 ),

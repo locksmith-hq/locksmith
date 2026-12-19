@@ -522,6 +522,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "integration_check_options",
         include_str!("../migrations/0104_integration_check_options.sql"),
     ),
+    (
+        105,
+        "integration_credentials",
+        include_str!("../migrations/0105_integration_credentials.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

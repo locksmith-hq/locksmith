@@ -1284,3 +1284,144 @@ async fn the_gateway_reads_a_check_once_within_the_minute_and_never_a_value() {
         .await
         .expect(StatusCode::NOT_FOUND);
 }
+
+/// An A0-7 blob of algorithm `alg` naming `key`, `len` bytes long, base64.
+fn blob(alg: u8, key: Uuid, len: usize) -> String {
+    use base64::Engine as _;
+    let mut b = vec![0x4c, 0x53, 1, alg];
+    b.extend_from_slice(key.as_bytes());
+    b.resize(len, 0xab);
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+
+#[tokio::test]
+async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_it() {
+    let s = setup("int-typed-token").await;
+    let mut c = s.w.pg.admin().await;
+    // The environment's X-Wing seal key, as the core would have made it.
+    let key: Uuid = sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
+             wrapped_private_key, wrap_key_id, signature, signing_key_id) \
+         VALUES ($1, $2, $3, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), \
+             'gateway:v1', decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let token = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0001);
+    let token_ref = ls_control_plane::public_id::to_ref(token);
+    let sealed = |credential_ref: &str, key: Uuid| {
+        json!({
+            "credential_ref": credential_ref,
+            "key_ref": ls_control_plane::public_id::to_ref(key),
+            "ciphertext": blob(1, Uuid::from_u128(0xd0d0), 72),
+            "wrapped_dek": blob(4, key, 1188),
+        })
+    };
+    let path = format!(
+        "/v1/projects/{}/environments/{}/integration-credentials",
+        s.project, s.env
+    );
+    let me = || s.w.anonymous().dev(s.org);
+    // Sealed to another key, not sealed at all, or under a secret's id: refused, and nothing is kept.
+    me().post(&path, sealed(&token_ref, Uuid::from_u128(5)))
+        .await
+        .expect(StatusCode::CONFLICT);
+    me().post(
+        &path,
+        json!({ "credential_ref": token_ref, "key_ref": ls_control_plane::public_id::to_ref(key),
+                "ciphertext": "cGxhaW4gdG9rZW4=", "wrapped_dek": blob(4, key, 1188) }),
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+    me().post(
+        &path,
+        sealed(&ls_control_plane::public_id::to_ref(s.token_secret), key),
+    )
+    .await
+    .expect(StatusCode::CONFLICT);
+    assert_eq!(s.w.count("integration_credentials", s.org, "true").await, 0);
+    // Stored: the answer is the ref, never a value.
+    let body = me()
+        .post(&path, sealed(&token_ref, key))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(body, json!({ "credential_ref": token_ref }));
+    // Once only.
+    me().post(&path, sealed(&token_ref, key))
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    // A connection signs in with it; another project's connection cannot name it.
+    let conn = json!({
+        "project_id": s.project,
+        "name": "Render production",
+        "provider": "render",
+        "auth_method": "api-key",
+        "credentials": { "api_key": { "credential_ref": token_ref } },
+    });
+    let other_project: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'blog') RETURNING id")
+            .bind(s.org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let mut elsewhere = conn.clone();
+    elsewhere["project_id"] = json!(other_project);
+    me().post("/v1/connections", elsewhere)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let made = me()
+        .post("/v1/connections", conn)
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(made["credentials"]["api_key"]["credential_ref"], token_ref);
+
+    // The check the gateway ran read it as version 1 of the token's id.
+    let check: Uuid = sql::query_scalar(
+        "SELECT id FROM integration_checks WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let as_gateway = |org: Uuid| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+    };
+    sql::query("UPDATE integration_checks SET served_at = NULL, outcome = NULL WHERE id = $1")
+        .bind(check)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let spec = as_gateway(s.org)
+        .get(&format!("/internal/v1/integration-checks/{check}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(spec["credentials"][0]["secret_id"], token.to_string());
+    assert_eq!(spec["credentials"][0]["version"], 1);
+    // And opens it as it opens a secret's version: the sealed blobs and the environment's wrapped seal key.
+    let m = as_gateway(s.org)
+        .get(&format!("/internal/v1/secrets/{token}/versions/1/material"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(m["key_id"], format!("seal:{key}"));
+    assert_eq!(m["wrapped_dek"], blob(4, key, 1188));
+    assert_eq!(m["seal_key"]["environment_id"], s.env.to_string());
+    for (org, version) in [(s.org, 2), (s.other, 1)] {
+        as_gateway(org)
+            .get(&format!(
+                "/internal/v1/secrets/{token}/versions/{version}/material"
+            ))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+}

@@ -2,8 +2,10 @@
 //!
 //! - `GET /v1/integrations/providers`: the built-in providers (`ls_providers::registry`), with the fields a
 //!   connection and a sync ask for. Anyone signed in may read it.
-//! - Connections: how Locksmith signs in to another system for one project. A secret sign-in field names a secret of
-//!   the same project (`{"secret_id": ...}`); the value stays sealed and only the gateway opens it when a sync runs.
+//! - Connections: how Locksmith signs in to another system for one project. A secret sign-in field names a token
+//!   typed in the connect dialog and sealed in the browser for the project (`{"credential_ref": ...}`,
+//!   `integration_credentials`), or a secret of the same project (`{"secret_id": ...}`); the value stays sealed and
+//!   only the gateway opens it when it signs in.
 //!   Fields that are not secret are plain (`{"text": ...}`), like the provider's settings (`config`).
 //! - Syncs: one environment of the project copied one way to a place in that system (`scope`). The gateway runs
 //!   them ([`crate::sync_run`]); this API records the result: a state, a short error code and counts.
@@ -268,13 +270,18 @@ fn check_plain(
     Ok(out)
 }
 
-/// One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret.
+/// One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
+/// value for a field that is not secret.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CredentialRef {
     /// A secret of the same project whose current value is the field (for a secret field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_id: Option<Uuid>,
+    /// A token typed in for this project and sealed in the browser (`POST
+    /// .../integration-credentials`), by the ref it was sealed to (for a secret field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_ref: Option<String>,
     /// The field itself, for a field that is not secret (a user name, an account id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -314,25 +321,33 @@ fn check_credentials(
             }
             None => {}
             Some(c) => {
-                let c = match (f.secret, &c.secret_id, &c.text) {
-                    (true, Some(id), None) => CredentialRef {
+                let c = match (f.secret, &c.secret_id, &c.credential_ref, &c.text) {
+                    (true, Some(id), None, None) => CredentialRef {
                         secret_id: Some(*id),
+                        credential_ref: None,
                         text: None,
                     },
-                    (true, _, _) => {
+                    (true, None, Some(r), None) if credential_id(r).is_some() => CredentialRef {
+                        secret_id: None,
+                        credential_ref: Some(r.clone()),
+                        text: None,
+                    },
+                    (true, _, _, _) => {
                         return Err(ApiError::validation(format!(
-                            "`credentials.{}` is secret: give `secret_id`, a secret of the project",
+                            "`credentials.{}` is secret: give `credential_ref`, a token sealed for the project, \
+                             or `secret_id`, a secret of the project",
                             f.name
                         )));
                     }
-                    (false, None, Some(v)) => {
+                    (false, None, None, Some(v)) => {
                         check_value(f, v.trim(), "credentials")?;
                         CredentialRef {
                             secret_id: None,
+                            credential_ref: None,
                             text: Some(v.trim().to_owned()),
                         }
                     }
-                    (false, _, _) => {
+                    (false, _, _, _) => {
                         return Err(ApiError::validation(format!(
                             "`credentials.{}` takes `text`",
                             f.name
@@ -370,12 +385,37 @@ async fn require_manager(
     Ok(())
 }
 
-/// Every secret a credential names is a secret of `project_id`.
+/// The id a typed-in token was sealed to, from its `credential_ref`.
+fn credential_id(r: &str) -> Option<Uuid> {
+    crate::public_id::from_ref(r).filter(|id| !id.is_nil())
+}
+
+/// Every secret a credential names is a secret of `project_id`, and every typed-in token was sealed for it.
 async fn check_credential_secrets(
     c: &mut PgConnection,
     project_id: Uuid,
     creds: &BTreeMap<String, CredentialRef>,
 ) -> Result<(), ApiError> {
+    let mut typed: Vec<Uuid> = creds
+        .values()
+        .filter_map(|c| c.credential_ref.as_deref().and_then(credential_id))
+        .collect();
+    typed.sort_unstable();
+    typed.dedup();
+    if !typed.is_empty() {
+        let found: i64 = sql::query_scalar(
+            "SELECT count(*) FROM integration_credentials WHERE project_id = $1 AND id = ANY($2)",
+        )
+        .bind(project_id)
+        .bind(&typed)
+        .fetch_one(&mut *c)
+        .await?;
+        if usize::try_from(found).unwrap_or_default() != typed.len() {
+            return Err(ApiError::validation(
+                "a `credential_ref` in `credentials` is not a token sealed for this project",
+            ));
+        }
+    }
     let ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
     if ids.is_empty() {
         return Ok(());
@@ -936,6 +976,128 @@ pub async fn create_connection(
         })
         .await?;
     Ok(created(format!("/v1/connections/{}", conn.id), conn))
+}
+
+/// A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project
+/// (`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key
+/// sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the
+/// token.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewIntegrationCredential {
+    /// A fresh 16 bytes made in the browser before sealing, base64url: the token's id from now on.
+    #[schema(max_length = 24)]
+    pub credential_ref: String,
+    /// The seal key the data key was sealed to (`SealKey.key_ref`).
+    pub key_ref: String,
+    /// A0-7 `secret-payload` blob, base64.
+    #[schema(max_length = 100000)]
+    pub ciphertext: String,
+    /// A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), 1188 bytes, base64.
+    #[schema(max_length = 1600)]
+    pub wrapped_dek: String,
+}
+
+/// A stored token, by the ref a connection's sign-in field names it with. Never a value.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IntegrationCredential {
+    pub credential_ref: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials",
+    operation_id = "create_integration_credential",
+    tag = "integrations",
+    summary = "Store a connection's token, sealed in the browser (those who manage the project)",
+    params(
+        ("project_id" = Uuid, Path, description = "Project id"),
+        ("environment_id" = Uuid, Path, description = "The environment whose seal key sealed it"),
+    ),
+    request_body = NewIntegrationCredential,
+    responses(
+        (status = 201, description = "Stored; the ref only", body = IntegrationCredential),
+        CreateErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn create_integration_credential(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((project_id, environment_id)): ApiPath<(Uuid, Uuid)>,
+    ApiJson(input): ApiJson<NewIntegrationCredential>,
+) -> Result<Response, ApiError> {
+    let id = credential_id(&input.credential_ref)
+        .ok_or_else(|| ApiError::validation("`credential_ref` is not a fresh 16-byte ref"))?;
+    let credential_ref = crate::public_id::to_ref(id);
+    let sealed = super::sealed::check(super::sealed::NewSealedVersion {
+        version: 1,
+        key_ref: input.key_ref,
+        ciphertext: input.ciphertext,
+        wrapped_dek: input.wrapped_dek,
+        service: None,
+    })?;
+    let org_id = org.org_id;
+    let me = org.user;
+    let access = state.access(org);
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                require_manager(c, &access, project_id).await?;
+                super::exists_or_404(
+                    c,
+                    sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
+                        .bind(environment_id)
+                        .bind(project_id),
+                )
+                .await?;
+                let active = super::sealed::active(c, environment_id)
+                    .await?
+                    .map(|a| a.key.key_ref);
+                if active.as_deref() != Some(crate::public_id::to_ref(sealed.key_id).as_str()) {
+                    return Err(ApiError::conflict(
+                        "the environment's seal key changed; fetch it again and re-seal",
+                    ));
+                }
+                // The gateway asks for a secret's version and a token alike by id: an id is one or the other.
+                let taken: bool = sql::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM secrets WHERE id = $1) \
+                         OR EXISTS (SELECT 1 FROM integration_credentials WHERE id = $1)",
+                )
+                .bind(id)
+                .fetch_one(&mut *c)
+                .await?;
+                if taken {
+                    return Err(ApiError::conflict(
+                        "`credential_ref` is taken; make a new one and re-seal",
+                    ));
+                }
+                sql::query(
+                    "INSERT INTO integration_credentials \
+                         (id, org_id, project_id, environment_id, ciphertext, wrapped_dek, key_id, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                )
+                .bind(id)
+                .bind(org_id)
+                .bind(project_id)
+                .bind(environment_id)
+                .bind(sealed.ciphertext)
+                .bind(sealed.wrapped_dek)
+                .bind(format!("seal:{}", sealed.key_id))
+                .bind(me)
+                .execute(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    // The project only: the ref names a token, and the log never needs it.
+    tracing::info!(project.id = %project_id, "integration credential stored");
+    Ok(created(
+        format!("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials"),
+        IntegrationCredential { credential_ref },
+    ))
 }
 
 #[utoipa::path(
@@ -2025,6 +2187,17 @@ async fn spec_credentials(
     };
     let mut credentials = Vec::new();
     for (field, cr) in creds {
+        // A typed-in token is the one version of its row (`integration_credentials`), which the gateway opens as it
+        // opens a secret's version.
+        if let Some(id) = cr.credential_ref.as_deref().and_then(credential_id) {
+            credentials.push(SpecCredential {
+                field: field.clone(),
+                secret_id: Some(id),
+                version: Some(1),
+                text: None,
+            });
+            continue;
+        }
         match (cr.secret_id, &cr.text) {
             (Some(id), _) => credentials.push(SpecCredential {
                 field: field.clone(),
@@ -2227,8 +2400,46 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
     fn secret(id: u128) -> CredentialRef {
         CredentialRef {
             secret_id: Some(Uuid::from_u128(id)),
+            credential_ref: None,
             text: None,
         }
+    }
+
+    fn typed(r: &str) -> CredentialRef {
+        CredentialRef {
+            secret_id: None,
+            credential_ref: Some(r.to_owned()),
+            text: None,
+        }
+    }
+
+    #[test]
+    fn a_secret_field_takes_a_token_sealed_in_the_browser() {
+        let m = m();
+        let r = crate::public_id::to_ref(Uuid::from_u128(7));
+        let ok = BTreeMap::from([("token".to_owned(), typed(&r))]);
+        let out = check_credentials(&m, "api-key", &ok).unwrap();
+        assert_eq!(out["token"].credential_ref.as_deref(), Some(r.as_str()));
+        // Not a 16-byte ref, the nil id, or both kinds at once.
+        for bad in ["nope", &crate::public_id::to_ref(Uuid::nil())] {
+            let given = BTreeMap::from([("token".to_owned(), typed(bad))]);
+            assert!(check_credentials(&m, "api-key", &given).is_err(), "{bad}");
+        }
+        let both = BTreeMap::from([(
+            "token".to_owned(),
+            CredentialRef {
+                secret_id: Some(Uuid::from_u128(1)),
+                credential_ref: Some(r.clone()),
+                text: None,
+            },
+        )]);
+        assert!(check_credentials(&m, "api-key", &both).is_err());
+        // A field that is not secret never takes one.
+        let team = BTreeMap::from([
+            ("token".to_owned(), secret(1)),
+            ("team".to_owned(), typed(&r)),
+        ]);
+        assert!(check_credentials(&m, "api-key", &team).is_err());
     }
 
     #[test]
@@ -2252,6 +2463,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 "team".to_owned(),
                 CredentialRef {
                     secret_id: None,
+                    credential_ref: None,
                     text: Some("acme".into()),
                 },
             ),
@@ -2261,6 +2473,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             "token".to_owned(),
             CredentialRef {
                 secret_id: None,
+                credential_ref: None,
                 text: Some("not-allowed".into()),
             },
         )]);
@@ -2273,6 +2486,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 "team".to_owned(),
                 CredentialRef {
                     secret_id: None,
+                    credential_ref: None,
                     text: Some("ACME!".into()),
                 },
             ),

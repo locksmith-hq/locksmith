@@ -2335,8 +2335,15 @@
       },
       "CredentialRef": {
         "additionalProperties": false,
-        "description": "One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret.",
+        "description": "One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain\nvalue for a field that is not secret.",
         "properties": {
+          "credential_ref": {
+            "description": "A token typed in for this project and sealed in the browser (`POST\n.../integration-credentials`), by the ref it was sealed to (for a secret field).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "secret_id": {
             "description": "A secret of the same project whose current value is the field (for a secret field).",
             "type": [
@@ -3081,6 +3088,18 @@
           "url",
           "checked_at",
           "failed_at"
+        ],
+        "type": "object"
+      },
+      "IntegrationCredential": {
+        "description": "A stored token, by the ref a connection's sign-in field names it with. Never a value.",
+        "properties": {
+          "credential_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_ref"
         ],
         "type": "object"
       },
@@ -6226,6 +6245,38 @@
         "required": [
           "stops",
           "reason"
+        ],
+        "type": "object"
+      },
+      "NewIntegrationCredential": {
+        "additionalProperties": false,
+        "description": "A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project\n(`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key\nsealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the\ntoken.",
+        "properties": {
+          "ciphertext": {
+            "description": "A0-7 `secret-payload` blob, base64.",
+            "maxLength": 100000,
+            "type": "string"
+          },
+          "credential_ref": {
+            "description": "A fresh 16 bytes made in the browser before sealing, base64url: the token's id from now on.",
+            "maxLength": 24,
+            "type": "string"
+          },
+          "key_ref": {
+            "description": "The seal key the data key was sealed to (`SealKey.key_ref`).",
+            "type": "string"
+          },
+          "wrapped_dek": {
+            "description": "A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), 1188 bytes, base64.",
+            "maxLength": 1600,
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_ref",
+          "key_ref",
+          "ciphertext",
+          "wrapped_dek"
         ],
         "type": "object"
       },
@@ -30397,6 +30448,125 @@
         "summary": "Update an environment",
         "tags": [
           "environments"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials": {
+      "post": {
+        "operationId": "create_integration_credential",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The environment whose seal key sealed it",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIntegrationCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationCredential"
+                }
+              }
+            },
+            "description": "Stored; the ref only"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Store a connection's token, sealed in the browser (those who manage the project)",
+        "tags": [
+          "integrations"
         ]
       }
     },

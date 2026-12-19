@@ -142,6 +142,8 @@ export type OpenedShare = components["schemas"]["OpenedShare"];
 /** A system Locksmith can sync to, with the fields a connection and a sync ask for. */
 export type IntegrationProvider = components["schemas"]["ProviderInfo"];
 export type ConnectionChoice = components["schemas"]["Choice"];
+/** A connection's token sealed in the browser to an environment's seal key, bound to a fresh `credential_ref`. */
+export type NewIntegrationCredential = components["schemas"]["NewIntegrationCredential"];
 /** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
 export type Connection = components["schemas"]["Connection"];
 export type NewConnection = components["schemas"]["NewConnection"];
@@ -507,6 +509,11 @@ export interface Client {
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
   /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
   connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]>;
+  /**
+   * Stores a token typed in the connect dialog, sealed in this browser to the environment's seal key. Returns its
+   * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
+   */
+  createIntegrationCredential(projectId: string, envId: string, body: NewIntegrationCredential): Promise<string>;
   /** Removes the connection and its syncs; what they wrote stays in the other system. */
   deleteConnection(connectionId: string): Promise<void>;
   /** A project's syncs with their last run (those who manage the project). */
@@ -1031,6 +1038,15 @@ export function createClient(
           }),
         )
       ).items,
+    createIntegrationCredential: async (project_id, environment_id, body) =>
+      (
+        await run(
+          c.POST("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials", {
+            params: { path: { project_id, environment_id } },
+            body,
+          }),
+        )
+      ).credential_ref,
     deleteConnection: async (connection_id) => {
       await run(
         c.DELETE("/v1/connections/{connection_id}", {

@@ -133,15 +133,27 @@ pub async fn material(
             Box::pin(async move {
                 // RLS limits the read to the bound org; the explicit org_id is belt and braces.
                 // A sealed version's key_id is `seal:<seal key id>`; its seal key must be the secret's environment's.
+                // A connection's typed-in token (`integration_credentials`) is read the same way, as version 1 of its
+                // id, sealed to its environment's key. An id is a secret's or a token's, never both (the token's
+                // store refuses a secret's id), and a secret comes first.
                 let row = sql::query(
-                    "SELECT v.ciphertext, v.wrapped_dek, v.key_id, \
+                    "SELECT * FROM ( \
+                       SELECT 0 AS pick, v.ciphertext, v.wrapped_dek, v.key_id, \
                             k.environment_id AS seal_environment_id, k.wrap_key_id AS seal_wrap_key_id, \
                             k.wrapped_private_key AS seal_wrapped_private_key \
-                     FROM secret_versions v \
-                     JOIN secrets s ON s.org_id = v.org_id AND s.id = v.secret_id \
-                     LEFT JOIN environment_seal_keys k ON k.org_id = v.org_id \
-                          AND k.environment_id = s.environment_id AND 'seal:' || k.id::text = v.key_id \
-                     WHERE v.org_id = $1 AND v.secret_id = $2 AND v.version = $3",
+                       FROM secret_versions v \
+                       JOIN secrets s ON s.org_id = v.org_id AND s.id = v.secret_id \
+                       LEFT JOIN environment_seal_keys k ON k.org_id = v.org_id \
+                            AND k.environment_id = s.environment_id AND 'seal:' || k.id::text = v.key_id \
+                       WHERE v.org_id = $1 AND v.secret_id = $2 AND v.version = $3 \
+                       UNION ALL \
+                       SELECT 1, t.ciphertext, t.wrapped_dek, t.key_id, \
+                            k.environment_id, k.wrap_key_id, k.wrapped_private_key \
+                       FROM integration_credentials t \
+                       LEFT JOIN environment_seal_keys k ON k.org_id = t.org_id \
+                            AND k.environment_id = t.environment_id AND 'seal:' || k.id::text = t.key_id \
+                       WHERE t.org_id = $1 AND t.id = $2 AND $3 = 1 \
+                     ) m ORDER BY pick LIMIT 1",
                 )
                 .bind(org_id)
                 .bind(secret_id)

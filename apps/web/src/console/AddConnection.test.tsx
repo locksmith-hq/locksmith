@@ -1,7 +1,20 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AddConnection } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
+
+// A typed token is sealed in the browser (live's `sealConnectionToken`); here the seal answers with a fixed ref.
+const sealed = vi.hoisted(() => [] as string[]);
+vi.mock("./live", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./live")>()),
+  send: async (call: (r: { sealConnectionToken: (p: string, v: string) => Promise<string> }) => Promise<unknown>) =>
+    call({
+      sealConnectionToken: async (project, value) => {
+        sealed.push(`${project}:${value}`);
+        return "c2VhbGVkLXJlZi0xNmJ5dA";
+      },
+    }),
+}));
 
 const open = (onConnect = vi.fn(async () => {})) =>
   render(
@@ -40,6 +53,7 @@ it("asks for the target the sign-in is checked on and sends it", async () => {
   fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
   expect(screen.getByRole("button", { name: "Checking…" })).toBeTruthy();
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { check_scope?: Record<string, string> } }];
   expect(draft.body.check_scope).toEqual({ workspace: "acme", repo_slug: "web" });
 });
@@ -53,4 +67,19 @@ it("shows the check's answer when the sign-in is refused", async () => {
   fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
   expect(await screen.findByText("CircleCI refused the sign-in")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
+it("encrypts a typed token in the browser and sends only its ref", async () => {
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(screen.getByRole("button", { name: /CircleCI/ }));
+  const token = screen.getByLabelText(/API token/);
+  expect(token.getAttribute("type")).toBe("password");
+  fireEvent.change(token, { target: { value: "  circle-token-for-test  " } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  expect(sealed).toEqual(["acme-api:circle-token-for-test"]);
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { credentials: Record<string, unknown> } }];
+  expect(JSON.stringify(draft.body)).not.toContain("circle-token-for-test");
+  expect(Object.values(draft.body.credentials)).toEqual([{ credential_ref: "c2VhbGVkLXJlZi0xNmJ5dA" }]);
 });

@@ -2,9 +2,10 @@
 # Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev: every project of the stack, `web`,
 # `mobile`, `api` and `gateway`). Real services from compose: Postgres, OpenBao, the core, Valkey, Keycloak and
 # mailpit; the Rust API (`locksmith-api`, :8080) started here, with Keycloak sign-in and the dev-only org header (honoured
-# only on a request without a token, so the console's sign-in is unchanged). Playwright starts the console's dev server;
-# the gateway tests start their own gateways (the binary built here) and the fakes of what we do not run in production
-# (upstream services over HTTPS from the local CA of tests/playwright/stacks/mock-tls.sh, MCP SDK agents).
+# only on a request without a token, so the console's sign-in is unchanged), and the gateway the API calls (:8090).
+# Playwright starts the console's dev server; the gateway tests start their own gateways (the binary built here) and the
+# fakes of what we do not run in production (upstream services over HTTPS from the local CA of
+# tests/playwright/stacks/mock-tls.sh, MCP SDK agents).
 # Dev-only values from .env.example.
 # Usage: scripts/e2e-dev.sh [playwright args...]   (`just e2e`, `just e2e dev --project=gateway`)
 #        scripts/e2e-dev.sh --prepare              (`just e2e-prepare`: fetch and build everything, run nothing)
@@ -66,6 +67,24 @@ LOCKSMITH_DEV_AUTH=1 LOCKSMITH_ALLOW_DEV_AUTH=1 LOCKSMITH_BIND=127.0.0.1:8080 LO
   "$target/debug/locksmith-api" >"$logs/control-plane.log" 2>&1 &
 pids+=($!)
 wait_for http://127.0.0.1:8080/readyz "the Rust API" "$logs/control-plane.log"
+# The gateway the API itself calls (LOCKSMITH_GATEWAY_URL, :8090): it checks an MCP server before the API saves it and
+# seals share links. Set up like the fixtures' gateways (fixtures/gateways.ts) so it reaches the HTTPS mocks.
+bundle="${LOCKSMITH_DEV_MOCK_TLS:-$HOME/.locksmith-dev/mock-tls}/bundle.pem"
+gateway_env=(LOCKSMITH_GATEWAY_ORG_MODE=token LOCKSMITH_INSTALL=single LOCKSMITH_GATEWAY_INTERNAL_HOSTS=127.0.0.1
+  LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL="redis://127.0.0.1:${E2E_VALKEY_PORT:-6379}"
+  LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY="$(openssl rand -hex 32)"
+  LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS="${LOCKSMITH_GATEWAY_BIND:?}" LOCKSMITH_GATEWAY_MCP_STATELESS=true)
+if [ "$(uname)" = Linux ] && [ -r "$bundle" ]; then gateway_env+=(SSL_CERT_FILE="$bundle"); fi
+env "${gateway_env[@]}" "$LOCKSMITH_GATEWAY_BIN" >"$logs/gateway.log" 2>&1 &
+gateway_pid=$!
+pids+=("$gateway_pid")
+wait_for "$LOCKSMITH_GATEWAY_URL/readyz" "the API's gateway" "$logs/gateway.log"
+# Another gateway already on :8090 would answer readyz while ours has exited on the taken port.
+if ! kill -0 "$gateway_pid" 2>/dev/null; then
+  echo "e2e-dev: the API's gateway exited (is :8090 already in use?)" >&2
+  tail -n 40 "$logs/gateway.log" >&2
+  exit 1
+fi
 
 cd tests/playwright
 E2E_STACK=dev npx playwright test "$@"

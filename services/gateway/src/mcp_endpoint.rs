@@ -790,6 +790,17 @@ mod tests {
         host: &str,
         message: &'static str,
     ) -> (Response, String) {
+        rpc_on(app, authorization, host, &[], message).await
+    }
+
+    /// [`rpc`] with MCP's own request headers, e.g. `MCP-Protocol-Version` and `Mcp-Method` on 2026-07-28.
+    async fn rpc_on(
+        app: &Router,
+        authorization: Option<&str>,
+        host: &str,
+        mcp_headers: &[(&str, &str)],
+        message: &'static str,
+    ) -> (Response, String) {
         let mut b = Request::builder()
             .method("POST")
             .uri("/mcp")
@@ -798,6 +809,9 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream");
         if let Some(a) = authorization {
             b = b.header(header::AUTHORIZATION, a);
+        }
+        for (name, value) in mcp_headers {
+            b = b.header(*name, *value);
         }
         let resp = app
             .clone()
@@ -1001,6 +1015,28 @@ mod tests {
         )
         .await;
         assert!(body.contains("resource_unknown"), "{body}");
+        let (_, body) = rpc_on(
+            &app,
+            Some(&auth),
+            HOST,
+            &[
+                ("mcp-protocol-version", "2026-07-28"),
+                ("mcp-method", "skills/get"),
+            ],
+            // On 2026-07-28 (stateless, the version in `_meta`) the answer carries its cache hints.
+            r#"{"jsonrpc":"2.0","id":6,"method":"skills/get","params":{"uri":"skill://locksmith-access/SKILL.md","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}}}"#,
+        )
+        .await;
+        assert!(body.contains("locksmith-access"), "{body}");
+        assert!(body.contains(r#""cacheScope":"public""#), "{body}");
+        let (_, body) = rpc(
+            &app,
+            Some(&auth),
+            HOST,
+            r#"{"jsonrpc":"2.0","id":7,"method":"skills/get","params":{"uri":"skill://other/SKILL.md"}}"#,
+        )
+        .await;
+        assert!(body.contains("skill_unknown"), "{body}");
         // Without the agent token, nothing.
         let (resp, _) = rpc(
             &app,

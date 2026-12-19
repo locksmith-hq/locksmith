@@ -974,6 +974,13 @@ export const remote = {
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);
   },
+  /** Shares a connection with these projects (by the console's names), in place of the ones it had. */
+  shareConnection(connectionId: string, projects: string[]): Promise<Connection> {
+    return api!.shareConnection(
+      connectionId,
+      projects.map((p) => id("project", p)),
+    );
+  },
   /** Check now: signs in with the saved connection and returns it with its new status. */
   checkConnection(connectionId: string): Promise<Connection> {
     return api!.checkConnection(connectionId);

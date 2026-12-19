@@ -1258,6 +1258,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections/{connection_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off) */
+        put: operations["share_connection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/entitlements": {
         parameters: {
             query?: never;
@@ -2959,7 +2976,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's connections to other systems (those who manage the project) */
+        /** A project's connections to other systems, its own and those shared with it (those who manage the project) */
         get: operations["list_connections"];
         put?: never;
         post?: never;
@@ -4303,6 +4320,11 @@ export interface components {
             project_id: string;
             provider: string;
             /**
+             * @description The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
+             *     or remove the connection.
+             */
+            shared_with: string[];
+            /**
              * @description Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.
              * @example ok
              */
@@ -4318,7 +4340,7 @@ export interface components {
             status_reason?: string | null;
             /**
              * Format: int64
-             * @description How many syncs use it.
+             * @description How many syncs use it, in every project it is shared with.
              */
             syncs: number;
             /** Format: date-time */
@@ -4328,6 +4350,11 @@ export interface components {
             items: components["schemas"]["Connection"][];
             /** @description More exist than one answer lists (at most 500). */
             truncated: boolean;
+        };
+        /** @description The projects a connection is shared with, as a whole list. */
+        ConnectionProjects: {
+            /** @description Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100. */
+            project_ids: string[];
         };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
@@ -12853,6 +12880,96 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    share_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionProjects"];
+            };
+        };
+        responses: {
+            /** @description Shared; the connection with its new list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A project taken off the list still has syncs on the connection */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

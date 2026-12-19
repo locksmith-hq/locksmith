@@ -14,7 +14,7 @@
 //! connections and syncs, and run them. Nothing here reads, logs or returns a value; the ledger gets
 //! `integration.*` events with ids and the provider only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::Json;
 use axum::extract::State;
@@ -532,8 +532,11 @@ pub struct Connection {
     pub config: BTreeMap<String, String>,
     /// Sign-in fields: secrets by id, plain values for fields that are not secret.
     pub credentials: BTreeMap<String, CredentialRef>,
-    /// How many syncs use it.
+    /// How many syncs use it, in every project it is shared with.
     pub syncs: i64,
+    /// The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
+    /// or remove the connection.
+    pub shared_with: Vec<Uuid>,
     /// When the gateway last signed in with its current settings. Unset for a connection saved before connections
     /// were checked.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -606,7 +609,9 @@ pub struct ConnectionUpdate {
 const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
      c.credentials::text AS credentials, \
      c.checked_at, c.status, c.status_reason, c.status_at, c.created_at, c.updated_at, \
-     (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs \
+     (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs, \
+     ARRAY(SELECT s.project_id FROM integration_connection_projects s \
+           WHERE s.org_id = c.org_id AND s.connection_id = c.id ORDER BY s.created_at, s.project_id) AS shared_with \
      FROM integration_connections c";
 
 fn connection_row(r: &PgRow) -> sql::Result<Connection> {
@@ -619,6 +624,7 @@ fn connection_row(r: &PgRow) -> sql::Result<Connection> {
         config: from_json(r.try_get("config")?),
         credentials: from_json(r.try_get("credentials")?),
         syncs: r.try_get("syncs")?,
+        shared_with: r.try_get("shared_with")?,
         checked_at: r
             .try_get::<Option<OffsetDateTime>, _>("checked_at")?
             .map(|t| t.to_offset(time::UtcOffset::UTC)),
@@ -651,6 +657,28 @@ async fn read_connection(c: &mut PgConnection, id: Uuid) -> Result<Connection, A
     Ok(connection_row(&row)?)
 }
 
+/// Whether `project_id` may use connection `conn`: it is the connection's home, or the connection is shared with it.
+fn usable_in(conn: &Connection, project_id: Uuid) -> bool {
+    conn.project_id == project_id || conn.shared_with.contains(&project_id)
+}
+
+/// Refuses unless the caller manages a project that may use `conn` (its home or one it is shared with): enough to
+/// check it or list a picker's choices through it, never to change it.
+async fn require_user_of(
+    c: &mut PgConnection,
+    access: &Access,
+    conn: &Connection,
+) -> Result<(), ApiError> {
+    let mut last = None;
+    for project in std::iter::once(conn.project_id).chain(conn.shared_with.iter().copied()) {
+        match require_manager(c, access, project).await {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(ApiError::not_found))
+}
+
 fn connection_facts(org_id: Uuid, c: &Connection) -> IntegrationFacts {
     IntegrationFacts {
         org_id,
@@ -666,7 +694,7 @@ fn connection_facts(org_id: Uuid, c: &Connection) -> IntegrationFacts {
     path = "/v1/projects/{project_id}/connections",
     operation_id = "list_connections",
     tag = "integrations",
-    summary = "A project's connections to other systems (those who manage the project)",
+    summary = "A project's connections to other systems, its own and those shared with it (those who manage the project)",
     params(("project_id" = Uuid, Path, description = "Project id")),
     responses(
         (status = 200, description = "By name", body = ConnectionList),
@@ -686,7 +714,10 @@ pub async fn list_connections(
             Box::pin(async move {
                 require_manager(c, &access, project_id).await?;
                 let mut rows = sql::query(AssertSqlSafe(format!(
-                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 ORDER BY lower(c.name), c.id LIMIT $2"
+                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 OR EXISTS ( \
+                         SELECT 1 FROM integration_connection_projects s \
+                         WHERE s.org_id = c.org_id AND s.connection_id = c.id AND s.project_id = $1) \
+                     ORDER BY lower(c.name), c.id LIMIT $2"
                 )))
                 .bind(project_id)
                 .bind(MAX_LIST + 1)
@@ -1399,7 +1430,7 @@ pub async fn check_connection(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let current = read_connection(c, connection_id).await?;
-                require_manager(c, &access, current.project_id).await?;
+                require_user_of(c, &access, &current).await?;
                 let m = manifest(&current.provider)?;
                 let target_by_admin: bool = sql::query_scalar(
                     "SELECT target_by_admin FROM integration_connections WHERE id = $1",
@@ -1484,7 +1515,7 @@ pub async fn connection_options(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let current = read_connection(c, connection_id).await?;
-                require_manager(c, &access, current.project_id).await?;
+                require_user_of(c, &access, &current).await?;
                 let m = manifest(&current.provider)?;
                 if !m.option_fields().contains(&field) {
                     return Err(ApiError::not_found());
@@ -1572,6 +1603,133 @@ pub async fn delete_connection(
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The projects a connection is shared with, as a whole list.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionProjects {
+    /// Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100.
+    pub project_ids: Vec<Uuid>,
+}
+
+/// How many projects one connection may be shared with.
+const MAX_SHARED: usize = 100;
+
+#[utoipa::path(
+    put,
+    path = "/v1/connections/{connection_id}/projects",
+    operation_id = "share_connection",
+    tag = "integrations",
+    summary = "Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off)",
+    params(("connection_id" = Uuid, Path, description = "Connection id")),
+    request_body = ConnectionProjects,
+    responses(
+        (status = 200, description = "Shared; the connection with its new list", body = Connection),
+        WriteErrors,
+        (status = 409, description = "A project taken off the list still has syncs on the connection", body = crate::problem::Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn share_connection(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(connection_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<ConnectionProjects>,
+) -> Result<Json<Connection>, ApiError> {
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let me = org.user;
+    let access = state.access(org);
+    let wanted: BTreeSet<Uuid> = input.project_ids.into_iter().collect();
+    if wanted.len() > MAX_SHARED {
+        return Err(ApiError::validation(format!(
+            "a connection is shared with at most {MAX_SHARED} projects"
+        )));
+    }
+    let conn = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let conn = read_connection(c, connection_id).await?;
+                require_manager(c, &access, conn.project_id).await?;
+                if wanted.contains(&conn.project_id) {
+                    return Err(ApiError::validation(
+                        "`project_ids` names the connection's own project; list only the others",
+                    ));
+                }
+                let had: BTreeSet<Uuid> = conn.shared_with.iter().copied().collect();
+                let added: Vec<Uuid> = wanted.difference(&had).copied().collect();
+                let removed: Vec<Uuid> = had.difference(&wanted).copied().collect();
+                for &project in &added {
+                    let known: Option<Uuid> = sql::query_scalar("SELECT id FROM projects WHERE id = $1")
+                        .bind(project)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                    if known.is_none() {
+                        return Err(ApiError::validation(
+                            "`project_ids` names a project that is not in this workspace",
+                        ));
+                    }
+                }
+                // Sharing lends the connection's sign-in to another project, and taking it back stops that project's
+                // syncs: either way the caller must manage that project too.
+                for &project in added.iter().chain(&removed) {
+                    require_manager(c, &access, project).await?;
+                }
+                for &project in &removed {
+                    let using: i64 = sql::query_scalar(
+                        "SELECT count(*) FROM integration_syncs WHERE connection_id = $1 AND project_id = $2",
+                    )
+                    .bind(connection_id)
+                    .bind(project)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    if using > 0 {
+                        return Err(ApiError::conflict(format!(
+                            "a project still has {} on this connection; remove them there first",
+                            if using == 1 { "a sync".to_owned() } else { format!("{using} syncs") }
+                        )));
+                    }
+                }
+                for &project in &added {
+                    sql::query(
+                        "INSERT INTO integration_connection_projects (org_id, connection_id, project_id, created_by) \
+                         VALUES ($1, $2, $3, $4)",
+                    )
+                    .bind(org_id)
+                    .bind(connection_id)
+                    .bind(project)
+                    .bind(me)
+                    .execute(&mut *c)
+                    .await?;
+                }
+                if !removed.is_empty() {
+                    sql::query(
+                        "DELETE FROM integration_connection_projects WHERE connection_id = $1 AND project_id = ANY($2)",
+                    )
+                    .bind(connection_id)
+                    .bind(&removed)
+                    .execute(&mut *c)
+                    .await?;
+                }
+                for (kind, list) in [
+                    (ls_audit::kind::INTEGRATION_CONNECTION_SHARED, &added),
+                    (ls_audit::kind::INTEGRATION_CONNECTION_UNSHARED, &removed),
+                ] {
+                    for &project in list {
+                        let facts = IntegrationFacts {
+                            project_id: project,
+                            ..connection_facts(org_id, &conn)
+                        };
+                        audit::append(c, org_id, &audit::integration_event(kind, actor, &facts)).await?;
+                    }
+                }
+                read_connection(c, connection_id).await
+            })
+        })
+        .await?;
+    Ok(Json(conn))
 }
 
 // ---- syncs ----
@@ -1856,8 +2014,10 @@ pub async fn create_sync(
                 let conn = read_connection(c, input.connection_id)
                     .await
                     .ok()
-                    .filter(|x| x.project_id == input.project_id)
-                    .ok_or_else(|| ApiError::validation("`connection_id` is not a connection of this project"))?;
+                    .filter(|x| usable_in(x, input.project_id))
+                    .ok_or_else(|| {
+                        ApiError::validation("`connection_id` is not a connection of this project or shared with it")
+                    })?;
                 let env: Option<Uuid> =
                     sql::query_scalar("SELECT id FROM environments WHERE project_id = $1 AND id = $2")
                         .bind(input.project_id)

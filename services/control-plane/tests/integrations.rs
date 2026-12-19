@@ -1568,3 +1568,152 @@ async fn a_connection_keeps_its_health_from_checks_and_sync_runs() {
         .await
         .expect(StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_connection_shared_with_another_project_serves_its_syncs_and_stays_its_homes() {
+    let s = setup("int-share").await;
+    let conn = make_connection(&s).await;
+    let public = s.w.public_id("integration_connections", conn).await;
+    let mut c = s.w.pg.admin().await;
+    let mut project = async |name: &str| -> (Uuid, Uuid) {
+        let p: Uuid =
+            sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
+                .bind(s.org)
+                .bind(name)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        let e: Uuid = sql::query_scalar(
+            "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'prod') RETURNING id",
+        )
+        .bind(s.org)
+        .bind(p)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        (p, e)
+    };
+    let (web, web_env) = project("web").await;
+    let (ops, ops_env) = project("ops").await;
+    let foreign: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'theirs') RETURNING id")
+            .bind(s.other)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let uri = format!("/v1/connections/{public}/projects");
+    let share = async |ids: Value| {
+        s.w.anonymous()
+            .dev(s.org)
+            .put(&uri, json!({ "project_ids": ids }))
+            .await
+    };
+    let sync_in = async |p: Uuid, e: Uuid| {
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                "/v1/syncs",
+                json!({
+                    "project_id": p,
+                    "environment_id": e,
+                    "connection_id": conn,
+                    "name": "Web service",
+                    "scope": { "service_id": "srv-abc123" },
+                    "options": { "prefix": "", "deletion": "keep" },
+                }),
+            )
+            .await
+    };
+    let listed = async |p: Uuid| -> Vec<Value> {
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{p}/connections"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    // Not shared yet: another project neither lists it nor syncs with it.
+    assert!(listed(web).await.is_empty());
+    sync_in(web, web_env).await.expect(StatusCode::BAD_REQUEST);
+
+    // Shared with web: listed there, still home in its own project, and web's syncs use it.
+    let got = share(json!([web])).await.expect(StatusCode::OK).body;
+    assert_eq!(got["shared_with"], json!([web]));
+    assert_eq!(got["project_id"], json!(s.project));
+    let there = listed(web).await;
+    assert_eq!(there.len(), 1);
+    assert_eq!(there[0]["id"], json!(conn));
+    sync_in(web, web_env).await.expect(StatusCode::CREATED);
+    // ops is not on the list.
+    sync_in(ops, ops_env).await.expect(StatusCode::BAD_REQUEST);
+
+    // Its own project, a project of another workspace, or a member who manages nothing: refused.
+    share(json!([s.project]))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    share(json!([web, foreign]))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    s.w.as_("mia")
+        .org(s.org)
+        .put(&uri, json!({ "project_ids": [web, ops] }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // Only the home project changes it: web cannot be taken off while its sync runs on it.
+    share(json!([ops])).await.expect(StatusCode::CONFLICT);
+    assert_eq!(listed(web).await.len(), 1);
+    sql::query("DELETE FROM integration_syncs WHERE project_id = $1")
+        .bind(web)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let got = share(json!([ops])).await.expect(StatusCode::OK).body;
+    assert_eq!(got["shared_with"], json!([ops]));
+    assert!(listed(web).await.is_empty());
+
+    // Each change is in the audit log, naming the project it was shared with or taken from.
+    let ledger = s.w.ledger(s.org).await;
+    let kinds: Vec<&str> = ledger
+        .iter()
+        .map(|e| e.0.as_str())
+        .filter(|k| k.starts_with("integration.connection_") && k.contains("shared"))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "integration.connection_shared",
+            "integration.connection_shared",
+            "integration.connection_unshared"
+        ]
+    );
+
+    // A project deleted drops its share; `deleted_rows` keeps it.
+    s.w.anonymous()
+        .dev(s.org)
+        .delete(&format!("/v1/projects/{ops}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE table_name = 'integration_connection_projects'",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(kept >= 2);
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{}/connections", s.project))
+            .await;
+    assert_eq!(
+        got.expect(StatusCode::OK).body["items"][0]["shared_with"],
+        json!([])
+    );
+}

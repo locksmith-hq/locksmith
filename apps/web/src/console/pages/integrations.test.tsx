@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 const connection = (id: string, name: string, config: Record<string, string>) => ({
@@ -26,6 +26,10 @@ const fake = {
       return [connection("c1", "Company GitLab", { instance_url: "https://git.corp.example" })];
     return [];
   }),
+  shareConnection: vi.fn(async (id: string, projects: string[]) => ({
+    ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
+    shared_with: projects.map((p) => Object.keys(names).find((k) => names[k] === p)!),
+  })),
   checkConnection: vi.fn(async (id: string) => ({
     ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
     status: "failing",
@@ -34,9 +38,11 @@ const fake = {
   })),
 };
 
+const names: Record<string, string> = { p1: "acme-api", p2: "billing" };
 vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
+  projectNameOf: (id: string) => names[id],
 }));
 
 const { LiveIntegrations } = await import("./integrations");
@@ -58,6 +64,23 @@ test("a connection shows whether its sign-in works, and Check now shows what the
   expect(await screen.findByText("Sign-in failing")).toBeTruthy();
   expect(screen.getByText(/GitLab refused the sign-in/)).toBeTruthy();
   expect(fake.checkConnection).toHaveBeenCalledWith("c1");
+});
+
+test("a connection shared with another project is listed once, and Share sets the projects", async () => {
+  const shared = { ...connection("c1", "Company GitLab", {}), shared_with: ["p2"] };
+  fake.listConnections.mockImplementation(async (project: string) =>
+    project === "acme-api" || project === "billing" ? [shared] : [],
+  );
+  render(<LiveIntegrations />);
+  expect(await screen.findAllByText("Company GitLab")).toHaveLength(1);
+  expect(screen.getByText("Shared with billing")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Share Company GitLab with projects" }));
+  const ops = screen.getByRole("checkbox", { name: "billing" });
+  expect(ops.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(ops);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(fake.shareConnection).toHaveBeenCalledWith("c1", []));
+  await waitFor(() => expect(screen.queryByText("Shared with billing")).toBeNull());
 });
 
 test("a viewer who manages no project is told who sees connections, not that there are none", async () => {

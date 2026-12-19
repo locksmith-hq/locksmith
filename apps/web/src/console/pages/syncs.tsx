@@ -19,7 +19,7 @@ import type { Connection, ConnectionChoice, IntegrationProvider, Sync } from "@l
 import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
-import { pollingAllowed, send } from "../live";
+import { pollingAllowed, projectNameOf, send } from "../live";
 import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
@@ -53,6 +53,15 @@ const ERRORS: Record<string, string> = {
   gateway_unavailable: "The gateway did not answer. Run it again.",
   gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
   gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
+};
+
+/**
+ * The project a connection listed here belongs to, when it is another one that shared it with this project; its
+ * sign-in and settings are that project's, and only its admins change or remove it.
+ */
+const sharedFrom = (c: Pick<Connection, "project_id">, project: string) => {
+  const home = projectNameOf(c.project_id);
+  return home && home !== project ? home : undefined;
 };
 
 /** A connection to a self-hosted instance: one of its settings is an address. */
@@ -744,15 +753,19 @@ export function LiveSyncs({ project, say }: PageProps) {
                     </div>
                   </TableCell>
                   <TableCell className="mono text-sm">
-                    {Object.values(c.credentials)
-                      .map((v) =>
-                        v.credential_ref
-                          ? "Encrypted token"
-                          : v.secret_id
-                            ? (secrets.find((s) => s.id === v.secret_id)?.name ?? "A removed secret")
-                            : v.text,
-                      )
-                      .join(", ")}
+                    {sharedFrom(c, p) ? (
+                      <span className="font-sans text-muted-foreground">Shared from {sharedFrom(c, p)}</span>
+                    ) : (
+                      Object.values(c.credentials)
+                        .map((v) =>
+                          v.credential_ref
+                            ? "Encrypted token"
+                            : v.secret_id
+                              ? (secrets.find((s) => s.id === v.secret_id)?.name ?? "A removed secret")
+                              : v.text,
+                        )
+                        .join(", ")
+                    )}
                   </TableCell>
                   <TableCell>
                     <HealthBadge c={c} />
@@ -770,7 +783,7 @@ export function LiveSyncs({ project, say }: PageProps) {
                           onError={say}
                         />
                       )}
-                      {pointsSomewhere(c) && workspaceAdmin() && (
+                      {!sharedFrom(c, p) && pointsSomewhere(c) && workspaceAdmin() && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -783,10 +796,14 @@ export function LiveSyncs({ project, say }: PageProps) {
                           {saving === c.id ? "Saving" : "Save again"}
                         </Button>
                       )}
-                      <RowActions
-                        name={c.name}
-                        actions={[{ label: "Remove", run: () => setRemoving({ kind: "connection", c }), danger: true }]}
-                      />
+                      {!sharedFrom(c, p) && (
+                        <RowActions
+                          name={c.name}
+                          actions={[
+                            { label: "Remove", run: () => setRemoving({ kind: "connection", c }), danger: true },
+                          ]}
+                        />
+                      )}
                     </span>
                   </TableCell>
                 </TableRow>

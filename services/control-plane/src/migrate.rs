@@ -557,6 +557,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "connection_status",
         include_str!("../migrations/0111_connection_status.sql"),
     ),
+    (
+        112,
+        "connection_projects",
+        include_str!("../migrations/0112_connection_projects.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

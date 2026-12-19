@@ -55,6 +55,8 @@ const fake = {
 vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
+  // Every connection here is the page's own project's.
+  projectNameOf: () => undefined,
 }));
 
 const { LiveSyncs, ProviderMark } = await import("./syncs");

@@ -101,6 +101,8 @@ const KIND_LABEL: Record<string, string> = {
   "certificate.expiring": "Certificate expires soon",
   "integration.connection_created": "Connection added",
   "integration.connection_changed": "Connection changed",
+  "integration.connection_shared": "Connection shared with a project",
+  "integration.connection_unshared": "Connection no longer shared with a project",
   "integration.connection_deleted": "Connection removed",
   "integration.sync_created": "Sync added",
   "integration.sync_changed": "Sync changed",

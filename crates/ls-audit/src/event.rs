@@ -296,6 +296,10 @@ pub mod kind {
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
     pub const INTEGRATION_CONNECTION_CHANGED: Code = Code::new("integration.connection_changed");
     pub const INTEGRATION_CONNECTION_DELETED: Code = Code::new("integration.connection_deleted");
+    /// A connection was shared with another project of the workspace, or stopped being shared: `project_id` is the
+    /// project it was shared with (or taken from), `connection_id` and `provider` as above.
+    pub const INTEGRATION_CONNECTION_SHARED: Code = Code::new("integration.connection_shared");
+    pub const INTEGRATION_CONNECTION_UNSHARED: Code = Code::new("integration.connection_unshared");
     /// A sync of an environment to another system was added, changed or removed: `project_id`, `environment_id`,
     /// `connection_id`, `sync_id` and `provider`.
     pub const INTEGRATION_SYNC_CREATED: Code = Code::new("integration.sync_created");
@@ -517,6 +521,8 @@ pub mod kind {
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,
+        INTEGRATION_CONNECTION_SHARED,
+        INTEGRATION_CONNECTION_UNSHARED,
         INTEGRATION_SYNC_CREATED,
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,

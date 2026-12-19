@@ -213,6 +213,7 @@ pub async fn create(
         ));
     };
     let org_id = org.org_id;
+    let actor = org.actor();
     let access = state.access(org);
     // secret.write (ls-flows): a server error is a failure, a caller error a refusal.
     let flow = ls_flows::catalog::SECRET_WRITE.start();
@@ -249,7 +250,12 @@ pub async fn create(
                 .bind(key_id)
                 .fetch_one(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(from_row(secret_id, &row)?)
+                let version = from_row(secret_id, &row)?;
+                // Who saved which version, in this transaction: a failed append rolls the version back, as on
+                // the browser-sealed path (gap H-7).
+                let event = crate::audit::secret_version_created(actor, secret_id, number);
+                crate::audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(version)
             })
         })
         .instrument(flow.span().clone())

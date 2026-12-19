@@ -53,6 +53,7 @@ const KIND_LABEL: Record<string, string> = {
   "agent.sign_in_ending": "Agent sign-in ends soon",
   "org.agent_sign_in_changed": "Agent sign-in length changed",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
+  "secret.created": "Secret created",
   "secret.version_created": "Secret value saved",
   "secret.deleted": "Secret deleted",
   "grant.created": "Access granted",

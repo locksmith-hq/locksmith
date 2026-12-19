@@ -181,6 +181,9 @@ postgresql:
   external:
     host: ""
     port: 5432
+    # TLS to the external Postgres: "require" encrypts the connection (the server and sign-in both connect with
+    # sslmode=require). Empty: the drivers' default, which may fall back to plain text. Postgres 18 or later.
+    sslMode: ""
 
 # Notification email through an SMTP relay. Off unless host, port and from are all set.
 smtp:

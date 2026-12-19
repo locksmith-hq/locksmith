@@ -353,7 +353,7 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
 }
 
 /// The whole `locksmith-gateway` process: settings (SSM, then the environment), telemetry, the
-/// gateway, and a graceful shutdown on Ctrl-C.
+/// gateway, and a graceful shutdown on Ctrl-C or SIGTERM.
 pub async fn run() -> ExitCode {
     // Settings that live in SSM (Lambda): read once, before the configuration loads.
     let ssm = match SsmEnv::load_from_env().await {
@@ -398,12 +398,7 @@ pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCod
         Err(_) => return ExitCode::FAILURE,
     };
     let served = match prepare(config).await {
-        Ok(p) => {
-            p.serve(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-        }
+        Ok(p) => p.serve(ls_service::shutdown::signal()).await,
         Err(StartFailed) => {
             let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
             return ExitCode::FAILURE;

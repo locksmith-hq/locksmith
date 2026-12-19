@@ -141,9 +141,18 @@ pub async fn create(
                 .bind(environment_id)
                 .bind(input.name)
                 .bind(input.description)
-                .fetch_one(c)
+                .fetch_one(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(from_row(&row)?)
+                let secret = from_row(&row)?;
+                // In the same transaction: a failed append rolls the secret back (gap H-7).
+                let event = crate::audit::secret_created(
+                    org.actor(),
+                    project_id,
+                    environment_id,
+                    secret.id,
+                );
+                crate::audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(secret)
             })
         })
         .await?;

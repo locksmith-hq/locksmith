@@ -70,8 +70,11 @@ role bypasses row-level security. The bundled Postgres's user is one.
 
 ## Your own Postgres
 
-With an external database (`postgresql.bundled: false` in the chart, or your own `DATABASE_OWNER_URL`), the user you
-give Locksmith must:
+With an external database (`postgresql.bundled: false` in the chart, or your own `DATABASE_OWNER_URL`), it must be
+**Postgres 18 or later**: the schema uses `uuidv7()`, which earlier versions don't have. Turn on TLS to it: in the
+chart set `postgresql.external.sslMode: require`; with your own URLs add `?sslmode=require`.
+
+The user you give Locksmith must:
 
 - own the `locksmith` database (and `keycloak`, for sign-in);
 - have `CREATEROLE`, to make `locksmith_owner` and `locksmith_app` and set `locksmith_app`'s password;

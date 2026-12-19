@@ -40,7 +40,7 @@ The ones most installs change:
 |---|---|
 | `urls.console`, `urls.auth`, `urls.gateway` | The addresses people and agents use. Use `https://` addresses on anything but `localhost`. |
 | `ingress.*` | One host each for the console, sign-in and the gateway, and their TLS Secret. |
-| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres. Its user needs the rights in [Database roles](database-roles.md#your-own-postgres). |
+| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres (18 or later; `sslMode: require` for TLS). Its user needs the rights in [Database roles](database-roles.md#your-own-postgres). |
 | `smtp.*` | Email for invites and two-factor authentication (2FA) codes. |
 | `gateway.internalHosts` | Internal services agents may use (see [Internal services](internal-services.md)). |
 | `updateCheck` | `false` turns off the update check (see [Upgrade](upgrade.md)). |

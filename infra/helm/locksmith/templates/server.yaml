@@ -51,7 +51,7 @@ spec:
             {{- include "locksmith.dbPasswordEnv" . | nindent 12 }}
             # The database's own user: the server migrates with it and gives its request role a password of its own.
             - name: DATABASE_OWNER_URL
-              value: postgres://{{ .Values.postgresql.auth.username }}:$(LOCKSMITH_DB_PASSWORD)@{{ include "locksmith.dbHost" . }}:{{ include "locksmith.dbPort" . }}/{{ .Values.postgresql.auth.database }}
+              value: postgres://{{ .Values.postgresql.auth.username }}:$(LOCKSMITH_DB_PASSWORD)@{{ include "locksmith.dbHost" . }}:{{ include "locksmith.dbPort" . }}/{{ .Values.postgresql.auth.database }}{{ include "locksmith.dbQuery" . }}
             - name: LOCKSMITH_CONSOLE_URL
               value: {{ .Values.urls.console | quote }}
             - name: LOCKSMITH_GATEWAY_URL

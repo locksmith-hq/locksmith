@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod rate_limit;
 pub mod readiness;
+pub mod shutdown;
 pub mod telemetry;
 
 /// Emit an event at the critical level: an `ERROR` event with `critical = true`, which the

@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
+ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -19,6 +19,11 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     npm run lint
     bash scripts/old-ui-check.sh
+
+# Fails on a high or critical advisory in the npm lockfile (gap H-24). A finding with no fix yet is accepted with an
+# override in package.json, or a reason in the pull request that adds it.
+npm-audit:
+    npm audit --package-lock-only --audit-level=high
 
 # a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:

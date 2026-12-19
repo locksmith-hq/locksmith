@@ -331,6 +331,23 @@ pub fn secret_version_created(actor: Actor, secret_id: Uuid, version: u32) -> Ev
     )
 }
 
+/// `secret.created`: who created which secret, and where. Ids only; never its name.
+pub fn secret_created(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
+    )
+}
+
 /// `secret.deleted`: who deleted which secret, and where it was. Ids only.
 pub fn secret_deleted(
     actor: Actor,

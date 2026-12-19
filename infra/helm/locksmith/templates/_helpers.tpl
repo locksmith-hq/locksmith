@@ -46,6 +46,11 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 {{- end }}
 
+{{/* "?sslmode=<mode>" for an external Postgres with postgresql.external.sslMode set, else nothing. */}}
+{{- define "locksmith.dbQuery" -}}
+{{- if and (not .Values.postgresql.bundled) .Values.postgresql.external.sslMode }}?sslmode={{ .Values.postgresql.external.sslMode }}{{ end }}
+{{- end }}
+
 {{- define "locksmith.dbPort" -}}
 {{- if .Values.postgresql.bundled }}5432{{ else }}{{ .Values.postgresql.external.port }}{{ end }}
 {{- end }}

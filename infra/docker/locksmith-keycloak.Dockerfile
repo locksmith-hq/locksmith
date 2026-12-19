@@ -5,7 +5,7 @@
 # The realm (keycloak-realm.json) is imported on first start; ${LOCKSMITH_URL} in it is the console's address.
 # Email is not verified by Keycloak: Locksmith's setup and invite links prove it, so no mail server is needed.
 
-ARG KEYCLOAK_IMAGE=keycloak/keycloak:26.8.2
+ARG KEYCLOAK_IMAGE=keycloak/keycloak:26.8.3
 
 FROM node:24-bookworm-slim AS theme
 RUN apt-get update && apt-get install -y --no-install-recommends maven && rm -rf /var/lib/apt/lists/*

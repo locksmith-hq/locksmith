@@ -102,6 +102,9 @@ fn domain_patterns_and_links() {
         "a.example.com:443",
         "*.",
         "-a.example.com",
+        "*.com",
+        "*.co.uk",
+        "*.github.io",
     ] {
         assert!(!valid_domain_pattern(bad), "{bad}");
     }

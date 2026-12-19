@@ -3222,6 +3222,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "p256",
+ "psl",
  "regex",
  "reqwest",
  "rmcp",
@@ -3423,6 +3424,7 @@ dependencies = [
  "ls-service",
  "pgwire",
  "proptest",
+ "psl",
  "rcgen",
  "reqwest",
  "rmcp",
@@ -4771,6 +4773,21 @@ checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
  "prost",
 ]
+
+[[package]]
+name = "psl"
+version = "2.1.279"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88286b9288524f2cdb712ba7ad86955745bab536a600e93adde907f7a2abcc22"
+dependencies = [
+ "psl-types",
+]
+
+[[package]]
+name = "psl-types"
+version = "2.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 
 [[package]]
 name = "quick-error"

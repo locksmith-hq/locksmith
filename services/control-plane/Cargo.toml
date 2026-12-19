@@ -31,6 +31,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-log = "0.2.0"
 secrecy = "0.10"
 url = "2"
+psl = "2"
 # IANA timezone names for the agent profile; the database is compiled in (no zoneinfo on Lambda).
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }

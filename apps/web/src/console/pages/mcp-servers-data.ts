@@ -329,6 +329,14 @@ export interface ServerForm {
   defaults: McpDefaultAccess;
   /** A custom server's uploaded logo, as a data URL. A catalog server's logo comes with the console. */
   icon: string | null;
+  /** The server may ask the agent's user to fill in a form. */
+  forms: boolean;
+  /** The server may send the agent's user to a page on one of `linkHosts`. */
+  links: boolean;
+  /** `example.com` or `*.example.com`, one per line or comma-separated. */
+  linkHosts: string;
+  /** Serve skills whose files have no digests to check. */
+  dynamicSkills: boolean;
 }
 
 export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly string[] = []): ServerForm => ({
@@ -344,6 +352,10 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   grantMax: "read",
   defaults: SUGGESTED_DEFAULTS,
   icon: null,
+  forms: true,
+  links: false,
+  linkHosts: "",
+  dynamicSkills: false,
 });
 
 /** The form for a server from the MCP Registry: a custom server with its address, header and logo filled in. */
@@ -383,9 +395,31 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   grantMax: s.project_grant_max,
   defaults: s.default_access,
   icon: s.icon,
+  forms: s.user_input.forms,
+  links: s.user_input.links,
+  linkHosts: s.user_input.link_domains.join("\n"),
+  dynamicSkills: s.user_input.dynamic_skills,
 });
 
-export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template";
+export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template" | "linkHosts";
+
+/** The hosts as typed: trimmed, lower-cased, without blanks or repeats, in order. */
+const hostsOf = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(/[\s,]+/)
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  ),
+];
+
+const HOST_LABEL = /^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** `example.com` or `*.example.com`, as the API takes it. */
+const validLinkHost = (h: string) => {
+  const host = h.startsWith("*.") ? h.slice(2) : h;
+  return host.length <= 253 && host.includes(".") && host.split(".").every((l) => HOST_LABEL.test(l));
+};
 
 /** What is wrong with the form, by field. A catalog server's address and slug come from the catalog. */
 export function formProblems(f: ServerForm, editing = false): Partial<Record<FormField, string>> {
@@ -403,6 +437,11 @@ export function formProblems(f: ServerForm, editing = false): Partial<Record<For
     const t = templateProblem(f.template);
     if (t) out.template = t;
   }
+  const hosts = hostsOf(f.linkHosts);
+  const bad = hosts.find((h) => !validLinkHost(h));
+  if (bad) out.linkHosts = `${bad} is not a host name like example.com or *.example.com.`;
+  else if (hosts.length > 50) out.linkHosts = "At most 50 hosts.";
+  else if (f.links && hosts.length === 0) out.linkHosts = "Name the hosts links may open.";
   return out;
 }
 
@@ -443,6 +482,16 @@ export function serverPatch(old: McpServer, f: ServerForm): McpServerPatch {
         f.header.trim() !== was.header ||
         f.template !== was.template));
   if (credChanged) p.credential = credentialOf(f);
+  const hosts = hostsOf(f.linkHosts);
+  const was_ = old.user_input;
+  if (
+    f.forms !== was_.forms ||
+    f.links !== was_.links ||
+    f.dynamicSkills !== was_.dynamic_skills ||
+    hosts.length !== was_.link_domains.length ||
+    hosts.some((h) => !was_.link_domains.includes(h))
+  )
+    p.user_input = { forms: f.forms, links: f.links, link_domains: hosts, dynamic_skills: f.dynamicSkills };
   return p;
 }
 
@@ -772,6 +821,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     check_problem: null,
     disconnected_at: null,
     credential_hidden: false,
+    user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,

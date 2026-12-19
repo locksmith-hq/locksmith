@@ -25,6 +25,7 @@ const server: McpServer = {
   check_problem: null,
   disconnected_at: null,
   credential_hidden: false,
+  user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   default_access: {
     user_agents: { read: "hide", write: "hide", destructive: "hide" },
     service_agents: { read: "hide", write: "hide", destructive: "hide" },

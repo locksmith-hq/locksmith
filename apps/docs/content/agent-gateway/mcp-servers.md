@@ -154,7 +154,9 @@ back, when the client says it can show them:
 
 - Forms are passed on. A form that asks for a password, token, key or card number is refused, and so is an answer that
   holds the server's stored credential.
-- Links are off. They need the server's settings to allow them and name the hosts they may lead to.
+- Links are off. Turn them on in the server's **Settings** under **Questions to the user**, with the hosts they may
+  open (`auth.example.com`, or `*.example.com` for every name under it).
+- Owners, admins and the server's stewards change these settings.
 - Each answer comes back sealed to the same call, agent and arguments, for 5 minutes. The access rules run again on
   every round.
 - Every question and answer is in the [audit log](audit-log.md) as counts and a link's host, never the words or the

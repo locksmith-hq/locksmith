@@ -8,6 +8,7 @@ const base = {
   auth: "secret_header" as const,
   secret_id: "sec1",
   credential_hidden: false,
+  user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   check_problem: null,
   disconnected_at: null,
 };

@@ -5062,6 +5062,8 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             url: string;
+            /** @description What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP. */
+            user_input: components["schemas"]["UserInput"];
         };
         /** @description What an agent gets on one server. */
         McpServerAccess: {
@@ -5102,6 +5104,7 @@ export interface components {
             enabled?: boolean | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             url?: string | null;
+            user_input?: components["schemas"]["UserInput"] | null;
         };
         /** @description One server, as the views that span servers name it. */
         McpServerRef: {
@@ -7298,6 +7301,20 @@ export interface components {
             users: number;
             /** Format: int64 */
             workload_identities: number;
+        };
+        /** @description What a server may ask the agent's user through Smith MCP: forms, and links to the listed hosts. */
+        UserInput: {
+            /**
+             * @description Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
+             *     object replaces the stored one whole, so leaving it out never turns it off unnoticed.
+             */
+            dynamic_skills: boolean;
+            /** @description Pass the server's forms on (a form asking for a credential is always refused). */
+            forms: boolean;
+            /** @description `example.com` or `*.example.com` (any name under it), lowercase, at most 50. */
+            link_domains: string[];
+            /** @description Pass the server's links on, to the hosts in `link_domains` only. */
+            links: boolean;
         };
         /** @description One secret version, by id. */
         VersionRef: {

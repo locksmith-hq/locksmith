@@ -2,13 +2,19 @@
 //! (T8 design decisions 1 to 3). Both routes are `/internal/v1`, reachable only with the gateway
 //! service token, and scoped to the org the gateway names.
 //!
+//! A session is one connection (agent data model v2, slice V3): the token chain one credential
+//! started. The token mint opens it ([`open_for_token`]) and a refresh with the same credential
+//! moves it to the new token, so one MCP client connection is one session however often it
+//! refreshes and whatever it uses.
+//!
 //! `POST /internal/v1/agent-sessions` is the gateway's heartbeat: every few seconds it sends the
-//! sessions it saw since the last one, each keyed by the agent token's `jti`, a kind and a slug.
-//! A session seen for the first time is opened; a known one has its `last_seen_at` moved on. A
-//! revoked session is never revived: its row keeps `revoked_at`, and the gateway refuses the
-//! token anyway. The console reads the rows (NestJS `GET /v1/agent-sessions`): a session is live
-//! while it is unrevoked and its 15-minute token may still be valid, and ended sessions stay
-//! listed for a day.
+//! uses it saw since the last one, each keyed by the agent token's `jti`, a kind and a slug. The
+//! use lands on the token's session (by its current or previous token id), which has its
+//! `last_seen_at` moved on and the kind and slug noted in `used`; a token the mint did not record
+//! (minted before slice V3) gets a session of its own. A revoked session is never revived: its row
+//! keeps `revoked_at`, and the gateway refuses the token anyway. The console reads the rows
+//! (`GET /v1/agent-sessions`): a session is live while it is unrevoked and its newest token may
+//! still be valid, and ended sessions stay listed for a day.
 //!
 //! `GET /internal/v1/agent-access` is what the gateway checks right after verifying an agent
 //! token, before any grant lookup or decrypt: whether the org's agents are paused, and which
@@ -72,6 +78,14 @@ pub struct SessionReport {
     pub items: Vec<ReportedSession>,
 }
 
+/// How long after its newest token expired a credential's session can still be continued by a
+/// new token: a client that refreshes late (after a 401) keeps its session, one that comes back
+/// later starts a new one.
+const CHAIN_GRACE_SECONDS: f64 = 15.0 * 60.0;
+
+/// Most entries of a session's `used` list (`kind:slug`), as the table's check allows.
+const MAX_USED: i32 = 16;
+
 /// Lowercase letters, digits, `-`, `_` and `.`, 1 to `max` characters: a kind or a binding slug.
 fn label(s: &str, max: usize) -> bool {
     !s.is_empty()
@@ -87,7 +101,7 @@ fn label(s: &str, max: usize) -> bool {
     operation_id = "report_agent_sessions",
     tag = "internal",
     summary = "Report the agent sessions the gateway saw (gateway only)",
-    description = "Opens a session the first time a (`token_jti`, `kind`, `slug`) is reported and moves its `last_seen_at` on afterwards. A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
+    description = "Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agents' org (the tokens' `org`)"),
     ),
@@ -129,27 +143,22 @@ pub async fn report(
                         .user_agent
                         .as_deref()
                         .and_then(|u| agent_profile::clean(u, agent_profile::USER_AGENT_MAX));
-                    // Opened the first time, moved on afterwards (one row per token, kind and
-                    // slug, 0046). Inserted only for an agent of this org (row-level security
-                    // scopes the select), so a deleted agent's session is skipped, not an error.
-                    sql::query(
-                        "INSERT INTO agent_sessions \
-                           (org_id, agent_id, token_jti, kind, slug, calls, ip, user_agent) \
-                         SELECT $1, a.id, $3, $4, $5, $6, $7, $8 FROM agents a WHERE a.id = $2 \
-                         ON CONFLICT (org_id, token_jti, kind, slug) DO UPDATE \
-                           SET last_seen_at = now(), calls = agent_sessions.calls + excluded.calls, \
-                               ip = coalesce(excluded.ip, agent_sessions.ip), \
-                               user_agent = coalesce(excluded.user_agent, agent_sessions.user_agent)",
+                    // The token's session, opened here for a token the mint did not record.
+                    // Only for an agent of this org (row-level security scopes the select), so a
+                    // deleted agent's session is skipped, not an error.
+                    touch(
+                        &mut *c,
+                        org_id,
+                        s.agent_id,
+                        s.token_jti,
+                        Touch {
+                            used: Some(format!("{}:{}", s.kind, s.slug)),
+                            calls,
+                            ip: ip.clone(),
+                            user_agent: ua.clone(),
+                            open: true,
+                        },
                     )
-                    .bind(org_id)
-                    .bind(s.agent_id)
-                    .bind(s.token_jti)
-                    .bind(&s.kind)
-                    .bind(&s.slug)
-                    .bind(calls)
-                    .bind(&ip)
-                    .bind(&ua)
-                    .execute(&mut *c)
                     .await?;
                     agent_profile::record_use(
                         &mut *c,
@@ -195,12 +204,129 @@ impl SessionUse {
     }
 }
 
-/// Tag `event` with the id of the session the agent's token `token_jti` opened for `used`, opening
-/// that session when this event is its first sign (the heartbeat only follows every few seconds).
-/// With no `used` (a refusal before any use is known), the token's most recently seen session is
-/// named, and none is opened. Nothing is tagged without a `jti`, for an agent that is not in the
-/// org, or for a `jti` that belongs to another agent. The ledger gets the session's id only, never
-/// the token or its `jti`.
+/// What a heartbeat or a gateway event does to the session of a token.
+struct Touch {
+    /// `kind:slug` to note in `used`.
+    used: Option<String>,
+    calls: i64,
+    ip: Option<String>,
+    user_agent: Option<String>,
+    /// Open a session for a token that has none (a token minted before slice V3).
+    open: bool,
+}
+
+/// The session of the agent's token `jti` (its current or previous token), with the use noted.
+/// `None` when the token has no session and `open` is off, or the agent is not in the org.
+async fn touch(
+    c: &mut sqlx_postgres::PgConnection,
+    org_id: Uuid,
+    agent_id: Uuid,
+    jti: Uuid,
+    t: Touch,
+) -> sql::Result<Option<Uuid>> {
+    // Noted once, while there is room.
+    let found: Option<Uuid> = sql::query_scalar(
+        "UPDATE agent_sessions SET last_seen_at = now(), calls = calls + $4, \
+           ip = coalesce($5, ip), user_agent = coalesce($6, user_agent), \
+           used = CASE WHEN $7::text IS NULL OR $7 = ANY(used) OR cardinality(used) >= $8 THEN used \
+                       ELSE array_append(used, $7) END \
+         WHERE org_id = $1 AND agent_id = $2 AND (token_jti = $3 OR previous_jti = $3) \
+         RETURNING id",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .bind(jti)
+    .bind(t.calls)
+    .bind(&t.ip)
+    .bind(&t.user_agent)
+    .bind(&t.used)
+    .bind(MAX_USED)
+    .fetch_optional(&mut *c)
+    .await?;
+    if found.is_some() || !t.open {
+        return Ok(found);
+    }
+    // A concurrent heartbeat may open it first: then this one lands on that row.
+    sql::query_scalar(
+        "INSERT INTO agent_sessions \
+           (org_id, agent_id, token_jti, calls, ip, user_agent, used, expires_at, acting_user_id) \
+         SELECT $1, a.id, $3, $4, $5, $6, coalesce(array_remove(ARRAY[$7::text], NULL), '{}'), \
+                now() + interval '15 minutes', a.owner_user_id \
+         FROM agents a WHERE a.id = $2 \
+         ON CONFLICT (org_id, token_jti) DO UPDATE \
+           SET last_seen_at = now(), calls = agent_sessions.calls + excluded.calls \
+           WHERE agent_sessions.agent_id = excluded.agent_id \
+         RETURNING id",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .bind(jti)
+    .bind(t.calls)
+    .bind(&t.ip)
+    .bind(&t.user_agent)
+    .bind(&t.used)
+    .fetch_optional(c)
+    .await
+}
+
+/// Record the token the mint just issued on its session. With `credential` and `chain`, the
+/// credential's newest open session that has not been over for longer than a token's lifetime
+/// moves to the new token (a refresh of the same connection; the replaced token stays recognised
+/// as `previous_jti` until it expires); otherwise, and for a new sign-in or a workload or platform
+/// proof (every run is its own connection), a new session starts. Returns the session's id, or
+/// `None` for an agent that is not in the org.
+pub(super) async fn open_for_token(
+    c: &mut sqlx_postgres::PgConnection,
+    org_id: Uuid,
+    agent_id: Uuid,
+    credential: Option<Uuid>,
+    chain: bool,
+    jti: Uuid,
+    expires_at: time::OffsetDateTime,
+) -> sql::Result<Option<Uuid>> {
+    if let (Some(credential), true) = (credential, chain) {
+        let continued: Option<Uuid> = sql::query_scalar(
+            "UPDATE agent_sessions SET previous_jti = token_jti, token_jti = $4, expires_at = $5 \
+             WHERE id = ( \
+               SELECT id FROM agent_sessions \
+               WHERE org_id = $1 AND agent_id = $2 AND credential_id = $3 AND revoked_at IS NULL \
+                 AND expires_at > now() - make_interval(secs => $6) \
+               ORDER BY expires_at DESC, id LIMIT 1 FOR UPDATE) \
+             RETURNING id",
+        )
+        .bind(org_id)
+        .bind(agent_id)
+        .bind(credential)
+        .bind(jti)
+        .bind(expires_at)
+        .bind(CHAIN_GRACE_SECONDS)
+        .fetch_optional(&mut *c)
+        .await?;
+        if continued.is_some() {
+            return Ok(continued);
+        }
+    }
+    sql::query_scalar(
+        "INSERT INTO agent_sessions \
+           (org_id, agent_id, token_jti, credential_id, expires_at, acting_user_id) \
+         SELECT $1, a.id, $3, $4, $5, a.owner_user_id FROM agents a WHERE a.id = $2 \
+         RETURNING id",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .bind(jti)
+    .bind(credential)
+    .bind(expires_at)
+    .fetch_optional(c)
+    .await
+}
+
+/// Tag `event` with the id of the session of the agent's token `token_jti`, noting `used` on it and
+/// opening a session for a token that has none when this event is its first sign (the heartbeat
+/// only follows every few seconds). With no `used` (a refusal before any use is known), the
+/// token's session is named if it has one, and none is opened. Nothing is tagged without a `jti`,
+/// for an agent that is not in the org, or for a `jti` that belongs to another agent. The ledger
+/// gets the session's id only, never the token or its `jti`.
 pub async fn tag_event(
     c: &mut sqlx_postgres::PgConnection,
     org_id: Uuid,
@@ -212,37 +338,21 @@ pub async fn tag_event(
     let Some(jti) = token_jti else {
         return Ok(());
     };
-    let id: Option<Uuid> = match used {
-        Some(u) => {
-            sql::query_scalar(
-                "INSERT INTO agent_sessions (org_id, agent_id, token_jti, kind, slug) \
-                 SELECT $1, a.id, $3, $4, $5 FROM agents a WHERE a.id = $2 \
-                 ON CONFLICT (org_id, token_jti, kind, slug) DO UPDATE \
-                   SET last_seen_at = agent_sessions.last_seen_at \
-                   WHERE agent_sessions.agent_id = excluded.agent_id \
-                 RETURNING id",
-            )
-            .bind(org_id)
-            .bind(agent_id)
-            .bind(jti)
-            .bind(u.kind)
-            .bind(u.slug)
-            .fetch_optional(c)
-            .await?
-        }
-        None => {
-            sql::query_scalar(
-                "SELECT id FROM agent_sessions \
-                 WHERE org_id = $1 AND agent_id = $2 AND token_jti = $3 \
-                 ORDER BY last_seen_at DESC, id LIMIT 1",
-            )
-            .bind(org_id)
-            .bind(agent_id)
-            .bind(jti)
-            .fetch_optional(c)
-            .await?
-        }
-    };
+    let open = used.is_some();
+    let id = touch(
+        c,
+        org_id,
+        agent_id,
+        jti,
+        Touch {
+            used: used.map(|u| format!("{}:{}", u.kind, u.slug)),
+            calls: 0,
+            ip: None,
+            user_agent: None,
+            open,
+        },
+    )
+    .await?;
     if let Some(id) = id {
         event.attrs = std::mem::take(&mut event.attrs).id(ls_audit::attr::SESSION_ID, id);
     }
@@ -308,10 +418,12 @@ pub async fn access(
                 // A revoked `jti` stays listed for an hour: an agent token lives 15 minutes
                 // (`ls_agent_token::DEFAULT_TTL`) plus 30 seconds of leeway, so an hour covers
                 // every token that can still verify.
+                // Both tokens of a session: its newest and the one a refresh just replaced.
                 let revoked_jtis: Vec<Uuid> = sql::query_scalar(
-                    "SELECT DISTINCT token_jti FROM agent_sessions \
-                     WHERE org_id = $1 AND revoked_at > now() - interval '1 hour' \
-                     ORDER BY token_jti",
+                    "SELECT DISTINCT j FROM agent_sessions, \
+                       unnest(ARRAY[token_jti, previous_jti]) AS j \
+                     WHERE org_id = $1 AND revoked_at > now() - interval '1 hour' AND j IS NOT NULL \
+                     ORDER BY j",
                 )
                 .bind(org_id)
                 .fetch_all(&mut *c)

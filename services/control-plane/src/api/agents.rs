@@ -1230,9 +1230,26 @@ pub(super) async fn mint_for(
         }
     }
     match (found, verified) {
-        (_, true) => signer
-            .mint(agent_id, org_id, OffsetDateTime::now_utc())
-            .map_err(|_| Outcome::Internal),
+        (_, true) => {
+            let token = signer
+                .mint(agent_id, org_id, OffsetDateTime::now_utc())
+                .map_err(|_| Outcome::Internal)?;
+            // The connection's session: a refresh with the same credential continues it.
+            let (jti, expires_at) = (token.jti, token.expires_at);
+            state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        super::agent_sessions::open_for_token(
+                            c, org_id, agent_id, credential, true, jti, expires_at,
+                        )
+                        .await
+                    })
+                })
+                .await
+                .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+            Ok(token)
+        }
         (true, false) => Err(Outcome::WrongSecret),
         (false, false) => Err(Outcome::UnknownAgent),
     }

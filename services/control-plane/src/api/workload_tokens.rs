@@ -266,7 +266,7 @@ async fn run(
     match outcome {
         Ok(minted) => {
             // The token is only returned once the exchange is on the ledger (fail closed).
-            record_exchanged(state, org_id, policy_id, &policy, &recorded).await?;
+            record_exchanged(state, org_id, policy_id, &policy, &recorded, &minted).await?;
             Ok(minted)
         }
         Err(denial) => {
@@ -328,9 +328,11 @@ async fn record_exchanged(
     policy_id: Uuid,
     policy: &Policy,
     claims: &[(String, String)],
+    minted: &ls_agent_token::MintedToken,
 ) -> Result<(), Denial> {
     let event =
         audit::workload_identity_exchanged(policy_id, policy.agent_id, &policy.issuer, claims);
+    let (agent_id, jti, expires_at) = (policy.agent_id, minted.jti, minted.expires_at);
     state
         .db()
         .with_org(org_id, move |c| {
@@ -344,6 +346,19 @@ async fn record_exchanged(
                 .bind(policy_id)
                 .bind(LAST_USED_THROTTLE_SECS as f64)
                 .execute(&mut *c)
+                .await?;
+                // Every run is a connection of its own: a new session on the mapping's
+                // `workload` credential.
+                let credential: Option<Uuid> = sql::query_scalar(
+                    "SELECT id FROM agent_credentials WHERE workload_identity_id = $1 \
+                       AND kind = 'workload' AND revoked_at IS NULL",
+                )
+                .bind(policy_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                super::agent_sessions::open_for_token(
+                    &mut *c, org_id, agent_id, credential, false, jti, expires_at,
+                )
                 .await?;
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>(())

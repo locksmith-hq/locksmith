@@ -1807,8 +1807,8 @@ export function AgentSessions(_: ScreenProps) {
                   {sessions.map((x) => (
                     <TableRow key={x.id}>
                       <TableCell className="font-semibold">{x.agent_name}</TableCell>
-                      <TableCell>{x.kind}</TableCell>
-                      <TableCell className="font-mono text-xs">{x.slug}</TableCell>
+                      <TableCell>{[...new Set(x.used.map((u) => u.kind))].join(", ")}</TableCell>
+                      <TableCell className="font-mono text-xs">{x.used.map((u) => u.slug).join(", ")}</TableCell>
                       <TableCell className="font-mono text-xs whitespace-nowrap">{x.started_at}</TableCell>
                       <TableCell className="font-mono text-xs whitespace-nowrap">{x.last_seen_at}</TableCell>
                       <TableCell className="text-right">
@@ -1817,7 +1817,7 @@ export function AgentSessions(_: ScreenProps) {
                           variant="ghost"
                           size="sm"
                           className="text-(--destructive-text)"
-                          aria-label={`Revoke ${x.agent_name} ${x.kind} session`}
+                          aria-label={`Revoke ${x.agent_name} ${x.used[0]?.kind ?? ""} session`.replace("  ", " ")}
                           onClick={() => void run(() => client.revokeAgentSession(x.id))}
                         >
                           Revoke

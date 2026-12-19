@@ -684,6 +684,21 @@ async fn workload_exchange_reads_the_workload_credential() {
     let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
     assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
     assert_eq!(live().await, [(false, true)]);
+    // Every run is its own connection (slice V3): each exchange opens a session on the credential. The replay guard
+    // refuses the same token twice, so the second run brings its own token.
+    let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    let mut c = f.pg.admin().await;
+    let sessions: i64 = sql::query_scalar(
+        "SELECT count(*) FROM agent_sessions s JOIN agent_credentials cr ON cr.id = s.credential_id \
+         WHERE s.agent_id = $1 AND cr.kind = 'workload'",
+    )
+    .bind(f.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(sessions, 2);
 
     // A revoked credential stops the exchange though the policy stays.
     let mut c = f.pg.admin().await;

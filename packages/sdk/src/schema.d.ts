@@ -106,7 +106,7 @@ export interface paths {
         put?: never;
         /**
          * Report the agent sessions the gateway saw (gateway only)
-         * @description Opens a session the first time a (`token_jti`, `kind`, `slug`) is reported and moves its `last_seen_at` on afterwards. A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
+         * @description Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
          */
         post: operations["report_agent_sessions"];
         delete?: never;
@@ -3914,7 +3914,10 @@ export interface components {
         AgentScopeGrantList: {
             items: components["schemas"]["AgentScopeGrant"][];
         };
-        /** @description One agent session as the gateway reported it: live, or ended in the last day. */
+        /**
+         * @description One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
+         *     in the last day.
+         */
         AgentSession: {
             agent_id: string;
             agent_name: string;
@@ -3924,14 +3927,18 @@ export interface components {
              */
             calls: number;
             /**
+             * @description How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
+             *     `public_key`. `null` for a session the gateway saw before its token was recorded.
+             */
+            credential_kind: string | null;
+            /**
              * Format: date-time
              * @description When it was revoked, or when its token expired; `null` while live.
              */
             ended_at: string | null;
             /**
              * Format: date-time
-             * @description When the session's token expires at the latest (when the gateway first saw it, plus a
-             *     token's lifetime).
+             * @description When the session's newest token expires; a refresh moves it on.
              */
             expires_at: string;
             /** @description The session's public id (`se_` and 14 characters). */
@@ -3941,15 +3948,13 @@ export interface components {
              *     admin.
              */
             ip: string | null;
-            /** @description `http`, `git`, `aws`, `pg` or `mcp`. */
-            kind: string;
             /** Format: date-time */
             last_seen_at: string;
-            /** @description The secret id the session uses, or `agent` for the agent MCP endpoint. */
-            slug: string;
             /** Format: date-time */
             started_at: string;
             state: components["schemas"]["SessionState"];
+            /** @description What it used so far, in the order first used: at most 16. The session's actions are its audit events. */
+            used: components["schemas"]["SessionUsed"][];
             /**
              * @description The caller's `User-Agent` on the last call. `null` unless the reader is a workspace owner
              *     or admin.
@@ -7572,6 +7577,13 @@ export interface components {
         };
         /** @enum {string} */
         SessionState: "live" | "expired" | "revoked";
+        /** @description One thing a session used. */
+        SessionUsed: {
+            /** @description `http`, `git`, `aws`, `pg` or `mcp`. */
+            kind: string;
+            /** @description The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone. */
+            slug: string;
+        };
         /** @description The token from the setup link. It travels in the body, never a query string. No `Debug`. */
         SetupClaim: {
             /** Format: password */

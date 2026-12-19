@@ -324,6 +324,7 @@ async fn run(
     // The token is only returned once the sign-in is on the ledger (fail closed).
     let event = audit::workload_identity_exchanged(reg.id, agent_id, &issuer, &pairs);
     let policy_id = reg.id;
+    let (jti, token_expires_at) = (minted.jti, minted.expires_at);
     state
         .db()
         .with_org(org_id, move |c| {
@@ -334,6 +335,25 @@ async fn run(
                 )
                 .bind(policy_id)
                 .execute(&mut *c)
+                .await?;
+                // Every platform proof is a connection of its own: a new session on the
+                // platform credential.
+                let credential: Option<Uuid> = sql::query_scalar(
+                    "SELECT id FROM agent_credentials WHERE agent_id = $1 AND kind = 'platform' \
+                       AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                super::agent_sessions::open_for_token(
+                    &mut *c,
+                    org_id,
+                    agent_id,
+                    credential,
+                    false,
+                    jti,
+                    token_expires_at,
+                )
                 .await?;
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>(())

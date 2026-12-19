@@ -590,6 +590,142 @@ async fn enrollment_secrets_are_agent_credentials() {
     );
 }
 
+/// A session row: id, `token_jti`, `previous_jti`, `credential_id`, calls, revoked.
+type SessionRow = (Uuid, Uuid, Option<Uuid>, Option<Uuid>, i64, bool);
+
+/// The `jti` of an agent token, read from its claims (the test signs nothing).
+fn jti_of(token: &str) -> Uuid {
+    let claims = token.split('.').nth(1).unwrap();
+    let raw = URL_SAFE_NO_PAD.decode(claims).unwrap();
+    let v: Value = serde_json::from_slice(&raw).unwrap();
+    v["jti"].as_str().unwrap().parse().unwrap()
+}
+
+/// Agent data model v2, slice V3: a session is one connection. The token mint opens it on the credential, a new
+/// token with the same credential continues it (the replaced token stays known as `previous_jti`, so a late
+/// heartbeat for it lands on the same row), revoking it refuses both of its tokens, and the next token after a revoke
+/// or with a new credential starts a new session.
+#[tokio::test]
+async fn a_session_is_one_connection_through_every_refresh() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "conn").await;
+    let sessions = async || -> Vec<SessionRow> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT s.id, s.token_jti, s.previous_jti, s.credential_id, s.calls, s.revoked_at IS NOT NULL \
+             FROM agent_sessions s WHERE s.agent_id = $1 ORDER BY s.started_at, s.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let live_credential = async || -> Uuid {
+        let mut c = f.pg.admin().await;
+        let id = sql::query_scalar(
+            "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(agent)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        id
+    };
+    let token = async |secret: &str| -> Uuid {
+        let r = mint(&f.app, secret).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        jti_of(r.body["access_token"].as_str().unwrap())
+    };
+    let heartbeat = async |jti: Uuid| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": jti, "kind": "http", "slug": "api",
+                                  "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+
+    // The first token opens the session on the live credential.
+    let credential = live_credential().await;
+    let first = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1);
+    assert_eq!((s[0].1, s[0].2, s[0].3), (first, None, Some(credential)));
+
+    // A refresh continues it; a heartbeat for either token lands on it.
+    let second = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!((s[0].1, s[0].2), (second, Some(first)));
+    heartbeat(first).await;
+    heartbeat(second).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[0].4), (1, 2));
+
+    // Revoked: both tokens are refused.
+    let session_p = f.pg.public_id("agent_sessions", s[0].0).await;
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-sessions/{session_p}/revoke"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    let mut revoked: Vec<Uuid> =
+        serde_json::from_value(access.body["revoked_jtis"].clone()).unwrap();
+    revoked.sort_unstable();
+    let mut both = vec![first, second];
+    both.sort_unstable();
+    assert_eq!(revoked, both);
+
+    // The next token is a new connection; so is a token from a new credential.
+    let third = token(&secret).await;
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fourth = token(&new_secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 3, "{s:?}");
+    assert_eq!((s[1].1, s[1].3), (third, Some(credential)));
+    assert_eq!((s[2].1, s[2].3), (fourth, Some(live_credential().await)));
+    assert!(s[0].5 && !s[1].5 && !s[2].5);
+
+    // A token the mint never recorded (minted before this slice) gets a session of its own from the heartbeat.
+    heartbeat(Uuid::now_v7()).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[3].3), (4, None));
+}
+
 /// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
 /// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
 /// outside it and survives rotation.

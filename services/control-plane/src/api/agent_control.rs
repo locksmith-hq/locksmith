@@ -30,11 +30,6 @@ use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind as PublicKind;
 
-/// An agent token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). A session is live while it
-/// is not revoked and its token may still be valid: the gateway first saw the token less than a
-/// token's lifetime ago. The gateway reports a session only when the agent uses it, so "seen in
-/// the last few seconds" would hide an agent that is between calls.
-const TOKEN_SECONDS: i64 = 900;
 /// Ended sessions stay listed for a day, so a call made a while ago still shows which session
 /// made it.
 const RECENT_SECONDS: i64 = 24 * 60 * 60;
@@ -53,17 +48,29 @@ pub enum SessionState {
     Revoked,
 }
 
-/// One agent session as the gateway reported it: live, or ended in the last day.
+/// One thing a session used.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionUsed {
+    /// `http`, `git`, `aws`, `pg` or `mcp`.
+    pub kind: String,
+    /// The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone.
+    pub slug: String,
+}
+
+/// One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
+/// in the last day.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentSession {
     /// The session's public id (`se_` and 14 characters).
     pub id: String,
     pub agent_id: Uuid,
     pub agent_name: String,
-    /// `http`, `git`, `aws`, `pg` or `mcp`.
-    pub kind: String,
-    /// The secret id the session uses, or `agent` for the agent MCP endpoint.
-    pub slug: String,
+    /// What it used so far, in the order first used: at most 16. The session's actions are its audit events.
+    pub used: Vec<SessionUsed>,
+    /// How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
+    /// `public_key`. `null` for a session the gateway saw before its token was recorded.
+    #[schema(required = true)]
+    pub credential_kind: Option<String>,
     pub state: SessionState,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -71,8 +78,7 @@ pub struct AgentSession {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_seen_at: OffsetDateTime,
-    /// When the session's token expires at the latest (when the gateway first saw it, plus a
-    /// token's lifetime).
+    /// When the session's newest token expires; a refresh moves it on.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub expires_at: OffsetDateTime,
@@ -172,24 +178,28 @@ async fn read_sessions(
                 };
                 let rows = sql::query(concat!(
                     // A slug that is a secret's uuid is shown as its public id, or `unknown` once it names no row.
-                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, \
-                     CASE WHEN s.slug ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
-                          THEN coalesce((SELECT p.public_id FROM public_ids p WHERE p.id = s.slug::uuid), 'unknown') \
-                          ELSE s.slug END AS slug, s.started_at, \
+                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, \
+                     ARRAY(SELECT split_part(u, ':', 1) || ':' || CASE \
+                       WHEN split_part(u, ':', 2) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+                       THEN coalesce((SELECT p.public_id FROM public_ids p WHERE p.id = split_part(u, ':', 2)::uuid), \
+                                     'unknown') \
+                       ELSE split_part(u, ':', 2) END \
+                       FROM unnest(s.used) WITH ORDINALITY AS x(u, n) ORDER BY n) AS used, \
+                     cr.kind AS credential_kind, s.started_at, s.expires_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
-                     s.started_at > now() - make_interval(secs => $1) AS live \
+                     s.expires_at > now() AS live \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
-                     WHERE ($5::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $2) \
-                            OR s.public_id = $5) \
-                       AND ($4::text[] IS NULL OR 'agent:' || s.agent_id = ANY($4)) \
-                       AND ($5::text IS NOT NULL OR NOT ",
+                     LEFT JOIN agent_credentials cr ON cr.org_id = s.org_id AND cr.id = s.credential_id \
+                     WHERE ($4::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $1) \
+                            OR s.public_id = $4) \
+                       AND ($3::text[] IS NULL OR 'agent:' || s.agent_id = ANY($3)) \
+                       AND ($4::text IS NOT NULL OR NOT ",
                     // The list leaves out a removed member's agents (the gateway refuses them), so
                     // their sessions leave the live counts; the session page still opens by id.
                     agent_rights::agent_person_left!(),
-                    ") ORDER BY s.last_seen_at DESC, s.id LIMIT $3",
+                    ") ORDER BY s.last_seen_at DESC, s.id LIMIT $2",
                 ))
-                .bind(TOKEN_SECONDS as f64)
                 .bind(RECENT_SECONDS as f64)
                 .bind(MAX_LISTED)
                 .bind(own)
@@ -199,7 +209,7 @@ async fn read_sessions(
                 rows.iter()
                     .map(|r| {
                         let started_at = utc(r, "started_at")?;
-                        let expires_at = started_at + Duration::seconds(TOKEN_SECONDS);
+                        let expires_at = utc(r, "expires_at")?;
                         let revoked_at = r
                             .try_get::<Option<OffsetDateTime>, _>("revoked_at")?
                             .map(|t| t.to_offset(time::UtcOffset::UTC));
@@ -217,8 +227,18 @@ async fn read_sessions(
                             id: r.try_get("public_id")?,
                             agent_id: r.try_get("agent_id")?,
                             agent_name: r.try_get("agent_name")?,
-                            kind: r.try_get("kind")?,
-                            slug: r.try_get("slug")?,
+                            used: r
+                                .try_get::<Vec<String>, _>("used")?
+                                .into_iter()
+                                .map(|u| {
+                                    let (kind, slug) = u.split_once(':').unwrap_or((&u, ""));
+                                    SessionUsed {
+                                        kind: kind.to_owned(),
+                                        slug: slug.to_owned(),
+                                    }
+                                })
+                                .collect(),
+                            credential_kind: r.try_get("credential_kind")?,
                             state,
                             started_at,
                             last_seen_at: utc(r, "last_seen_at")?,
@@ -236,9 +256,9 @@ async fn read_sessions(
         .await
 }
 
-/// Revokes the session's token (live or expired: an expired token is refused anyway). Every
-/// session of that token (it may be in use for several kinds) is marked, so the console stops
-/// listing all of them as live. A session that is already revoked or unknown is a `404`.
+/// Revokes the session: its tokens (the newest and the one a refresh just replaced) are refused,
+/// live or expired. The agent may sign in again, which starts a new session. A session that is
+/// already revoked or unknown is a `404`.
 #[utoipa::path(
     post,
     path = "/v1/agent-sessions/{session_id}/revoke",
@@ -262,22 +282,20 @@ pub async fn revoke(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let session_id = PublicKind::Session.resolve(c, &session_id).await?;
-                let row = sql::query(
-                    "SELECT agent_id, token_jti FROM agent_sessions \
-                     WHERE id = $1 AND revoked_at IS NULL",
+                let agent_id: Uuid = sql::query_scalar(
+                    "SELECT agent_id FROM agent_sessions WHERE id = $1 AND revoked_at IS NULL",
                 )
                 .bind(session_id)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                let agent_id: Uuid = row.try_get("agent_id")?;
-                let token_jti: Uuid = row.try_get("token_jti")?;
                 agent_rights::require_own_agent(c, &org, agent_id).await?;
                 sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE token_jti = $1 AND revoked_at IS NULL",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 \
+                     WHERE id = $1 AND revoked_at IS NULL",
                 )
-                .bind(token_jti)
+                .bind(session_id)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 let event = audit::session_revoked(org.actor(), agent_id, session_id);
@@ -317,12 +335,10 @@ pub async fn revoke_all(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let n = sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE revoked_at IS NULL AND token_jti IN ( \
-                       SELECT token_jti FROM agent_sessions WHERE revoked_at IS NULL \
-                       AND started_at > now() - make_interval(secs => $1))",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $1 \
+                     WHERE revoked_at IS NULL AND expires_at > now()",
                 )
-                .bind(TOKEN_SECONDS as f64)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?
                 .rows_affected();
@@ -586,12 +602,11 @@ pub async fn block(
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
                 sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE agent_id = $1 AND revoked_at IS NULL \
-                     AND started_at > now() - make_interval(secs => $2)",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 \
+                     WHERE agent_id = $1 AND revoked_at IS NULL AND expires_at > now()",
                 )
                 .bind(agent_id)
-                .bind(TOKEN_SECONDS as f64)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 let event = audit::agent_blocked(org.actor(), agent_id, true);
@@ -756,12 +771,12 @@ pub async fn block_member(
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
                 sql::query(concat!(
-                    "UPDATE agent_sessions SET revoked_at = now() WHERE agent_id IN (",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 WHERE agent_id IN (",
                     person_agents!(),
-                    ") AND revoked_at IS NULL AND started_at > now() - make_interval(secs => $2)"
+                    ") AND revoked_at IS NULL AND expires_at > now()"
                 ))
                 .bind(member)
-                .bind(TOKEN_SECONDS as f64)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 let event = audit::member_agents_blocked(org.actor(), org.org_id, member, true);

@@ -149,8 +149,12 @@ export interface Session {
   expires: number;
   state: "active" | "revoked" | "expired";
   endedAt?: number;
-  /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`); unset on sample rows. */
+  /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`): its first use; unset on sample rows. */
   kind?: string;
+  /** Every kind of use the session made, in the order first used; unset on sample rows. */
+  kinds?: string[];
+  /** How the agent authenticated for this connection (`secret`, `oauth`, `workload`, `platform`, `public_key`). */
+  credential?: string | null;
   /** Calls the gateway counted, and the caller's last address and User-Agent (admins only); unset on sample rows. */
   calls?: number;
   ip?: string | null;

@@ -1,63 +1,58 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
+import type { Agent } from "../data";
 
-// `write` stands in for the API: `answer` is what the call resolves to, `refuse` makes it fail.
-const calls: string[] = [];
-let refuse = false;
-vi.mock("../live", () => ({
-  isLive: () => true,
-  write: (call: (r: unknown) => Promise<unknown>, local: (x?: unknown) => void, fail: (m: string) => void) => {
-    const r = {
-      blockAgent: (name: string, end: unknown) => (calls.push(`block ${name} ${JSON.stringify(end)}`), null),
-      unblockAgent: (name: string) => (calls.push(`unblock ${name}`), null),
-    };
-    void call(r as never);
-    if (refuse) fail("refused");
-    else local({ blocked: true, until: null });
-  },
-}));
+vi.mock("../live", () => ({ isLive: () => true, write: vi.fn() }));
 
-const { AgentTable } = await import("./platformMcp");
-const { agents } = await import("../data");
-const { blockOf } = await import("../AgentBlock");
+const { AgentControl, AgentTable } = await import("./platformMcp");
 
-beforeEach(() => {
-  calls.length = 0;
-  refuse = false;
-  for (const a of agents) {
-    a.block = null;
-    if (a.profile) a.profile = { ...a.profile, block: null };
-  }
+const agent = (block: Agent["block"]): Agent => ({
+  name: "ci",
+  description: "",
+  icon: "s_claude",
+  machine: "",
+  enrolled: 0,
+  lastSeen: 0,
+  block,
 });
+const show = (a: Agent) => {
+  const control = { list: [a], block: vi.fn(), unblock: vi.fn() };
+  render(
+    <AgentControl.Provider value={control}>
+      <AgentTable />
+    </AgentControl.Provider>,
+  );
+  return { control, sw: screen.getByRole("switch", { name: "ci may connect" }) };
+};
 
-test("turning an agent off blocks it until unblocked, and on again lifts the block", () => {
-  const a = agents[0]!;
-  render(<AgentTable />);
-  const sw = screen.getByRole("switch", { name: `${a.name} may connect` });
+test("turning an agent off asks first, then blocks it through the console until unblocked", async () => {
+  const { control, sw } = show(agent(null));
   expect(sw.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(sw);
-  expect(calls).toEqual([`block ${a.name} {"duration":"indefinite"}`]);
-  expect(sw.getAttribute("aria-checked")).toBe("false");
-  expect(blockOf(a)).toEqual({ until: null });
-  fireEvent.click(sw);
-  expect(calls[1]).toBe(`unblock ${a.name}`);
-  expect(sw.getAttribute("aria-checked")).toBe("true");
+  expect(control.block).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Block agent" }));
+  expect(control.block).toHaveBeenCalledWith("ci", { duration: "indefinite" });
 });
 
-test("a refused block leaves the agent shown as allowed", () => {
-  refuse = true;
-  const a = agents[0]!;
-  render(<AgentTable />);
-  const sw = screen.getByRole("switch", { name: `${a.name} may connect` });
+test("cancelling leaves the agent allowed", async () => {
+  const { control, sw } = show(agent(null));
   fireEvent.click(sw);
-  expect(sw.getAttribute("aria-checked")).toBe("true");
-  expect(blockOf(a)).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(control.block).not.toHaveBeenCalled();
 });
 
-test("an agent already blocked shows as not allowed", () => {
-  const a = agents[0]!;
-  if (a.profile) a.profile = { ...a.profile, block: { until: "2099-01-01T00:00:00Z" } };
-  else a.block = { until: "2099-01-01T00:00:00Z" };
-  render(<AgentTable />);
-  expect(screen.getByRole("switch", { name: `${a.name} may connect` }).getAttribute("aria-checked")).toBe("false");
+test("lifting a timed block asks first; a block until unblocked lifts at once", async () => {
+  const timed = show(agent({ until: "2099-01-01T00:00:00Z" }));
+  expect(timed.sw.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(timed.sw);
+  expect(timed.control.unblock).not.toHaveBeenCalled();
+  expect(await screen.findByText(/^Lift the block on ci until/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Unblock agent" }));
+  expect(timed.control.unblock).toHaveBeenCalledWith("ci");
+});
+
+test("a block until unblocked lifts without asking", () => {
+  const { control, sw } = show(agent({ until: null }));
+  fireEvent.click(sw);
+  expect(control.unblock).toHaveBeenCalledWith("ci");
 });

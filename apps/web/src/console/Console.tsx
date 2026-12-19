@@ -1516,7 +1516,7 @@ export function Console() {
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                       )
                     ) : HubPage ? (
-                      <HubPage sub={route[1]} say={say} />
+                      <HubPage sub={route[1]} say={say} agents={{ list: agents, block, unblock }} />
                     ) : page === "upgrade" && offersUpgrade() ? (
                       <Upgrade
                         plan={planOf[at]!}

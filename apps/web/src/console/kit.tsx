@@ -4,6 +4,8 @@
 import { Children, Fragment, createContext, useContext, useLayoutEffect, useSyncExternalStore } from "react";
 import { Loader } from "@locksmith-hq/ui/loader";
 import type { ComponentType, ReactNode } from "react";
+import type { Agent } from "./data";
+import type { BlockEnd } from "./AgentBlock";
 import { cn } from "cn";
 import { toast } from "sonner";
 import {
@@ -132,6 +134,8 @@ export interface PageProps {
   project?: string;
   sub?: string;
   say: (note: string) => void;
+  /** The console's agents with its own block and unblock, for a page that offers them (Connect AI tools). */
+  agents?: { list: Agent[]; block: (name: string, end: BlockEnd) => void; unblock: (name: string) => void };
 }
 export type Pages = Record<string, ComponentType<PageProps>>;
 

@@ -425,9 +425,11 @@ async fn give_agent_key(
     giver_manages: bool,
 ) -> Result<Option<AgentGrant>, ApiError> {
     let row = sql::query(concat!(
-        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at, created_by) \
-         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7) \
-         ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING RETURNING *) \
+        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+           expires_at, created_by) \
+         SELECT $1, $2, k.project_id, k.environment_id, k.id, 'relay', \
+           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7 FROM secrets k WHERE k.id = $3 \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
         " FROM g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id"
@@ -485,10 +487,11 @@ async fn give_agent_scope(
     reason: &str,
 ) -> Result<AgentScopeGrant, ApiError> {
     let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id, environment_id, \
+        "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, environment_id, mode, \
            includes_restricted, expires_at, reason, created_by) \
-         VALUES ($1, $2, $3, $4, $5, COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10) \
-         ON CONFLICT ON CONSTRAINT agent_scope_grants_target_key \
+         VALUES (new_public_id('sgr'), $1, $2, $3, $4, 'relay', $5, \
+           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10) \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key \
          DO UPDATE SET includes_restricted = EXCLUDED.includes_restricted, \
            expires_at = EXCLUDED.expires_at, reason = EXCLUDED.reason, \
            created_by = EXCLUDED.created_by, created_at = now() \
@@ -545,8 +548,8 @@ pub async fn list_scopes(
             Box::pin(async move {
                 let visible = agent_rights::visible_projects(c, &org, &access).await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
-                    "SELECT {SCOPE_COLS} FROM agent_scope_grants \
-                     WHERE ($1::uuid IS NULL OR agent_id = $1) \
+                    "SELECT {SCOPE_COLS} FROM agent_grants \
+                     WHERE secret_id IS NULL AND ($1::uuid IS NULL OR agent_id = $1) \
                      AND ($2::uuid[] IS NULL OR project_id = ANY($2)) ORDER BY id"
                 )))
                 .bind(filter.agent_id)
@@ -588,7 +591,8 @@ pub async fn revoke_scope(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let (agent_id, project_id, created_by): (Uuid, Uuid, Option<Uuid>) = sql::query_as(
-                    "SELECT agent_id, project_id, created_by FROM agent_scope_grants WHERE id = $1",
+                    "SELECT agent_id, project_id, created_by FROM agent_grants \
+                     WHERE id = $1 AND secret_id IS NULL",
                 )
                 .bind(grant_id)
                 .fetch_optional(&mut *c)
@@ -606,7 +610,7 @@ pub async fn revoke_scope(
                         return Err(ApiError::forbidden());
                     }
                 }
-                let n = sql::query("DELETE FROM agent_scope_grants WHERE id = $1")
+                let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND secret_id IS NULL")
                     .bind(grant_id)
                     .execute(&mut *c)
                     .await?

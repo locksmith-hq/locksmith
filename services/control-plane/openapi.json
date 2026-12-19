@@ -17942,6 +17942,7 @@
     },
     "/v1/agents/{agent_id}/grants": {
       "get": {
+        "description": "Grants on one key. A person's agent reaches only what its person may use now: its own grants while its person may use their keys, and, when it follows its person, relay use of every other key its person may use. Those are computed when read, never copied, and each is named by the key's own id; revoking one gives the agent the rest as grants of its own.",
         "operationId": "list_agent_grants",
         "parameters": [
           {

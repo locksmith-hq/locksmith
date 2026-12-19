@@ -2710,7 +2710,7 @@ async fn callers_of(
     .into_iter()
     .collect();
     let scoped: Vec<(Uuid, Uuid)> = sql::query_as(
-        "SELECT agent_id, project_id FROM agent_scope_grants WHERE agent_id = ANY($1) \
+        "SELECT agent_id, project_id FROM agent_grants WHERE secret_id IS NULL AND agent_id = ANY($1) \
            AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(agent_ids)
@@ -4069,7 +4069,7 @@ async fn map_agents(
                     .require(project, crate::project_access::ProjectRole::Viewer)?;
             }
             sql::query_as(agents_where!(
-                "WHERE EXISTS (SELECT 1 FROM agent_scope_grants g WHERE g.agent_id = a.id \
+                "WHERE EXISTS (SELECT 1 FROM agent_grants g WHERE g.secret_id IS NULL AND g.agent_id = a.id \
                      AND g.project_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())) \
                    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = $1 \
                      AND (m.user_id = p.connected_by OR m.group_id IN \

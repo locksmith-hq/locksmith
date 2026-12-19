@@ -11,6 +11,7 @@
 pub(crate) mod access_grants;
 mod agent_control;
 mod agent_profiles;
+mod agent_reach;
 mod agent_sessions;
 pub(crate) mod agent_sign_in;
 pub(crate) mod agents;

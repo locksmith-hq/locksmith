@@ -471,63 +471,83 @@ pub async fn person_caller(
     }))
 }
 
-/// Bring a person's agent's grants in line with what its person may use now (GP-2): grants the
-/// person no longer reaches are revoked, and an agent that follows its person gets relay grants
-/// for every secret it does not hold yet. Each change is a ledger event by the `policy` service.
-/// A service agent is left alone. Runs in the caller's tenant transaction.
-pub async fn sync_agent(
+/// What a user's agent may reach now (GP-2, agent data model v2 DM-3): `None` for a service agent, whose own grants
+/// decide. For a user's agent, the secrets its user may use now (none once the user has left) and whether it follows
+/// its user: an agent that follows gets relay use of every one of them, computed when it is read and never copied; an
+/// agent narrowed to some keys keeps only its own grants, and those too only while its user may use them.
+pub async fn person_reach(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,
     org_id: Uuid,
     agent_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<Option<(Vec<Uuid>, bool)>, ApiError> {
     let Some((user, follows)) = agent_person(c, agent_id).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let reach = match person_caller(c, org_id, user).await? {
         Some(caller) => usable_secrets(c, &Access::for_caller(source, caller)).await?,
         None => Vec::new(),
     };
-    let gone: Vec<Uuid> = sql::query_scalar(
-        "DELETE FROM agent_grants WHERE agent_id = $1 AND NOT (secret_id = ANY($2)) RETURNING id",
+    Ok(Some((reach, follows)))
+}
+
+/// The id of the relay use of `secret_id` a user's agent that follows its user gets from its user's access. It is no
+/// row of its own, so it is named by the key itself: the console shows it and revokes it by the key's id.
+pub fn computed_grant_id(_agent_id: Uuid, secret_id: Uuid) -> Uuid {
+    secret_id
+}
+
+/// Narrow a user's agent that follows its user to its own grants: it gets a relay grant of its own for every secret
+/// its user may use now except `except`, and stops following. Run when one of its grants is revoked, so it keeps the
+/// rest instead of getting that one back. Each grant made is a ledger event by the `policy` service. Answers whether
+/// it was narrowed: `false` for an agent that does not follow its user, or when `except` is not a secret its user may
+/// use (everything is left as it was).
+pub async fn narrow_to_own_grants(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    except: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let Some((reach, true)) = person_reach(c, source, org_id, agent_id).await? else {
+        return Ok(false);
+    };
+    if except.is_some_and(|e| !reach.contains(&e)) {
+        return Ok(false);
+    }
+    let added: Vec<(Uuid, Uuid)> = sql::query_as(
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode) \
+         SELECT $1, $2, s.project_id, s.environment_id, s.id, 'relay' FROM secrets s \
+         WHERE s.id = ANY($3) AND s.id IS DISTINCT FROM $4 \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING \
+         RETURNING id, secret_id",
     )
+    .bind(org_id)
     .bind(agent_id)
     .bind(&reach)
+    .bind(except)
     .fetch_all(&mut *c)
     .await?;
-    for grant_id in gone {
-        audit::append(
-            c,
-            org_id,
-            &audit::grant_revoked(POLICY_ACTOR, grant_id, agent_id),
-        )
-        .await?;
+    for (grant_id, secret_id) in added {
+        let event = audit::grant_created(
+            POLICY_ACTOR,
+            grant_id,
+            agent_id,
+            secret_id,
+            crate::api::agents::GrantMode::Relay.audit_code(),
+            None,
+        );
+        audit::append(c, org_id, &event).await?;
     }
-    if follows && !reach.is_empty() {
-        let added: Vec<(Uuid, Uuid)> = sql::query_as(
-            "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode) \
-             SELECT $1, $2, s, 'relay' FROM unnest($3::uuid[]) AS s \
-             ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING \
-             RETURNING id, secret_id",
-        )
-        .bind(org_id)
-        .bind(agent_id)
-        .bind(&reach)
-        .fetch_all(&mut *c)
-        .await?;
-        for (grant_id, secret_id) in added {
-            let event = audit::grant_created(
-                POLICY_ACTOR,
-                grant_id,
-                agent_id,
-                secret_id,
-                crate::api::agents::GrantMode::Relay.audit_code(),
-                None,
-            );
-            audit::append(c, org_id, &event).await?;
-        }
-    }
-    Ok(())
+    sql::query(
+        "INSERT INTO agent_profiles (org_id, agent_id, follows_person) VALUES ($1, $2, false) \
+         ON CONFLICT (org_id, agent_id) DO UPDATE SET follows_person = false",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .execute(&mut *c)
+    .await?;
+    Ok(true)
 }
 
 /// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
@@ -536,7 +556,7 @@ pub async fn sync_agent(
 /// keep relaying production values. Runs when either happens: `environment` names the newly tagged environment, or
 /// `None` covers every production environment. Only while `protect_production` is on; a grant whose giver is unknown
 /// (made by this policy service, or before givers were recorded with no person in the ledger) stays. A person's agent
-/// is left to [`sync_agent`]. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
+/// is left to [`person_reach`]: it never reaches more than its person. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
 ///
 /// The giver is judged by their role *now*, as the owner chose ("revoke grants from people who don't manage the
 /// project now"): a grant a manager gave stays only while they still manage the project or are still in the
@@ -551,26 +571,20 @@ pub async fn revoke_unmanaged_production_grants(
     if !enabled(c, PolicyKey::ProtectProduction).await? {
         return Ok(0);
     }
-    // (grant, agent, project, giver, is a scope grant) into production environments, service agents only: an agent
-    // with no person, by the same rule as [`agent_person`], read here for every grant at once.
-    let rows: Vec<(Uuid, Uuid, Uuid, Uuid, bool)> = sql::query_as(
-        "SELECT x.* FROM ( \
-         SELECT g.id, g.agent_id, s.project_id, g.created_by, false AS scope_grant FROM agent_grants g \
-         JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
-         UNION ALL \
-         SELECT g.id, g.agent_id, g.project_id, g.created_by, true FROM agent_scope_grants g \
+    // (grant, agent, project, giver) into production environments (a key there, or a whole environment there), service
+    // agents only: an agent with no person, by the same rule as [`agent_person`], read here for every grant at once.
+    let rows: Vec<(Uuid, Uuid, Uuid, Uuid)> = sql::query_as(
+        "SELECT g.id, g.agent_id, g.project_id, g.created_by FROM agent_grants g \
          JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL) x \
-         WHERE (SELECT a.owner_user_id FROM agents a WHERE a.id = x.agent_id) IS NULL",
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
+           AND (SELECT a.owner_user_id FROM agents a WHERE a.id = g.agent_id) IS NULL",
     )
     .bind(environment)
     .fetch_all(&mut *c)
     .await?;
     let mut scopes: BTreeMap<Uuid, Option<(Caller, ProjectScope)>> = BTreeMap::new();
     let mut revoked = 0;
-    for (grant_id, agent_id, project_id, giver, scope_grant) in rows {
+    for (grant_id, agent_id, project_id, giver) in rows {
         if let std::collections::btree_map::Entry::Vacant(e) = scopes.entry(giver) {
             let found = match person_caller(c, org_id, giver).await? {
                 Some(caller) => {
@@ -587,12 +601,10 @@ pub async fn revoke_unmanaged_production_grants(
         if manages {
             continue;
         }
-        let delete = if scope_grant {
-            sql::query("DELETE FROM agent_scope_grants WHERE id = $1")
-        } else {
-            sql::query("DELETE FROM agent_grants WHERE id = $1")
-        };
-        delete.bind(grant_id).execute(&mut *c).await?;
+        sql::query("DELETE FROM agent_grants WHERE id = $1")
+            .bind(grant_id)
+            .execute(&mut *c)
+            .await?;
         audit::append(
             c,
             org_id,

@@ -330,8 +330,56 @@ async fn a_persons_agent_follows_that_persons_access_live() {
     .await;
     assert!(t.grants(agent).await.is_empty());
 
+    // Computed when read, never copied (agent data model v2, DM-3): nothing was granted or revoked on the agent's
+    // behalf.
     let actors: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.1).collect();
-    assert!(actors.iter().any(|a| a == "service:policy"), "{actors:?}");
+    assert!(!actors.iter().any(|a| a == "service:policy"), "{actors:?}");
+    let mut c = t.w.pg.admin().await;
+    let rows: i64 = sqlx_core::query_scalar::query_scalar(
+        "SELECT count(*) FROM agent_grants WHERE agent_id = ANY($1)",
+    )
+    .bind(vec![agent, olga_agent])
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0, "a person's agent holds no copies");
+}
+
+/// Agent data model v2, V4: revoking one key a person's agent gets from its person narrows it to its own grants. It
+/// keeps every other key its person may use, as grants of its own, and stops following, so a key added later does not
+/// reach it.
+#[tokio::test]
+async fn revoking_one_key_of_a_following_agent_keeps_the_rest_as_its_own() {
+    let t = Team::new().await;
+    let agent = t.connect("bob").await;
+    let new_key = id(&t
+        .secret("olga", t.dev_env, "NEW_KEY")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    assert_eq!(t.grants(agent).await, sorted(vec![t.dev_key, new_key]));
+    // The key it follows its person for is named by the key itself.
+    t.w.as_("bob")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{agent}/grants/{}", t.dev_key))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(t.grants(agent).await, [new_key]);
+    t.secret("olga", t.dev_env, "LATER_KEY")
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(t.grants(agent).await, [new_key]);
+    let mut c = t.w.pg.admin().await;
+    let own: Vec<Uuid> = sqlx_core::query_scalar::query_scalar(
+        "SELECT secret_id FROM agent_grants WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(own, [new_key]);
+    let kinds: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.iter().any(|k| k == "grant.revoked"), "{kinds:?}");
 }
 
 #[tokio::test]

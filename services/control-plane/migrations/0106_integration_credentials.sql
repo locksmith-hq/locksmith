@@ -6,7 +6,8 @@
 -- version 1 of the row's id, when it signs in for the connection.
 --
 -- `id` is made in the browser (a fresh 16 bytes), because the seal binds it before the API sees anything; a row is
--- never changed (typing a new token makes a new row).
+-- never changed (typing a new token makes a new row; the app role has no UPDATE), so it needs no `keep_changed_row`
+-- trigger (migration 0105): `deleted_rows` alone brings one back.
 SET LOCAL ROLE locksmith_owner;
 
 CREATE TABLE integration_credentials (

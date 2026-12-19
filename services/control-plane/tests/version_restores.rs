@@ -104,11 +104,22 @@ impl VersionReseal for FakeGateway {
             let uri = format!("/internal/v1/version-restores/{restore_id}");
             let (status, target) = self.call(org_id, Method::GET, &uri, None).await;
             assert_eq!(status, StatusCode::OK, "{target}");
-            self.targets.lock().unwrap().push(target);
+            self.targets.lock().unwrap().push(target.clone());
+            // The environment's active X-Wing key, as the gateway reads it.
+            let env = target["environment_id"].as_str().unwrap();
+            let (status, k) = self
+                .call(
+                    org_id,
+                    Method::GET,
+                    &format!("/internal/v1/environments/{env}/reseal-key"),
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{k}");
             let key = if self.mode.load(Ordering::SeqCst) == WRONG_KEY {
                 Uuid::now_v7()
             } else {
-                self.key.lock().unwrap().unwrap()
+                k["key_id"].as_str().unwrap().parse().unwrap()
             };
             let body = json!({
                 "key_id": key,
@@ -346,4 +357,64 @@ async fn the_gateway_reads_a_waiting_restore_only_in_its_own_org() {
     // And without the service token, not at all.
     let r = s.w.anonymous().dev(s.org).get(&uri).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.text);
+}
+
+#[tokio::test]
+async fn an_environment_without_a_seal_key_gets_one_and_the_restore_works() {
+    let s = setup("restore-no-key").await;
+    // A second environment whose versions were written on the server: it never had a seal key.
+    let mut c = s.w.pg.admin().await;
+    let (project, env, secret): (Uuid, Uuid, Uuid) = sql::query_as(
+        "WITH e AS (INSERT INTO environments (org_id, project_id, name) \
+                    SELECT org_id, project_id, 'server' FROM secrets WHERE id = $1 RETURNING org_id, project_id, id), \
+              s AS (INSERT INTO secrets (org_id, project_id, environment_id, name) \
+                    SELECT org_id, project_id, id, 'SERVER_KEY' FROM e RETURNING project_id, environment_id, id) \
+         SELECT project_id, environment_id, id FROM s",
+    )
+    .bind(s.secret)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    for version in 1..=2 {
+        sql::query(
+            "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+             VALUES ($1, $2, $3, $4, $5, 'gateway:v1')",
+        )
+        .bind(s.org)
+        .bind(secret)
+        .bind(version)
+        .bind(vec![0u8; 50])
+        .bind(vec![0u8; 80])
+        .execute(&mut c)
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        s.w.count(
+            "environment_seal_keys",
+            s.org,
+            &format!("environment_id = '{env}'")
+        )
+        .await,
+        0
+    );
+
+    let uri =
+        format!("/v1/projects/{project}/environments/{env}/secrets/{secret}/versions/1/restore");
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&uri, json!({}))
+            .await
+            .expect(StatusCode::CREATED);
+    assert_eq!(r.body["version"], 3);
+    assert_eq!(
+        s.w.count(
+            "environment_seal_keys",
+            s.org,
+            &format!("environment_id = '{env}' AND status = 'active'")
+        )
+        .await,
+        1
+    );
 }

@@ -4,7 +4,8 @@
 -- Until now a session was one agent token used for one kind on one slug (0026, 0046), so one Claude Code connection
 -- showed as several sessions, and a refresh started new ones. From here a session is one token chain from one
 -- credential: the token mint opens it, and a refresh with the same credential moves `token_jti` on (the token it
--- replaces stays recognised as `previous_jti` until it expires). The gateway heartbeat finds a session by either id.
+-- replaces stays recognised in `earlier_jtis` while it can still verify). The gateway heartbeat finds a session by any
+-- of its tokens, and revoking a session refuses all of them.
 --
 -- * `credential_id`: the credential that opened it (`agent_credentials`, V2). NULL for a session first seen by the
 --   gateway (a token minted before this slice).
@@ -21,7 +22,11 @@ SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE agent_sessions
     ADD COLUMN credential_id       uuid,
-    ADD COLUMN previous_jti        uuid,
+    -- Every earlier token of the chain that may still verify, oldest first. A refresh once the newest token has
+    -- expired (and its leeway passed) clears it: the earlier ones expired before it. When it is full, the next token
+    -- starts a new session instead, so no live token ever drops out of its session.
+    ADD COLUMN earlier_jtis        uuid[]      NOT NULL DEFAULT '{}'
+        CHECK (cardinality(earlier_jtis) <= 32),
     ADD COLUMN expires_at          timestamptz,
     ADD COLUMN revoked_by          uuid,
     ADD COLUMN acting_user_id      uuid,
@@ -75,14 +80,15 @@ ALTER TABLE agent_sessions ALTER COLUMN expires_at SET DEFAULT now() + interval 
                            ALTER COLUMN expires_at SET NOT NULL;
 DROP INDEX agent_sessions_use_key;
 DROP INDEX agent_sessions_jti_idx;
--- One session per token; the gateway finds it by the token's id or, for a token a refresh just replaced, by
--- `previous_jti`.
+-- One session per token; the gateway finds it by the token's id or, for a token a refresh replaced, in
+-- `earlier_jtis`.
 CREATE UNIQUE INDEX agent_sessions_token_key ON agent_sessions (org_id, token_jti);
-CREATE INDEX agent_sessions_previous_jti_idx ON agent_sessions (org_id, previous_jti) WHERE previous_jti IS NOT NULL;
+CREATE INDEX agent_sessions_earlier_jtis_idx ON agent_sessions USING gin (earlier_jtis)
+    WHERE cardinality(earlier_jtis) > 0;
 -- The token mint continues the credential's newest open session.
 CREATE INDEX agent_sessions_credential_idx ON agent_sessions (org_id, credential_id, expires_at DESC)
     WHERE credential_id IS NOT NULL AND revoked_at IS NULL;
 
-GRANT UPDATE (token_jti, previous_jti, expires_at, revoked_by, used) ON agent_sessions TO locksmith_app;
+GRANT UPDATE (token_jti, earlier_jtis, expires_at, revoked_by, used) ON agent_sessions TO locksmith_app;
 
 RESET ROLE;

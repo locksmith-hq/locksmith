@@ -85,6 +85,13 @@ const CHAIN_GRACE_SECONDS: f64 = 15.0 * 60.0;
 
 /// Most entries of a session's `used` list (`kind:slug`), as the table's check allows.
 const MAX_USED: i32 = 16;
+/// How long past its `exp` a token can still verify: [`ls_agent_token::LEEWAY_SECS`] and as much
+/// again for clocks.
+const TOKEN_LEEWAY_SECONDS: f64 = 60.0;
+const _: () = assert!(ls_agent_token::LEEWAY_SECS <= 30);
+/// The most earlier tokens a session keeps (the migration's check). A refresh of a session that
+/// holds this many live ones starts a new session.
+const MAX_EARLIER_TOKENS: i32 = 32;
 
 /// Lowercase letters, digits, `-`, `_` and `.`, 1 to `max` characters: a kind or a binding slug.
 fn label(s: &str, max: usize) -> bool {
@@ -215,7 +222,7 @@ struct Touch {
     open: bool,
 }
 
-/// The session of the agent's token `jti` (its current or previous token), with the use noted.
+/// The session of the agent's token `jti` (its newest token or an earlier one of the chain), with the use noted.
 /// `None` when the token has no session and `open` is off, or the agent is not in the org.
 async fn touch(
     c: &mut sqlx_postgres::PgConnection,
@@ -230,7 +237,7 @@ async fn touch(
            ip = coalesce($5, ip), user_agent = coalesce($6, user_agent), \
            used = CASE WHEN $7::text IS NULL OR $7 = ANY(used) OR cardinality(used) >= $8 THEN used \
                        ELSE array_append(used, $7) END \
-         WHERE org_id = $1 AND agent_id = $2 AND (token_jti = $3 OR previous_jti = $3) \
+         WHERE org_id = $1 AND agent_id = $2 AND (token_jti = $3 OR earlier_jtis @> ARRAY[$3]) \
          RETURNING id",
     )
     .bind(org_id)
@@ -272,7 +279,8 @@ async fn touch(
 /// Record the token the mint just issued on its session. With `credential` and `chain`, the
 /// credential's newest open session that has not been over for longer than a token's lifetime
 /// moves to the new token (a refresh of the same connection; the replaced token stays recognised
-/// as `previous_jti` until it expires); otherwise, and for a new sign-in or a workload or platform
+/// in `earlier_jtis` while it can still verify, and a session whose list is full is not continued,
+/// so no live token drops out of its session); otherwise, and for a new sign-in or a workload or platform
 /// proof (every run is its own connection), a new session starts. Returns the session's id, or
 /// `None` for an agent that is not in the org.
 pub(super) async fn open_for_token(
@@ -286,11 +294,17 @@ pub(super) async fn open_for_token(
 ) -> sql::Result<Option<Uuid>> {
     if let (Some(credential), true) = (credential, chain) {
         let continued: Option<Uuid> = sql::query_scalar(
-            "UPDATE agent_sessions SET previous_jti = token_jti, token_jti = $4, expires_at = $5 \
+            // Once the newest token is past its expiry and leeway, every earlier one is too (one
+            // credential mints them all with one lifetime), so the list starts over.
+            "UPDATE agent_sessions SET \
+               earlier_jtis = CASE WHEN expires_at < now() - make_interval(secs => $7) THEN '{}'::uuid[] \
+                                   ELSE array_append(earlier_jtis, token_jti) END, \
+               token_jti = $4, expires_at = $5 \
              WHERE id = ( \
                SELECT id FROM agent_sessions \
                WHERE org_id = $1 AND agent_id = $2 AND credential_id = $3 AND revoked_at IS NULL \
                  AND expires_at > now() - make_interval(secs => $6) \
+                 AND (cardinality(earlier_jtis) < $8 OR expires_at < now() - make_interval(secs => $7)) \
                ORDER BY expires_at DESC, id LIMIT 1 FOR UPDATE) \
              RETURNING id",
         )
@@ -300,6 +314,8 @@ pub(super) async fn open_for_token(
         .bind(jti)
         .bind(expires_at)
         .bind(CHAIN_GRACE_SECONDS)
+        .bind(TOKEN_LEEWAY_SECONDS)
+        .bind(MAX_EARLIER_TOKENS)
         .fetch_optional(&mut *c)
         .await?;
         if continued.is_some() {
@@ -418,10 +434,10 @@ pub async fn access(
                 // A revoked `jti` stays listed for an hour: an agent token lives 15 minutes
                 // (`ls_agent_token::DEFAULT_TTL`) plus 30 seconds of leeway, so an hour covers
                 // every token that can still verify.
-                // Both tokens of a session: its newest and the one a refresh just replaced.
+                // Every token of a session: its newest and the earlier ones that may still verify.
                 let revoked_jtis: Vec<Uuid> = sql::query_scalar(
                     "SELECT DISTINCT j FROM agent_sessions, \
-                       unnest(ARRAY[token_jti, previous_jti]) AS j \
+                       unnest(array_prepend(token_jti, earlier_jtis)) AS j \
                      WHERE org_id = $1 AND revoked_at > now() - interval '1 hour' AND j IS NOT NULL \
                      ORDER BY j",
                 )

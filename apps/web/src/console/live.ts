@@ -118,15 +118,20 @@ export function rememberOrg(orgId: string) {
     // Storage can be blocked; the console then opens the personal organization.
   }
 }
-/** The organization to open: the one this browser last chose if the person is still in it, else their personal one. */
-export function chooseOrg(list: OrgChoice[]): OrgChoice | undefined {
+/**
+ * The organization to open: the one this browser last chose if the person is still in it, else `fallback` (the
+ * workspace whose single sign-on they came through), else their personal one.
+ */
+export function chooseOrg(list: OrgChoice[], fallback: string | null = null): OrgChoice | undefined {
   let want: string | null = null;
   try {
     want = localStorage.getItem(ORG_KEY);
   } catch {
     // As above.
   }
-  return list.find((o) => o.id === want) ?? list.find((o) => o.personal) ?? list[0];
+  return (
+    list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list.find((o) => o.personal) ?? list[0]
+  );
 }
 /**
  * The organizations the console offers. With `workspacesOnly` (a self-hosted install with one workspace, or a person

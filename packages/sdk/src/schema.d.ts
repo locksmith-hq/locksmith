@@ -5262,6 +5262,11 @@ export interface components {
             login: components["schemas"]["LoginMethod"];
             /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
             sign_in_methods: components["schemas"]["SignInWay"][];
+            /**
+             * @description The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
+             *     other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+             */
+            single_sign_on_workspace: string | null;
             terms: components["schemas"]["TermsState"] | null;
             /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails

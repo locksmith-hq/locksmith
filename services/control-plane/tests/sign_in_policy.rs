@@ -147,6 +147,16 @@ impl SignInPolicy for Connection {
         Box::pin(async move { Ok(verdict) })
     }
 
+    fn connection_workspace<'a>(
+        &'a self,
+        _db: &'a Database,
+        provider: &'a LoginProvider,
+    ) -> PolicyFuture<'a, Option<Uuid>> {
+        let ours = matches!(provider, LoginProvider::Federated(p) if p == CONNECTION);
+        let org = ours.then(|| *self.owner.lock().unwrap()).flatten();
+        Box::pin(async move { Ok(org) })
+    }
+
     fn invite_refusal<'a>(
         &'a self,
         _c: &'a mut ls_control_plane::db::sql::PgConnection,
@@ -666,6 +676,28 @@ async fn a_connection_on_a_proved_domain_links_and_a_required_connection_still_g
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn me_names_the_workspace_whose_connection_this_sign_in_came_through() {
+    let (w, policy) = world().await;
+    let (public, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    let sso = json!({ "email": "erin@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("erin-sso", sso)
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["single_sign_on_workspace"], json!(public));
+    // Any other sign-in, the same email included, names none.
+    let google = json!({ "email": "erin@acme.test", "identity_provider": "google" });
+    let r = w
+        .as_with("erin-google", google)
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["single_sign_on_workspace"], json!(null));
 }
 
 #[tokio::test]

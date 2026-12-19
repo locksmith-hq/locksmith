@@ -5297,6 +5297,13 @@
             },
             "type": "array"
           },
+          "single_sign_on_workspace": {
+            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "terms": {
             "oneOf": [
               {
@@ -5328,6 +5335,7 @@
           "avatar",
           "login",
           "sign_in_methods",
+          "single_sign_on_workspace",
           "time_zone",
           "ask_every_sign_in",
           "terms",

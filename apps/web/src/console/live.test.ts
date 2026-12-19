@@ -697,6 +697,8 @@ test("the console opens the organization this browser last chose, if the person 
   expect(chooseOrg(orgs)?.id).toBe("o2");
   expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the personal one
   expect(chooseOrg([])).toBeUndefined();
+  localStorage.removeItem("locksmith.org");
+  expect(chooseOrg(orgs, "o2")?.id).toBe("o2"); // the single sign-on workspace when nothing was chosen
 
   const api = {
     getOrg: async () => ({ id: "o2", name: "Acme", region: "eu", ...stamp }),

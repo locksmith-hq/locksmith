@@ -486,8 +486,8 @@ async fn platform_agent(
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind) \
+                     VALUES ($1, $2, $3, $4, $5, 'platform')",
                 )
                 .bind(new_id)
                 .bind(org_id)

@@ -328,8 +328,7 @@ pub async fn list(
                      p.last_seen_at, p.calls, p.last_ip, p.last_user_agent, \
                      coalesce(a.blocked_until > now(), false) AS blocked, \
                      CASE WHEN isfinite(a.blocked_until) THEN a.blocked_until END AS blocked_until, \
-                     coalesce(p.connected_by, (SELECT c.created_by FROM agent_oauth_codes c \
-                       WHERE c.agent_id = a.id ORDER BY c.created_at LIMIT 1)) AS person, \
+                     a.owner_user_id AS person, \
                      EXISTS (SELECT 1 FROM agent_oauth_codes c WHERE c.agent_id = a.id) AS oauth, \
                      EXISTS (SELECT 1 FROM workload_identities w WHERE w.agent_id = a.id) AS workload \
                      FROM agents a \

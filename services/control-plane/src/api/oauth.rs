@@ -442,14 +442,18 @@ pub async fn authorize(
                 plans::room(c, org_id, Counted::Agents).await?;
                 let name = free_name(c, &a.client.name).await?;
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, kind, owner_user_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(agent_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Connected from {} on the console", a.client.name))
                 .bind(enrollment_hash)
+                // The person who allowed it owns it; the dev org header has no person, so its agent is a
+                // service agent.
+                .bind(if org.user.is_some() { "user" } else { "service" })
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;

@@ -429,9 +429,7 @@ pub async fn agent_person(
     agent_id: Uuid,
 ) -> Result<Option<(Uuid, bool)>, ApiError> {
     let row: Option<(Option<Uuid>, bool)> = sql::query_as(
-        "SELECT coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)), \
-         coalesce(p.follows_person, true) \
+        "SELECT a.owner_user_id, coalesce(p.follows_person, true) \
          FROM agents a LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
          WHERE a.id = $1",
     )
@@ -565,10 +563,7 @@ pub async fn revoke_unmanaged_production_grants(
          SELECT g.id, g.agent_id, g.project_id, g.created_by, true FROM agent_scope_grants g \
          JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
          WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL) x \
-         WHERE coalesce( \
-           (SELECT p.connected_by FROM agent_profiles p WHERE p.agent_id = x.agent_id), \
-           (SELECT o.created_by FROM agent_oauth_codes o \
-            WHERE o.agent_id = x.agent_id ORDER BY o.created_at LIMIT 1)) IS NULL",
+         WHERE (SELECT a.owner_user_id FROM agents a WHERE a.id = x.agent_id) IS NULL",
     )
     .bind(environment)
     .fetch_all(&mut *c)

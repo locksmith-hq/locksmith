@@ -35,14 +35,22 @@ const SECTIONS: { title: string; body: ReactNode }[] = [
     ),
   },
   {
-    title: "Error reports and performance data from this website",
+    title: "Error reports and performance data from www.withlocksmith.com",
     body: (
       <>
         <p>
-          When this website is built with error reporting turned on, your browser sends Sentry, our error-tracking
-          provider, a report of each error and the timing of each page load. A report holds the error or the timing, the
-          page address without its query or fragment, and your browser&apos;s user agent. It holds no cookies, no
-          request headers or bodies, and no user details.
+          This section applies to www.withlocksmith.com only; the docs site does not use Sentry. When the website is
+          built with error reporting turned on, your browser sends Sentry, our error-tracking provider, a report of each
+          error and performance data for each visit: the timing of the page load, of moving between pages and of the
+          files and requests the page loads.
+        </p>
+        <p>
+          A report holds the error or the timing, page and request addresses without their query or fragment, your
+          browser&apos;s user agent, and a trail of what happened just before it: the elements you clicked (as page
+          structure, not their text), messages the page wrote to the browser console, the pages you moved between and
+          the addresses the page fetched. Everything is scrubbed for secret-shaped values before it leaves your browser.
+          It holds no cookies, no request headers or bodies, and no user details. Sentry receives your IP address with
+          each report; whether it keeps it depends on our Sentry project&apos;s settings. [SENTRY IP STORAGE SETTING]
         </p>
         <p>
           Around an error, Sentry also records a session replay: a reconstruction of the page in the moments before the
@@ -56,8 +64,10 @@ const SECTIONS: { title: string; body: ReactNode }[] = [
     title: "Cookies and local storage",
     body: (
       <p>
-        This website sets no cookies of its own and runs no analytics or advertising. It keeps one value in your
-        browser&apos;s local storage: whether you chose the light or the dark theme. It never leaves your browser.
+        Neither www.withlocksmith.com nor docs.withlocksmith.com sets cookies of its own or runs analytics or
+        advertising. Both keep your choice of the light or the dark theme in your browser&apos;s local storage, and the
+        docs site also keeps which tab of a code example you picked (for example macOS or Linux). These values never
+        leave your browser.
       </p>
     ),
   },
@@ -79,15 +89,20 @@ const SECTIONS: { title: string; body: ReactNode }[] = [
           data, analytics or crash reports to us. Your secrets, projects and audit log stay on your machines and
           servers.
         </p>
-        <p>A self-hosted server makes these requests, which carry nothing about the install:</p>
+        <p>
+          A self-hosted server makes these requests. Apart from the address the request comes from, they carry nothing
+          about the install:
+        </p>
         <ul className="legal-list">
           <li>
             Once a day, it reads the public list of Locksmith releases from GitHub to tell owners about a newer version.
             Turn it off with <code>LOCKSMITH_UPDATE_CHECK=0</code>.
           </li>
           <li>
-            Once a day, it reads the public list of servers in the official MCP Registry for the MCP server directory.
-            Turn it off with <code>LOCKSMITH_MCP_REGISTRY=0</code>.
+            Once a day, it reads the public list of servers in the official MCP Registry for the MCP server directory,
+            and downloads the servers&apos; icons from the addresses the registry lists. Those are third-party hosts,
+            which see the server&apos;s IP address and the user agent <code>locksmith-mcp-directory</code>. Turn both
+            off with <code>LOCKSMITH_MCP_REGISTRY=0</code>.
           </li>
         </ul>
         <p>

@@ -253,6 +253,12 @@ pub mod kind {
     pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
     /// A project was deleted with its environments. Targets the org and records `project_id`; never its name.
     pub const PROJECT_DELETED: Code = Code::new("project.deleted");
+    /// Someone previewed restoring a project to an earlier moment (point-in-time recovery). Targets the org and records
+    /// `project_id`, `restore_at` and `changes`; never a name or a value.
+    pub const PROJECT_RESTORE_PREVIEWED: Code = Code::new("project.restore_previewed");
+    /// A project was restored to an earlier moment. Targets the org and records `project_id`, `restore_id`,
+    /// `restore_at` and `changes`; each change it made is its own event with `restore_id`.
+    pub const PROJECT_RESTORED: Code = Code::new("project.restored");
     /// An environment was created, changed (renamed, or tagged or untagged production) or deleted. Targets the org
     /// and records `project_id` and `environment_id`, and `production` (`on` or `off`) when the tag is set or
     /// changed; never the environment's name.
@@ -501,6 +507,8 @@ pub mod kind {
         PROJECT_CREATED,
         PROJECT_RENAMED,
         PROJECT_DELETED,
+        PROJECT_RESTORE_PREVIEWED,
+        PROJECT_RESTORED,
         ENVIRONMENT_CREATED,
         ENVIRONMENT_CHANGED,
         ENVIRONMENT_DELETED,
@@ -608,6 +616,12 @@ pub mod attr {
     pub const VERSION: Code = Code::new("version");
     /// The older version whose value a restore brought back as `version` (point-in-time recovery).
     pub const RESTORED_FROM: Code = Code::new("restored_from");
+    /// The moment a project restore goes back to, in Unix seconds.
+    pub const RESTORE_AT: Code = Code::new("restore_at");
+    /// The restore a change belongs to, so Activity groups its events.
+    pub const RESTORE_ID: Code = Code::new("restore_id");
+    /// How many changes a restore makes, or would make.
+    pub const CHANGES: Code = Code::new("changes");
     pub const MODE: Code = Code::new("mode");
     /// Unix seconds.
     pub const EXPIRES_AT: Code = Code::new("expires_at");
@@ -853,6 +867,9 @@ pub mod attr {
         RULE_ID,
         REQUEST_ID,
         RESTORED_FROM,
+        RESTORE_AT,
+        RESTORE_ID,
+        CHANGES,
         EFFECT,
         RISK,
         STREAM_ID,

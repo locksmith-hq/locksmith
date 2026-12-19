@@ -154,6 +154,8 @@ const KIND_LABEL: Record<string, string> = {
   "project.created": "Project created",
   "project.renamed": "Project renamed",
   "project.deleted": "Project deleted",
+  "project.restore_previewed": "Project restore previewed",
+  "project.restored": "Project restored",
   "environment.created": "Environment added",
   "environment.changed": "Environment changed",
   "environment.tagged_production": "Environment tagged production",

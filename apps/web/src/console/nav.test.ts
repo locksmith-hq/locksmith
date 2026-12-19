@@ -95,6 +95,8 @@ test("Administration: admin pages only for admins", () => {
     "Activity",
     "Settings",
   ]);
+  // Plan and billing shows a payment card.
+  expect(navModel(input({ isAdmin: true })).workspace.pages.find((p) => p.id === "billing")?.icon).toBe("card");
   // A self-hosted install's billing page is its licence (UX review M2).
   expect(navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages.map((p) => p.label)).toContain("Licence");
   // The server's logs are a self-hosted install's own, for its owners and admins: one page, no tabs.

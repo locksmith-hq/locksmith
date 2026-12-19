@@ -160,7 +160,7 @@ export function navModel({
       ? [
           ws("members", "User Management", "sessions"),
           ws("environments", "Environments", "s_layers"),
-          ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
+          ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
           ws("activity", "Activity", "doc"),
           // The server's own logs: only a self-hosted install serves them (one process, one workspace).
           ...(selfHosted ? [ws("diagnostics", "Diagnostics", "monitor")] : []),

@@ -233,6 +233,11 @@ export const sampleProviders: IntegrationProvider[] = [
           },
         ],
       },
+      {
+        method: "oauth2",
+        label: "Sign in with GitLab",
+        fields: [{ name: "token", label: "GitLab sign-in", sealed: true, required: true }],
+      },
     ],
     config: [
       {

@@ -1,7 +1,7 @@
 // Add connection: a dialog that lists every system Locksmith syncs secrets to, by category, with each company's
 // mark; picking one opens that company's own dialog. A built provider's dialog asks for exactly the fields its
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
-// name a secret the project already keeps, so no key is ever typed here.
+// are typed and encrypted in this browser, name a secret the project already keeps, or (OAuth) sign in in a popup.
 import { DocsLink } from "./docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -22,13 +22,17 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
-import { TokenField, signInOf } from "./TokenField";
+import { send } from "./live";
+import { OAuthSignIn, TokenField, signInOf } from "./TokenField";
 
 type ProviderField = IntegrationProvider["config"][number];
+
+/** The sign-in method a manifest gives an OAuth sign-in. */
+const OAUTH = "oauth2";
 
 /** What the dialog sends: the project the connection belongs to and the API's body for it. */
 export type ConnectionDraft = {
@@ -243,8 +247,27 @@ function ConnectDialog({
 }) {
   const p = entry.provider;
   const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
-  const [method, setMethod] = useState(p?.auth[0]?.method ?? "");
-  const auth = p?.auth.find((a) => a.method === method) ?? p?.auth[0];
+  // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
+  const [oauthApp, setOAuthApp] = useState(false);
+  const offersOAuth = !!p?.auth.some((a) => a.method === OAUTH);
+  const [method, setMethod] = useState(p?.auth.find((a) => a.method !== OAUTH)?.method ?? "");
+  useEffect(() => {
+    if (!p || !offersOAuth) return;
+    let live = true;
+    send((r) => r.listOAuthApps())
+      .then((apps) => {
+        if (!live || !apps?.includes(p.id)) return;
+        setOAuthApp(true);
+        setMethod(OAUTH);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [p, offersOAuth]);
+  const methods = p?.auth.filter((a) => a.method !== OAUTH || oauthApp) ?? [];
+  const auth = methods.find((a) => a.method === method) ?? methods[0];
+  const tokenMethod = methods.find((a) => a.method !== OAUTH);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const id = `conn-${entry.id}`;
@@ -255,6 +278,10 @@ function ConnectDialog({
     e.preventDefault();
     if (!p || !auth) return;
     const form = new FormData(e.currentTarget);
+    if (auth.method === OAUTH && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
+      setError(`Sign in with ${entry.name} first.`);
+      return;
+    }
     setBusy(true);
     setError("");
     signInOf(form, auth.fields, project)
@@ -288,7 +315,7 @@ function ConnectDialog({
             </DialogTitle>
             <DialogDescription>
               {p
-                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith checks the sign-in before saving. Your token is encrypted in this browser.`
+                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith checks the sign-in before saving. Your token is encrypted before it reaches Locksmith.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
             <DocsLink topic="integrations" />
@@ -316,11 +343,11 @@ function ConnectDialog({
                   autoComplete="off"
                 />
               </Field>
-              {p.auth.length > 1 && (
+              {methods.length > 1 && (
                 <Field>
                   <FieldLabel>Sign in with</FieldLabel>
                   <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                    {p.auth.map((a) => (
+                    {methods.map((a) => (
                       <Option key={a.method} value={a.method}>
                         {a.label ?? a.method}
                       </Option>
@@ -329,7 +356,21 @@ function ConnectDialog({
                 </Field>
               )}
               {auth.fields.map((f) =>
-                f.sealed ? (
+                auth.method === OAUTH && f.sealed ? (
+                  <div key={`${project}.${method}.${f.name}`} className="grid gap-2">
+                    <OAuthSignIn f={f} project={project} provider={p.id} name={entry.name} />
+                    {tokenMethod && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto justify-self-start p-0 text-[13px]"
+                        onClick={() => setMethod(tokenMethod.method)}
+                      >
+                        Use a token instead
+                      </Button>
+                    )}
+                  </div>
+                ) : f.sealed ? (
                   <TokenField key={`${project}.${method}.${f.name}`} f={f} project={project} />
                 ) : (
                   <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} />

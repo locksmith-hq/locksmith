@@ -885,7 +885,8 @@ mod tests {
             }
             // 19: C1 `oauth_token_material`, sealed OAuth token sets (gateway role only).
             // 51: `secret_shares`, values sealed to a link key only the link holds.
-            if !matches!(version, 3 | 19 | 51) {
+            // 107: `integration_credentials`, connection tokens sealed in the browser to an environment's key.
+            if !matches!(version, 3 | 19 | 51 | 107) {
                 assert!(!code.contains("ciphertext"), "migration {version}");
             }
         }

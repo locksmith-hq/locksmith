@@ -290,10 +290,15 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query(
-                    "SELECT w.issuer, w.audience, w.agent_id, w.conditions::text AS conditions, \
-                       coalesce((SELECT a.expires_at <= now() FROM agents a WHERE a.id = w.agent_id), false) \
-                         AS agent_expired \
-                     FROM workload_identities w WHERE w.id = $1 AND w.issuer_kind <> 'wag'",
+                    // The trust from the policy, the mapping from its live `workload` credential (agent data
+                    // model v2): no live credential, no exchange.
+                    "SELECT w.issuer, w.audience, cr.agent_id, cr.conditions::text AS conditions, \
+                       coalesce((SELECT a.expires_at <= now() FROM agents a WHERE a.id = cr.agent_id), false) \
+                         OR coalesce(cr.expires_at <= now(), false) AS agent_expired \
+                     FROM workload_identities w \
+                     JOIN agent_credentials cr ON cr.workload_identity_id = w.id AND cr.kind = 'workload' \
+                       AND cr.revoked_at IS NULL \
+                     WHERE w.id = $1 AND w.issuer_kind <> 'wag'",
                 )
                 .bind(policy_id)
                 .fetch_optional(c)

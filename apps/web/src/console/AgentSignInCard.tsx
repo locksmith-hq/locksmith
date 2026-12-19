@@ -1,6 +1,6 @@
 // How long an agent stays signed in from an MCP client (owner decision 2026-12-15): owners and admins pick one of the
 // standard periods, counted from the sign-in, and the user who signed it in is told a week before it ends. Agents enrolled
-// with a registration secret (`smith login --agent`, service agents) have no end, so this does not touch them.
+// with a registration secret (`smith login --agent`, service agents) end by the service credential length instead.
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
@@ -18,6 +18,10 @@ const SAMPLE: AgentSignIn = {
   presets: [30, 60, 90, 180, 365],
   default_days: 90,
   remind_days: 7,
+  idle_days: 30,
+  idle_presets: [14, 30, 60, 90],
+  service_credential_days: 365,
+  service_credential_presets: [90, 180, 365, 730],
 };
 
 /** Descriptions in the modal wrap plainly to the full width, so both paragraphs line up. */

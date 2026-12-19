@@ -32,6 +32,7 @@ pub mod mcp_settings;
 pub mod mcp_skills;
 mod mcp_tools;
 pub mod mcp_upstream;
+pub mod oauth_broker;
 pub mod oauth_proxy;
 pub mod org_app;
 pub mod pg;

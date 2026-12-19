@@ -21,7 +21,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use ls_providers::Manifest;
-use ls_providers::manifest::{Adapter, Field, Granularity};
+use ls_providers::manifest::{Adapter, AuthMode, Field, Granularity};
 use ls_providers::runtime::{Deletion, Existing};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -176,7 +176,7 @@ fn provider_info(m: &Manifest) -> ProviderInfo {
     }
 }
 
-fn manifest(provider: &str) -> Result<std::sync::Arc<Manifest>, ApiError> {
+pub(super) fn manifest(provider: &str) -> Result<std::sync::Arc<Manifest>, ApiError> {
     ls_providers::registry::find(provider)
         .ok_or_else(|| ApiError::validation("`provider` is not a provider Locksmith knows"))
 }
@@ -322,6 +322,13 @@ fn check_credentials(
             None => {}
             Some(c) => {
                 let c = match (f.secret, &c.secret_id, &c.credential_ref, &c.text) {
+                    // An OAuth sign-in is the token set the sign-in stored, never a secret of the project.
+                    (true, Some(_), None, None) if auth.method == AuthMode::Oauth2 => {
+                        return Err(ApiError::validation(format!(
+                            "`credentials.{}` is an OAuth sign-in: give the `credential_ref` the sign-in made",
+                            f.name
+                        )));
+                    }
                     (true, Some(id), None, None) => CredentialRef {
                         secret_id: Some(*id),
                         credential_ref: None,
@@ -370,7 +377,7 @@ fn check_name(name: &str) -> Result<String, ApiError> {
 }
 
 /// `404` unless the caller may open the project; `PolicyDenied` unless they manage it.
-async fn require_manager(
+pub(super) async fn require_manager(
     c: &mut PgConnection,
     access: &Access,
     project_id: Uuid,
@@ -423,16 +430,61 @@ pub(crate) async fn drop_unused_tokens(
 const UNUSED_TOKEN_GRACE_SECS: f64 = 600.0;
 
 /// The id a typed-in token was sealed to, from its `credential_ref`.
-fn credential_id(r: &str) -> Option<Uuid> {
+pub(super) fn credential_id(r: &str) -> Option<Uuid> {
     crate::public_id::from_ref(r).filter(|id| !id.is_nil())
 }
 
-/// Every secret a credential names is a secret of `project_id`, and every typed-in token was sealed for it.
+/// What a connection signs in with, as [`check_credential_secrets`] checks it.
+pub(crate) struct SignIn<'a> {
+    pub provider: &'a str,
+    pub method: &'a str,
+    pub config: &'a BTreeMap<String, String>,
+    pub creds: &'a BTreeMap<String, CredentialRef>,
+}
+
+/// An OAuth sign-in reaches only the provider's own hosts: a setting that names where requests go (`config:` in the
+/// manifest's `egress`) keeps its default, so no one who manages the project can point a token set someone else signed
+/// in for at a host of their own.
+fn check_oauth_config(
+    m: &Manifest,
+    method: &str,
+    config: &BTreeMap<String, String>,
+) -> Result<(), ApiError> {
+    if method != AuthMode::Oauth2.as_str() {
+        return Ok(());
+    }
+    for name in m.egress.iter().filter_map(|e| e.strip_prefix("config:")) {
+        let default = m
+            .config
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| f.default.as_deref());
+        if let Some(v) = config.get(name)
+            && Some(v.trim_end_matches('/')) != default.map(|d| d.trim_end_matches('/'))
+        {
+            return Err(ApiError::validation(format!(
+                "`config.{name}` cannot change for an OAuth sign-in: it signs in to the provider's own service only"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Every secret a credential names is a secret of `project_id`, and every typed-in token was sealed for it. A token
+/// set an OAuth sign-in made is used only by an OAuth sign-in to its own provider, and a typed-in token never by one.
 async fn check_credential_secrets(
     c: &mut PgConnection,
     project_id: Uuid,
-    creds: &BTreeMap<String, CredentialRef>,
+    sign_in: SignIn<'_>,
 ) -> Result<(), ApiError> {
+    let SignIn {
+        provider,
+        method,
+        config,
+        creds,
+    } = sign_in;
+    check_oauth_config(&*manifest(provider)?, method, config)?;
+    let oauth = (method == AuthMode::Oauth2.as_str()).then_some(provider);
     let mut typed: Vec<Uuid> = creds
         .values()
         .filter_map(|c| c.credential_ref.as_deref().and_then(credential_id))
@@ -441,16 +493,23 @@ async fn check_credential_secrets(
     typed.dedup();
     if !typed.is_empty() {
         let found: i64 = sql::query_scalar(
-            "SELECT count(*) FROM integration_credentials WHERE project_id = $1 AND id = ANY($2)",
+            "SELECT count(*) FROM integration_credentials \
+             WHERE project_id = $1 AND id = ANY($2) AND provider IS NOT DISTINCT FROM $3",
         )
         .bind(project_id)
         .bind(&typed)
+        .bind(oauth)
         .fetch_one(&mut *c)
         .await?;
         if usize::try_from(found).unwrap_or_default() != typed.len() {
-            return Err(ApiError::validation(
-                "a `credential_ref` in `credentials` is not a token sealed for this project",
-            ));
+            return Err(ApiError::validation(match oauth {
+                Some(_) => {
+                    "a `credential_ref` in `credentials` is not a sign-in to this provider for this project"
+                }
+                None => {
+                    "a `credential_ref` in `credentials` is not a token sealed for this project"
+                }
+            }));
         }
     }
     let ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
@@ -659,7 +718,7 @@ async fn read_connection(c: &mut PgConnection, id: Uuid) -> Result<Connection, A
 
 /// Locks connection `id` until the transaction ends, so a change to the projects it is shared with and a sync made on
 /// it in one of them do not both pass on what the other is about to change.
-async fn lock_connection(c: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
+pub(super) async fn lock_connection(c: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
     sql::query("SELECT 1 FROM integration_connections WHERE id = $1 FOR UPDATE")
         .bind(id)
         .execute(&mut *c)
@@ -880,7 +939,17 @@ async fn verify(
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, draft.project_id).await?;
-                check_credential_secrets(c, draft.project_id, &draft.credentials).await?;
+                check_credential_secrets(
+                    c,
+                    draft.project_id,
+                    SignIn {
+                        provider: &draft.provider,
+                        method: &draft.auth_method,
+                        config: &draft.config,
+                        creds: &draft.credentials,
+                    },
+                )
+                .await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_checks (org_id, project_id, connection_id, provider, auth_method, \
                          config, credentials, scope, target_by_admin, created_by, options_field) \
@@ -966,6 +1035,10 @@ pub struct CheckSpec {
     /// Set when the run lists a picker's choices (`ops.options`) rather than checks the sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options_field: Option<String>,
+    /// The saved connection it signs in as, when the check uses that connection's own sign-in: an OAuth sign-in's
+    /// expired token is refreshed for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -1003,7 +1076,9 @@ pub async fn integration_check_spec(
                        AND k.created_at > now() - make_interval(secs => $3) \
                      RETURNING k.provider, k.auth_method, k.config::text AS config, \
                          k.credentials::text AS credentials, k.scope::text AS scope, k.target_by_admin, \
-                         k.options_field, o.public_id AS org_public_id",
+                         k.options_field, o.public_id AS org_public_id, \
+                         (SELECT n.id FROM integration_connections n \
+                          WHERE n.id = k.connection_id AND n.credentials = k.credentials) AS same_sign_in",
                 )
                 .bind(check_id)
                 .bind(org_id)
@@ -1022,6 +1097,7 @@ pub async fn integration_check_spec(
                     scope: from_json(row.try_get("scope")?),
                     internal_allowed: row.try_get("target_by_admin")?,
                     options_field: row.try_get("options_field")?,
+                    connection_id: row.try_get("same_sign_in")?,
                 })
             })
         })
@@ -1083,7 +1159,17 @@ pub async fn create_connection(
         .with_org(org, move |c| {
             Box::pin(async move {
                 require_manager(c, &access, input.project_id).await?;
-                check_credential_secrets(c, input.project_id, &creds).await?;
+                check_credential_secrets(
+                    c,
+                    input.project_id,
+                    SignIn {
+                        provider: &input.provider,
+                        method: &input.auth_method,
+                        config: &config,
+                        creds: &creds,
+                    },
+                )
+                .await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
                          (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
@@ -1357,7 +1443,17 @@ pub async fn update_connection(
                     Some(cr) => check_credentials(&m, &current.auth_method, cr)?,
                     None => current.credentials.clone(),
                 };
-                check_credential_secrets(c, current.project_id, &creds).await?;
+                check_credential_secrets(
+                    c,
+                    current.project_id,
+                    SignIn {
+                        provider: &current.provider,
+                        method: &current.auth_method,
+                        config: &config,
+                        creds: &creds,
+                    },
+                )
+                .await?;
                 sql::query(
                     "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
                          target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
@@ -2528,6 +2624,8 @@ pub struct SpecSecret {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncSpec {
     pub sync_id: Uuid,
+    /// The connection it signs in with: an OAuth sign-in's expired token is refreshed for it.
+    pub connection_id: Uuid,
     /// The sync's and its workspace's public ids, for the gateway's log (never a uuid there).
     pub sync_public_id: String,
     pub org_public_id: String,
@@ -2631,7 +2729,7 @@ pub async fn sync_spec(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT y.environment_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
+                    "SELECT y.environment_id, y.connection_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
                          y.scope::text AS scope, y.options::text AS options, \
                          y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
                          c.credentials::text AS credentials, c.target_by_admin, e.name AS environment_name, p.name AS project_name \
@@ -2671,6 +2769,7 @@ pub async fn sync_spec(
                 .await?;
                 Ok::<_, ApiError>(SyncSpec {
                     sync_id,
+                    connection_id: row.try_get("connection_id")?,
                     sync_public_id: row.try_get("sync_public_id")?,
                     org_public_id: row.try_get("org_public_id")?,
                     provider: row.try_get("provider")?,

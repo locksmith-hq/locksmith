@@ -175,6 +175,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/connections/{connection_id}/oauth-credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store an OAuth connection's refreshed token set (gateway only) */
+        put: operations["store_refreshed_oauth_credential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/connections/{connection_id}/oauth-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to refresh an OAuth connection's expired access token (gateway only) */
+        post: operations["lease_oauth_refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/environments/{environment_id}/reseal-key": {
         parameters: {
             query?: never;
@@ -488,6 +522,57 @@ export interface paths {
          * @description The gateway records every call through its MCP upstream proxy: the agent, the upstream's configured name, the tool (a valid MCP tool name, else `unknown`), the decision and the outcome with a static reason; never arguments, results or the upstream credential. Phase `call` appends `mcp.upstream_call` with outcome `pending` (decision `allow`, before forwarding) or `denied` (a refusal, with a refusal reason). Phase `outcome` appends `mcp.upstream_outcome` with outcome `ok`, or `error` and a failure reason, and needs `attempt_id` (the id of the `pending` event); it is idempotent on it: resending the same outcome returns the stored event with `200`, and a different outcome for the same attempt is a `409`. Unknown fields, and fields that do not fit together, are a `400`.
          */
         post: operations["append_mcp_upstream_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The provider sent a sign-in back: what to exchange its code with, once (gateway only) */
+        post: operations["exchange_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A sign-in's popup opened: its provider and PKCE challenge, once (gateway only) */
+        post: operations["start_oauth_flow_internal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store a sign-in's sealed token set, or why it failed (gateway only) */
+        put: operations["finish_oauth_flow"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1377,6 +1462,40 @@ export interface paths {
          * @description On a self-hosted install the server reads the public list of Locksmith releases once a day and sends nothing about the install. This answers what it last read. Owners and admins only.
          */
         get: operations["get_install_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/oauth-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The providers this install can sign in to with OAuth */
+        get: operations["list_integration_oauth_apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/oauth-flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a sign-in with OAuth went (the person who started it) */
+        get: operations["get_oauth_flow"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3220,6 +3339,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/oauth-flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in to another system with OAuth (those who manage the project) */
+        post: operations["start_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/production-access": {
         parameters: {
             query?: never;
@@ -4252,6 +4388,12 @@ export interface components {
             config: {
                 [key: string]: string;
             };
+            /**
+             * Format: uuid
+             * @description The saved connection it signs in as, when the check uses that connection's own sign-in: an OAuth sign-in's
+             *     expired token is refreshed for it.
+             */
+            connection_id?: string | null;
             credentials: components["schemas"]["SpecCredential"][];
             /**
              * @description An owner or admin set where the connection points, so the gateway may reach a host on the install's internal
@@ -4521,6 +4663,37 @@ export interface components {
             flags: {
                 [key: string]: components["schemas"]["FlagValue"];
             };
+        };
+        /** @description What the gateway exchanges the code with. */
+        FlowExchange: {
+            /** @description PKCE verifier (RFC 7636), for the token request only. */
+            code_verifier: string;
+            /**
+             * Format: uuid
+             * @description Where the token set is sealed to.
+             */
+            environment_id: string;
+            /** Format: uuid */
+            flow_id: string;
+            provider: string;
+        };
+        /** @description How the gateway's exchange ended: a sealed token set, or a fixed reason. */
+        FlowResult: {
+            /** @description `denied`, `exchange`, `seal`... (lowercase letters and `_`). */
+            reason?: string | null;
+            token_set?: components["schemas"]["SealedTokenSet"] | null;
+        };
+        /** @description What the gateway sends the browser to the provider with. */
+        FlowStart: {
+            /** @description PKCE `S256` challenge of the flow's verifier. */
+            code_challenge: string;
+            /** Format: uuid */
+            flow_id: string;
+            provider: string;
+        };
+        /** @description The state the popup carried back to the gateway. */
+        FlowState: {
+            state: string;
         };
         GatewayBinding: {
             /** Format: date-time */
@@ -5969,6 +6142,12 @@ export interface components {
         NewNotificationChannels: {
             email: components["schemas"]["NewEmailChannel"];
         };
+        NewOAuthFlow: {
+            /** @description The environment of the project whose seal key the token set is sealed to. */
+            environment_id: string;
+            /** @description A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`). */
+            provider: string;
+        };
         NewOrg: {
             name: string;
         };
@@ -6243,6 +6422,11 @@ export interface components {
         NotificationTestResult: {
             state: components["schemas"]["TestState"];
         };
+        /** @description The providers a connection can sign in to with OAuth on this install. */
+        OAuthAppList: {
+            /** @description Provider ids, sorted. */
+            providers: string[];
+        };
         /**
          * @description An OAuth error object (RFC 6749 section 5.2, RFC 7591 section 3.2.2). Never carries request
          *     data.
@@ -6250,6 +6434,28 @@ export interface components {
         OAuthErrorBody: {
             error: string;
             error_description: string;
+        };
+        /** @description How a sign-in went. Never a token. */
+        OAuthFlow: {
+            /** @description Once done: the token set, for the connection's sign-in field (`{"credential_ref": ...}`). */
+            credential_ref?: string | null;
+            id: string;
+            provider: string;
+            /**
+             * @description Why it failed: `denied` (turned down at the provider), `expired`, `exchange` (the provider did not give a
+             *     token), `seal`, `store`...
+             */
+            reason?: string | null;
+            /** @description `pending`, `done` or `failed`. */
+            status: string;
+        };
+        /** @description A sign-in started: open `start_url` in a popup, then read the flow until it is done. */
+        OAuthFlowStarted: {
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description The gateway's `/oauth/start` for this sign-in. Opened once, within two minutes. */
+            start_url: string;
         };
         /**
          * @description Authorization server metadata (RFC 8414), with the OpenID Connect discovery fields some
@@ -7016,6 +7222,26 @@ export interface components {
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
         };
+        /** @description The token set a run signed in with. */
+        RefreshAsk: {
+            credential_ref: string;
+        };
+        /**
+         * @description Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
+         *     `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
+         *     sign in with `credential_ref`).
+         */
+        RefreshLease: {
+            credential_ref?: string | null;
+            /** Format: uuid */
+            environment_id?: string | null;
+            status: string;
+        };
+        /** @description A refreshed token set, to take the place of `replaces` in the connection's sign-in. */
+        RefreshedTokenSet: {
+            replaces: string;
+            token_set: components["schemas"]["SealedTokenSet"];
+        };
         RegisteredClient: {
             client_id: string;
             /** Format: int64 */
@@ -7170,6 +7396,20 @@ export interface components {
             wrap_key_id: string;
             /** @description A0-7 `dek-wrap` blob of the private half (KMS-wrapped), standard base64 with padding. */
             wrapped_key: string;
+        };
+        /**
+         * @description A token set the gateway sealed: the A0-7 payload under a fresh data key bound to `credential_id` and version 1,
+         *     and that key sealed to the environment's active X-Wing key `key_id`.
+         */
+        SealedTokenSet: {
+            /** @description base64 */
+            ciphertext: string;
+            /** Format: uuid */
+            credential_id: string;
+            /** Format: uuid */
+            key_id: string;
+            /** @description base64 */
+            wrapped_dek: string;
         };
         Secret: {
             /** Format: date-time */
@@ -7570,6 +7810,11 @@ export interface components {
             config: {
                 [key: string]: string;
             };
+            /**
+             * Format: uuid
+             * @description The connection it signs in with: an OAuth sign-in's expired token is refreshed for it.
+             */
+            connection_id: string;
             credentials: components["schemas"]["SpecCredential"][];
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
@@ -8255,6 +8500,170 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    store_refreshed_oauth_credential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshedTokenSet"];
+            };
+        };
+        responses: {
+            /** @description The connection signs in with it from now on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The connection no longer signs in with `replaces` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lease_oauth_refresh: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshAsk"];
+            };
+        };
+        responses: {
+            /** @description Granted, busy or replaced */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshLease"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9510,6 +9919,298 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exchange_oauth_flow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowState"];
+            };
+        };
+        responses: {
+            /** @description The flow and its verifier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowExchange"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in at the provider in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_oauth_flow_internal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowState"];
+            };
+        };
+        responses: {
+            /** @description Where to send the browser */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowStart"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_oauth_flow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Flow id */
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowResult"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in being exchanged in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request body too large */
             413: {
@@ -13500,6 +14201,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallUpdate"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_integration_oauth_apps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider ids */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Flow id */
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlow"];
                 };
             };
             /** @description Missing or invalid org binding */
@@ -23674,6 +24499,87 @@ export interface operations {
                 };
             };
             /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOAuthFlow"];
+            };
+        };
+        responses: {
+            /** @description Started: open `start_url` */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlowStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway, or it did not answer */
             503: {
                 headers: {
                     [name: string]: unknown;

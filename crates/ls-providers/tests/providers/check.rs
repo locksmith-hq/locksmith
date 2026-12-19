@@ -71,13 +71,13 @@ fn cases() -> Vec<Case> {
             scope: &[],
             instance: None,
         },
-        // https://docs.gitlab.com/api/personal_access_tokens/#get-details-on-a-personal-access-token
+        // https://docs.gitlab.com/api/users/#get-the-current-user
         Case {
             id: "gitlab",
             field: "token",
             auth_header: "private-token",
             auth_value: TOKEN.to_owned(),
-            path: "/api/v4/personal_access_tokens/self",
+            path: "/api/v4/user",
             config: &[],
             scope: &[],
             instance: Some("instance_url"),

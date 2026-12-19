@@ -562,6 +562,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "connection_projects",
         include_str!("../migrations/0112_connection_projects.sql"),
     ),
+    (
+        113,
+        "integration_oauth",
+        include_str!("../migrations/0113_integration_oauth.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

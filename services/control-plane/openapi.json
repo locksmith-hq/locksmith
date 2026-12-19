@@ -2067,6 +2067,14 @@
             },
             "type": "object"
           },
+          "connection_id": {
+            "description": "The saved connection it signs in as, when the check uses that connection's own sign-in: an OAuth sign-in's\nexpired token is refreshed for it.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/SpecCredential"
@@ -2819,6 +2827,94 @@
         },
         "required": [
           "flags"
+        ],
+        "type": "object"
+      },
+      "FlowExchange": {
+        "description": "What the gateway exchanges the code with.",
+        "properties": {
+          "code_verifier": {
+            "description": "PKCE verifier (RFC 7636), for the token request only.",
+            "type": "string"
+          },
+          "environment_id": {
+            "description": "Where the token set is sealed to.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "flow_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "provider",
+          "environment_id",
+          "code_verifier"
+        ],
+        "type": "object"
+      },
+      "FlowResult": {
+        "additionalProperties": false,
+        "description": "How the gateway's exchange ended: a sealed token set, or a fixed reason.",
+        "properties": {
+          "reason": {
+            "description": "`denied`, `exchange`, `seal`... (lowercase letters and `_`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SealedTokenSet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "FlowStart": {
+        "description": "What the gateway sends the browser to the provider with.",
+        "properties": {
+          "code_challenge": {
+            "description": "PKCE `S256` challenge of the flow's verifier.",
+            "type": "string"
+          },
+          "flow_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "provider",
+          "code_challenge"
+        ],
+        "type": "object"
+      },
+      "FlowState": {
+        "additionalProperties": false,
+        "description": "The state the popup carried back to the gateway.",
+        "properties": {
+          "state": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -6822,6 +6918,24 @@
         ],
         "type": "object"
       },
+      "NewOAuthFlow": {
+        "additionalProperties": false,
+        "properties": {
+          "environment_id": {
+            "description": "The environment of the project whose seal key the token set is sealed to.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "environment_id"
+        ],
+        "type": "object"
+      },
       "NewOrg": {
         "additionalProperties": false,
         "properties": {
@@ -7480,6 +7594,22 @@
         ],
         "type": "object"
       },
+      "OAuthAppList": {
+        "description": "The providers a connection can sign in to with OAuth on this install.",
+        "properties": {
+          "providers": {
+            "description": "Provider ids, sorted.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
       "OAuthErrorBody": {
         "description": "An OAuth error object (RFC 6749 section 5.2, RFC 7591 section 3.2.2). Never carries request\ndata.",
         "properties": {
@@ -7493,6 +7623,63 @@
         "required": [
           "error",
           "error_description"
+        ],
+        "type": "object"
+      },
+      "OAuthFlow": {
+        "description": "How a sign-in went. Never a token.",
+        "properties": {
+          "credential_ref": {
+            "description": "Once done: the token set, for the connection's sign-in field (`{\"credential_ref\": ...}`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed: `denied` (turned down at the provider), `expired`, `exchange` (the provider did not give a\ntoken), `seal`, `store`...",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "`pending`, `done` or `failed`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "status"
+        ],
+        "type": "object"
+      },
+      "OAuthFlowStarted": {
+        "description": "A sign-in started: open `start_url` in a popup, then read the flow until it is done.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "start_url": {
+            "description": "The gateway's `/oauth/start` for this sign-in. Opened once, within two minutes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "start_url",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -9840,6 +10027,61 @@
         ],
         "type": "object"
       },
+      "RefreshAsk": {
+        "additionalProperties": false,
+        "description": "The token set a run signed in with.",
+        "properties": {
+          "credential_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_ref"
+        ],
+        "type": "object"
+      },
+      "RefreshLease": {
+        "description": "Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to\n`environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:\nsign in with `credential_ref`).",
+        "properties": {
+          "credential_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "RefreshedTokenSet": {
+        "additionalProperties": false,
+        "description": "A refreshed token set, to take the place of `replaces` in the connection's sign-in.",
+        "properties": {
+          "replaces": {
+            "type": "string"
+          },
+          "token_set": {
+            "$ref": "#/components/schemas/SealedTokenSet"
+          }
+        },
+        "required": [
+          "replaces",
+          "token_set"
+        ],
+        "type": "object"
+      },
       "RegisteredClient": {
         "properties": {
           "client_id": {
@@ -10235,6 +10477,37 @@
           "environment_id",
           "wrap_key_id",
           "wrapped_key"
+        ],
+        "type": "object"
+      },
+      "SealedTokenSet": {
+        "additionalProperties": false,
+        "description": "A token set the gateway sealed: the A0-7 payload under a fresh data key bound to `credential_id` and version 1,\nand that key sealed to the environment's active X-Wing key `key_id`.",
+        "properties": {
+          "ciphertext": {
+            "description": "base64",
+            "maxLength": 100000,
+            "type": "string"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "wrapped_dek": {
+            "description": "base64",
+            "maxLength": 1600,
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "key_id",
+          "ciphertext",
+          "wrapped_dek"
         ],
         "type": "object"
       },
@@ -11284,6 +11557,11 @@
             },
             "type": "object"
           },
+          "connection_id": {
+            "description": "The connection it signs in with: an OAuth sign-in's expired token is refreshed for it.",
+            "format": "uuid",
+            "type": "string"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/SpecCredential"
@@ -11343,6 +11621,7 @@
         },
         "required": [
           "sync_id",
+          "connection_id",
           "sync_public_id",
           "org_public_id",
           "provider",
@@ -12457,6 +12736,228 @@
           }
         ],
         "summary": "Append a relay event to the org's audit ledger (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/connections/{connection_id}/oauth-credential": {
+      "put": {
+        "operationId": "store_refreshed_oauth_credential",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshedTokenSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The connection signs in with it from now on"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "description": "The connection no longer signs in with `replaces`"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Store an OAuth connection's refreshed token set (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/connections/{connection_id}/oauth-refresh": {
+      "post": {
+        "operationId": "lease_oauth_refresh",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshLease"
+                }
+              }
+            },
+            "description": "Granted, busy or replaced"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Ask to refresh an OAuth connection's expired access token (gateway only)",
         "tags": [
           "internal"
         ]
@@ -14185,6 +14686,372 @@
           }
         ],
         "summary": "Append an `mcp.upstream_call` or `mcp.upstream_outcome` event (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/oauth-flows/exchange": {
+      "post": {
+        "operationId": "exchange_oauth_flow",
+        "parameters": [
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowExchange"
+                }
+              }
+            },
+            "description": "The flow and its verifier"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "description": "No such sign-in at the provider in this org"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "The provider sent a sign-in back: what to exchange its code with, once (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/oauth-flows/start": {
+      "post": {
+        "operationId": "start_oauth_flow_internal",
+        "parameters": [
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowStart"
+                }
+              }
+            },
+            "description": "Where to send the browser"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "description": "No such sign-in waiting in this org"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "A sign-in's popup opened: its provider and PKCE challenge, once (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/oauth-flows/{flow_id}": {
+      "put": {
+        "operationId": "finish_oauth_flow",
+        "parameters": [
+          {
+            "description": "Flow id",
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "description": "No such sign-in being exchanged in this org"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Store a sign-in's sealed token set, or why it failed (gateway only)",
         "tags": [
           "internal"
         ]
@@ -19549,6 +20416,165 @@
         "summary": "Whether a newer release is out (owners and admins)",
         "tags": [
           "orgs"
+        ]
+      }
+    },
+    "/v1/integrations/oauth-apps": {
+      "get": {
+        "operationId": "list_integration_oauth_apps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthAppList"
+                }
+              }
+            },
+            "description": "Provider ids"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The providers this install can sign in to with OAuth",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integrations/oauth-flows/{flow_id}": {
+      "get": {
+        "operationId": "get_oauth_flow",
+        "parameters": [
+          {
+            "description": "Flow id",
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthFlow"
+                }
+              }
+            },
+            "description": "Its status"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "How a sign-in with OAuth went (the person who started it)",
+        "tags": [
+          "integrations"
         ]
       }
     },
@@ -32908,6 +33934,116 @@
         "summary": "A project's keys (the project's viewers)",
         "tags": [
           "kms"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/oauth-flows": {
+      "post": {
+        "operationId": "start_oauth_flow",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOAuthFlow"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthFlowStarted"
+                }
+              }
+            },
+            "description": "Started: open `start_url`"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway, or it did not answer"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Start signing in to another system with OAuth (those who manage the project)",
+        "tags": [
+          "integrations"
         ]
       }
     },

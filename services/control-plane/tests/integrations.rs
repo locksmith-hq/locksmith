@@ -12,6 +12,7 @@ use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
 use ls_control_plane::integration_check::{CheckError, CheckFuture, IntegrationCheck, Outcome};
+use ls_control_plane::oauth_apps::FixedOAuthApps;
 use ls_control_plane::project_access::{
     AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
 };
@@ -146,6 +147,10 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
         let s = s
             .with_sync_runner(runner)
             .with_integration_check(checker)
+            .with_oauth_apps(Arc::new(FixedOAuthApps {
+                providers: vec!["gitlab".into(), "render".into()],
+                public: "https://gw.example".into(),
+            }))
             .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
         if paid {
             s.with_project_access(Arc::new(RowAccess))
@@ -1923,4 +1928,316 @@ async fn only_managers_of_a_project_that_uses_a_shared_connection_check_it_and_o
         .delete(&format!("/v1/connections/{public}"))
         .await
         .expect(StatusCode::NO_CONTENT);
+}
+
+/// The X-Wing seal key of `env`, as the core would have made it.
+async fn seal_key(s: &Setup, c: &mut PgConnection) -> Uuid {
+    sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
+             wrapped_private_key, wrap_key_id, signature, signing_key_id) \
+         VALUES ($1, $2, $3, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), \
+             'gateway:v1', decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}
+
+/// A sign-in's id, from the API's answer.
+async fn flow_id(s: &Setup, v: &Value) -> Uuid {
+    let mut c = s.w.pg.admin().await;
+    sql::query_scalar(
+        "SELECT id FROM integration_oauth_flows WHERE public_id = $1 OR id::text = $1",
+    )
+    .bind(v["id"].as_str().unwrap())
+    .fetch_one(&mut c)
+    .await
+    .unwrap()
+}
+
+/// A token set the gateway sealed to `key`, as `credential_id`.
+fn token_set(credential_id: Uuid, key: Uuid) -> Value {
+    json!({
+        "credential_id": credential_id,
+        "key_id": key,
+        "ciphertext": blob(1, Uuid::from_u128(0xd0d1), 96),
+        "wrapped_dek": blob(4, key, 1188),
+    })
+}
+
+#[tokio::test]
+async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection_to_its_provider_uses()
+ {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let s = setup("int-oauth").await;
+    let mut c = s.w.pg.admin().await;
+    let key = seal_key(&s, &mut c).await;
+    let me = || s.w.anonymous().dev(s.org);
+    let as_gateway = |org: Uuid| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+    };
+
+    // Only providers with an OAuth sign-in and an app at the gateway (render has an app but signs in by key only).
+    let apps = me()
+        .get("/v1/integrations/oauth-apps")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(apps, json!({ "providers": ["gitlab"] }));
+    let flows = format!("/v1/projects/{}/oauth-flows", s.project);
+    let start = |provider: &str| {
+        me().post(
+            &flows,
+            json!({ "provider": provider, "environment_id": s.env }),
+        )
+    };
+    start("render").await.expect(StatusCode::BAD_REQUEST);
+    start("bitbucket").await.expect(StatusCode::CONFLICT);
+    let started = start("gitlab").await.expect(StatusCode::CREATED).body;
+    let flow = flow_id(&s, &started).await;
+    let url = url::Url::parse(started["start_url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("gw.example"));
+    assert_eq!(url.path(), "/oauth/start");
+    let state = url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    // The state names the org for the gateway, and only its hash is kept.
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&state)
+        .unwrap();
+    assert_eq!(&raw[..16], s.org.as_bytes());
+    let kept: bool = sql::query_scalar(
+        "SELECT state_hash = sha256(convert_to($2, 'UTF8')) FROM integration_oauth_flows WHERE id = $1",
+    )
+    .bind(flow)
+    .bind(&state)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(kept);
+    let status = |flow: Uuid| async move {
+        me().get(&format!("/v1/integrations/oauth-flows/{flow}"))
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    assert_eq!(status(flow).await["status"], "pending");
+
+    // The popup opens once, in the org the state names; then the provider sends it back once.
+    let body = json!({ "state": state });
+    as_gateway(s.other)
+        .post("/internal/v1/oauth-flows/start", body.clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    as_gateway(s.org)
+        .post("/internal/v1/oauth-flows/exchange", body.clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let st = as_gateway(s.org)
+        .post("/internal/v1/oauth-flows/start", body.clone())
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        (st["flow_id"].as_str(), st["provider"].as_str()),
+        (Some(flow.to_string().as_str()), Some("gitlab"))
+    );
+    as_gateway(s.org)
+        .post("/internal/v1/oauth-flows/start", body.clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let ex = as_gateway(s.org)
+        .post("/internal/v1/oauth-flows/exchange", body.clone())
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(ex["environment_id"], s.env.to_string());
+    let verifier = ex["code_verifier"].as_str().unwrap();
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(verifier.as_bytes()));
+    assert_eq!(st["code_challenge"], challenge, "PKCE S256");
+    as_gateway(s.org)
+        .post("/internal/v1/oauth-flows/exchange", body)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // The token set must be sealed to the environment's active key.
+    let credential = Uuid::from_u128(0x0198_c0de_8888_7000_8000_0000_0000_0001);
+    let finish_path = format!("/internal/v1/oauth-flows/{flow}");
+    let finish = |v: Value| as_gateway(s.org).put(&finish_path, v);
+    finish(json!({ "token_set": token_set(credential, Uuid::from_u128(5)) }))
+        .await
+        .expect(StatusCode::CONFLICT);
+    finish(json!({ "reason": "Provider said no" }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    finish(json!({ "token_set": token_set(credential, key) }))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    finish(json!({ "token_set": token_set(credential, key) }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let done = status(flow).await;
+    let credential_ref = ls_control_plane::public_id::to_ref(credential);
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["credential_ref"], credential_ref);
+    let (provider, verifier_left): (Option<String>, String) = sql::query_as(
+        "SELECT t.provider, f.code_verifier FROM integration_credentials t \
+         JOIN integration_oauth_flows f ON f.credential_id = t.id WHERE t.id = $1",
+    )
+    .bind(credential)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        (provider.as_deref(), verifier_left.as_str()),
+        (Some("gitlab"), "")
+    );
+
+    // Only an OAuth sign-in to GitLab uses it, never as a plain token, and only on GitLab's own service.
+    let conn = |method: &str, cred: Value, config: Value| {
+        json!({
+            "project_id": s.project,
+            "name": "GitLab",
+            "provider": "gitlab",
+            "auth_method": method,
+            "config": config,
+            "credentials": { "token": cred },
+        })
+    };
+    let by_ref = json!({ "credential_ref": credential_ref });
+    for bad in [
+        conn("api-key", by_ref.clone(), json!({})),
+        conn("oauth2", json!({ "secret_id": s.token_secret }), json!({})),
+        conn(
+            "oauth2",
+            by_ref.clone(),
+            json!({ "instance_url": "https://git.attacker.example" }),
+        ),
+    ] {
+        me().post("/v1/connections", bad)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let made = me()
+        .post(
+            "/v1/connections",
+            conn(
+                "oauth2",
+                by_ref.clone(),
+                json!({ "instance_url": "https://gitlab.com" }),
+            ),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let connection = s.w.internal_id(made["id"].as_str().unwrap()).await;
+    me().patch(
+        &format!("/v1/connections/{connection}"),
+        json!({ "config": { "instance_url": "https://git.attacker.example" } }),
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+
+    // Refresh on use: one run holds the lease; a run with a token set since replaced is told the current one.
+    let lease_path = format!("/internal/v1/connections/{connection}/oauth-refresh");
+    let lease = |r: &str| as_gateway(s.org).post(&lease_path, json!({ "credential_ref": r }));
+    let granted = lease(&credential_ref).await.expect(StatusCode::OK).body;
+    assert_eq!(
+        granted,
+        json!({ "status": "granted", "environment_id": s.env })
+    );
+    assert_eq!(
+        lease(&credential_ref).await.expect(StatusCode::OK).body,
+        json!({ "status": "busy" })
+    );
+    let next = Uuid::from_u128(0x0198_c0de_8888_7000_8000_0000_0000_0002);
+    let next_ref = ls_control_plane::public_id::to_ref(next);
+    let store_path = format!("/internal/v1/connections/{connection}/oauth-credential");
+    let store = |replaces: &str| {
+        as_gateway(s.org).put(
+            &store_path,
+            json!({ "replaces": replaces, "token_set": token_set(next, key) }),
+        )
+    };
+    store(&credential_ref).await.expect(StatusCode::NO_CONTENT);
+    store(&credential_ref).await.expect(StatusCode::CONFLICT);
+    let now = me()
+        .get(&format!("/v1/projects/{}/connections", s.project))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let row = now["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == made["id"])
+        .unwrap();
+    assert_eq!(row["credentials"]["token"]["credential_ref"], next_ref);
+    assert_eq!(
+        lease(&credential_ref).await.expect(StatusCode::OK).body,
+        json!({ "status": "replaced", "credential_ref": next_ref })
+    );
+    assert_eq!(
+        lease(&next_ref).await.expect(StatusCode::OK).body["status"],
+        "granted",
+        "the lease ended with the store"
+    );
+    // The new token set opens as version 1 of its id, as the connection names it.
+    let m = as_gateway(s.org)
+        .get(&format!("/internal/v1/secrets/{next}/versions/1/material"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(m["key_id"], format!("seal:{key}"));
+    // Another org's gateway call finds nothing.
+    as_gateway(s.other)
+        .post(
+            &format!("/internal/v1/connections/{connection}/oauth-refresh"),
+            json!({ "credential_ref": next_ref }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // A sign-in turned down at the provider reads as failed with its reason.
+    let second = start("gitlab").await.expect(StatusCode::CREATED).body;
+    let flow2 = flow_id(&s, &second).await;
+    let url2 = url::Url::parse(second["start_url"].as_str().unwrap()).unwrap();
+    let state2 = url2
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    for route in ["start", "exchange"] {
+        as_gateway(s.org)
+            .post(
+                &format!("/internal/v1/oauth-flows/{route}"),
+                json!({ "state": state2 }),
+            )
+            .await
+            .expect(StatusCode::OK);
+    }
+    as_gateway(s.org)
+        .put(
+            &format!("/internal/v1/oauth-flows/{flow2}"),
+            json!({ "reason": "denied" }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let failed = status(flow2).await;
+    assert_eq!(
+        (failed["status"].as_str(), failed["reason"].as_str()),
+        (Some("failed"), Some("denied"))
+    );
+    assert!(failed.get("credential_ref").is_none());
 }

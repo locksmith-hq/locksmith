@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
+ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.

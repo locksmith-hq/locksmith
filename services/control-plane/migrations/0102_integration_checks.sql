@@ -4,8 +4,8 @@
 -- `integration_checks` holds the connection a project's manager is saving, for the minute the check takes. The API
 -- writes the row, then asks the gateway to run check `id` (`POST /internal/v1/integration-checks/{id}/run`); the
 -- gateway reads the row back (`GET /internal/v1/integration-checks/{id}`), so a caller holding the gateway's token
--- cannot point a project's secret at a system of its choosing. A row older than a minute, or one with an outcome, is
--- never served. Rows stay as the record of what was tried. Sign-in fields name the project's secrets by id (as
+-- cannot point a project's secret at a system of its choosing. A row is served once (`served_at`), and never when it
+-- is older than a minute or has an outcome. Rows stay as the record of what was tried. Sign-in fields name the project's secrets by id (as
 -- `integration_connections.credentials` does), never a value.
 SET LOCAL ROLE locksmith_owner;
 
@@ -24,6 +24,8 @@ CREATE TABLE integration_checks (
     target_by_admin boolean     NOT NULL DEFAULT false,
     -- What the gateway answered: `ok`, or its fixed reason (`auth`, `not_found`, `egress_denied`...).
     outcome         text        CHECK (outcome ~ '^[a-z_]{1,40}$'),
+    -- When the gateway read the row: it is served once.
+    served_at       timestamptz,
     created_by      uuid,
     created_at      timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id) ON DELETE CASCADE

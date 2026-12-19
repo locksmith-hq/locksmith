@@ -655,6 +655,7 @@ fn check_refused(provider: &str, reason: &str) -> String {
         "decrypt" => {
             "the gateway could not open the sign-in secret: check that it has a value".to_owned()
         }
+        "expired" => "the check took too long to start: try again".to_owned(),
         "unsupported" => format!("{provider} connections cannot be checked by this gateway yet"),
         _ => format!("the gateway could not sign in to {provider}"),
     }
@@ -793,14 +794,16 @@ pub async fn integration_check_spec(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                // Served once per check, while it waits for its answer and within the minute after it was written.
+                // Served once per check (claimed in the same statement), while it waits for its answer and within
+                // the minute after it was written.
                 let row = sql::query(
-                    "SELECT k.provider, k.auth_method, k.config::text AS config, \
+                    "UPDATE integration_checks k SET served_at = now() FROM orgs o \
+                     WHERE o.id = k.org_id AND k.id = $1 AND k.org_id = $2 \
+                       AND k.served_at IS NULL AND k.outcome IS NULL \
+                       AND k.created_at > now() - make_interval(secs => $3) \
+                     RETURNING k.provider, k.auth_method, k.config::text AS config, \
                          k.credentials::text AS credentials, k.scope::text AS scope, k.target_by_admin, \
-                         o.public_id AS org_public_id \
-                     FROM integration_checks k JOIN orgs o ON o.id = k.org_id \
-                     WHERE k.id = $1 AND k.org_id = $2 AND k.outcome IS NULL \
-                       AND k.created_at > now() - make_interval(secs => $3)",
+                         o.public_id AS org_public_id",
                 )
                 .bind(check_id)
                 .bind(org_id)

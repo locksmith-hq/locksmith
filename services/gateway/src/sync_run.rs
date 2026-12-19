@@ -271,7 +271,8 @@ async fn carry_out_check(
         )
         .await
         .map_err(|e| match e {
-            Internal::NotFound => "not_found",
+            // Gone, already read or past its minute: not the provider's answer, so not `not_found`.
+            Internal::NotFound => "expired",
             _ => "spec",
         })?;
     let spec: CheckSpec = serde_json::from_slice(&body).map_err(|_| "spec")?;

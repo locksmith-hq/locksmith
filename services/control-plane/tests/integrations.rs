@@ -1180,6 +1180,16 @@ async fn the_gateway_reads_a_check_once_within_the_minute_and_never_a_value() {
             .header("authorization", &format!("Bearer {TOKEN}"))
             .header("x-locksmith-org", &org.to_string())
     };
+    // Another org's header finds nothing; no token, no answer.
+    as_gateway(s.other)
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    s.w.anonymous()
+        .header("x-locksmith-org", &s.org.to_string())
+        .get(&format!("/internal/v1/integration-checks/{waiting}"))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
     let spec = as_gateway(s.org)
         .get(&format!("/internal/v1/integration-checks/{waiting}"))
         .await
@@ -1198,14 +1208,9 @@ async fn the_gateway_reads_a_check_once_within_the_minute_and_never_a_value() {
             .await
             .expect(StatusCode::NOT_FOUND);
     }
-    // Another org's header finds nothing; no token, no answer.
-    as_gateway(s.other)
+    // A second read finds nothing: the first one claimed it.
+    as_gateway(s.org)
         .get(&format!("/internal/v1/integration-checks/{waiting}"))
         .await
         .expect(StatusCode::NOT_FOUND);
-    s.w.anonymous()
-        .header("x-locksmith-org", &s.org.to_string())
-        .get(&format!("/internal/v1/integration-checks/{waiting}"))
-        .await
-        .expect(StatusCode::UNAUTHORIZED);
 }

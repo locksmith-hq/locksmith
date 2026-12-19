@@ -144,6 +144,10 @@ export type IntegrationProvider = components["schemas"]["ProviderInfo"];
 export type ConnectionChoice = components["schemas"]["Choice"];
 /** A connection's token sealed in the browser to an environment's seal key, bound to a fresh `credential_ref`. */
 export type NewIntegrationCredential = components["schemas"]["NewIntegrationCredential"];
+/** An OAuth sign-in started for a connection: open `start_url` in a popup, then read the flow until it is done. */
+export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
+/** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
+export type OAuthFlow = components["schemas"]["OAuthFlow"];
 /** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
 export type Connection = components["schemas"]["Connection"];
 export type NewConnection = components["schemas"]["NewConnection"];
@@ -518,6 +522,12 @@ export interface Client {
    * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
    */
   createIntegrationCredential(projectId: string, envId: string, body: NewIntegrationCredential): Promise<string>;
+  /** The providers this install can sign in to with OAuth (an OAuth app is set up on its gateway). */
+  listOAuthApps(): Promise<string[]>;
+  /** Starts an OAuth sign-in for a connection; its token set is sealed to this environment's key. */
+  startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
+  /** How a sign-in this user started went. */
+  getOAuthFlow(flowId: string): Promise<OAuthFlow>;
   /** Removes the connection and its syncs; what they wrote stays in the other system. */
   deleteConnection(connectionId: string): Promise<void>;
   /** A project's syncs with their last run (those who manage the project). */
@@ -1055,6 +1065,20 @@ export function createClient(
         c.PUT("/v1/connections/{connection_id}/projects", {
           params: { path: { connection_id } },
           body: { project_ids },
+        }),
+      ),
+    listOAuthApps: async () => (await run(c.GET("/v1/integrations/oauth-apps"))).providers,
+    startOAuthFlow: (project_id, provider, environment_id) =>
+      run(
+        c.POST("/v1/projects/{project_id}/oauth-flows", {
+          params: { path: { project_id } },
+          body: { provider, environment_id },
+        }),
+      ),
+    getOAuthFlow: (flow_id) =>
+      run(
+        c.GET("/v1/integrations/oauth-flows/{flow_id}", {
+          params: { path: { flow_id } },
         }),
       ),
     createIntegrationCredential: async (project_id, environment_id, body) =>

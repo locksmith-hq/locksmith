@@ -1,8 +1,10 @@
+import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
-import type { IntegrationProvider } from "@locksmith/control-plane-client";
-import { useState } from "react";
+import { Spinner } from "@locksmith-hq/ui/spinner";
+import type { IntegrationProvider, OAuthFlowStarted } from "@locksmith/control-plane-client";
+import { useEffect, useRef, useState } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { secrets } from "./kit";
 import { send } from "./live";
@@ -56,6 +58,171 @@ export function TokenField({ f, project }: { f: AuthField; project: string }) {
   );
 }
 
+/** How long a sign-in may take before the dialog stops waiting for it (the API's own limit is ten minutes). */
+const OAUTH_WAIT_MS = 10 * 60 * 1000;
+/** How often the dialog reads the sign-in while the popup is open. */
+const OAUTH_POLL_MS = 2000;
+
+const OAUTH_REASONS: Record<string, string> = {
+  denied: "The sign-in was turned down.",
+  expired: "The sign-in took too long. Try again.",
+  not_configured: "This install has no OAuth app for this provider. Use a token instead.",
+};
+
+type OAuthState = { at: "idle" } | { at: "waiting" } | { at: "done"; ref: string } | { at: "failed"; why: string };
+
+/**
+ * A connection's OAuth sign-in: a button that opens the provider's sign-in in a popup through the gateway. The gateway
+ * swaps the code for a token set and seals it to the project's key; this dialog only learns the ref that names it, and
+ * sends that with the connection. The popup's last page tells this window it is done; the API says how it went.
+ */
+export function OAuthSignIn({
+  f,
+  project,
+  provider,
+  name,
+}: {
+  f: AuthField;
+  project: string;
+  provider: string;
+  name: string;
+}) {
+  const [state, setState] = useState<OAuthState>({ at: "idle" });
+  const stop = useRef<() => void>(() => {});
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stop.current();
+    };
+  }, []);
+
+  /**
+   * Waits for the sign-in in `popup`. The gateway's start page asks this window for the flow's binding before it
+   * sends the popup on to the provider, so a start link opened anywhere else starts nothing.
+   */
+  const watch = (flow: OAuthFlowStarted, popup: Window) => {
+    const origin = new URL(flow.start_url).origin;
+    const until = Date.now() + OAUTH_WAIT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let over = false;
+    let closedReads = 0;
+    let bound = false;
+    const finish = (next: OAuthState) => {
+      over = true;
+      stop.current();
+      setState(next);
+    };
+    const later = () => {
+      if (Date.now() > until) return finish({ at: "failed", why: OAUTH_REASONS.expired! });
+      timer = setTimeout(read, OAUTH_POLL_MS);
+    };
+    const read = () => {
+      if (over) return;
+      clearTimeout(timer);
+      send((r) => r.oauthSignIn(flow.id))
+        .then((now) => {
+          if (over) return;
+          if (now?.status === "done" && now.credential_ref) return finish({ at: "done", ref: now.credential_ref });
+          if (now?.status === "failed")
+            return finish({
+              at: "failed",
+              why: OAUTH_REASONS[now.reason ?? ""] ?? "The sign-in did not finish. Try again.",
+            });
+          // The last page closes the popup after the flow is done, so a popup closed on two reads in a row while the
+          // flow still waits was closed by the user.
+          closedReads = popup.closed ? closedReads + 1 : 0;
+          if (closedReads >= 2) return finish({ at: "failed", why: "The sign-in window was closed. Try again." });
+          later();
+        })
+        .catch((e: Error & { status?: number }) => {
+          if (over) return;
+          // A refusal ends the sign-in; a dropped connection or a server error is read again.
+          if (e.status !== undefined && e.status < 500) return finish({ at: "failed", why: e.message });
+          later();
+        });
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== origin || e.source !== popup) return;
+      const type = (e.data as { type?: unknown } | null)?.type;
+      if (type === "locksmith-oauth-ready" && !bound) {
+        bound = true;
+        popup.postMessage({ type: "locksmith-oauth-binding", binding: flow.binding }, origin);
+      }
+      // The popup's last page posts `{type: "locksmith-oauth"}`: read the flow at once. It carries no token and is
+      // only a hint; the API's answer decides.
+      if (type === "locksmith-oauth") read();
+    };
+    window.addEventListener("message", onMessage);
+    stop.current = () => {
+      over = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      if (!popup.closed) popup.close();
+    };
+    popup.location.href = flow.start_url;
+    timer = setTimeout(read, OAUTH_POLL_MS);
+  };
+
+  const begin = () => {
+    stop.current();
+    // Opened now, in the click, so the browser lets it through; it goes to the gateway once the flow exists.
+    const popup = window.open("", "locksmith-oauth", "popup,width=600,height=720");
+    let dropped = false;
+    stop.current = () => {
+      dropped = true;
+      popup?.close();
+    };
+    setState({ at: "waiting" });
+    send((r) => r.startOAuthSignIn(project, provider))
+      .then((flow) => {
+        if (dropped || !mounted.current) return popup?.close();
+        if (!flow) {
+          popup?.close();
+          return setState({ at: "failed", why: "Signing in needs a live workspace." });
+        }
+        if (!popup) return setState({ at: "failed", why: "Allow pop-ups for this site, then try again." });
+        watch(flow, popup);
+      })
+      .catch((e: Error) => {
+        popup?.close();
+        if (!dropped && mounted.current) setState({ at: "failed", why: e.message });
+      });
+  };
+
+  return (
+    <Field>
+      <FieldLabel>{f.label}</FieldLabel>
+      {state.at === "done" ? (
+        <div className="flex items-center gap-3">
+          <Badge variant="secondary">Signed in to {name}</Badge>
+          <Button type="button" variant="link" className="h-auto p-0 text-[13px]" onClick={begin}>
+            Sign in again
+          </Button>
+          <input type="hidden" name={`auth.${f.name}.ref`} value={state.ref} />
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          className="justify-self-start"
+          disabled={state.at === "waiting"}
+          onClick={begin}
+        >
+          {state.at === "waiting" && <Spinner />}
+          {state.at === "waiting" ? "Waiting for the sign-in…" : `Sign in with ${name}`}
+        </Button>
+      )}
+      <FieldDescription>
+        {state.at === "failed"
+          ? state.why
+          : `Opens ${name} in a new window. The token is encrypted for this project; Locksmith's API cannot read it.`}
+      </FieldDescription>
+    </Field>
+  );
+}
+
 export type SignIn = Record<string, { secret_id?: string; credential_ref?: string; text?: string }>;
 
 /**
@@ -65,6 +232,12 @@ export type SignIn = Record<string, { secret_id?: string; credential_ref?: strin
 export async function signInOf(form: FormData, fields: AuthField[], project: string): Promise<SignIn> {
   const out: SignIn = {};
   for (const f of fields) {
+    // An OAuth sign-in: the gateway already sealed the token set; the ref names it.
+    const signedIn = String(form.get(`auth.${f.name}.ref`) ?? "");
+    if (signedIn) {
+      out[f.name] = { credential_ref: signedIn };
+      continue;
+    }
     const typed = String(form.get(`auth.${f.name}.typed`) ?? "").trim();
     const v = String(form.get(`auth.${f.name}`) ?? "").trim();
     if (f.sealed && typed) {

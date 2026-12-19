@@ -21,6 +21,8 @@ import {
   type DiagnosticLogFilter,
   type Connection,
   type IntegrationProvider,
+  type OAuthFlow,
+  type OAuthFlowStarted,
   type ConnectionChoice,
   type KmsGrant,
   type KmsKey,
@@ -372,6 +374,17 @@ const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toI
  * the one in the server's `/config.json` (./runtimeSettings.ts), as trusted as the script itself. It is never taken from the
  * API: a key the API serves is trusted only if this key signed it.
  */
+/**
+ * The environment a connection's token is sealed to: the project's first that is not production (anyone who manages
+ * the project can fetch its key), as API ids.
+ */
+function tokenEnv(project: string): { pid: string; eid: string } {
+  const p = seed.projects.find((x) => x.id === project);
+  const env = p?.envs.find((e) => !p.prod.includes(e)) ?? p?.envs[0];
+  if (!env) throw new Error("This project has no environment to encrypt the token with.");
+  return { pid: id("project", project), eid: id("env", `${project}/${env}`) };
+}
+
 function pinnedSealKey(): string {
   const k = setting("VITE_SEAL_VERIFYING_KEY");
   if (!k) throw new Error("This console was built without a seal verifying key, so it cannot encrypt a value.");
@@ -942,11 +955,7 @@ export const remote = {
    * that key), and bound to a fresh ref, so only the gateway opens it, and only for this project's connections.
    */
   async sealConnectionToken(project: string, value: string): Promise<string> {
-    const p = seed.projects.find((x) => x.id === project);
-    const env = p?.envs.find((e) => !p.prod.includes(e)) ?? p?.envs[0];
-    if (!env) throw new Error("This project has no environment to encrypt the token with.");
-    const pid = id("project", project);
-    const eid = id("env", `${project}/${env}`);
+    const { pid, eid } = tokenEnv(project);
     const verifyingKey = pinnedSealKey();
     const [{ sealValue, newBindRef }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
     const credentialRef = newBindRef();
@@ -968,6 +977,22 @@ export const remote = {
       sealKeys.delete(eid);
       throw e;
     }
+  },
+  /** The providers a connection can sign in to with OAuth here (an OAuth app is set up on the gateway). */
+  listOAuthApps(): Promise<string[]> {
+    return api!.listOAuthApps();
+  },
+  /**
+   * Starts an OAuth sign-in for a connection of this project. The gateway seals the token set it gets to the same
+   * environment key a typed token is sealed to, so the API and this browser never see it.
+   */
+  async startOAuthSignIn(project: string, provider: string): Promise<OAuthFlowStarted> {
+    const { pid, eid } = tokenEnv(project);
+    return api!.startOAuthFlow(pid, provider, eid);
+  },
+  /** How an OAuth sign-in this user started went. */
+  oauthSignIn(flowId: string): Promise<OAuthFlow> {
+    return api!.getOAuthFlow(flowId);
   },
   /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {

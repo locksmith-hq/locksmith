@@ -69,10 +69,42 @@ fn release_fixture(
     bad_sig: bool,
     truncate: bool,
 ) -> Fixture {
+    full_fixture(name, version, tamper_hash, bad_sig, truncate, None)
+}
+
+const NEW_DAEMON: &[u8] = b"daemon 9.9.9";
+const NEW_MCP: &[u8] = b"mcp 9.9.9";
+const OLD_DAEMON: &[u8] = b"daemon 0.0.1";
+
+/// A release that also lists the companion binaries; `tamper_mcp` gives locksmith-mcp a wrong hash.
+fn companion_fixture(name: &str, tamper_mcp: bool) -> Fixture {
+    full_fixture(name, "9.9.9", false, false, false, Some(tamper_mcp))
+}
+
+fn full_fixture(
+    name: &str,
+    version: &str,
+    tamper_hash: bool,
+    bad_sig: bool,
+    truncate: bool,
+    companions: Option<bool>,
+) -> Fixture {
     let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     let hash = hex::encode(Sha256::digest(NEW_BIN));
+    let files = match companions {
+        None => String::new(),
+        Some(tamper_mcp) => format!(
+            r#","files":{{"locksmithd-test-target":{{"sha256":"{}"}},"locksmith-mcp-test-target":{{"sha256":"{}"}}}}"#,
+            hex::encode(Sha256::digest(NEW_DAEMON)),
+            if tamper_mcp {
+                "00".repeat(32)
+            } else {
+                hex::encode(Sha256::digest(NEW_MCP))
+            }
+        ),
+    };
     let manifest = format!(
-        r#"{{"version":"{version}","targets":{{"test-target":{{"name":"smith-test","sha256":"{}"}}}}}}"#,
+        r#"{{"version":"{version}","targets":{{"test-target":{{"name":"smith-test","sha256":"{}"}}}}{files}}}"#,
         if tamper_hash { "00".repeat(32) } else { hash }
     );
     let signed: &[u8] = if bad_sig {
@@ -92,6 +124,8 @@ fn release_fixture(
     files.insert("manifest.json".into(), manifest.into_bytes());
     files.insert("manifest.json.minisig".into(), sig.to_string().into_bytes());
     files.insert("smith-test".into(), NEW_BIN.to_vec());
+    files.insert("locksmithd-test-target".into(), NEW_DAEMON.to_vec());
+    files.insert("locksmith-mcp-test-target".into(), NEW_MCP.to_vec());
     let base = serve(
         files,
         if truncate {
@@ -105,6 +139,7 @@ fn release_fixture(
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("smith");
     std::fs::write(&exe, OLD_BIN).unwrap();
+    std::fs::write(dir.join("locksmithd"), OLD_DAEMON).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -128,8 +163,15 @@ fn updater(f: &Fixture) -> Updater {
     }
 }
 
+/// Files beside `smith` other than the installed binaries.
 fn leftovers(f: &Fixture) -> usize {
-    std::fs::read_dir(f.exe.parent().unwrap()).unwrap().count() - 1
+    std::fs::read_dir(f.exe.parent().unwrap())
+        .unwrap()
+        .filter(|e| {
+            let n = e.as_ref().unwrap().file_name();
+            !["smith", "locksmithd", "locksmith-mcp"].contains(&n.to_str().unwrap())
+        })
+        .count()
 }
 
 #[test]
@@ -207,4 +249,37 @@ fn beta_channel_takes_a_beta() {
         ..updater(&f)
     };
     assert!(matches!(u.check().unwrap(), Outcome::Available { .. }));
+}
+
+#[test]
+fn update_replaces_the_companion_binaries_too() {
+    let f = companion_fixture("companions", false);
+    updater(&f).install(&f.exe).unwrap();
+    let dir = f.exe.parent().unwrap();
+    assert_eq!(std::fs::read(&f.exe).unwrap(), NEW_BIN);
+    assert_eq!(std::fs::read(dir.join("locksmithd")).unwrap(), NEW_DAEMON);
+    // Installed even where it was missing: smith needs it.
+    assert_eq!(std::fs::read(dir.join("locksmith-mcp")).unwrap(), NEW_MCP);
+    assert_eq!(leftovers(&f), 0);
+}
+
+#[test]
+fn a_bad_companion_replaces_nothing() {
+    let f = companion_fixture("bad-companion", true);
+    let err = updater(&f).install(&f.exe).unwrap_err();
+    assert!(matches!(err, Error::HashMismatch { .. }), "{err}");
+    let dir = f.exe.parent().unwrap();
+    assert_eq!(std::fs::read(&f.exe).unwrap(), OLD_BIN);
+    assert_eq!(std::fs::read(dir.join("locksmithd")).unwrap(), OLD_DAEMON);
+    assert!(!dir.join("locksmith-mcp").exists());
+    assert_eq!(leftovers(&f), 0);
+}
+
+#[test]
+fn a_release_without_companions_updates_smith_alone() {
+    let f = fixture("no-companions", false, false, false);
+    updater(&f).install(&f.exe).unwrap();
+    let dir = f.exe.parent().unwrap();
+    assert_eq!(std::fs::read(&f.exe).unwrap(), NEW_BIN);
+    assert_eq!(std::fs::read(dir.join("locksmithd")).unwrap(), OLD_DAEMON);
 }

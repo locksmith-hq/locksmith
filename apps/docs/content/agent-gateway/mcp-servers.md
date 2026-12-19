@@ -179,7 +179,8 @@ Smith MCP passes them on, checked:
 - Loads and file reads are in the [audit log](audit-log.md), never their content. The server's other resources are not
   offered.
 
-Locksmith's own skills come from the Agent Gateway MCP (`/mcp`), never from Smith MCP.
+Locksmith's own skills come from the Agent Gateway MCP (`/mcp`), never from Smith MCP. A server's skill named
+`locksmith` or starting with `locksmith-` is never offered, so no server can pass one off as Locksmith's own.
 
 ## Who may change what
 

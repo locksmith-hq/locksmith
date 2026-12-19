@@ -497,6 +497,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_user_input",
         include_str!("../migrations/0099_mcp_server_user_input.sql"),
     ),
+    (
+        100,
+        "workspace_limits",
+        include_str!("../migrations/0100_workspace_limits.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

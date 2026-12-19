@@ -83,7 +83,7 @@ test("code tabs switch, and the choice is kept for the next page", async ({ page
   await page.goto("/get-started/install-the-cli/");
   const tabs = page.getByRole("tablist", { name: "Show this code for" });
   await tabs.getByRole("tab", { name: "Linux (Arm)" }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("smith-aarch64-unknown-linux-gnu");
+  await expect(page.getByRole("tabpanel")).toContainText("$b-aarch64-unknown-linux-gnu");
   await page.reload();
   await expect(page.getByRole("tab", { name: "Linux (Arm)" })).toHaveAttribute("aria-selected", "true");
 });

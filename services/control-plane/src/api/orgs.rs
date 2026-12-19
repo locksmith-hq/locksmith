@@ -99,10 +99,14 @@ pub async fn create(
     }
     validate_name(&input.name)?;
     let id = Uuid::now_v7();
+    let max_owned = state.max_owned_workspaces();
     let org = state
         .db()
         .with_org(id, move |c| {
             Box::pin(async move {
+                if let (Some(owner), Some(max)) = (owner, max_owned) {
+                    refuse_past_owned_cap(c, owner, max).await?;
+                }
                 let row = sql::query(concat!(
                     "INSERT INTO orgs (id, name) VALUES ($1, $2) RETURNING ",
                     cols!()
@@ -126,6 +130,41 @@ pub async fn create(
         })
         .await?;
     Ok(created(format!("/v1/orgs/{}", org.id), org))
+}
+
+/// `403 plan-limit` when `owner` already owns `max` workspaces that are not deleted, their Personal one included
+/// (`LOCKSMITH_MAX_OWNED_WORKSPACES`). Concurrent creates by one person wait on a per-person lock, so the cap holds.
+/// `app.login_user` shows the person's own memberships for the count and is cleared again.
+async fn refuse_past_owned_cap(
+    c: &mut sql::PgConnection,
+    owner: Uuid,
+    max: u32,
+) -> Result<(), ApiError> {
+    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("owned-workspaces:{owner}"))
+        .execute(&mut *c)
+        .await?;
+    sql::query("SELECT set_config('app.login_user', $1, true)")
+        .bind(owner.to_string())
+        .execute(&mut *c)
+        .await?;
+    let owned: i64 = sql::query_scalar(
+        "SELECT count(*) FROM memberships m JOIN orgs o ON o.id = m.org_id \
+         WHERE m.user_id = $1 AND m.role = 'owner' AND o.deleted_at IS NULL",
+    )
+    .bind(owner)
+    .fetch_one(&mut *c)
+    .await?;
+    sql::query("SELECT set_config('app.login_user', '', true)")
+        .execute(&mut *c)
+        .await?;
+    if owned >= i64::from(max) {
+        return Err(ApiError::new(
+            crate::problem::Kind::PlanLimit,
+            format!("one person may own at most {max} workspaces"),
+        ));
+    }
+    Ok(())
 }
 
 /// One org of `GET /v1/orgs`.

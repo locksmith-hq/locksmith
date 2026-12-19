@@ -4429,7 +4429,7 @@ export interface components {
          */
         InviteCreated: {
             /**
-             * @description The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+             * @description The link was emailed to the invited address (a server that sends email). The inviter can still
              *     pass it on themselves.
              */
             emailed: boolean;

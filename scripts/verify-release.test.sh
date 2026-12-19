@@ -36,17 +36,21 @@ sign() { minisign -S -s "$tmp/sec" -m "$1/manifest.json" -x "$1/manifest.json.mi
 # Mirrors the sign job: build manifest (with SBOM and images), minisign, cosign bundle, formula, bundle.
 mk() {
   local d="$1"; rm -rf "$d"; mkdir -p "$d"
-  for t in $T; do echo "bin $t" > "$d/smith-$t"; done
+  C=()
+  for t in $T; do
+    echo "bin $t" > "$d/smith-$t"
+    for b in locksmithd locksmith-mcp; do echo "$b $t" > "$d/$b-$t"; C+=(--file "$b-$t"); done
+  done
   echo '{"bomFormat":"CycloneDX","specVersion":"1.5"}' > "$tmp/sbom.json"
   printf 'ghcr.io/locksmith-hq/locksmith@%s\nghcr.io/locksmith-hq/locksmith-keycloak@%s\nghcr.io/locksmith-hq/charts/locksmith@%s\n' \
     "$(digest a)" "$(digest b)" "$(digest c)" > "$tmp/images.txt"
   chart "$d" "$V" "$V"
-  "$here/make-manifest.sh" "$V" "$d" --sbom "$tmp/sbom.json" --images "$tmp/images.txt" >/dev/null
+  "$here/make-manifest.sh" "$V" "$d" --sbom "$tmp/sbom.json" --images "$tmp/images.txt" "${C[@]}" >/dev/null
   "$here/gen-formula.sh" "$d" > "$d/smith.rb"
   sed "s/__LOCKSMITH_VERSION__/$V/g" "$root/infra/docker/compose.yaml" > "$d/compose.yaml"
   cp "$root/infra/docker/.env.example" "$d/env.example"
   "$here/make-manifest.sh" "$V" "$d" --file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json \
-    --file images.txt --file "locksmith-$V.tgz" >/dev/null
+    --file images.txt --file "locksmith-$V.tgz" "${C[@]}" >/dev/null
   sign "$d"
   echo bundle > "$d/manifest.json.bundle"
 }
@@ -62,7 +66,7 @@ rejects() { # label dir [extra args]
 mk "$tmp/good"
 out="$(run "$tmp/good" --pubkey "$tmp/pubkey.txt" --identity-regexp '^want$')" || fail "good release rejected: $out"
 grep -q '^FAIL' <<< "$out" && fail "FAIL line on a good release: $out"
-[ "$(grep -c '^OK' <<< "$out")" -eq 22 ] || fail "expected 22 OK lines: $out"
+[ "$(grep -c '^OK' <<< "$out")" -eq 30 ] || fail "expected 30 OK lines: $out"
 
 # full minisign .pub file works as --pubkey too
 run "$tmp/good" --pubkey "$tmp/pub" --identity-regexp '^want$' >/dev/null || fail "full .pub file rejected"
@@ -89,8 +93,12 @@ mk "$tmp/t13"; sed -i '/charts\/locksmith/d' "$tmp/t13/images.txt"; rejects "ima
 mk "$tmp/t14"; rm "$tmp/t14/locksmith-$V.tgz"; rejects "missing chart" "$tmp/t14"
 mk "$tmp/t15"; chart "$tmp/t15" "$V" latest
 "$here/make-manifest.sh" "$V" "$tmp/t15" --file compose.yaml --file env.example --file smith.rb --file sbom.cdx.json \
-  --file images.txt --file "locksmith-$V.tgz" >/dev/null
+  --file images.txt --file "locksmith-$V.tgz" "${C[@]}" >/dev/null
 sign "$tmp/t15"; rejects "chart with another appVersion" "$tmp/t15"
+mk "$tmp/t16"; rm "$tmp/t16/locksmithd-x86_64-unknown-linux-gnu"; rejects "missing locksmithd" "$tmp/t16"
+mk "$tmp/t17"; printf 'X' >> "$tmp/t17/locksmith-mcp-aarch64-apple-darwin"; rejects "tampered locksmith-mcp" "$tmp/t17"
+mk "$tmp/t18"; jq 'del(.files["locksmith-mcp-x86_64-apple-darwin"])' "$tmp/t18/manifest.json" > "$tmp/m" && mv "$tmp/m" "$tmp/t18/manifest.json"
+sign "$tmp/t18"; rejects "manifest without locksmith-mcp for a triple" "$tmp/t18"
 rejects "missing directory" "$tmp/nope"
 
 # no cosign: fails unless --skip-cosign (and that prints SKIP)

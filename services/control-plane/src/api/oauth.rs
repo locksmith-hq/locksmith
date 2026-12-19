@@ -714,6 +714,17 @@ async fn exchange(
                 if crate::agent_rights::person_left(&mut *c, agent_id).await? {
                     return Err(TokenError::Grant(BAD_CODE));
                 }
+                // Past the agent's absolute end nothing signs it in again (agent data model v2).
+                let expired: bool = sql::query_scalar(
+                    "SELECT coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .unwrap_or(false);
+                if expired {
+                    return Err(TokenError::Grant(BAD_CODE));
+                }
                 let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
                 // The sign-in lasts the workspace's agent sign-in length, counted from now: a
                 // leaked refresh token still ends, however often it is used.

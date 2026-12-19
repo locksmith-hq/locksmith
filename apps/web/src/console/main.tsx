@@ -25,9 +25,9 @@ import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
 import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
-import { chooseOrg, load, rememberOrg, visibleOrgs } from "./live";
+import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
-import { TermsPage, type TermsState } from "./Terms";
+import { TermsPage } from "./Terms";
 import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
@@ -244,17 +244,13 @@ async function open(): Promise<boolean> {
     }
     throw e;
   }
-  // A person who signs in through a workspace's own single sign-on works in that workspace: their personal one stays
-  // out of sight, and the console opens the company's (owner, 2026-12-19). The API names that workspace; it is asked
-  // only when the person is in a workspace.
-  const ssoWorkspace = listed.some((o) => !o.personal)
-    ? await personal
-        .getMe()
-        .then((me) => me.single_sign_on_workspace ?? null)
-        .catch(() => null)
-    : null;
-  const viaSso = ssoWorkspace !== null && listed.some((o) => o.id === ssoWorkspace);
-  const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1" || viaSso);
+  // The signed-in user, read once: the workspace whose single sign-on they came through, and the terms below.
+  const me = await personal.getMe().catch(() => null);
+  const { orgs: mine, ssoWorkspace } = openableOrgs(
+    listed,
+    me?.single_sign_on_workspace ?? null,
+    setting("VITE_SINGLE_WORKSPACE") === "1",
+  );
   const browserTimezone = () => {
     try {
       return localZone() || undefined;
@@ -262,7 +258,7 @@ async function open(): Promise<boolean> {
       return undefined;
     }
   };
-  const chosen = chooseOrg(mine, viaSso ? ssoWorkspace : null);
+  const chosen = chooseOrg(mine, ssoWorkspace);
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
   const gate = chosen && !chosen.personal ? client(chosen.id) : personal;
@@ -276,10 +272,11 @@ async function open(): Promise<boolean> {
         continue;
       }
       if (problemType(e) === METHOD_NOT_ALLOWED) {
-        const own = mine.find((o) => o.personal);
+        // The way out: the personal workspace, or, for a single sign-on user, the workspace they signed in through.
+        const own = mine.find((o) => o.personal) ?? mine.find((o) => o.id === ssoWorkspace);
         notAllowed(
           e,
-          own && !chosen?.personal
+          own && own.id !== chosen?.id
             ? () => {
                 rememberOrg(own.id);
                 location.reload();
@@ -294,7 +291,6 @@ async function open(): Promise<boolean> {
   }
   // The terms of service, on an install that has them (Locksmith Cloud): accepted once per version, before the
   // console. The API, the CLI and agents never wait on this, so it never keeps anyone from their secrets.
-  const me = await personal.send<{ terms?: TermsState | null }>("GET", "/v1/me").catch(() => null);
   if (me?.terms && !me.terms.accepted) {
     const terms = me.terms;
     await new Promise<void>((done) =>

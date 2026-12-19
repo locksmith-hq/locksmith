@@ -143,6 +143,19 @@ export function visibleOrgs(list: OrgChoice[], workspacesOnly: boolean): OrgChoi
   const shared = list.filter((o) => !o.personal);
   return shared.length > 0 ? shared : list;
 }
+/**
+ * The organizations the console offers, and the workspace to open when nothing was chosen. A person who signed in
+ * through a workspace's own single sign-on (`GET /v1/me` names it) works in that workspace: their personal one stays
+ * out of sight (owner, 2026-12-19). The API's word counts only for a workspace the person is in.
+ */
+export function openableOrgs(
+  list: OrgChoice[],
+  singleSignOnWorkspace: string | null,
+  singleWorkspace: boolean,
+): { orgs: OrgChoice[]; ssoWorkspace: string | null } {
+  const sso = list.some((o) => !o.personal && o.id === singleSignOnWorkspace) ? singleSignOnWorkspace : null;
+  return { orgs: visibleOrgs(list, singleWorkspace || sso !== null), ssoWorkspace: sso };
+}
 /** Opens the console again on fresh data: everything is read once per page load. */
 function reopen() {
   location.hash = "#/home";

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Local dev Keycloak with the Locksmith login theme (apps/keycloak-theme) baked in. Build context: the repository root.
 # `docker compose -f infra/compose/compose.yaml build keycloak`
-ARG KEYCLOAK_IMAGE=keycloak/keycloak:26.8.2
+ARG KEYCLOAK_IMAGE=keycloak/keycloak:26.8.3
 FROM node:24-bookworm-slim AS theme
 # Keycloakify packages the theme jar with Maven.
 RUN apt-get update && apt-get install -y --no-install-recommends maven && rm -rf /var/lib/apt/lists/*

@@ -19,6 +19,7 @@
 //! and keeps it until ten minutes before it would expire (GitHub's last an hour).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::header;
@@ -51,8 +52,12 @@ pub struct GithubApp {
     web: Url,
     /// `https://api.github.com`.
     api: Url,
-    tokens: Mutex<HashMap<u64, (Zeroizing<String>, tokio::time::Instant)>>,
+    /// One slot per installation, each with its own lock, so a slow mint for one installation never holds up another.
+    tokens: Mutex<HashMap<u64, Arc<Slot>>>,
 }
+
+/// An installation's kept token and when it was minted.
+type Slot = Mutex<Option<(Zeroizing<String>, tokio::time::Instant)>>;
 
 /// What is sealed for a connection that signs in with the app.
 #[derive(Serialize, Deserialize)]
@@ -270,13 +275,21 @@ impl GithubApp {
         http: &reqwest::Client,
         installation_id: u64,
     ) -> Result<Zeroizing<String>, &'static str> {
-        // Held across the call so concurrent runs mint once.
-        let mut tokens = self.tokens.lock().await;
-        if let Some((t, at)) = tokens.get(&installation_id)
+        let slot = self
+            .tokens
+            .lock()
+            .await
+            .entry(installation_id)
+            .or_default()
+            .clone();
+        // This installation's lock is held across the call so concurrent runs mint once.
+        let mut kept = slot.lock().await;
+        if let Some((t, at)) = kept.as_ref()
             && at.elapsed() < TOKEN_KEPT
         {
             return Ok(t.clone());
         }
+        *kept = None;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
@@ -300,10 +313,7 @@ impl GithubApp {
             return Err("invalid");
         }
         let token = Zeroizing::new(t.token);
-        tokens.insert(
-            installation_id,
-            (token.clone(), tokio::time::Instant::now()),
-        );
+        *kept = Some((token.clone(), tokio::time::Instant::now()));
         Ok(token)
     }
 }

@@ -207,6 +207,7 @@ pub struct AppState {
     console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
     code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
     terms: Option<Arc<crate::terms::Terms>>,
+    http_guard: Option<Arc<crate::http_guard::HttpGuard>>,
 }
 
 impl AppState {
@@ -246,6 +247,7 @@ impl AppState {
             console_sessions: None,
             code_store: None,
             terms: None,
+            http_guard: None,
         }
     }
 
@@ -341,6 +343,16 @@ impl AppState {
     pub fn with_workload_verifier(mut self, verifier: ExternalVerifier) -> Self {
         self.workload_verifier = Some(Arc::new(verifier));
         self
+    }
+
+    /// Per-caller rate limits and HSTS on every answer ([`crate::http_guard`]). Off until set.
+    pub fn with_http_guard(mut self, guard: crate::http_guard::HttpGuard) -> Self {
+        self.http_guard = Some(Arc::new(guard));
+        self
+    }
+
+    pub fn http_guard(&self) -> Option<&crate::http_guard::HttpGuard> {
+        self.http_guard.as_deref()
     }
 
     /// Replace the default workload exchange limits (`jti` replay cache, rate limits).
@@ -773,6 +785,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             )
             .layer(PropagateRequestIdLayer::new(id_header))
             .layer(axum::middleware::from_fn(timeout))
+            .layer(axum::middleware::from_fn_with_state(
+                edge.clone(),
+                crate::http_guard::guard,
+            ))
             .layer(RequestBodyLimitLayer::new(BODY_LIMIT_BYTES))
             .layer(cors),
     );

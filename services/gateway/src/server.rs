@@ -98,6 +98,7 @@ pub fn config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Con
 
 /// Build the gateway from its configuration and bind its listener. Telemetry must already be up.
 pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
+    let rate_limits = config.rate_limits;
     // The gateway has no database (AR-3): material, grants, audit and sessions all go through the
     // control plane's internal API. It is ready while it serves.
     let readiness: Arc<dyn Readiness> = Arc::new(ReadyFlag::new(true));
@@ -337,12 +338,15 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
     tracing::info!(addr = %config.bind, bindings = binding_count, "locksmith-gateway listening");
     Ok(Prepared {
         listener,
-        router: router
-            .merge(rewrap)
-            .merge(pki)
-            .merge(syncs)
-            .merge(deliveries)
-            .merge(mcp_checks),
+        router: crate::rate_limit::layer(
+            router
+                .merge(rewrap)
+                .merge(pki)
+                .merge(syncs)
+                .merge(deliveries)
+                .merge(mcp_checks),
+            rate_limits,
+        ),
         pg_task,
         _fixed_app,
     })

@@ -296,6 +296,7 @@ where
             }
         }
     }
+    state = state.with_http_guard(crate::http_guard::HttpGuard::from_config(&config));
     match config.gateway_service_token {
         Some(token) => state = state.with_service_token(ServiceToken::new(token)),
         None => tracing::warn!(

@@ -1142,6 +1142,14 @@ pub async fn accept(
                 Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
                 None => None,
             };
+            let identity = match identity {
+                Some(i) => Some(
+                    crate::sign_in_policy::vouched(&state, &i)
+                        .await?
+                        .into_owned(),
+                ),
+                None => None,
+            };
             (org, identity)
         }
         // A self-hosted install: a person with no user yet (or whose issuer did not verify their
@@ -1151,6 +1159,9 @@ pub async fn accept(
                 .get(axum::http::header::AUTHORIZATION)
                 .ok_or(refused)?;
             let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
+            let identity = crate::sign_in_policy::vouched(&state, &identity)
+                .await?
+                .into_owned();
             let user = crate::sign_in_policy::resolve(
                 &state,
                 &identity,

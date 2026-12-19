@@ -59,6 +59,7 @@ curl -fsS http://localhost:8080/config.json | grep -q '"oidcIssuer":"http://loca
 curl -fsS "$DISCOVERY" | grep -q '"issuer"' || fail "sign-in discovery"
 SETUP_LINK="$(compose logs --no-log-prefix locksmith 2>&1 | grep -o 'http://[^ ]*/#/setup/[A-Za-z0-9_-]*' | tail -n1 || true)"
 [ -n "$SETUP_LINK" ] || fail "no setup link in the server's logs"
+"$ROOT/scripts/db-roles-check.sh" "${PROJECT}_default" postgres || fail "a database role logs in with its public password"
 
 if [ "$E2E" = 1 ]; then
   (cd "$ROOT/tests/playwright" && E2E_STACK=selfhost SELFHOST_URL=http://localhost:8080 SETUP_LINK="$SETUP_LINK" \

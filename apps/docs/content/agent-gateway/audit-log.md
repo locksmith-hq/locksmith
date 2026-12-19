@@ -52,6 +52,9 @@ when the copy checks out, 1 naming the first record that does not, and 2 when th
 > From 0.1.1 the server image has it too, at `/usr/local/bin/locksmith-audit`, for a quick check on the host:
 > `docker compose exec -e LOCKSMITH_TOKEN locksmith locksmith-audit pull --url http://localhost:8080 --dir /data/audit-copy`.
 > The copy then sits in the install's own `data` volume, so keep the independent copy on another machine.
+> `pull` needs no database login. To check every workspace straight from the database instead
+> (`locksmith-audit verify --db`), turn on the verifier's login first: see
+> [Database roles](../self-hosting/database-roles.md#check-the-audit-ledger-from-the-database).
 
 `GET /v1/audit/status` shows the latest checkpoint with its signature and the exact bytes signed, and the key the
 install signs with when it knows it (an install that signs through an outside key service leaves the key out: the

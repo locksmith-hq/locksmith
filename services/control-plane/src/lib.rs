@@ -14,6 +14,7 @@ pub mod client_product;
 pub mod config;
 pub mod console_sessions;
 pub mod db;
+pub mod db_roles;
 pub mod delivery;
 pub mod enrollment;
 mod flows;

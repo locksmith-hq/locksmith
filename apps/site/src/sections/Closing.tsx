@@ -198,6 +198,7 @@ const GROUPS = [
       ["GitHub", REPO],
       ["Licence", `${REPO}/blob/main/LICENSING.md`],
       ["Security policy", `${REPO}/blob/main/SECURITY.md`],
+      ["Privacy policy", "/privacy/"],
     ],
   ],
 ] as const;

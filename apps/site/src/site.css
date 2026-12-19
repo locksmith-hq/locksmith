@@ -46,6 +46,12 @@
   /* A page of its own opens with its h1 where a section has its h2. */
   .head h1 { font-size: 36px; line-height: 1.08; font-weight: 500; letter-spacing: -0.025em; text-wrap: balance; }
   @media (min-width: 1024px) { .head h1 { font-size: 64px; line-height: 1.04; } }
+  /* A legal page: one readable column of sections. */
+  .legal { display: grid; gap: 40px; max-width: 72ch; }
+  .legal h2 { font-size: 24px; line-height: 32px; margin-bottom: 12px; }
+  .legal p + p, .legal ul + p, .legal p + ul { margin-top: 12px; }
+  .legal p, .legal li { color: var(--ink-soft); text-wrap: pretty; }
+  .legal-list { display: grid; gap: 8px; list-style: disc; padding-left: 1.25em; }
   .hero-agents { display: grid; gap: 20px; justify-items: start; }
   .rust { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--ink-soft); text-wrap: pretty; }
   .rust strong { font-weight: 600; color: var(--foreground); }

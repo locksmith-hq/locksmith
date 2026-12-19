@@ -332,11 +332,16 @@ fn self_update(check: bool, json: bool) -> Result<ExitCode, Fail> {
     let fail = |e: ls_update::Error| Fail(ExitCode::Failure, e.to_string());
     let src =
         std::env::var("LOCKSMITH_UPDATE_URL").unwrap_or_else(|_| ls_update::DEFAULT_SOURCE.into());
+    let current = semver::Version::parse(VERSION).expect("crate version is semver");
+    let channel =
+        ls_update::Channel::resolve(std::env::var("LOCKSMITH_CHANNEL").ok().as_deref(), &current)
+            .map_err(fail)?;
     let updater = ls_update::Updater {
         source: ls_update::Source::parse(&src),
         pubkey_b64: ls_update::EMBEDDED_PUBKEY.into(),
         target: TARGET.into(),
-        current: semver::Version::parse(VERSION).expect("crate version is semver"),
+        current,
+        channel,
     };
     let outcome = if check {
         updater.check().map_err(fail)?

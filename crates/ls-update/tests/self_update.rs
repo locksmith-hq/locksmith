@@ -1,6 +1,6 @@
 //! Self-update against a local HTTP fixture: valid, tampered hash, bad signature, interrupted download.
 
-use ls_update::{Error, Outcome, Source, Updater};
+use ls_update::{Channel, Error, Outcome, Source, Updater};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -59,10 +59,20 @@ const NEW_BIN: &[u8] = b"#!/bin/sh\necho 'smith 9.9.9'\n";
 const OLD_BIN: &[u8] = b"#!/bin/sh\necho 'smith 0.0.1'\n";
 
 fn fixture(name: &str, tamper_hash: bool, bad_sig: bool, truncate: bool) -> Fixture {
+    release_fixture(name, "9.9.9", tamper_hash, bad_sig, truncate)
+}
+
+fn release_fixture(
+    name: &str,
+    version: &str,
+    tamper_hash: bool,
+    bad_sig: bool,
+    truncate: bool,
+) -> Fixture {
     let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     let hash = hex::encode(Sha256::digest(NEW_BIN));
     let manifest = format!(
-        r#"{{"version":"9.9.9","targets":{{"test-target":{{"name":"smith-test","sha256":"{}"}}}}}}"#,
+        r#"{{"version":"{version}","targets":{{"test-target":{{"name":"smith-test","sha256":"{}"}}}}}}"#,
         if tamper_hash { "00".repeat(32) } else { hash }
     );
     let signed: &[u8] = if bad_sig {
@@ -114,6 +124,7 @@ fn updater(f: &Fixture) -> Updater {
         pubkey_b64: f.pubkey.clone(),
         target: "test-target".into(),
         current: semver::Version::new(0, 0, 1),
+        channel: Channel::Stable,
     }
 }
 
@@ -178,4 +189,22 @@ fn interrupted_download_keeps_old_binary() {
 #[test]
 fn embedded_pubkey_parses() {
     assert!(minisign_verify::PublicKey::from_base64(ls_update::EMBEDDED_PUBKEY.trim()).is_ok());
+}
+
+#[test]
+fn stable_channel_ignores_a_beta() {
+    let f = release_fixture("stable-beta", "9.9.9-beta.1", false, false, false);
+    let out = updater(&f).install(&f.exe).unwrap();
+    assert!(matches!(out, Outcome::UpToDate { .. }), "{out:?}");
+    assert_eq!(std::fs::read(&f.exe).unwrap(), OLD_BIN);
+}
+
+#[test]
+fn beta_channel_takes_a_beta() {
+    let f = release_fixture("beta-beta", "9.9.9-beta.1", false, false, false);
+    let u = Updater {
+        channel: Channel::Beta,
+        ..updater(&f)
+    };
+    assert!(matches!(u.check().unwrap(), Outcome::Available { .. }));
 }

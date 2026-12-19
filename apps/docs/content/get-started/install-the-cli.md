@@ -14,10 +14,24 @@ a repository and reads the audit log. It works on macOS and Linux.
 curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 ```
 
-The script picks your platform's binary from the newest release (betas included), checks its SHA-256 against the
-release's `manifest.json` and, when `minisign` is installed, the manifest's signature, then puts `smith` in
-`/usr/local/bin` (or `~/.local/bin`). Set `LOCKSMITH_VERSION` to pin a release and `LOCKSMITH_BIN_DIR` to choose the
-folder.
+The script picks your platform's binary from the newest stable release, checks its SHA-256 against the release's
+`manifest.json` and, when `minisign` is installed, the manifest's signature, then puts `smith` in `/usr/local/bin` (or
+`~/.local/bin`).
+
+| Setting | What it does |
+|---|---|
+| `LOCKSMITH_CHANNEL` | `stable` (default): releases without a suffix, such as `0.1.1`. `beta`: also `-beta.N` and `-rc.N` |
+| `LOCKSMITH_VERSION` | Pin a release, such as `0.1.1`. Wins over the channel |
+| `LOCKSMITH_REQUIRE_SIGNATURE` | `1` refuses to install unless `minisign` checks the signature |
+| `LOCKSMITH_BIN_DIR` | The folder to install into |
+
+Without `minisign` the script warns that the signature is not checked: the SHA-256 comes from the same server as the
+binary, so it only catches a broken download. Install `minisign` first, or set `LOCKSMITH_REQUIRE_SIGNATURE=1` to make
+that an error.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | LOCKSMITH_CHANNEL=beta sh
+```
 
 ## Download by hand
 
@@ -78,6 +92,10 @@ smith doctor
 smith self update --check   # is there a newer verified release?
 smith self update           # install it
 ```
+
+`smith self update` stays on the channel of the version you run: a stable `smith` never updates to a beta, and a beta
+updates to the newest beta or stable release. Once a beta has updated to a stable release it follows stable; set
+`LOCKSMITH_CHANNEL=beta` to keep getting betas.
 
 ## Next
 

@@ -6,13 +6,19 @@
 #   curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install.sh | sh
 #
 # Settings (environment):
-#   LOCKSMITH_VERSION   the release to install, such as 0.1.0-beta.3 (default: the newest release, betas included)
+#   LOCKSMITH_VERSION   the release to install, such as 0.1.1 or 0.2.0-beta.1 (default: the newest on the channel)
+#   LOCKSMITH_CHANNEL   stable (default: releases without a suffix, such as 0.1.1) or beta (also -beta.N and -rc.N)
+#   LOCKSMITH_REQUIRE_SIGNATURE  set to 1 to refuse to install unless minisign checks the manifest's signature
 #   LOCKSMITH_BIN_DIR   where to put smith (default: /usr/local/bin if writable, else ~/.local/bin)
 #   LOCKSMITH_DOWNLOAD_BASE  where releases are downloaded from (default: this repository's GitHub releases; for
 #                       mirrors and scripts/install.test.sh)
+#   LOCKSMITH_RELEASES_URL   the release list to pick from (default: this repository's GitHub API; for
+#                       scripts/install.test.sh)
 #
 # The script checks the binary's SHA-256 against the release's manifest.json. When minisign is installed it also
-# checks the manifest's signature, and refuses to install if either check fails.
+# checks the manifest's signature, and refuses to install if either check fails. Without minisign the SHA-256 comes
+# from the same place as the binary, so it only catches a broken download: install minisign, or set
+# LOCKSMITH_REQUIRE_SIGNATURE=1 to fail instead.
 set -eu
 
 REPO="locksmith-hq/locksmith"
@@ -37,12 +43,29 @@ case "$(uname -m)" in
 esac
 target="$arch-$os"
 
+if [ "${LOCKSMITH_REQUIRE_SIGNATURE:-0}" = 1 ] && ! command -v minisign >/dev/null 2>&1; then
+  die "LOCKSMITH_REQUIRE_SIGNATURE=1 but minisign is not installed (https://jedisct1.github.io/minisign/)"
+fi
+
+channel="${LOCKSMITH_CHANNEL:-stable}"
+case "$channel" in
+  stable | beta) ;;
+  *) die "unknown LOCKSMITH_CHANNEL: $channel (use stable or beta)" ;;
+esac
+
 version="${LOCKSMITH_VERSION:-}"
 if [ -z "$version" ]; then
-  # /releases/latest skips pre-releases, so read the newest entry of the list instead.
-  version="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" |
-    sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)"
-  [ -n "$version" ] || die "could not find the newest release; set LOCKSMITH_VERSION"
+  # /releases/latest skips GitHub pre-releases, and every 0.x release is one, so read the list (newest first). A stable
+  # release is a tag without a suffix (v0.1.1); beta takes the newest of any kind.
+  tags="$(curl -fsSL "${LOCKSMITH_RELEASES_URL:-https://api.github.com/repos/$REPO/releases?per_page=100}" |
+    sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')"
+  [ -n "$tags" ] || die "could not list the releases; set LOCKSMITH_VERSION"
+  if [ "$channel" = stable ]; then
+    version="$(printf '%s\n' "$tags" | grep -v -- - | head -n 1)"
+    [ -n "$version" ] || die "no stable release yet; use LOCKSMITH_CHANNEL=beta or set LOCKSMITH_VERSION"
+  else
+    version="$(printf '%s\n' "$tags" | head -n 1)"
+  fi
 fi
 version="${version#v}"
 case "$version" in
@@ -63,7 +86,9 @@ if command -v minisign >/dev/null 2>&1; then
     die "manifest.json signature check failed"
   say "manifest signature verified"
 else
-  say "minisign not found: checking the SHA-256 only (install minisign to check the signature too)"
+  say "WARNING: minisign not found, so the release signature is NOT checked."
+  say "WARNING: the SHA-256 below comes from the same server as the binary and only catches a broken download."
+  say "WARNING: install minisign and run this again, or set LOCKSMITH_REQUIRE_SIGNATURE=1 to make this an error."
 fi
 
 # Read the target's SHA-256 from manifest.json without needing jq: take the target's object, whatever the whitespace

@@ -8,6 +8,7 @@ import {
   refName,
   targetName,
   chooseOrg,
+  openableOrgs,
   visibleOrgs,
   hasOlderEvents,
   load,
@@ -697,6 +698,8 @@ test("the console opens the organization this browser last chose, if the person 
   expect(chooseOrg(orgs)?.id).toBe("o2");
   expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the personal one
   expect(chooseOrg([])).toBeUndefined();
+  localStorage.removeItem("locksmith.org");
+  expect(chooseOrg(orgs, "o2")?.id).toBe("o2"); // the single sign-on workspace when nothing was chosen
 
   const api = {
     getOrg: async () => ({ id: "o2", name: "Acme", region: "eu", ...stamp }),
@@ -1071,6 +1074,17 @@ test("a one-workspace install shows only its workspace once the person is in it"
   expect(visibleOrgs([personal, workspace], true)).toEqual([workspace]);
   expect(visibleOrgs([personal], true)).toEqual([personal]);
   expect(visibleOrgs([personal, workspace], false)).toEqual([personal, workspace]);
+  // Signed in through the workspace's own single sign-on: only workspaces, and that one opens.
+  expect(openableOrgs([personal, workspace], workspace.id, false)).toEqual({
+    orgs: [workspace],
+    ssoWorkspace: workspace.id,
+  });
+  // Any other sign-in, or a workspace the person is not in: the personal one stays.
+  expect(openableOrgs([personal, workspace], null, false)).toEqual({ orgs: [personal, workspace], ssoWorkspace: null });
+  expect(openableOrgs([personal, workspace], "org_elsewhere", false)).toEqual({
+    orgs: [personal, workspace],
+    ssoWorkspace: null,
+  });
 });
 
 test("ledger refs a page does not know read as words, never raw ids", () => {

@@ -12,14 +12,17 @@ image:
   # Empty: the chart's appVersion, which is the release the chart was published with. Pin a release (for example
   # 1.4.0) to run another one.
   tag: ""
-  pullPolicy: IfNotPresent
+  # Empty: Kubernetes' default, Always for the tag latest (a chart installed from a checkout) and IfNotPresent for a
+  # release tag.
+  pullPolicy: ""
 
 keycloakImage:
   # Sign-in: Keycloak with the Locksmith theme and realm.
   repository: ghcr.io/locksmith-hq/locksmith-keycloak
   # Empty: the same tag as image.tag. Always run the two images at the same version.
   tag: ""
-  pullPolicy: IfNotPresent
+  # Empty: Kubernetes' default, as for image.pullPolicy.
+  pullPolicy: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -51,10 +54,20 @@ persistence:
   # Keep the claim when the release is uninstalled (it holds the keys).
   keep: true
 
+# Resources: every container has memory requests and limits and a CPU request, and no CPU limit (throttling the
+# gateway would slow every agent call). Tune them to your load. A key you set replaces only that key (Helm merges
+# values); to drop the defaults set it to null, for example `--set api.resources.limits=null`.
+#
+# No PodDisruptionBudget: the server runs one replica (below), so a budget would either block every node drain
+# (minAvailable: 1) or allow every eviction (maxUnavailable: 1). No ServiceMonitor: the server has no metrics endpoint
+# to scrape, it sends its metrics over OTLP (otlp.endpoint).
+
 # `locksmith serve api`: the console and the API. One replica, replaced with Recreate (the data volume is
 # ReadWriteOnce and the server migrates the database at start).
 api:
-  resources: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
   # Extra environment variables, as a list of Kubernetes EnvVar.
   extraEnv: []
 
@@ -70,7 +83,9 @@ gateway:
   # is always reached over https): the name of a ConfigMap in this namespace whose keys are PEM certificates. The
   # gateway trusts them besides the public roots. Empty: the public roots only.
   caConfigMap: ""
-  resources: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
   extraEnv: []
 
 # Logs and telemetry, the same for the API and the gateway. By default logs go to stdout only and nothing leaves the
@@ -126,11 +141,16 @@ valkey:
     repository: valkey/valkey
     tag: "8.1.4-alpine"
     pullPolicy: IfNotPresent
-  resources: {}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
 
 # Sign-in (Keycloak 26). It keeps its own database, `keycloak`, next to Locksmith's.
 keycloak:
-  resources: {}
+  # Keycloak sizes its Java heap from the memory limit: below about 1.5Gi it can run out of memory at start.
+  resources:
+    requests: {cpu: 250m, memory: 768Mi}
+    limits: {memory: 1536Mi}
   extraEnv: []
 
 postgresql:
@@ -153,7 +173,9 @@ postgresql:
   persistence:
     storageClass: ""
     size: 8Gi
-  resources: {}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
   # Used when bundled is false. The user above must own both databases.
   external:
     host: ""
@@ -184,3 +206,13 @@ ingress:
     gateway: ""
   # For example: [{secretName: locksmith-tls, hosts: [locksmith.example.com, auth.example.com, gateway.example.com]}]
   tls: []
+
+# NetworkPolicy for the release's pods (needs a network plugin that enforces it). It limits what may connect to them:
+# the console and the gateway (8080, 8081) and sign-in (8080, not its management port) from ingressFrom, the bundled
+# Postgres only from the server and sign-in. Outgoing traffic stays open: the gateway calls whatever
+# services your agents use, and the server reaches GitHub (updateCheck), SMTP, OTLP and an external database.
+networkPolicy:
+  enabled: false
+  # Who may open the console, the gateway and sign-in, as NetworkPolicy peers, for example your ingress controller:
+  # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]. Empty: from anywhere.
+  ingressFrom: []

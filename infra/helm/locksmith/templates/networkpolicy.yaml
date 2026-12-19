@@ -1,0 +1,79 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $fullname := include "locksmith.fullname" . }}
+# Who may connect to the release's pods (values networkPolicy). Outgoing traffic is not limited: the gateway calls the
+# services agents use, and the server reaches GitHub, SMTP, OTLP and an external database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "server") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+        - port: gateway
+      {{- with .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-keycloak
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # Browsers through ingressFrom, and the server (its keys and the admin API) from inside the release. The
+    # management port (health) is left to the kubelet's probes.
+    - ports:
+        - port: http
+      {{- with .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- if .Values.networkPolicy.ingressFrom }}
+    - ports:
+        - port: http
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "server") | nindent 14 }}
+    {{- end }}
+{{- if .Values.postgresql.bundled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-postgres
+  labels:
+    {{- include "locksmith.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "postgres") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: postgres
+      from:
+        {{- range list "server" "keycloak" }}
+        - podSelector:
+            matchLabels:
+              {{- include "locksmith.selectorLabels" (dict "ctx" $ "component" .) | nindent 14 }}
+        {{- end }}
+{{- end }}
+{{- end }}

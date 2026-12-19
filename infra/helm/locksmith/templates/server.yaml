@@ -43,7 +43,9 @@ spec:
       containers:
         - name: api
           image: {{ include "locksmith.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           args: ["serve", "api"]
           env:
             {{- include "locksmith.dbPasswordEnv" . | nindent 12 }}
@@ -137,7 +139,9 @@ spec:
           {{- end }}
         - name: gateway
           image: {{ include "locksmith.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           args: ["serve", "gateway"]
           env:
             # The API in the same pod.

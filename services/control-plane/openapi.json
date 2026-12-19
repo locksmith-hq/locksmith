@@ -2858,6 +2858,25 @@
         ],
         "type": "object"
       },
+      "FlowOpen": {
+        "additionalProperties": false,
+        "description": "The state and the binding the console handed the popup.",
+        "properties": {
+          "binding": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "binding"
+        ],
+        "type": "object"
+      },
       "FlowResult": {
         "additionalProperties": false,
         "description": "How the gateway's exchange ended: a sealed token set, or a fixed reason.",
@@ -7664,6 +7683,10 @@
       "OAuthFlowStarted": {
         "description": "A sign-in started: open `start_url` in a popup, then read the flow until it is done.",
         "properties": {
+          "binding": {
+            "description": "Hand it to the popup only: when its page posts `{type: \"locksmith-oauth-ready\"}`, answer\n`{type: \"locksmith-oauth-binding\", binding}` with `postMessage` to the gateway's origin. The gateway sends the\nbrowser on to the provider only with it, and takes it only from the console's origin, so a start link sent to\nsomeone else goes nowhere. Never put it in a URL.",
+            "type": "string"
+          },
           "expires_at": {
             "format": "date-time",
             "type": "string"
@@ -7679,6 +7702,7 @@
         "required": [
           "id",
           "start_url",
+          "binding",
           "expires_at"
         ],
         "type": "object"
@@ -10033,6 +10057,10 @@
         "properties": {
           "credential_ref": {
             "type": "string"
+          },
+          "release": {
+            "description": "The run that held the lease could not refresh: give the lease up so the next run tries at once (and fails\nwith the real reason) rather than waiting it out. Answers `released`.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10041,7 +10069,7 @@
         "type": "object"
       },
       "RefreshLease": {
-        "description": "Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to\n`environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:\nsign in with `credential_ref`).",
+        "description": "Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to\n`environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:\nsign in with `credential_ref`). `released` answers a `release`.",
         "properties": {
           "credential_ref": {
             "type": [
@@ -14831,7 +14859,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FlowState"
+                "$ref": "#/components/schemas/FlowOpen"
               }
             }
           },

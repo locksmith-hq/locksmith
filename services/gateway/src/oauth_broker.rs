@@ -65,7 +65,8 @@ const MAX_RESPONSE: usize = 64 * 1024;
 /// An access token this close to its expiry is refreshed first.
 const REFRESH_MARGIN_SECS: i64 = 120;
 /// How long a run waits for another run's refresh.
-const LEASE_WAITS: usize = 10;
+/// A run waits out another's refresh lease (30 seconds) and a little more.
+const LEASE_WAITS: usize = 35;
 const LEASE_WAIT: Duration = Duration::from_secs(1);
 
 /// One provider's OAuth app. No `Debug`/`Clone`: it holds the client secret.
@@ -188,7 +189,7 @@ pub struct BrokerState {
 pub fn router(state: BrokerState) -> Router {
     Router::new()
         .route(APPS_PATH, get(apps))
-        .route(START_PATH, get(start))
+        .route(START_PATH, get(start_page).post(start))
         .route(CALLBACK_PATH, get(callback))
         .with_state(state)
 }
@@ -272,44 +273,121 @@ fn admit(state: &BrokerState, flow_state: &str) -> Option<Uuid> {
     }
 }
 
-/// `GET /oauth/start?state=...`: send the browser to the provider (step 2 of the module docs).
-async fn start(State(state): State<BrokerState>, Query(q): Query<StartQuery>) -> Response {
-    let (Some(public), Some(org)) = (state.public_url.as_ref(), admit(&state, &q.state)) else {
+/// `GET /oauth/start?state=...`: the popup's first page. It goes on only with the binding the console hands it from
+/// the console's own origin (`postMessage`), so a start link opened anywhere else (sent to someone, say) does nothing:
+/// a sign-in lands only in the workspace of the browser that started it.
+async fn start_page(State(state): State<BrokerState>, Query(q): Query<StartQuery>) -> Response {
+    let (Some(_), Some(console), Some(_)) = (
+        state.public_url.as_ref(),
+        state.console_url.as_ref(),
+        admit(&state, &q.state),
+    ) else {
         return page(&state, Err("expired"));
     };
+    // The state is base64url (`admit` read it), so it sits in a JSON string safely.
+    let script = format!(
+        "(function(){{var s={s},o={o},p=document.getElementById('m');\
+         if(!window.opener){{p.textContent='Start the sign-in from Locksmith.';return;}}\
+         window.addEventListener('message',function(e){{\
+         if(e.origin!==o||e.source!==window.opener||!e.data||e.data.type!=='locksmith-oauth-binding'\
+         ||typeof e.data.binding!=='string')return;\
+         fetch(location.pathname,{{method:'POST',credentials:'omit',headers:{{'content-type':'application/json'}},\
+         body:JSON.stringify({{state:s,binding:e.data.binding}})}})\
+         .then(function(r){{return r.ok?r.json():Promise.reject(r.status);}})\
+         .then(function(j){{location.replace(j.location);}})\
+         .catch(function(){{p.textContent='This sign-in expired or was already used. Start again from Locksmith.';}});\
+         }});window.opener.postMessage({{type:'locksmith-oauth-ready'}},o);}})();",
+        s = serde_json::Value::String(q.state.clone()),
+        o = serde_json::Value::String(console.origin().ascii_serialization()),
+    );
+    let hash = B64.encode(Sha256::digest(script.as_bytes()));
+    let html = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Signing in</title>\
+         <meta name=\"viewport\" content=\"width=device-width\"></head>\
+         <body style=\"font-family:system-ui,sans-serif;margin:3rem;\"><h1 style=\"font-size:1.25rem\">Signing in</h1>\
+         <p id=\"m\">Taking you to the sign-in page.</p><script>{script}</script></body></html>"
+    );
+    let mut resp = (StatusCode::OK, html).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src 'sha256-{hash}'; connect-src 'self'; style-src 'unsafe-inline'; \
+         frame-ancestors 'none'"
+    )) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    no_store(h);
+    resp
+}
+
+#[derive(Deserialize, Serialize)]
+struct OpenBody {
+    state: String,
+    binding: String,
+}
+
+#[derive(Serialize)]
+struct Location {
+    location: String,
+}
+
+/// `POST /oauth/start` `{state, binding}` from the popup's own page: claims the flow with both and answers where to
+/// send the browser at the provider (step 2 of the module docs). Only the gateway's own pages may call it.
+async fn start(
+    State(state): State<BrokerState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(public) = state.public_url.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let same_origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|o| o == public.origin().ascii_serialization());
+    if !same_origin {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(open) = serde_json::from_slice::<OpenBody>(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(org) = admit(&state, &open.state) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let cp = state.control_plane.for_org(org);
-    let flow = match claim::<FlowStart>(&cp, "internal/v1/oauth-flows/start", &q.state).await {
+    let flow = match claim::<FlowStart, _>(&cp, "internal/v1/oauth-flows/start", &open).await {
         Ok(f) => f,
-        Err(code) => return page(&state, Err(code)),
+        Err("expired") => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let (Some(app), Some(m)) = (
         state.apps.get(&flow.provider),
         (state.manifests)(&flow.provider),
     ) else {
         tracing::warn!(org.id = %org, provider = %flow.provider, "oauth sign-in for a provider with no app");
-        return page(&state, Err("not_configured"));
+        return StatusCode::CONFLICT.into_response();
     };
     let Some(ep) = endpoints(&m) else {
-        return page(&state, Err("not_configured"));
+        return StatusCode::CONFLICT.into_response();
     };
     let Ok(mut url) = Url::parse(&ep.authorization_url) else {
-        return page(&state, Err("not_configured"));
+        return StatusCode::CONFLICT.into_response();
     };
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", &app.client_id)
         .append_pair("redirect_uri", &redirect_uri(public))
         .append_pair("scope", &ep.scope)
-        .append_pair("state", &q.state)
+        .append_pair("state", &open.state)
         .append_pair("code_challenge", &flow.code_challenge)
         .append_pair("code_challenge_method", "S256");
+    let location = url.to_string();
     tracing::info!(org.id = %org, flow.id = %flow.flow_id, provider = %flow.provider, "oauth sign-in sent to the provider");
-    let mut resp = StatusCode::FOUND.into_response();
-    let h = resp.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(url.as_str()) {
-        h.insert(header::LOCATION, v);
-    }
-    no_store(h);
+    let mut resp = Json(Location { location }).into_response();
+    no_store(resp.headers_mut());
     resp
 }
 
@@ -323,7 +401,12 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         return page(&state, Err("expired"));
     };
     let cp = state.control_plane.for_org(org);
-    let flow = match claim::<FlowExchange>(&cp, "internal/v1/oauth-flows/exchange", &q.state).await
+    let flow = match claim::<FlowExchange, _>(
+        &cp,
+        "internal/v1/oauth-flows/exchange",
+        &StateBody { state: &q.state },
+    )
+    .await
     {
         Ok(f) => f,
         Err(code) => return page(&state, Err(code)),
@@ -419,12 +502,12 @@ async fn exchange(
 }
 
 /// Claim a flow by its state at `path`: `Err` is the page's reason.
-async fn claim<T: serde::de::DeserializeOwned>(
+async fn claim<T: serde::de::DeserializeOwned, B: Serialize>(
     cp: &ControlPlane,
     path: &str,
-    flow_state: &str,
+    body: &B,
 ) -> Result<T, &'static str> {
-    let body = serde_json::to_vec(&StateBody { state: flow_state }).map_err(|_| "unavailable")?;
+    let body = serde_json::to_vec(body).map_err(|_| "unavailable")?;
     match cp.internal_post_json(path, body, MAX_RESPONSE).await {
         Ok((200, b)) => serde_json::from_slice(&b).map_err(|_| "unavailable"),
         Ok((404, _)) => Err("expired"),
@@ -650,6 +733,20 @@ struct Lease {
 }
 
 #[derive(Serialize)]
+struct LeaseRelease<'a> {
+    credential_ref: &'a str,
+    release: bool,
+}
+
+/// How often, and after how long, a refreshed token set is offered again when storing it failed: the provider has
+/// already turned the old refresh token in, so losing the new one breaks the connection until someone signs in again.
+const STORE_TRIES: [Duration; 3] = [
+    Duration::from_millis(0),
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+];
+
+#[derive(Serialize)]
 struct Refreshed<'a> {
     replaces: &'a str,
     token_set: &'a SealedSet,
@@ -717,6 +814,36 @@ async fn refresh(
     environment_id: Uuid,
     set: &TokenSet,
 ) -> Result<Zeroizing<String>, &'static str> {
+    match fetch_fresh(r, environment_id, set).await {
+        Ok((fresh, sealed)) => {
+            store_fresh(r, connection_id, current_ref, &sealed).await;
+            Ok(fresh.access_token)
+        }
+        Err(e) => {
+            // Give the lease up, so the next run tries now (and reads the real reason) instead of waiting it out.
+            if let Ok(body) = serde_json::to_vec(&LeaseRelease {
+                credential_ref: current_ref,
+                release: true,
+            }) {
+                let _ =
+                    r.cp.internal_post_json(
+                        &format!("internal/v1/connections/{connection_id}/oauth-refresh"),
+                        body,
+                        MAX_RESPONSE,
+                    )
+                    .await;
+            }
+            Err(e)
+        }
+    }
+}
+
+/// A new token set from the provider's token URL, and it sealed to the environment.
+async fn fetch_fresh(
+    r: &Refresher<'_>,
+    environment_id: Uuid,
+    set: &TokenSet,
+) -> Result<(TokenSet, SealedSet), &'static str> {
     let app = r.apps.get(&r.manifest.id).ok_or("not_configured")?;
     let ep = endpoints(r.manifest).ok_or("not_configured")?;
     let refresh_token = set.refresh_token.as_ref().ok_or("auth")?;
@@ -733,30 +860,44 @@ async fn refresh(
     )
     .await?;
     let sealed = seal_token_set(r.cp, r.unwrapper, r.org, environment_id, &fresh).await?;
-    let body = serde_json::to_vec(&Refreshed {
+    Ok((fresh, sealed))
+}
+
+/// Keeps the refreshed token set in the old one's place, trying again on a failure that may pass. This run signs in
+/// with the new token either way.
+async fn store_fresh(
+    r: &Refresher<'_>,
+    connection_id: Uuid,
+    current_ref: &str,
+    sealed: &SealedSet,
+) {
+    let Ok(body) = serde_json::to_vec(&Refreshed {
         replaces: current_ref,
-        token_set: &sealed,
-    })
-    .map_err(|_| "seal")?;
-    match r
-        .cp
-        .internal_put_json(
-            &format!("internal/v1/connections/{connection_id}/oauth-credential"),
-            body,
-            MAX_RESPONSE,
-        )
-        .await
-    {
-        // The provider already turned the old refresh token in: sign in with the new token even if it was not kept,
-        // so this run works; the next one finds the connection failing and someone signs in again.
-        Ok((204, _)) => {
-            tracing::info!(connection.id = %connection_id, "oauth access token refreshed");
-        }
-        _ => {
-            tracing::warn!(connection.id = %connection_id, "refreshed oauth token set not stored");
+        token_set: sealed,
+    }) else {
+        return;
+    };
+    for wait in STORE_TRIES {
+        tokio::time::sleep(wait).await;
+        match r
+            .cp
+            .internal_put_json(
+                &format!("internal/v1/connections/{connection_id}/oauth-credential"),
+                body.clone(),
+                MAX_RESPONSE,
+            )
+            .await
+        {
+            Ok((204, _)) => {
+                tracing::info!(connection.id = %connection_id, "oauth access token refreshed");
+                return;
+            }
+            // The connection signs in with another token set now (changed or removed): nothing to keep.
+            Ok((404 | 409, _)) => break,
+            _ => {}
         }
     }
-    Ok(fresh.access_token)
+    tracing::warn!(connection.id = %connection_id, "refreshed oauth token set not stored");
 }
 
 fn no_store(h: &mut HeaderMap) {

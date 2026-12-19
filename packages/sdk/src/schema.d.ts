@@ -4677,6 +4677,11 @@ export interface components {
             flow_id: string;
             provider: string;
         };
+        /** @description The state and the binding the console handed the popup. */
+        FlowOpen: {
+            binding: string;
+            state: string;
+        };
         /** @description How the gateway's exchange ended: a sealed token set, or a fixed reason. */
         FlowResult: {
             /** @description `denied`, `exchange`, `seal`... (lowercase letters and `_`). */
@@ -6451,6 +6456,13 @@ export interface components {
         };
         /** @description A sign-in started: open `start_url` in a popup, then read the flow until it is done. */
         OAuthFlowStarted: {
+            /**
+             * @description Hand it to the popup only: when its page posts `{type: "locksmith-oauth-ready"}`, answer
+             *     `{type: "locksmith-oauth-binding", binding}` with `postMessage` to the gateway's origin. The gateway sends the
+             *     browser on to the provider only with it, and takes it only from the console's origin, so a start link sent to
+             *     someone else goes nowhere. Never put it in a URL.
+             */
+            binding: string;
             /** Format: date-time */
             expires_at: string;
             id: string;
@@ -7225,11 +7237,16 @@ export interface components {
         /** @description The token set a run signed in with. */
         RefreshAsk: {
             credential_ref: string;
+            /**
+             * @description The run that held the lease could not refresh: give the lease up so the next run tries at once (and fails
+             *     with the real reason) rather than waiting it out. Answers `released`.
+             */
+            release?: boolean;
         };
         /**
          * @description Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
          *     `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
-         *     sign in with `credential_ref`).
+         *     sign in with `credential_ref`). `released` answers a `release`.
          */
         RefreshLease: {
             credential_ref?: string | null;
@@ -10067,7 +10084,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FlowState"];
+                "application/json": components["schemas"]["FlowOpen"];
             };
         };
         responses: {

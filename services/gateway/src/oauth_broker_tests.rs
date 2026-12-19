@@ -196,14 +196,49 @@ async fn the_app_list_needs_the_service_token_and_a_public_url() {
     assert_eq!(text(resp).await, r#"{"providers":[]}"#);
 }
 
+async fn open_with(app: &Router, origin: Option<&str>, body: serde_json::Value) -> Response {
+    let mut req = Request::post(START_PATH).header(header::CONTENT_TYPE, "application/json");
+    if let Some(o) = origin {
+        req = req.header(header::ORIGIN, o);
+    }
+    app.clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn start_sends_the_browser_to_the_provider_with_pkce() {
+async fn the_start_page_waits_for_the_consoles_binding_and_names_no_provider() {
+    let server = MockServer::start().await;
+    let app = broker(&server, [1; 32], Some("https://gw.example/"));
+    let s = state_of(ORG);
+    let resp = send(&app, &format!("{START_PATH}?state={s}")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+    let csp = resp.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(csp.contains("connect-src 'self'"), "{csp}");
+    let page = text(resp).await;
+    // It takes the binding only from the console's origin and the window that opened it, and asks for it there.
+    assert!(page.contains(r#""https://console.example""#));
+    assert!(page.contains("e.source!==window.opener"));
+    assert!(page.contains("locksmith-oauth-ready"));
+    assert!(!page.contains("demo.test"));
+    // Opening the page claims nothing.
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn start_with_the_binding_sends_the_browser_to_the_provider_with_pkce() {
     let server = MockServer::start().await;
     let s = state_of(ORG);
     Mock::given(method("POST"))
         .and(path("/internal/v1/oauth-flows/start"))
         .and(has_header("x-locksmith-org", ORG.to_string().as_str()))
         .and(body_string_contains(s.as_str()))
+        .and(body_string_contains("binding-from-the-console"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "flow_id": FLOW,
             "provider": "demo",
@@ -212,10 +247,23 @@ async fn start_sends_the_browser_to_the_provider_with_pkce() {
         .mount(&server)
         .await;
     let app = broker(&server, [1; 32], Some("https://gw.example/"));
-    let resp = send(&app, &format!("{START_PATH}?state={s}")).await;
-    assert_eq!(resp.status(), StatusCode::FOUND);
+    let body = serde_json::json!({ "state": s, "binding": "binding-from-the-console" });
+    // Only the gateway's own page may ask.
+    for origin in [
+        None,
+        Some("https://evil.example"),
+        Some("https://console.example"),
+    ] {
+        assert_eq!(
+            open_with(&app, origin, body.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    let resp = open_with(&app, Some("https://gw.example"), body).await;
+    assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
-    let to = Url::parse(resp.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text(resp).await).unwrap();
+    let to = Url::parse(v["location"].as_str().unwrap()).unwrap();
     assert_eq!(to.host_str(), Some("demo.test"));
     let q: BTreeMap<String, String> = to.query_pairs().into_owned().collect();
     assert_eq!(q["response_type"], "code");
@@ -229,7 +277,8 @@ async fn start_sends_the_browser_to_the_provider_with_pkce() {
 }
 
 #[tokio::test]
-async fn a_used_or_old_state_and_a_state_of_another_org_on_a_fixed_gateway_start_nothing() {
+async fn a_wrong_binding_a_used_or_old_state_and_another_orgs_state_on_a_fixed_gateway_start_nothing()
+ {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/internal/v1/oauth-flows/start"))
@@ -237,7 +286,17 @@ async fn a_used_or_old_state_and_a_state_of_another_org_on_a_fixed_gateway_start
         .mount(&server)
         .await;
     let app = broker(&server, [1; 32], Some("https://gw.example"));
-    let resp = send(&app, &format!("{START_PATH}?state={}", state_of(ORG))).await;
+    let open = |state: String| serde_json::json!({ "state": state, "binding": "forwarded-link" });
+    let resp = open_with(&app, Some("https://gw.example"), open(state_of(ORG))).await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        open_with(&app, Some("https://gw.example"), open("nope".into()))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    // A state that does not read as one gets the expired page, with no handshake.
+    let resp = send(&app, &format!("{START_PATH}?state=nope")).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let csp = resp.headers()[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -253,12 +312,6 @@ async fn a_used_or_old_state_and_a_state_of_another_org_on_a_fixed_gateway_start
         page.contains(r#""https://console.example""#),
         "posts to the console's origin only"
     );
-    assert_eq!(
-        send(&app, &format!("{START_PATH}?state=nope"))
-            .await
-            .status(),
-        StatusCode::NOT_FOUND
-    );
 
     let fixed = router(BrokerState {
         control_plane: cp(&server),
@@ -273,9 +326,16 @@ async fn a_used_or_old_state_and_a_state_of_another_org_on_a_fixed_gateway_start
         manifests: Arc::new(|_: &str| None),
         http: test_http(),
     });
-    let resp = send(&fixed, &format!("{START_PATH}?state={}", state_of(ORG))).await;
+    let resp = open_with(&fixed, Some("https://gw.example"), open(state_of(ORG))).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-    // Only the 404s above reached the control plane: the fixed gateway asked nothing.
+    // Without a console origin no start page is served.
+    let resp = send(
+        &fixed,
+        &format!("{START_PATH}?state={}", state_of(Uuid::from_u128(5))),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    // Only the first 404 above reached the control plane: the fixed gateway asked nothing.
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
@@ -644,4 +704,41 @@ async fn a_revoked_refresh_token_is_an_auth_failure() {
     )
     .await;
     assert_eq!(got.err(), Some("auth"));
+}
+
+#[tokio::test]
+async fn a_failed_refresh_gives_the_lease_up() {
+    let server = MockServer::start().await;
+    let lease = format!("/internal/v1/connections/{CONNECTION}/oauth-refresh");
+    Mock::given(method("POST"))
+        .and(path(lease.clone()))
+        .and(body_string_contains("\"release\":true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "released",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(lease))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "granted",
+            "environment_id": ENV,
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let run = run_for(&server, [1; 32]);
+    let got = access_token(
+        &run.refresher(Some(CONNECTION)),
+        CREDENTIAL,
+        stored("old", Some("refresh-1"), Some(now_secs())),
+    )
+    .await;
+    assert!(got.is_err());
+    server.verify().await;
 }

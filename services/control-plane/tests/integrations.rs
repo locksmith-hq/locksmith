@@ -2032,10 +2032,21 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
     };
     assert_eq!(status(flow).await["status"], "pending");
 
-    // The popup opens once, in the org the state names; then the provider sends it back once.
+    // The popup opens once, in the org the state names and with the binding only the console that started it holds;
+    // then the provider sends it back once.
+    let binding = started["binding"].as_str().unwrap();
+    assert!(binding.len() >= 32 && binding != state);
     let body = json!({ "state": state });
+    let open = json!({ "state": state, "binding": binding });
+    as_gateway(s.org)
+        .post(
+            "/internal/v1/oauth-flows/start",
+            json!({ "state": state, "binding": "not-the-binding" }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
     as_gateway(s.other)
-        .post("/internal/v1/oauth-flows/start", body.clone())
+        .post("/internal/v1/oauth-flows/start", open.clone())
         .await
         .expect(StatusCode::NOT_FOUND);
     as_gateway(s.org)
@@ -2043,7 +2054,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .await
         .expect(StatusCode::NOT_FOUND);
     let st = as_gateway(s.org)
-        .post("/internal/v1/oauth-flows/start", body.clone())
+        .post("/internal/v1/oauth-flows/start", open.clone())
         .await
         .expect(StatusCode::OK)
         .body;
@@ -2052,7 +2063,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         (Some(flow.to_string().as_str()), Some("gitlab"))
     );
     as_gateway(s.org)
-        .post("/internal/v1/oauth-flows/start", body.clone())
+        .post("/internal/v1/oauth-flows/start", open)
         .await
         .expect(StatusCode::NOT_FOUND);
     let ex = as_gateway(s.org)
@@ -2141,6 +2152,32 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .expect(StatusCode::CREATED)
         .body;
     let connection = s.w.internal_id(made["id"].as_str().unwrap()).await;
+
+    // Another manager of the project (a workspace admin) cannot name someone else's sign-in, on a new connection or by repointing
+    // one they can edit.
+    let pia = s.w.person("pia").await;
+    s.w.plant(s.org, pia.id, "admin").await;
+    let as_pia = || s.w.as_("pia").org(s.org);
+    as_pia()
+        .post(
+            "/v1/connections",
+            conn(
+                "oauth2",
+                by_ref.clone(),
+                json!({ "instance_url": "https://gitlab.com" }),
+            ),
+        )
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    // The signer's connection keeps naming the sign-in it already holds, so she may still edit it.
+    as_pia()
+        .patch(
+            &format!("/v1/connections/{connection}"),
+            json!({ "name": "GitLab (team)" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+
     me().patch(
         &format!("/v1/connections/{connection}"),
         json!({ "config": { "instance_url": "https://git.attacker.example" } }),
@@ -2218,12 +2255,17 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .unwrap()
         .1
         .into_owned();
-    for route in ["start", "exchange"] {
+    for body in [
+        json!({ "state": state2, "binding": second["binding"] }),
+        json!({ "state": state2 }),
+    ] {
+        let route = if body.get("binding").is_some() {
+            "start"
+        } else {
+            "exchange"
+        };
         as_gateway(s.org)
-            .post(
-                &format!("/internal/v1/oauth-flows/{route}"),
-                json!({ "state": state2 }),
-            )
+            .post(&format!("/internal/v1/oauth-flows/{route}"), body)
             .await
             .expect(StatusCode::OK);
     }

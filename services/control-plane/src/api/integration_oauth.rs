@@ -119,6 +119,11 @@ pub struct OAuthFlowStarted {
     pub id: Uuid,
     /// The gateway's `/oauth/start` for this sign-in. Opened once, within two minutes.
     pub start_url: String,
+    /// Hand it to the popup only: when its page posts `{type: "locksmith-oauth-ready"}`, answer
+    /// `{type: "locksmith-oauth-binding", binding}` with `postMessage` to the gateway's origin. The gateway sends the
+    /// browser on to the provider only with it, and takes it only from the console's origin, so a start link sent to
+    /// someone else goes nowhere. Never put it in a URL.
+    pub binding: String,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub expires_at: OffsetDateTime,
@@ -186,6 +191,8 @@ pub async fn start_flow(
     let flow_state = state_for(org_id)?;
     let hash = state_hash(&flow_state);
     let verifier = random()?;
+    let binding = random()?;
+    let binding_hash = state_hash(&binding);
     let provider = input.provider.clone();
     let access = state.access(org);
     let (id, expires_at) = state
@@ -202,8 +209,9 @@ pub async fn start_flow(
                 .await?;
                 let row = sql::query(
                     "INSERT INTO integration_oauth_flows \
-                         (org_id, project_id, environment_id, provider, state_hash, code_verifier, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                         (org_id, project_id, environment_id, provider, state_hash, code_verifier, created_by, \
+                          binding_hash) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $9) \
                      RETURNING id, created_at + make_interval(secs => $8) AS expires_at",
                 )
                 .bind(org_id)
@@ -214,6 +222,7 @@ pub async fn start_flow(
                 .bind(verifier)
                 .bind(me)
                 .bind(START_WINDOW_SECS)
+                .bind(binding_hash)
                 .fetch_one(&mut *c)
                 .await?;
                 Ok::<_, ApiError>((row.try_get::<Uuid, _>("id")?, utc(&row, "expires_at")?))
@@ -226,6 +235,7 @@ pub async fn start_flow(
         OAuthFlowStarted {
             id,
             start_url: apps.start_url(&flow_state),
+            binding,
             expires_at,
         },
     ))
@@ -318,6 +328,16 @@ pub struct FlowState {
     pub state: String,
 }
 
+/// The state and the binding the console handed the popup.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlowOpen {
+    #[schema(max_length = 128)]
+    pub state: String,
+    #[schema(max_length = 128)]
+    pub binding: String,
+}
+
 /// What the gateway sends the browser to the provider with.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct FlowStart {
@@ -341,7 +361,7 @@ fn checked_state(s: &FlowState) -> Result<Vec<u8>, ApiError> {
     tag = "internal",
     summary = "A sign-in's popup opened: its provider and PKCE challenge, once (gateway only)",
     params(("X-Locksmith-Org" = Uuid, Header, description = "The org the gateway acts for")),
-    request_body = FlowState,
+    request_body = FlowOpen,
     responses(
         (status = 200, description = "Where to send the browser", body = FlowStart),
         (status = 404, description = "No such sign-in waiting in this org"),
@@ -352,21 +372,26 @@ fn checked_state(s: &FlowState) -> Result<Vec<u8>, ApiError> {
 pub async fn internal_start(
     State(state): State<AppState>,
     org: ServiceOrgBinding,
-    ApiJson(input): ApiJson<FlowState>,
+    ApiJson(input): ApiJson<FlowOpen>,
 ) -> Result<Json<FlowStart>, ApiError> {
-    let hash = checked_state(&input)?;
+    let hash = checked_state(&FlowState { state: input.state })?;
+    if input.binding.is_empty() || input.binding.len() > 128 {
+        return Err(ApiError::validation("`binding` is not a sign-in's binding"));
+    }
+    let binding = state_hash(&input.binding);
     let start = state
         .db()
         .with_org(org.org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
                     "UPDATE integration_oauth_flows SET status = 'started' \
-                     WHERE state_hash = $1 AND status = 'created' \
+                     WHERE state_hash = $1 AND binding_hash = $3 AND status = 'created' \
                        AND created_at > now() - make_interval(secs => $2) \
                      RETURNING id, provider, code_verifier",
                 )
                 .bind(hash)
                 .bind(START_WINDOW_SECS)
+                .bind(binding)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
@@ -610,11 +635,15 @@ pub async fn internal_finish(
 #[serde(deny_unknown_fields)]
 pub struct RefreshAsk {
     pub credential_ref: String,
+    /// The run that held the lease could not refresh: give the lease up so the next run tries at once (and fails
+    /// with the real reason) rather than waiting it out. Answers `released`.
+    #[serde(default)]
+    pub release: bool,
 }
 
 /// Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
 /// `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
-/// sign in with `credential_ref`).
+/// sign in with `credential_ref`). `released` answers a `release`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RefreshLease {
     pub status: String,
@@ -679,6 +708,19 @@ pub async fn refresh_lease(
                     return Ok::<_, ApiError>(RefreshLease {
                         status: "replaced".into(),
                         credential_ref: creds.values().find_map(|c| c.credential_ref.clone()),
+                        environment_id: None,
+                    });
+                }
+                if input.release {
+                    sql::query(
+                        "UPDATE integration_connections SET refresh_lease_until = NULL WHERE id = $1",
+                    )
+                    .bind(connection_id)
+                    .execute(&mut *c)
+                    .await?;
+                    return Ok(RefreshLease {
+                        status: "released".into(),
+                        credential_ref: None,
                         environment_id: None,
                     });
                 }

@@ -8,7 +8,8 @@ const REPO = "https://github.com/locksmith-hq/locksmith";
 // send, and to whom. Every claim follows the code: the website's telemetry (pages.tsx, @locksmith/browser-telemetry),
 // the waiting list (join.ts), the console session cookie (services/control-plane console_sessions), sealed values
 // (packages/seal), agent sessions (migration 0040), deleted rows (migration 0028; the purge is not built), the server's
-// update check (update_check.rs) and MCP registry read (mcp_registry.rs), and `smith self-update`. Providers are the
+// update check (update_check.rs) and MCP registry read (mcp_registry.rs), `smith self-update`, and the Enterprise usage
+// report (locksmith-cloud backend/crates/server-ee/src/usage.rs). There is no self-service account deletion yet. Providers are the
 // sub-processors page's list. Change the page when the code changes.
 export const PRIVACY: LegalDoc = {
   id: "privacy",
@@ -159,7 +160,9 @@ export const PRIVACY: LegalDoc = {
               does not run yet: until it does, deleted data stays in that store. Write to <F name="privacyEmail" /> to
               have your data purged sooner.
             </li>
-            <li>Database backups: 7 days.</li>
+            <li>
+              Database backups: <F name="backupRetention" />.
+            </li>
             <li>
               Logs, traces and error reports: <F name="telemetryRetention" />.
             </li>
@@ -275,7 +278,8 @@ export const PRIVACY: LegalDoc = {
           <p>
             An install with an online Enterprise licence sends a daily usage report to us: the licence id, an id for the
             install, seat counts and the version. It holds no names, emails or secrets, and your contract may let you
-            turn it off.
+            turn it off (<code>LOCKSMITH_LICENSE_USAGE=off</code>). An offline install sends nothing: its owner exports
+            the same report from the console and sends it to us at renewal.
           </p>
         </>
       ),
@@ -298,9 +302,9 @@ export const PRIVACY: LegalDoc = {
           <p>
             Depending on where you live, you may have the right to see the personal data we hold about you, correct it,
             have it removed, take a copy in a portable format, object to or limit how we use it, and withdraw a consent
-            you gave. Most of your account and workspace data can be seen, changed, exported and deleted in the console
-            itself. For anything else write to <F name="privacyEmail" />; we answer within one month. We may ask you to
-            prove who you are first.
+            you gave. Most of your workspace data can be seen, changed, exported and deleted in the console itself, and
+            a workspace owner can delete the workspace. To delete your account, or for anything else, write to{" "}
+            <F name="privacyEmail" />; we answer within one month. We may ask you to prove who you are first.
           </p>
           <p>
             If you are in the European Economic Area, the United Kingdom or Switzerland, you can also complain to your

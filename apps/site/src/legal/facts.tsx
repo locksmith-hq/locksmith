@@ -21,6 +21,8 @@ export const FACTS = {
   waitlistRetention: null,
   /** How long deleted Cloud data is kept before the purge removes it (the purge is not built yet, see Privacy). */
   purgeAfter: null,
+  /** How long production database backups are kept (`aurora_backup_retention_days` in the prod tfvars), e.g. "7 days". */
+  backupRetention: null,
   /** How long logs, traces and error reports are kept at Grafana Cloud and Sentry. */
   telemetryRetention: null,
   /** Whether our Sentry projects store the IP address of a report (Sentry's "Prevent storing of IP addresses"). */
@@ -44,6 +46,7 @@ const LABELS: Record<FactName, string> = {
   courts: "COURTS",
   waitlistRetention: "WAITING LIST RETENTION PERIOD",
   purgeAfter: "PURGE PERIOD",
+  backupRetention: "BACKUP RETENTION",
   telemetryRetention: "LOG AND ERROR REPORT RETENTION",
   sentryIpStored: "WHETHER SENTRY STORES IP ADDRESSES",
   grafanaRegion: "GRAFANA CLOUD REGION",

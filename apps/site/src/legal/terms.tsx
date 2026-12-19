@@ -6,7 +6,10 @@ const REPO = "https://github.com/locksmith-hq/locksmith";
 
 // The terms of service for Locksmith Cloud and self-hosted Enterprise licences. Where the terms describe the product,
 // they follow the code: unlock, export and reading never depend on billing or a licence (AGENTS.md security rules,
-// holds.rs), an expired licence falls back to the free product (LICENSING.md), secret values are sealed (packages/seal).
+// holds.rs), an expired licence falls back to the free product (LICENSING.md), secret values are sealed (packages/seal),
+// acceptance is recorded per version (crate::terms, migration 0100), and the Enterprise usage report is
+// locksmith-cloud backend/crates/server-ee/src/usage.rs (online daily, offline "Export usage"). Section numbers cited in
+// the text are checked by legal.test.tsx.
 // A draft for counsel to review before Locksmith Cloud opens.
 export const TERMS: LegalDoc = {
   id: "terms",
@@ -25,8 +28,8 @@ export const TERMS: LegalDoc = {
             it, and &ldquo;you&rdquo; means that organization.
           </p>
           <p>
-            You accept these terms when you create an account, or when you tick the box or sign an order form that
-            refers to them. Our <Link href="/privacy/">privacy policy</Link>,{" "}
+            You accept these terms when you tick the box that the console shows after you sign in, or when you sign an
+            order form that refers to them. Our <Link href="/privacy/">privacy policy</Link>,{" "}
             <Link href="/acceptable-use/">acceptable use policy</Link> and{" "}
             <Link href="/dpa/">data processing agreement</Link> are part of them. An order form you sign with us wins
             over these terms where the two differ.
@@ -144,9 +147,9 @@ export const TERMS: LegalDoc = {
           </p>
           <p>
             An install with an online licence sends us a daily usage report (licence id, install id, seat counts and
-            version, never names, emails or secrets); an offline install sends a signed usage file at renewal. When a
-            licence expires, the install keeps running as the free product after a grace period; nothing is locked and
-            no data is lost.
+            version, never names, emails or secrets); an offline install exports the same report from the console for
+            you to send us at renewal. When a licence expires, the install keeps running as the free product after a
+            grace period; nothing is locked and no data is lost.
           </p>
           <p>
             You run and secure the infrastructure, apply updates, and keep your own backups. Support is as your order
@@ -210,10 +213,10 @@ export const TERMS: LegalDoc = {
       body: (
         <>
           <p>
-            You may stop using the Service and delete your account or workspace at any time. Either of us may end these
-            terms if the other materially breaks them and does not fix the breach within 30 days of being told. We may
-            also end them, or stop offering Locksmith Cloud, with 90 days&rsquo; notice, and refund the unused part of
-            any prepaid fees.
+            You may stop using the Service at any time: delete a workspace you own in the console, and write to{" "}
+            <F name="privacyEmail" /> to have your account deleted. Either of us may end these terms if the other
+            materially breaks them and does not fix the breach within 30 days of being told. We may also end them, or
+            stop offering Locksmith Cloud, with 90 days&rsquo; notice, and refund the unused part of any prepaid fees.
           </p>
           <p>
             After the agreement ends, you have 30 days to export Your Content; then we delete it as the{" "}

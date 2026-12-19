@@ -8,3 +8,9 @@ export type LegalDoc = {
   numbered?: boolean;
   sections: { title: string; body: ReactNode }[];
 };
+
+/** The number a numbered page shows before section `i` (0-based); annexes carry their own names and no number. */
+export function sectionNumber(doc: LegalDoc, i: number): number | undefined {
+  if (!doc.numbered || doc.sections[i]!.title.startsWith("Annex")) return undefined;
+  return doc.sections.slice(0, i + 1).filter((s) => !s.title.startsWith("Annex")).length;
+}

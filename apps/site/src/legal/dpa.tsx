@@ -129,8 +129,9 @@ export const DPA: LegalDoc = {
             When you delete data, or the agreement ends and the export window closes, the data leaves the Service at
             once: it moves to a separate store that no read can return, and is to be purged <F name="purgeAfter" />{" "}
             later. The purge does not run yet; until it does, deleted data stays in that store, protected as Annex 2
-            describes, and we will purge it sooner when you ask in writing. Database backups roll off within 7 days. We
-            may keep data longer only where the law requires it, and then only for that purpose.
+            describes, and we will purge it sooner when you ask in writing. Database backups roll off within{" "}
+            <F name="backupRetention" />. We may keep data longer only where the law requires it, and then only for that
+            purpose.
           </p>
         </>
       ),
@@ -271,9 +272,9 @@ export const DPA: LegalDoc = {
             container image scanning, signed release attestations, and a public vulnerability disclosure policy.
           </li>
           <li>
-            <strong>Resilience:</strong> managed database with automated backups kept 7 days, alerts on the flows
-            customers depend on, and the rule that unlocking, reading and exporting secrets never depend on billing or
-            licensing.
+            <strong>Resilience:</strong> managed database with automated backups kept <F name="backupRetention" />,
+            alerts on the flows customers depend on, and the rule that unlocking, reading and exporting secrets never
+            depend on billing or licensing.
           </li>
           <li>
             <strong>Deletion:</strong> deleted rows leave every read at once and are kept apart until purged (section

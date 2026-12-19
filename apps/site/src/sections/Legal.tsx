@@ -1,6 +1,7 @@
 import { Link } from "@locksmith-hq/ui/link";
 import { F } from "../legal/facts";
 import { LEGAL_DOCS, legalDoc } from "../legal/docs";
+import { sectionNumber } from "../legal/types";
 import { path } from "../path";
 
 // One legal page (terms, privacy, DPA, sub-processors, acceptable use): its title, the date it took effect, its
@@ -18,9 +19,9 @@ export function Legal() {
         </div>
         <div className="legal">
           {doc.sections.map((s, i) => (
-            <section key={s.title} aria-label={s.title}>
+            <section key={i} aria-label={s.title}>
               <h2>
-                {doc.numbered ? `${i + 1}. ` : ""}
+                {sectionNumber(doc, i) ? `${sectionNumber(doc, i)}. ` : ""}
                 {s.title}
               </h2>
               {s.body}

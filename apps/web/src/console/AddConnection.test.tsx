@@ -11,7 +11,7 @@ vi.mock("./live", async (importOriginal) => ({
     call({
       sealConnectionToken: async (project, value) => {
         sealed.push(`${project}:${value}`);
-        return "c2VhbGVkLXJlZi0xNmJ5dA";
+        return "sealed-ref";
       },
     }),
 }));
@@ -81,5 +81,5 @@ it("encrypts a typed token in the browser and sends only its ref", async () => {
   expect(sealed).toEqual(["acme-api:circle-token-for-test"]);
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { credentials: Record<string, unknown> } }];
   expect(JSON.stringify(draft.body)).not.toContain("circle-token-for-test");
-  expect(Object.values(draft.body.credentials)).toEqual([{ credential_ref: "c2VhbGVkLXJlZi0xNmJ5dA" }]);
+  expect(Object.values(draft.body.credentials)).toEqual([{ credential_ref: "sealed-ref" }]);
 });

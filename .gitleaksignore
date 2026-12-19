@@ -95,3 +95,6 @@ f5514567638243d0d0917421a7d69bd029df2271:apps/site/src/content.ts:generic-api-ke
 5f054486f8b747cac4a0e941212b14bcad262476:services/control-plane/src/config.rs:generic-api-key:1147
 # Fake 32-character session-store key in a config test of a pre-squash branch commit (landed in #1189; history cannot be rewritten).
 a62d0ed30dcfb32b4b87d29a25592a064ae88e46:services/control-plane/src/config.rs:generic-api-key:1139
+# Made-up sealed-token ref in the typed-token console test (a fixed string, not a credential); replaced with a
+# low-entropy value in a later commit of the same branch.
+be7f56319a8c6dd5da0b45e16ba6554ae0242c24:apps/web/src/console/AddConnection.test.tsx:generic-api-key:84

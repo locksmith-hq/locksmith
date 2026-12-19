@@ -275,25 +275,25 @@ fn admit(state: &BrokerState, flow_state: &str) -> Option<Uuid> {
 /// `GET /oauth/start?state=...`: send the browser to the provider (step 2 of the module docs).
 async fn start(State(state): State<BrokerState>, Query(q): Query<StartQuery>) -> Response {
     let (Some(public), Some(org)) = (state.public_url.as_ref(), admit(&state, &q.state)) else {
-        return page(&state, None, Err("expired"));
+        return page(&state, Err("expired"));
     };
     let cp = state.control_plane.for_org(org);
     let flow = match claim::<FlowStart>(&cp, "internal/v1/oauth-flows/start", &q.state).await {
         Ok(f) => f,
-        Err(code) => return page(&state, None, Err(code)),
+        Err(code) => return page(&state, Err(code)),
     };
     let (Some(app), Some(m)) = (
         state.apps.get(&flow.provider),
         (state.manifests)(&flow.provider),
     ) else {
         tracing::warn!(org.id = %org, provider = %flow.provider, "oauth sign-in for a provider with no app");
-        return page(&state, Some(flow.flow_id), Err("not_configured"));
+        return page(&state, Err("not_configured"));
     };
     let Some(ep) = endpoints(&m) else {
-        return page(&state, Some(flow.flow_id), Err("not_configured"));
+        return page(&state, Err("not_configured"));
     };
     let Ok(mut url) = Url::parse(&ep.authorization_url) else {
-        return page(&state, Some(flow.flow_id), Err("not_configured"));
+        return page(&state, Err("not_configured"));
     };
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -320,13 +320,13 @@ fn redirect_uri(public: &Url) -> String {
 /// `GET /oauth/callback?code=...&state=...`: exchange the code and keep the sealed token set (step 3).
 async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuery>) -> Response {
     let (Some(public), Some(org)) = (state.public_url.clone(), admit(&state, &q.state)) else {
-        return page(&state, None, Err("expired"));
+        return page(&state, Err("expired"));
     };
     let cp = state.control_plane.for_org(org);
     let flow = match claim::<FlowExchange>(&cp, "internal/v1/oauth-flows/exchange", &q.state).await
     {
         Ok(f) => f,
-        Err(code) => return page(&state, None, Err(code)),
+        Err(code) => return page(&state, Err(code)),
     };
     let outcome = exchange(&state, &cp, org, &public, &flow, &q).await;
     let body = match &outcome {
@@ -363,7 +363,7 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         outcome = result.err().unwrap_or("ok"),
         "oauth sign-in finished"
     );
-    page(&state, Some(flow.flow_id), result)
+    page(&state, result)
 }
 
 #[derive(Serialize)]
@@ -771,8 +771,9 @@ fn no_store(h: &mut HeaderMap) {
     );
 }
 
-/// The page the popup ends on: a short line, and a message to the console's window naming the flow (never a token).
-fn page(state: &BrokerState, flow: Option<Uuid>, result: Result<(), &'static str>) -> Response {
+/// The page the popup ends on: a short line, and a message to the console's window saying how it went. It names no
+/// flow (the console knows its flow by its public id and reads it from the API) and never a token.
+fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
     let (title, line) = match result {
         Ok(()) => ("Signed in", "You are signed in. You can close this window."),
         Err("denied") => (
@@ -799,7 +800,6 @@ fn page(state: &BrokerState, flow: Option<Uuid>, result: Result<(), &'static str
         .unwrap_or_else(|| "*".to_owned());
     let message = serde_json::json!({
         "type": "locksmith-oauth",
-        "flow": flow,
         "ok": result.is_ok(),
         "reason": result.err(),
     });

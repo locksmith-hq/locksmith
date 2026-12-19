@@ -325,7 +325,7 @@ async fn the_callback_exchanges_the_code_and_stores_the_token_set_sealed_to_the_
     let resp = send(&app, &format!("{CALLBACK_PATH}?state={s}&code=code-123")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let page = text(resp).await;
-    assert!(page.contains(&FLOW.to_string()) && page.contains(r#""ok":true"#));
+    assert!(!page.contains(&FLOW.to_string()) && page.contains(r#""ok":true"#));
     assert!(!page.contains("canary"));
 
     let put = server

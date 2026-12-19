@@ -141,6 +141,7 @@ export type NewShare = components["schemas"]["NewShare"];
 export type OpenedShare = components["schemas"]["OpenedShare"];
 /** A system Locksmith can sync to, with the fields a connection and a sync ask for. */
 export type IntegrationProvider = components["schemas"]["ProviderInfo"];
+export type ConnectionChoice = components["schemas"]["Choice"];
 /** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
 export type Connection = components["schemas"]["Connection"];
 export type NewConnection = components["schemas"]["NewConnection"];
@@ -504,6 +505,8 @@ export interface Client {
   listConnections(projectId: string): Promise<Connection[]>;
   createConnection(body: NewConnection): Promise<Connection>;
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
+  /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
+  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]>;
   /** Removes the connection and its syncs; what they wrote stays in the other system. */
   deleteConnection(connectionId: string): Promise<void>;
   /** A project's syncs with their last run (those who manage the project). */
@@ -1020,6 +1023,14 @@ export function createClient(
           body,
         }),
       ),
+    connectionOptions: async (connection_id, field) =>
+      (
+        await run(
+          c.GET("/v1/connections/{connection_id}/options/{field}", {
+            params: { path: { connection_id, field } },
+          }),
+        )
+      ).items,
     deleteConnection: async (connection_id) => {
       await run(
         c.DELETE("/v1/connections/{connection_id}", {

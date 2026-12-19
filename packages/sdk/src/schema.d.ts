@@ -1203,6 +1203,23 @@ export interface paths {
         patch: operations["update_connection"];
         trace?: never;
     };
+    "/v1/connections/{connection_id}/options/{field}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what a sync's target field may name, through the connection (those who manage the project) */
+        get: operations["connection_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/entitlements": {
         parameters: {
             query?: never;
@@ -4117,6 +4134,8 @@ export interface components {
              *     list for it.
              */
             internal_allowed: boolean;
+            /** @description Set when the run lists a picker's choices (`ops.options`) rather than checks the sign-in. */
+            options_field?: string | null;
             /** @description The workspace's public id, for the gateway's log (never a uuid there). */
             org_public_id: string;
             provider: string;
@@ -4124,6 +4143,15 @@ export interface components {
             scope: {
                 [key: string]: string;
             };
+        };
+        /** @description One choice: what the scope field stores (the provider's id for it) and the name shown. */
+        Choice: {
+            id: string;
+            name: string;
+        };
+        /** @description A picker's choices: what a sync's scope field may name. */
+        ChoiceList: {
+            items: components["schemas"]["Choice"][];
         };
         /** @description RFC 7591 client metadata. Unknown fields are ignored. */
         ClientRegistration: {
@@ -6718,6 +6746,8 @@ export interface components {
             /** @description The provider's id (`github`, `vercel`, ...). */
             id: string;
             name: string;
+            /** @description The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices. */
+            options: string[];
             /** @description What a sync picks on the provider's side (a repository, an app, a path). */
             scope: components["schemas"]["ProviderField"][];
         };
@@ -12315,6 +12345,67 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connection_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+                /** @description A scope field the provider lists in `options` */
+                field: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The choices, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -14,6 +14,9 @@
 //! API. Values travel only in [`SecretBytes`] / zeroized strings; errors are fixed kinds with no provider text; no
 //! type that holds a value or a credential implements `Debug`, `Display` or `Clone`.
 
+/// The most entries a picker offers; past it the console still takes a typed value.
+pub const MAX_CHOICES: usize = 500;
+
 pub mod error;
 pub mod http;
 pub mod manifest;
@@ -29,7 +32,7 @@ use async_trait::async_trait;
 pub use error::{ManifestError, ProviderError};
 pub use http::HttpProvider;
 pub use manifest::Manifest;
-pub use model::{AuthContext, Item, PutResult, RemoteKey, Scope, SecretBytes};
+pub use model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope, SecretBytes};
 
 /// One provider, bound to one connection's credential.
 #[async_trait]
@@ -42,6 +45,13 @@ pub trait Provider: Send + Sync {
     /// to it is never saved (owner decision CV-1).
     async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
         let _ = scope;
+        Err(ProviderError::Unsupported)
+    }
+
+    /// The choices for scope field `field` (its manifest's `ops.options`), at most [`MAX_CHOICES`], sorted by name.
+    /// `scope` carries the connection's settings only.
+    async fn options(&self, field: &str, scope: &Scope) -> Result<Vec<Choice>, ProviderError> {
+        let _ = (field, scope);
         Err(ProviderError::Unsupported)
     }
 

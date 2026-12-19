@@ -15,15 +15,18 @@ use zeroize::{Zeroize as _, Zeroizing};
 use crate::Provider;
 use crate::error::ProviderError;
 use crate::manifest::{
-    Adapter, AuthMode, BodyFormat, ListOp, Manifest, Request, WriteOp, host_allowed, jsonpath,
+    Adapter, AuthMode, BodyFormat, ListOp, Manifest, OptionsOp, Request, WriteOp, host_allowed,
+    jsonpath,
 };
-use crate::model::{AuthContext, Item, PutResult, RemoteKey, Scope, SecretBytes};
+use crate::model::{AuthContext, Choice, Item, PutResult, RemoteKey, Scope, SecretBytes};
 use crate::template::{Ctx, Encoding, Template};
 
 /// Largest answer read from a provider.
 const MAX_BODY: usize = 10 * 1024 * 1024;
 /// Most pages one listing follows.
 const MAX_PAGES: usize = 1000;
+/// Pages a picker reads at most.
+const MAX_OPTION_PAGES: usize = 5;
 
 /// A provider built from a manifest's HTTP operations, bound to one connection's credential.
 pub struct HttpProvider {
@@ -342,6 +345,60 @@ impl Provider for HttpProvider {
         // The answer is read only to be dropped: a check proves access, it never keeps what came back.
         drop(Answer(self.send(&op.request, &ctx, None).await?));
         Ok(())
+    }
+
+    async fn options(&self, field: &str, scope: &Scope) -> Result<Vec<Choice>, ProviderError> {
+        let op: &OptionsOp = self
+            .ops()
+            .options
+            .iter()
+            .find(|o| o.field == field)
+            .ok_or(ProviderError::Unsupported)?;
+        let items = path(&op.items)?;
+        let value = path(&op.value)?;
+        let label = op.label.as_deref().map(path).transpose()?;
+        let next = op.paginate.as_ref().map(|p| path(&p.next)).transpose()?;
+        let ctx = Ctx::new(scope, Some(&self.auth));
+        let mut out: Vec<Choice> = Vec::new();
+        let mut cursor: Option<String> = None;
+        // A picker is a convenience: a few pages, and past MAX_CHOICES the person types the id.
+        for _ in 0..MAX_OPTION_PAGES {
+            let page_url = match (
+                &cursor,
+                op.paginate.as_ref().and_then(|p| p.param.as_deref()),
+            ) {
+                (None, _) => None,
+                (Some(c), Some(param)) => {
+                    let mut u = self.url(&op.request, &ctx)?;
+                    u.query_pairs_mut().append_pair(param, c);
+                    Some(u)
+                }
+                (Some(c), None) => Some(url::Url::parse(c).map_err(|_| ProviderError::Invalid)?),
+            };
+            let answer = Answer(self.send(&op.request, &ctx, page_url).await?);
+            for entry in items.query(&answer.0).all() {
+                let Some(v) = first_text(&value, entry).filter(|v| !v.is_empty()) else {
+                    continue;
+                };
+                let l = label
+                    .as_ref()
+                    .and_then(|p| first_text(p, entry))
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or_else(|| v.clone());
+                if out.len() < crate::MAX_CHOICES && !out.iter().any(|c| c.value == v) {
+                    out.push(Choice { value: v, label: l });
+                }
+            }
+            cursor = next
+                .as_ref()
+                .and_then(|p| first_text(p, &answer.0))
+                .filter(|c| !c.is_empty());
+            if cursor.is_none() || out.len() >= crate::MAX_CHOICES {
+                break;
+            }
+        }
+        out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        Ok(out)
     }
 
     async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {

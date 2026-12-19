@@ -1096,6 +1096,69 @@ async fn a_check_reaches_only_as_far_as_the_saved_connection_will() {
 }
 
 #[tokio::test]
+async fn a_picker_lists_a_targets_choices_through_the_saved_connection() {
+    let s = setup("int-options").await;
+    let conn = make_connection(&s).await;
+    let providers =
+        s.w.anonymous()
+            .dev(s.org)
+            .get("/v1/integrations/providers")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    let render = providers["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "render")
+        .unwrap();
+    assert_eq!(render["options"], json!(["service_id"]));
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Listed(vec![ls_providers::Choice {
+        value: "srv-a".into(),
+        label: "api".into(),
+    }])));
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/connections/{conn}/options/service_id"))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(got, json!({ "items": [{ "id": "srv-a", "name": "api" }] }));
+    // The run is a check row naming the field, with the connection's own sign-in and reach.
+    let mut c = s.w.pg.admin().await;
+    let (field, creds, outcome): (Option<String>, String, Option<String>) = sql::query_as(
+        "SELECT options_field, credentials::text, outcome FROM integration_checks \
+         WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(field.as_deref(), Some("service_id"));
+    assert!(creds.contains(&s.token_secret.to_string()));
+    assert_eq!(outcome.as_deref(), Some("ok"));
+    // A field with no picker, and a refusal, answer plainly.
+    s.w.anonymous()
+        .dev(s.org)
+        .get(&format!("/v1/connections/{conn}/options/nope"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Failed("auth".into())));
+    s.w.anonymous()
+        .dev(s.org)
+        .get(&format!("/v1/connections/{conn}/options/service_id"))
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    // Another workspace cannot list through it.
+    s.w.anonymous()
+        .dev(s.other)
+        .get(&format!("/v1/connections/{conn}/options/service_id"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
     let s = setup("int-verify-target").await;
     let providers =

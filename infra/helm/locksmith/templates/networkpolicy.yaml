@@ -70,7 +70,7 @@ spec:
     - ports:
         - port: postgres
       from:
-        {{- range list "server" "keycloak" "backup" }}
+        {{- range list "server" "keycloak" }}
         - podSelector:
             matchLabels:
               {{- include "locksmith.selectorLabels" (dict "ctx" $ "component" .) | nindent 14 }}

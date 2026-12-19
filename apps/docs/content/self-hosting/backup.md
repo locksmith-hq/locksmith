@@ -146,44 +146,40 @@ kubectl delete pod keys-copy
 
 Store `keys-backup.json` somewhere other than the cluster, and other than where the database dumps go.
 
-### Scheduled database dumps
+### Database
 
-The chart can dump the database on a schedule. It is off until you turn it on:
+Back up the database with the tools made for it:
 
-```sh
-helm upgrade locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version <release> --reuse-values \
-  --set backup.enabled=true
-```
+- **Your own database**: use its own backups, such as a managed Postgres's point-in-time recovery
+  ([Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html)) or a Postgres operator's
+  ([CloudNativePG](https://cloudnative-pg.io/documentation/current/backup/)). Include both databases, Locksmith's and
+  sign-in's.
+- **The bundled database**: dump the two databases by name, with their roles (without role passwords):
 
-Each run writes `locksmith-db-<UTC time>.sql.gz` (a `pg_dump` of Locksmith's database and sign-in's, by name, and
-with the bundled database their roles too, without role passwords; other databases on a shared server are left out) to a volume the chart makes, `locksmith-backup`, kept when the release is
-uninstalled. Other targets, all in the chart's `values.yaml` under `backup`:
+  ```sh
+  (umask 077; kubectl exec statefulset/locksmith-postgres -- sh -c '
+    pg_dumpall -U locksmith --globals-only --clean --if-exists --no-role-passwords
+    for db in locksmith keycloak; do printf "%s\n" "\\connect $db"; pg_dump -U locksmith --clean --if-exists -d "$db"; done' \
+    | gzip > locksmith-db-$(date -u +%Y%m%dT%H%M%SZ).sql.gz)
+  ```
 
-- `backup.persistence.existingClaim`: a claim of your own, for example one backed by a bucket through a CSI driver.
-- `backup.s3.bucket`: upload each run to an S3-compatible bucket instead, with keys from `backup.s3.existingSecret`
-  or the pod's own cloud identity (`backup.s3.serviceAccountName`).
-- `backup.includeData`: also copy the data volume (the keys) into each run. The job then runs on the server's node to
-  mount the volume, which fails with `ReadWriteOncePod` volumes. Leave it off if you exported the keys as above:
-  whoever reads backups that hold both can open every secret.
+  Run it on a schedule of your own, and copy the file off the cluster. It holds secrets only as ciphertext, and
+  sign-in's password hashes: keep it private and encrypted at rest.
 
-The chart never deletes old dumps: remove them by your own retention rule. Run one now to test it:
+### Data volume
 
-```sh
-kubectl create job --from=cronjob/locksmith-backup backup-test
-kubectl wait --for=condition=Complete job/backup-test --timeout=10m
-```
-
-### Volume snapshots
-
-If your storage supports [volume snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/), a
-`VolumeSnapshot` of the data volume is another copy of the keys, and one of the bundled database's volume
-(`db-locksmith-postgres-0`) another copy of the database. Snapshot both at the same time. A snapshot of a running
-Postgres is crash-consistent only: keep the scheduled dumps as well.
+The exported keys above are enough to restore. For a copy of the whole volume, use
+[volume snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) if your storage supports them, or
+[Velero](https://velero.io/docs/) for the volume and the release's objects. A snapshot of the bundled database's
+volume (`db-locksmith-postgres-0`) is crash-consistent only: keep the dumps as well. Whoever reads backups that hold
+both the keys and the database can open every secret, so keep them apart.
 
 ### Restore
 
 Restore into an install of the same release as the backup, then upgrade if you want a newer one. The keys go into a
 data volume before the server first starts (it would make new ones otherwise), then the dump goes into the database.
+With a volume snapshot or Velero, restore the claim from it instead of step 1, and the database with its own tools
+instead of step 3.
 
 1. Make a data volume and put the keys in it, through a helper pod:
 
@@ -202,7 +198,7 @@ data volume before the server first starts (it would make new ones otherwise), t
    kubectl wait --for=condition=Ready pod/keys-restore
    ```
 
-   From a `locksmith-data-*.tgz` the backup job made, unpack it:
+   From a `.tgz` of the data volume's files, unpack it:
 
    ```sh
    kubectl exec -i keys-restore -- tar xzpf - -C /data < locksmith-data-<time>.tgz

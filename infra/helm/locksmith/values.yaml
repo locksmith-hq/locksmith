@@ -209,62 +209,10 @@ ingress:
 
 # NetworkPolicy for the release's pods (needs a network plugin that enforces it). It limits what may connect to them:
 # the console and the gateway (8080, 8081) and sign-in (8080, not its management port) from ingressFrom, the bundled
-# Postgres only from the server, sign-in and the backup job. Outgoing traffic stays open: the gateway calls whatever
+# Postgres only from the server and sign-in. Outgoing traffic stays open: the gateway calls whatever
 # services your agents use, and the server reaches GitHub (updateCheck), SMTP, OTLP and an external database.
 networkPolicy:
   enabled: false
   # Who may open the console, the gateway and sign-in, as NetworkPolicy peers, for example your ingress controller:
   # [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]. Empty: from anywhere.
   ingressFrom: []
-
-# A scheduled database dump: `pg_dump --clean --if-exists` of Locksmith's database and sign-in's, by name, and with
-# the bundled Postgres its roles too (`pg_dumpall --globals-only --no-role-passwords`); the restore in the backup docs
-# loads it. Other databases on a shared server are left out. Each run writes locksmith-db-<UTC time>.sql.gz, readable
-# by its owner only, to a volume (persistence) or to an S3-compatible bucket (s3.bucket). Nothing is ever pruned: remove
-# old dumps by your own retention rule. The dump holds secrets only as ciphertext, and sign-in's password hashes: keep
-# the target private and encrypted at rest.
-backup:
-  enabled: false
-  # Cron schedule, in the cluster's time zone (UTC unless timeZone is set).
-  schedule: "0 3 * * *"
-  timeZone: ""
-  # A run that takes longer is stopped (concurrencyPolicy is Forbid: a stuck run would block every later one).
-  activeDeadlineSeconds: 3600
-  # A run that could not start within this long after its time is skipped until the next one.
-  startingDeadlineSeconds: 3600
-  # Also copy the data volume (the keys) into each run, as locksmith-data-<UTC time>.tgz. Off by default: with the
-  # keys next to the dumps, whoever reads the backups can open every secret. Rather export the keys once (they never
-  # change) and keep the file apart; see the backup docs. On: the job runs on the server pod's node to mount the
-  # ReadWriteOnce volume read-only, which fails with ReadWriteOncePod or a volume that only one pod can attach.
-  includeData: false
-  # The image with pg_dump. Its major version must be at least the database's. Empty: postgresql.image.
-  image:
-    repository: ""
-    tag: ""
-    pullPolicy: IfNotPresent
-  # Where dumps go when s3.bucket is empty. A bucket-backed StorageClass (an S3 or GCS CSI driver) works too.
-  persistence:
-    existingClaim: ""
-    storageClass: ""
-    size: 8Gi
-    # Keep the claim when the release is uninstalled (it holds the backups).
-    keep: true
-  # Upload each run to this bucket instead (the AWS CLI, any S3-compatible store).
-  s3:
-    bucket: ""
-    # Key prefix, for example locksmith/.
-    prefix: ""
-    region: ""
-    # For a store other than AWS, for example https://minio.example.test.
-    endpoint: ""
-    # A Secret holding AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Empty: the pod's own identity (for example IRSA,
-    # through serviceAccountName).
-    existingSecret: ""
-    serviceAccountName: ""
-    image:
-      repository: amazon/aws-cli
-      tag: "2.44.5"
-      pullPolicy: IfNotPresent
-  resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 512Mi}

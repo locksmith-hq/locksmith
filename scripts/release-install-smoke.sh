@@ -45,7 +45,9 @@ export HOME="$work/home"
 mkdir -p "$HOME"
 unset LOCKSMITH_HOME LOCKSMITH_UPDATE_URL LOCKSMITH_CHANNEL
 bin="$work/bin"
-export PATH="$bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Keep the folders the needed tools came from (minisign is in /opt/homebrew/bin on an Apple silicon Mac).
+tool_dirs="$(for t in curl minisign git python3; do dirname "$(command -v "$t")"; done | sort -u | tr '\n' ':')"
+export PATH="$bin:${tool_dirs}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # 1. install.sh from the release files, as https://github.com/.../releases/download/v$VERSION/ would serve them.
 mkdir -p "$work/releases"

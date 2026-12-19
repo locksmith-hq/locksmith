@@ -7,22 +7,14 @@ import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
-import { agents } from "../data";
+import { agents, type Agent } from "../data";
+import { blockOf } from "../AgentBlock";
 import { mcpAddresses } from "../agentLogin";
 import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
-import {
-  KIND_LABEL,
-  clientLabel,
-  useAgentAccess,
-  useClients,
-  useServers,
-  useTools,
-  type Layer,
-  type Tool,
-} from "./platform-store";
-import { write } from "../live";
+import { KIND_LABEL, clientLabel, useClients, useServers, useTools, type Layer, type Tool } from "./platform-store";
+import { isLive, write } from "../live";
 import "../settings.css";
 import "./platform.css";
 
@@ -252,16 +244,21 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
         <SettingRow
           title={`${NAME[layer]} is ${on ? "on" : "off"}`}
           about={
-            on
-              ? `Turning it off: ${OFFING[layer]}`
-              : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
+            isLive()
+              ? "The console cannot turn the whole server off yet. Turn off its tools below instead."
+              : on
+                ? `Turning it off: ${OFFING[layer]}`
+                : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
           }
         >
-          <Switch
-            label={`${NAME[layer]} server`}
-            checked={on}
-            onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
-          />
+          {/* No endpoint turns a whole layer on or off: connected, the console offers no switch it cannot keep. */}
+          {!isLive() && (
+            <Switch
+              label={`${NAME[layer]} server`}
+              checked={on}
+              onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
+            />
+          )}
         </SettingRow>
         {offAsk && (
           <Alert variant="destructive">
@@ -365,16 +362,33 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
   );
 }
 
-function AgentTable() {
-  const [access, setAccess] = useAgentAccess();
+/**
+ * Whether each agent may use the Agent MCP. Off is the agent's block (as on the Agents page), which the gateway
+ * enforces: it refuses every call the agent makes, MCP and relay, within 10 seconds. On lifts any block.
+ */
+export function AgentTable() {
+  // The rows are the shared agent list; `tick` redraws after a block changes one of them.
+  const [, setTick] = useState(0);
+  const flip = (a: Agent, on: boolean) =>
+    write(
+      (r) => (on ? r.unblockAgent(a.name) : r.blockAgent(a.name, { duration: "indefinite" })),
+      (answer) => {
+        const block = on ? null : { until: answer?.until ?? null };
+        // The Agents page holds these same rows, so it shows the change too.
+        if (a.profile) a.profile = { ...a.profile, block };
+        else a.block = block;
+        setTick((n) => n + 1);
+      },
+      warn,
+    );
   return (
     <>
       <h2 className="pf-h">
         Agents <span className="n">{agents.length}</span>
       </h2>
       <p className="pf-lead">
-        Which enrolled agents may connect to the Agent MCP. An agent that may not connect gets no Locksmith tools at
-        all.
+        Which enrolled agents may use the Agent MCP. Turning one off blocks it until someone turns it back on: it stays
+        signed in, but the gateway refuses every call it makes within 10 seconds and its live sessions end.
       </p>
       <div className="table-wrap pf-scroll">
         <Table>
@@ -395,11 +409,7 @@ function AgentTable() {
                 </TableCell>
                 <TableCell className="mono">{a.machine}</TableCell>
                 <TableCell>
-                  <Switch
-                    label={`${a.name} may connect`}
-                    checked={access[a.name] ?? false}
-                    onChange={(v) => setAccess((s) => ({ ...s, [a.name]: v }))}
-                  />
+                  <Switch label={`${a.name} may connect`} checked={!blockOf(a)} onChange={(v) => flip(a, v)} />
                 </TableCell>
               </TableRow>
             ))}

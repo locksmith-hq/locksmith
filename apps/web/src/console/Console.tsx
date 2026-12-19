@@ -2207,7 +2207,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       </span>
                     </TableCell>
                     <TableCell>
-                      {!mayManage(u) ? (
+                      {/* No endpoint changes a pending invite's role: connected, it is shown, not offered. */}
+                      {!mayManage(u) || (u.invited && isLive()) ? (
                         u.role
                       ) : (
                         <Dropdown
@@ -2215,10 +2216,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                           value={u.role}
                           onChange={(e) =>
                             write(
-                              (r) =>
-                                u.invited
-                                  ? r.unsupported("Changing the role of a pending invite")
-                                  : r.setRole(u.email, e),
+                              (r) => r.setRole(u.email, e),
                               () => setUsers((us) => us.map((x) => (x === u ? { ...x, role: e } : x))),
                               warn,
                             )

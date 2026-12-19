@@ -129,6 +129,46 @@ pub fn project_deleted(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
     )
 }
 
+/// `project.restore_previewed`: the project, the moment (Unix seconds) and how many changes a restore would make.
+pub fn project_restore_previewed(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    restore_at: i64,
+    changes: i64,
+) -> Event {
+    admin(
+        kind::PROJECT_RESTORE_PREVIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .int(attr::RESTORE_AT, restore_at)
+            .int(attr::CHANGES, changes),
+    )
+}
+
+/// `project.restored`: the project, the restore's id, the moment (Unix seconds) and how many changes it made.
+pub fn project_restored(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    restore_id: Uuid,
+    restore_at: i64,
+    changes: i64,
+) -> Event {
+    admin(
+        kind::PROJECT_RESTORED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::RESTORE_ID, restore_id)
+            .int(attr::RESTORE_AT, restore_at)
+            .int(attr::CHANGES, changes),
+    )
+}
+
 /// `environment.created`, `environment.changed` or `environment.deleted` (`kind`): the project and environment ids,
 /// and the production tag when it was set or changed. Never the environment's name.
 pub fn environment_event(

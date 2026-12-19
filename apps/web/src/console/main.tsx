@@ -244,7 +244,15 @@ async function open(): Promise<boolean> {
     }
     throw e;
   }
-  const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1");
+  // A person who signs in through a workspace's single sign-on works in that workspace: their personal one stays out
+  // of sight, and the console opens the company's (owner, 2026-12-19). Asked only when there is such a workspace.
+  const viaSso =
+    listed.some((o) => !o.personal) &&
+    (await personal
+      .getMe()
+      .then((me) => me.login?.kind === "sso")
+      .catch(() => false));
+  const mine = visibleOrgs(listed, setting("VITE_SINGLE_WORKSPACE") === "1" || viaSso);
   const browserTimezone = () => {
     try {
       return localZone() || undefined;

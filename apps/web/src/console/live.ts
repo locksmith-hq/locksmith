@@ -129,11 +129,12 @@ export function chooseOrg(list: OrgChoice[]): OrgChoice | undefined {
   return list.find((o) => o.id === want) ?? list.find((o) => o.personal) ?? list[0];
 }
 /**
- * The organizations the console offers. A self-hosted install with one workspace keeps every person's personal
- * organization out of sight: only the workspace shows, once the person is in it.
+ * The organizations the console offers. With `workspacesOnly` (a self-hosted install with one workspace, or a person
+ * who signed in through a workspace's single sign-on) the personal organization stays out of sight: only workspaces
+ * show, once the person is in one.
  */
-export function visibleOrgs(list: OrgChoice[], singleWorkspace: boolean): OrgChoice[] {
-  if (!singleWorkspace) return list;
+export function visibleOrgs(list: OrgChoice[], workspacesOnly: boolean): OrgChoice[] {
+  if (!workspacesOnly) return list;
   const shared = list.filter((o) => !o.personal);
   return shared.length > 0 ? shared : list;
 }

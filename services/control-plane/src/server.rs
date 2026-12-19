@@ -707,14 +707,14 @@ where
     }
 }
 
-/// Until Ctrl-C, or until the companion ends (then `ended` is set).
+/// Until Ctrl-C or SIGTERM, or until the companion ends (then `ended` is set).
 async fn companion_or_signal(
     companion: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
     ended: Arc<AtomicBool>,
 ) {
     match companion {
         Some(task) => tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
+            () = ls_service::shutdown::signal() => {}
             result = task => {
                 ended.store(true, Ordering::SeqCst);
                 match result {
@@ -723,8 +723,6 @@ async fn companion_or_signal(
                 }
             }
         },
-        None => {
-            let _ = tokio::signal::ctrl_c().await;
-        }
+        None => ls_service::shutdown::signal().await,
     }
 }

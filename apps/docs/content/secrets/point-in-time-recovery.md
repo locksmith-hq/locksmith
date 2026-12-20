@@ -57,7 +57,10 @@ the same secret. A value rolled back on a secret that still exists, or copied in
 again as a new version by the gateway, the only part of Locksmith that can open values.
 
 > [!SELF-HOSTED]
-> Point-in-time recovery is part of the [Enterprise image](../self-hosting/enterprise.md). The window comes from the
-> licence, 90 days unless the licence names another. The gateway re-seals values on your install, so they never leave
-> it, and the API must reach the gateway (`LOCKSMITH_GATEWAY_INTERNAL_URL` in the [Settings](../self-hosting/settings.md)).
-> Keep your own [database backups](../self-hosting/backup.md) for disaster recovery.
+> Restoring a value, Restore this version included, needs the API to reach the gateway: set
+> `LOCKSMITH_GATEWAY_INTERNAL_URL` (or `LOCKSMITH_GATEWAY_URL`) and `LOCKSMITH_GATEWAY_SERVICE_TOKEN` (see the
+> [Settings](../self-hosting/settings.md)); without them a restore answers that the server is not connected to a
+> gateway. The compose bundle and the Helm chart set both. Project restores are part of the
+> [Enterprise image](../self-hosting/enterprise.md), with the window from the licence, 90 days unless the licence names
+> another. The gateway re-seals values on your install, so they never leave it. Keep your own
+> [database backups](../self-hosting/backup.md) for disaster recovery.

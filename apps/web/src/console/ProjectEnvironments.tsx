@@ -14,6 +14,7 @@ import * as seed from "./data";
 import { write } from "./live";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Head, warn } from "./kit";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { inTime } from "./time";
 
 const without = (xs: string[], x: string) => xs.filter((v) => v !== x);
@@ -146,7 +147,6 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
             </Button>
           </div>
         </Card>
-        {p.prod.length > 0 && <ProductionAccess p={p} list={access} setList={setAccess} />}
       </div>
       {untag && (
         <ConfirmDialog
@@ -173,6 +173,34 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
         </ConfirmDialog>
       )}
     </Wrap>
+  );
+}
+
+/**
+ * The project's Access > Production access tab: who may use and change its production secrets beyond its managers.
+ * It used to sit under the project's environments, apart from the other ways people get into the project.
+ */
+export function ProjectProductionAccess({ p }: { p: seed.Project }) {
+  const [access, setAccess] = useState<AccessList | null>(null);
+  useEffect(() => {
+    if (!seed.live.on) return;
+    write(
+      (r) => r.productionAccess(p.id),
+      (l) => l && setAccess(l),
+      () => setAccess({ canManage: false, items: [] }),
+    );
+  }, [p.id]);
+  return (
+    <section>
+      <Head title="Production access" />
+      {p.prod.length > 0 ? (
+        <ProductionAccess p={p} list={access} setList={setAccess} />
+      ) : (
+        <EmptyState kind="first-use" title={`${p.id} has no production environment`}>
+          Tag an environment as production in the project's settings, and production access is given here.
+        </EmptyState>
+      )}
+    </section>
   );
 }
 
@@ -218,9 +246,9 @@ function ProductionAccess({
       warn,
     );
   return (
-    <Card variant="panel" className="panel form" role="region" aria-labelledby="prod-access">
-      <h2 id="prod-access">Production access</h2>
-      <p className="muted">
+    // Its tab already names it, so the card carries no heading of its own.
+    <Card variant="panel" className="panel form" role="region" aria-label="Production access">
+      <p className="muted mt-0">
         {protecting
           ? `Workspace owners and admins and ${p.id}'s admins use and change production secrets. Anyone else needs production access, and it applies to all of their agents.`
           : "Protect production is off for this workspace (Agent Gateway settings): everyone who can use this project's secrets reaches production too."}

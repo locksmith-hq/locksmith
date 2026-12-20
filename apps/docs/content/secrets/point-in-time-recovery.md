@@ -46,7 +46,7 @@ agents and share links are not copied. The new project counts against your plan'
 
 ## Bring back a deleted project
 
-Owners and admins find **Deleted projects** in **Settings > General**. It lists projects deleted inside the window,
+Owners and admins find **Deleted projects** at the top of the **Projects** page. It lists projects deleted inside the window,
 with who deleted them. **Restore** brings a project back with the same ids, its environments, secrets, values and
 bindings, from the latest moment it held the most secrets.
 

@@ -1,5 +1,6 @@
 // Settings > Holds: what is stopped in the workspace and why, and the admin's own holds placed and lifted. A hold
 // stops changes, agents or relayed requests until it is lifted; it never stops signing in, reading, export or unlock.
+// Agents are stopped from one control, Pause all agents on Agent Gateway > Policies; its hold is listed here.
 // Only `admin.*` holds are the admins' to lift: a billing suspension or a security quarantine belongs to the service
 // that placed it, so it is listed without a button.
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
@@ -40,6 +41,9 @@ export function HoldsCard({
   // Placing or changing the hold is a form, so it opens in a centred modal.
   const [editing, setEditing] = useState(false);
   const ready = stops.length > 0 && reason.trim().length > 0 && !busy;
+  // Stopping every agent is Pause all agents on Agent Gateway > Policies, one control for it. A hold placed earlier
+  // that stops agents keeps the choice, so it can still be taken off.
+  const offered = STOPS.filter((s) => s.id !== "agents" || mine?.stops.includes("agents"));
   // Every opening starts from the hold in force, so edits from a cancelled form never come back.
   const open = () => {
     setStops(mine?.stops ?? ["changes"]);
@@ -119,7 +123,7 @@ export function HoldsCard({
       {canManage && (
         <SettingRow
           title={mine ? "Change your hold" : "Place a hold"}
-          about="Stop changes, agents or relayed requests until it is lifted. Everyone in the workspace sees the reason."
+          about="Stop changes or relayed requests until it is lifted. Everyone in the workspace sees the reason. To stop agents, use Pause all agents in Agent Gateway policies."
         >
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={open}>
             {mine ? "Change hold" : "Place a hold"}
@@ -145,7 +149,7 @@ export function HoldsCard({
             <ModalBody className="grid content-start gap-5">
               <fieldset className="m-0 grid gap-3 border-0 p-0">
                 <legend className="mb-2 p-0 text-sm font-medium">What it stops</legend>
-                {STOPS.map((s) => (
+                {offered.map((s) => (
                   <label key={s.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-0.5">
                     <Checkbox
                       className="mt-0.5"
@@ -159,6 +163,13 @@ export function HoldsCard({
                   </label>
                 ))}
               </fieldset>
+              <p className="m-0 text-[13px] text-muted-foreground">
+                To stop every agent at once, use{" "}
+                <a href="#/access/settings" className="underline underline-offset-2">
+                  Pause all agents
+                </a>{" "}
+                in Agent Gateway policies.
+              </p>
               <Label className="grid gap-1.5">
                 Reason
                 <Input

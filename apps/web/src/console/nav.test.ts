@@ -39,7 +39,14 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
-  expect(tabs("secrets", "Access")).toEqual([p("access"), p("mcp"), p("members"), p("machines"), p("approvals")]);
+  expect(tabs("secrets", "Access")).toEqual([
+    p("access"),
+    p("mcp"),
+    p("members"),
+    p("production"),
+    p("machines"),
+    p("approvals"),
+  ]);
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
@@ -223,17 +230,10 @@ test("Certificates and Administration have icons of their own", () => {
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
 
-test("Administration > Settings: one tab each for General, Authentication, Single sign-on, SCIM provisioning, Audit and Holds", () => {
-  expect(tabs("workspace", "Settings")).toEqual([
-    "#/settings",
-    "#/settings/sign-in",
-    "#/settings/sso",
-    "#/settings/scim",
-    "#/settings/audit",
-    "#/settings/holds",
-  ]);
+test("Administration > Settings: one tab each for General, Authentication (with single sign-on and SCIM) and Holds", () => {
+  expect(tabs("workspace", "Settings")).toEqual(["#/settings", "#/settings/sign-in", "#/settings/holds"]);
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
-  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on (SSO)"]);
+  expect(where("settings/sign-in")).toEqual(["Administration", "Settings", "Authentication"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
   // A personal workspace has no holds of its own.
   expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
@@ -249,4 +249,15 @@ test("Projects and Integrations are their own sidebar items under Notifications,
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
   expect(at("integrations")?.product).toBeUndefined();
+});
+
+test("old addresses of settings that moved open the page they act on, with their card in view", async () => {
+  const { movedSetting } = await import("./nav");
+  expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
+  // The tabs that stay, and every other page, keep their address.
+  expect(movedSetting(["settings", "sign-in"])).toBeUndefined();
+  expect(movedSetting(["settings"])).toBeUndefined();
+  expect(movedSetting(["activity"])).toBeUndefined();
 });

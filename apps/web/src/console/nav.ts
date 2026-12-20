@@ -58,12 +58,21 @@ export interface NavInput {
 const SETTINGS_TABS: [id: string, label: string][] = [
   ["general", "General"],
   ["sign-in", "Authentication"],
-  ["sso", "Single sign-on (SSO)"],
-  ["scim", "SCIM provisioning"],
-  ["audit", "Audit"],
   ["github-app", "GitHub App"],
   ["holds", "Holds"],
 ];
+
+/**
+ * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
+ * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
+ * Authentication, in the card with id "sso"; audit export and streaming sit on Activity.
+ */
+export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
+  if (route[0] !== "settings") return undefined;
+  if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "audit") return { href: "#/activity" };
+  return undefined;
+}
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
@@ -79,7 +88,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "production", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -87,7 +96,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
   ],
 };
 /** Sections of a project that only its admins open. */
-const adminOnly = ["members", "machines", "environments", "settings"];
+const adminOnly = ["members", "production", "machines", "environments", "settings"];
 
 const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, keep: (t: string) => boolean): Page[] => {
   const all = spaces[space] ?? [];

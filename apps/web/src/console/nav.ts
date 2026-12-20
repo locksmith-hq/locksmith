@@ -227,12 +227,32 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     if (leads(section.href) && (!best || len > best.len)) best = { page: nav.projectSettings!, section, len };
   }
   if (best) return { product: best.product, page: best.page, section: best.section };
+  // A page reached from another one sits in that one's tree: the plans to upgrade to, under Plan and billing.
+  const home = HOMES[path[0] ?? ""];
+  if (home) return current(nav, home);
   // A product's bare address (#/access, #/secrets/<p>, #/app/<id>) is its first page.
   for (const product of [...nav.products, ...nav.planned]) {
     const page = product.pages[0];
     const section = page?.sections[0];
     if (section && parts(section.href).slice(0, -1).join("/") === path.join("/")) return { product, page, section };
   }
+  return undefined;
+}
+
+/** Pages with no sidebar link of their own, and the page whose tree they sit in. */
+const HOMES: Record<string, string[]> = { upgrade: ["billing"] };
+
+/** The two menus outside the sidebar's links: the user menu (bottom) and the workspace switcher (top). */
+export type Menu = "user" | "workspace";
+
+/**
+ * The menu a page belongs to when no sidebar link leads to it: User settings is the user menu's, creating or switching
+ * a workspace is the workspace switcher's. Every page has one home: a sidebar link ([`current`]) or one of these.
+ */
+export function menuOf(route: string[]): Menu | undefined {
+  const page = route[0] ?? "";
+  if (page === "account") return "user";
+  if (page === "welcome" || page === "switch") return "workspace";
   return undefined;
 }
 

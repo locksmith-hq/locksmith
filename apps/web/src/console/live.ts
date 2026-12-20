@@ -641,8 +641,17 @@ export const remote = {
     await remote.grant(secretId, agent, expires, kind);
   },
   /** Returns the enrollment secret. It is shown once by the caller and kept nowhere else. */
-  async createAgent(name: string, description: string) {
-    const e = await api!.createAgent({ name, description });
+  async createAgent(
+    name: string,
+    description: string,
+    rules: { expires?: number | null; allowedCidrs?: string[] } = {},
+  ) {
+    const e = await api!.createAgent({
+      name,
+      description,
+      ...(rules.expires ? { expires_at: iso(rules.expires) } : {}),
+      ...(rules.allowedCidrs?.length ? { allowed_cidrs: rules.allowedCidrs } : {}),
+    });
     ids.agent.set(name, e.agent.id);
     return e.enrollment_secret;
   },

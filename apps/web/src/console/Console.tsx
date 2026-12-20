@@ -65,9 +65,6 @@ import { InviteUsers, type InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
-import { CopyButton } from "@locksmith-hq/ui/copy-button";
-import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
@@ -123,6 +120,7 @@ import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Diagnostics } from "./Diagnostics";
 import { Grants } from "./Grants";
+import { AgentKey, NewAgent } from "./NewAgent";
 import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
@@ -4414,28 +4412,6 @@ export function Agents({ db }: { db: Db }) {
         },
       ),
     );
-  const create = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name"))
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, "-");
-    const description = String(f.get("description"));
-    write(
-      (r) => r.createAgent(name, description),
-      (secret) => {
-        db.setAgents((as) => [
-          { name, description, icon: "s_terminal", machine: "not enrolled yet", enrolled: NOW, lastSeen: NOW },
-          ...as,
-        ]);
-        setEnroll(secret ?? null);
-        setOnce(name);
-        setAdding(false);
-      },
-      warn,
-    );
-  };
   const grantsOf = (name: string) => db.secrets.filter((s) => s.grants.some((g) => g.agent === name));
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
@@ -4496,69 +4472,12 @@ export function Agents({ db }: { db: Db }) {
           </Button>
         ) : null}
       </Head>
-      {/* A form, so it opens in a centred modal rather than pushing the list down. */}
-      {adding && (
-        <Modal onClose={() => setAdding(false)}>
-          <form className="contents" onSubmit={create} aria-label="New agent">
-            <ModalHeader>
-              <ModalTitle>New agent</ModalTitle>
-              <ModalDescription>
-                A service agent, such as a CI job. It gets an access key to sign in with and only the secrets you grant
-                it.
-              </ModalDescription>
-            </ModalHeader>
-            <ModalBody className="grid content-start gap-4">
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Name
-                <Input name="name" required autoFocus placeholder="ci-deploy" autoComplete="off" spellCheck={false} />
-              </Label>
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Description
-                <Input name="description" placeholder="Deploys acme-api from GitHub Actions" autoComplete="off" />
-              </Label>
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Create agent</Button>
-            </ModalFooter>
-          </form>
-        </Modal>
-      )}
+      {/* A form in steps, so it opens in a centred modal rather than pushing the list down. */}
+      {adding && <NewAgent db={db} onClose={() => setAdding(false)} />}
       {once && (
         <Card variant="panel" className="panel once block" role="status">
           <h2>Connect {once} now</h2>
-          <p>
-            Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
-            cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
-            instead.
-          </p>
-          <p className="muted">
-            No <code>smith</code> there yet? Download it for that machine's platform from a{" "}
-            <a className="ls-link" href={SMITH_RELEASES} target="_blank" rel="noreferrer">
-              Locksmith release
-            </a>
-            , check it against the release's signed <code>manifest.json</code>, and put it on the <code>PATH</code>.
-          </p>
-          <CodeBlock size="sm" className="mb-3">
-            <CodeBlockContent language="bash">{agentLoginCommand(agentAddresses())}</CodeBlockContent>
-            <CodeBlockActions>
-              <CodeBlockCopyButton value={agentLoginCommand(agentAddresses())} />
-            </CodeBlockActions>
-          </CodeBlock>
-          {/* Blocked in Session Replay: the agent's access key. */}
-          <InputGroup data-sentry-block>
-            <InputGroupInput
-              readOnly
-              aria-label={`Access key for ${once}`}
-              className="font-mono text-xs"
-              value={enroll ?? "lse_sample_not_a_real_secret"}
-            />
-            <InputGroupAddon align="inline-end">
-              <CopyButton value={enroll ?? ""} label="access key" disabled={!enroll} />
-            </InputGroupAddon>
-          </InputGroup>
+          <AgentKey name={once} secret={enroll} />
           <Button
             variant="outline"
             size="sm"

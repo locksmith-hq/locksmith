@@ -184,9 +184,8 @@ pub struct OrgListItem {
     /// The org's public id: the value of `X-Locksmith-Org` that selects it.
     pub id: String,
     pub name: String,
-    /// The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
-    /// console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
-    /// every workspace made since.
+    /// Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older
+    /// clients that read it keep working.
     pub personal: bool,
     /// The caller's role in it.
     pub role: OrgRole,
@@ -246,10 +245,9 @@ pub async fn list(
                     .execute(&mut *c)
                     .await?;
                 let rows = sql::query(
-                    "SELECT o.id, o.public_id, o.name, COALESCE(u.personal_org_id = o.id, false) AS personal, m.role \
+                    "SELECT o.id, o.public_id, o.name, false AS personal, m.role \
                      FROM memberships m \
                      JOIN orgs o ON o.id = m.org_id \
-                     JOIN users u ON u.id = m.user_id \
                      WHERE m.user_id = $1 AND o.deleted_at IS NULL \
                        AND ($2::uuid IS NULL OR o.id > $2) \
                        AND ($4::uuid IS NULL OR o.id = $4) \

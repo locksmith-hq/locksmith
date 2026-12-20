@@ -6,8 +6,8 @@
 //! before creating, so concurrent first requests for the same `(issuer, subject)` produce exactly one user.
 //!
 //! There is one kind of workspace (decision WA-2): the first one is an ordinary workspace the user owns, named after
-//! them, and the user's own records live in their account, outside every workspace (migration 0121). Users from
-//! before that still name a personal workspace (`users.personal_org_id`), which is an ordinary workspace too.
+//! them, and the user's own records live in their account, outside every workspace (migration 0122). A personal
+//! workspace from before that is an ordinary workspace too (migration 0124 dropped `users.personal_org_id`).
 //!
 //! Identity linking (`apps/docs/content/sign-in/account-linking.md`): a user is a person, with one or more identities
 //! (`user_identities`, one per `(issuer, subject)`). A new identity whose email the issuer reports as verified is added
@@ -56,8 +56,8 @@ pub fn first_workspace_name(email: Option<&str>) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedUser {
     pub user_id: Uuid,
-    /// The workspace a request that names none acts in: the one the user last opened (`users.last_org_id`), else
-    /// their personal workspace from before decision WA-2. `None` for a user with neither; the request then acts in
+    /// The workspace a request that names none acts in: the one the user last opened (`users.last_org_id`; migration
+    /// 0124 set it to the old personal workspace where it was empty). `None` for a user with none; the request then acts in
     /// a workspace they are a member of, or is refused with `409` no-workspace ([`crate::auth`]).
     pub org_id: Option<Uuid>,
     /// The identity was seen for the first time by this call.
@@ -352,7 +352,7 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
 /// The user an identity belongs to, and what is stored about the identity itself.
 struct Found {
     user_id: Uuid,
-    /// The workspace a request that names none acts in: the last one opened, else a personal workspace.
+    /// The workspace a request that names none acts in: the last one opened.
     org_id: Option<Uuid>,
     /// The user's email (their first identity's).
     email: Option<String>,
@@ -380,7 +380,7 @@ async fn find(
     subject: &str,
 ) -> sql::Result<Option<Found>> {
     let row: Option<FoundRow> = sql::query_as(
-        "SELECT u.id, COALESCE(u.last_org_id, u.personal_org_id), u.email, u.email_code_on, \
+        "SELECT u.id, u.last_org_id, u.email, u.email_code_on, \
                 (u.issuer = i.issuer AND u.subject = i.subject), \
                 i.email, i.provider \
            FROM user_identities i JOIN users u ON u.id = i.user_id \
@@ -602,7 +602,7 @@ async fn link(
     email: &str,
 ) -> Result<Option<ResolvedUser>, ApiError> {
     let target: Option<(Uuid, Option<Uuid>, bool)> = sql::query_as(
-        "SELECT id, COALESCE(last_org_id, personal_org_id), email_code_on FROM users \
+        "SELECT id, last_org_id, email_code_on FROM users \
          WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
          ORDER BY created_at, id LIMIT 1",
     )

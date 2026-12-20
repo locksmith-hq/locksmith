@@ -130,7 +130,7 @@ pub struct Me {
     /// Every way the user can sign in, oldest first: one per provider their verified email was seen with.
     pub sign_in_methods: Vec<SignInWay>,
     /// The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
-    /// other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+    /// other sign-in. A console opens it first. Grants nothing.
     #[schema(required = true)]
     pub single_sign_on_workspace: Option<String>,
     /// The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails

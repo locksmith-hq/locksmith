@@ -794,7 +794,7 @@ async fn the_upgrade_binds_a_key_its_namesakes_bind_and_restores_admin_connectio
     // Connections: one an owner made, one a member made. Both saved before 0068 (target_by_admin false).
     let user = async |c: &mut sql::PgConnection, sub: &str, role: &str| -> Uuid {
         let id: Uuid = sql::query_scalar(
-            "INSERT INTO users (issuer, subject, email_verified, personal_org_id) VALUES ('t', $1, true, $2) \
+            "INSERT INTO users (issuer, subject, email_verified, last_org_id) VALUES ('t', $1, true, $2) \
              RETURNING id",
         )
         .bind(sub)

@@ -265,11 +265,7 @@ async function open(): Promise<boolean> {
     );
     return false;
   }
-  const { orgs: mine, ssoWorkspace } = openableOrgs(
-    listed,
-    me?.single_sign_on_workspace ?? null,
-    setting("VITE_SINGLE_WORKSPACE") === "1",
-  );
+  const { orgs: mine, ssoWorkspace } = openableOrgs(listed, me?.single_sign_on_workspace ?? null);
   const browserTimezone = () => {
     try {
       return localZone() || undefined;
@@ -333,7 +329,7 @@ async function open(): Promise<boolean> {
           request={readRequest(location.search)}
           orgs={mine}
           initialOrg={chosen?.id}
-          approve={(orgId, _personal, r) =>
+          approve={(orgId, r) =>
             client(orgId).send<{ redirect_to: string; granted: number }>("POST", "/v1/oauth/authorize", {
               client_id: r.clientId,
               redirect_uri: r.redirectUri,
@@ -349,8 +345,8 @@ async function open(): Promise<boolean> {
     );
     return false;
   }
-  // The personal organization needs no header; another one is named on every request.
-  const api = chosen && !chosen.personal ? client(chosen.id) : personal;
+  // The chosen workspace is named on every request.
+  const api = chosen ? client(chosen.id) : personal;
   try {
     await load(
       api,

@@ -646,7 +646,7 @@
             "$ref": "#/components/schemas/CallPreview"
           },
           "requested_by": {
-            "description": "The person of a user's agent, who is told the answer; none for a service agent.",
+            "description": "The person of a user's agent, who is told the answer; none for an agent identity.",
             "type": [
               "string",
               "null"
@@ -830,7 +830,7 @@
         "description": "Whose agent it is (agent data model v2, DM-1).",
         "enum": [
           "user",
-          "service",
+          "agent_identity",
           "platform"
         ],
         "type": "string"
@@ -1232,6 +1232,19 @@
       "AgentSignIn": {
         "description": "The workspace's agent sign-in length.",
         "properties": {
+          "agent_identity_credential_days": {
+            "description": "Days an agent identity's enrollment secret lasts from when it was made; rotating it renews it.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "agent_identity_credential_presets": {
+            "description": "The lengths a workspace may pick: 90, 180, 365 or 730.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "days": {
             "description": "Days an MCP client's agent sign-in lasts, counted from the sign-in.",
             "format": "int32",
@@ -1269,19 +1282,6 @@
             "description": "Days before the end that the agent's person is told.",
             "format": "int32",
             "type": "integer"
-          },
-          "service_credential_days": {
-            "description": "Days a service agent's enrollment secret lasts from when it was made; rotating it renews it.",
-            "format": "int32",
-            "type": "integer"
-          },
-          "service_credential_presets": {
-            "description": "The lengths a workspace may pick: 90, 180, 365 or 730.",
-            "items": {
-              "format": "int32",
-              "type": "integer"
-            },
-            "type": "array"
           }
         },
         "required": [
@@ -1290,8 +1290,8 @@
           "default_days",
           "remind_days",
           "idle_presets",
-          "service_credential_days",
-          "service_credential_presets"
+          "agent_identity_credential_days",
+          "agent_identity_credential_presets"
         ],
         "type": "object"
       },
@@ -1377,7 +1377,7 @@
       "AgentType": {
         "enum": [
           "person",
-          "service"
+          "agent_identity"
         ],
         "type": "string"
       },
@@ -5129,9 +5129,9 @@
       },
       "McpDefaultAccess": {
         "additionalProperties": false,
-        "description": "A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`\nhides everything: no access until an admin opens it.",
+        "description": "A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`\nhides everything: no access until an admin opens it.",
         "properties": {
-          "service_agents": {
+          "agent_identities": {
             "$ref": "#/components/schemas/McpTierDefaults",
             "description": "Agents that run for the workspace with no person behind them."
           },
@@ -5142,7 +5142,7 @@
         },
         "required": [
           "user_agents",
-          "service_agents"
+          "agent_identities"
         ],
         "type": "object"
       },
@@ -5239,7 +5239,7 @@
             "type": "string"
           },
           "person_id": {
-            "description": "The person who connected it; `null` for a service agent.",
+            "description": "The person who connected it; `null` for an agent identity.",
             "type": [
               "string",
               "null"
@@ -6608,7 +6608,7 @@
         "additionalProperties": false,
         "properties": {
           "expires_at": {
-            "description": "Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months\nfor a service agent while the workspace's `service_grants_expire` policy is on (GP-7).",
+            "description": "Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months\nfor an agent identity while the workspace's `agent_identity_grants_expire` policy is on (GP-7).",
             "format": "date-time",
             "type": [
               "string",
@@ -6760,6 +6760,14 @@
         "additionalProperties": false,
         "description": "Each field is optional; a field left out keeps its value.",
         "properties": {
+          "agent_identity_credential_days": {
+            "description": "90, 180, 365 or 730.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "days": {
             "description": "30, 60, 90, 180 or 365.",
             "format": "int32",
@@ -6770,14 +6778,6 @@
           },
           "idle_days": {
             "description": "14, 30, 60 or 90; 0 turns idle sign-out off.",
-            "format": "int32",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "service_credential_days": {
-            "description": "90, 180, 365 or 730.",
             "format": "int32",
             "type": [
               "integer",
@@ -7079,7 +7079,7 @@
             "type": "boolean"
           },
           "expires_at": {
-            "description": "Optional end (RFC 3339, in the future). Omit to keep it until removed; a service agent's grant then lasts\nsix months while `service_grants_expire` is on.",
+            "description": "Optional end (RFC 3339, in the future). Omit to keep it until removed; an agent identity's grant then lasts\nsix months while `agent_identity_grants_expire` is on.",
             "format": "date-time",
             "type": [
               "string",
@@ -8910,7 +8910,7 @@
                   "$ref": "#/components/schemas/CallPreview"
                 },
                 "requested_by": {
-                  "description": "The person of a user's agent, who is told the answer; none for a service agent.",
+                  "description": "The person of a user's agent, who is told the answer; none for an agent identity.",
                   "type": [
                     "string",
                     "null"
@@ -10078,7 +10078,7 @@
         "description": "A built-in policy.",
         "enum": [
           "protect_production",
-          "service_grants_expire"
+          "agent_identity_grants_expire"
         ],
         "type": "string"
       },
@@ -12265,7 +12265,7 @@
         "enum": [
           "everyone",
           "user_agents",
-          "service_agents",
+          "agent_identities",
           "user",
           "group",
           "project",
@@ -18922,7 +18922,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Register a service agent; returns its enrollment secret once. Workspace owners and admins.",
+        "summary": "Register an agent identity; returns its enrollment secret once. Workspace owners and admins.",
         "tags": [
           "agents"
         ]
@@ -29235,7 +29235,7 @@
         ]
       },
       "put": {
-        "description": "Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `service_credential_days` applies to secrets made or rotated from now on.",
+        "description": "Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `agent_identity_credential_days` applies to secrets made or rotated from now on.",
         "operationId": "set_agent_sign_in",
         "requestBody": {
           "content": {
@@ -29337,7 +29337,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Set how long an MCP client's agent sign-in lasts, its idle sign-out and the service secret length",
+        "summary": "Set how long an MCP client's agent sign-in lasts, its idle sign-out and the agent identity secret length",
         "tags": [
           "agents"
         ]
@@ -30485,7 +30485,7 @@
     },
     "/v1/orgs/current/members/{user_id}": {
       "delete": {
-        "description": "Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.",
+        "description": "Also deletes the agents the person connected in this workspace, with their sessions and grants. Agent identities they registered stay with the workspace.",
         "operationId": "remove_member",
         "parameters": [
           {

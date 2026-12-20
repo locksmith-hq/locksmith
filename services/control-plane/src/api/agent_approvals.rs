@@ -13,7 +13,7 @@
 //!
 //! The people who may decide are the people who may change the agent's limits: workspace owners and admins, and the
 //! agent's own people (whoever can take a limit off can let one call through). A user's agent asks its person; a
-//! service agent's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
+//! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
 //! method, host and path, never a header or the body.
 
 use axum::Json;
@@ -425,7 +425,7 @@ pub struct AgentApproval {
     pub agent_name: String,
     /// The connection the call came from, when known.
     pub session_id: Option<Uuid>,
-    /// The person of a user's agent, who is told the answer; none for a service agent.
+    /// The person of a user's agent, who is told the answer; none for an agent identity.
     pub requested_by: Option<Uuid>,
     /// The key the call would use.
     pub secret_id: Option<Uuid>,

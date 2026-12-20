@@ -31,7 +31,7 @@ secret, or as a CI or cluster workload with no stored secret.
 
 A user's agents belong to their membership. When a user leaves a workspace or an owner or admin removes them, the
 agents they connected there are deleted with their sessions and access, and each deletion is written to the audit log.
-A service agent belongs to the workspace and stays.
+An agent identity belongs to the workspace and stays.
 
 ## Grants and bindings
 

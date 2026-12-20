@@ -175,7 +175,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             g,
             agent,
             person: personOf(agent),
-            type: agent?.profile?.type === "person" ? AGENT_TYPE.person : "Service",
+            type: agent?.profile?.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity,
             expiry: expiryOf(g.expires),
             access: g.mode === "delegate" ? "Delegated credentials" : "Relay",
           };
@@ -248,7 +248,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
       id: r.id,
       agent: (
         <a href={agentHref(r.g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo logo={agentLogoOf(r.agent)} name={r.g.agent} type={p?.type ?? "service"} size={28} />
+          <AgentLogo logo={agentLogoOf(r.agent)} name={r.g.agent} type={p?.type ?? "agent_identity"} size={28} />
           <span className="grid min-w-0 gap-0.5">
             <span className="truncate font-semibold" title={r.g.agent}>
               {label.name}
@@ -371,7 +371,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             filters={[
               { key: "person", label: "User", options: options((r) => r.person) },
               { key: "agent", label: "Agent", options: options((r) => r.g.agent) },
-              { key: "type", label: "Agent type", options: [AGENT_TYPE.person, "Service"] },
+              { key: "type", label: "Agent type", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
               ...(project ? [] : [{ key: "project", label: "Project", options: options((r) => r.s.project) }]),
               { key: "env", label: "Environment", options: options((r) => r.s.env) },
               { key: "secret", label: "Secret", options: options((r) => r.s.name) },
@@ -432,8 +432,8 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
                 )
               }
             >
-              A user's agent can use what its user may use, through the user's projects. Give a service agent access to
-              the secrets it needs here.
+              A user's agent can use what its user may use, through the user's projects. Give an agent identity access
+              to the secrets it needs here.
             </EmptyState>
           ) : (
             <div className="table-wrap">
@@ -640,7 +640,7 @@ function ScopeGrants({
       id: g.id,
       agent: (
         <a href={agentHref(g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo logo={agentLogoOf(agent)} name={g.agent} type={p?.type ?? "service"} size={28} />
+          <AgentLogo logo={agentLogoOf(agent)} name={g.agent} type={p?.type ?? "agent_identity"} size={28} />
           <span className="truncate font-semibold" title={g.agent}>
             {agentLabel(g.agent).name}
           </span>
@@ -967,7 +967,7 @@ function RecipientRow({ r }: { r: Recipient }) {
       {r.kind === "user" ? (
         <PictureAvatar name={r.title} src={r.avatar} />
       ) : (
-        <AgentLogo logo={agentLogoOf(r.agent)} name={r.id} type={p?.type ?? "service"} size={32} />
+        <AgentLogo logo={agentLogoOf(r.agent)} name={r.id} type={p?.type ?? "agent_identity"} size={32} />
       )}
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="truncate font-semibold text-foreground">{r.title}</span>
@@ -1157,7 +1157,7 @@ function summary(
 /**
  * Give access to any mix of users and agents, on any mix of keys, whole environments and whole projects, in one
  * call (PK-1). A whole environment or project includes secrets added later. A user's agents follow the user; an agent
- * here is a service agent (whose grants are all it can use).
+ * here is an agent identity (whose grants are all it can use).
  */
 function GiveAccess({
   open,
@@ -1192,7 +1192,7 @@ function GiveAccess({
       sub:
         a.profile?.type === "person"
           ? `${AGENT_TYPE.person}${a.profile.person?.email ? ` · ${a.profile.person.email}` : ""}`
-          : `Service agent${a.description ? ` · ${a.description}` : ""}`,
+          : `Agent identity${a.description ? ` · ${a.description}` : ""}`,
       agent: a,
     })),
   ];
@@ -1511,8 +1511,8 @@ function GiveAccess({
               </ToggleGroup>
               {agents.length > 0 && LASTS[pickExpiry]?.[1] === null && (
                 <FieldDescription>
-                  A service agent's grant with no end lasts 6 months while the workspace policy for service grants is
-                  on.
+                  An agent identity's grant with no end lasts 6 months while the workspace policy for agent identity
+                  grants is on.
                 </FieldDescription>
               )}
             </Field>

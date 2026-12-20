@@ -85,7 +85,7 @@ export class Workspace {
       display_name: slug,
       url,
       credential: { auth: "secret_header", secret_id: secret.id },
-      default_access: { user_agents: tier, service_agents: tier },
+      default_access: { user_agents: tier, agent_identities: tier },
     });
     return { id: s.id, slug };
   }

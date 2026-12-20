@@ -31,10 +31,10 @@ const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; of
     on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others on the project's Access > Production access tab. A user's access applies to all of their agents.",
     off: "Off: everyone who can use a project's secrets can use and change its production secrets too.",
   },
-  service_grants_expire: {
-    title: "Service agent grants expire",
-    on: "A grant lasts as long as chosen when it is given (7 days unless you pick another time). A grant to a service agent given with no end (Until removed) lasts 6 months instead, then is renewed in one click on the Grants page.",
-    off: "Off: a grant to a service agent given with no end (Until removed) lasts until it is revoked.",
+  agent_identity_grants_expire: {
+    title: "Agent identity grants expire",
+    on: "A grant lasts as long as chosen when it is given (7 days unless you pick another time). A grant to an agent identity given with no end (Until removed) lasts 6 months instead, then is renewed in one click on the Grants page.",
+    off: "Off: a grant to an agent identity given with no end (Until removed) lasts until it is revoked.",
   },
 };
 
@@ -63,9 +63,9 @@ export function GatewaySettings({
     );
   const isPerson = (name: string) => db.agents.find((a) => a.name === name)?.profile?.type === "person";
   const people = db.agents.filter((a) => isPerson(a.name)).length;
-  const services = db.agents.length - people;
+  const identities = db.agents.length - people;
   const blocked = db.agents.filter((a) => blockOf(a)).length;
-  // Grants given to service agents: a user's agent mostly uses its user's access instead.
+  // Grants given to agent identities: a user's agent mostly uses its user's access instead.
   const grants = db.secrets.reduce((n, s) => n + s.grants.filter((g) => !isPerson(g.agent)).length, 0);
   return (
     <section className="settings">
@@ -86,14 +86,14 @@ export function GatewaySettings({
           </a>
         </SettingRow>
         <SettingRow
-          title="A service agent"
+          title="An agent identity"
           about="CI jobs and services you enroll use only the secrets they are given on the Grants page."
         >
           <a
             href="#/access/grants"
             className="text-[13px] font-medium whitespace-nowrap underline decoration-border underline-offset-4 hover:decoration-foreground"
           >
-            {plural(services, "agent")}, {plural(grants, "grant")}
+            {plural(identities, "agent")}, {plural(grants, "grant")}
           </a>
         </SettingRow>
         <SettingRow

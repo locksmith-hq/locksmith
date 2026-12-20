@@ -192,7 +192,7 @@ pub async fn member(w: &World, org: Uuid, subject: &str, role: &str) -> Uuid {
     p.id
 }
 
-/// An agent, connected by `person` when given (a user agent), else a service agent.
+/// An agent, connected by `person` when given (a user agent), else an agent identity.
 pub async fn agent(w: &World, org: Uuid, name: &str, person: Option<Uuid>) -> Uuid {
     let mut c = w.pg.admin().await;
     let id: Uuid = sql::query_scalar(

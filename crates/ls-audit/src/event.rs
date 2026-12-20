@@ -393,7 +393,7 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
-    /// An owner or admin changed how long a service agent's enrollment secret lasts (`days`).
+    /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
     /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
@@ -700,7 +700,7 @@ pub mod attr {
     pub const BINDING_ID: Code = Code::new("binding_id");
     /// A gateway binding's kind (`http`, `git`, `aws`, `mcp`).
     pub const BINDING_KIND: Code = Code::new("binding_kind");
-    /// A built-in policy's key (`protect_production`, `service_grants_expire`).
+    /// A built-in policy's key (`protect_production`, `agent_identity_grants_expire`).
     pub const POLICY: Code = Code::new("policy");
     /// Whether a policy is now on (`on`) or off (`off`).
     pub const ENABLED: Code = Code::new("enabled");
@@ -752,7 +752,7 @@ pub mod attr {
     pub const VIA: Code = Code::new("via");
     /// Security watch: the actor an alert is about (`agent:<uuid>`, `user:<uuid>`) as a
     /// [`Text`](super::Text), so a burst by a service or a person is named the same way. On an MCP access
-    /// rule: its subject kind (`everyone`, `user_agents`, `service_agents`, `user`, `group`, `project`,
+    /// rule: its subject kind (`everyone`, `user_agents`, `agent_identities`, `user`, `group`, `project`,
     /// `agent`).
     pub const SUBJECT: Code = Code::new("subject");
     /// Security watch: a security hook's name (a [`Text`](super::Text) the API checks against

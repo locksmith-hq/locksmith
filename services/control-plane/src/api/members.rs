@@ -584,7 +584,7 @@ pub async fn set_role(
     operation_id = "remove_member",
     tag = "members",
     summary = "Remove a member, or leave",
-    description = "Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.",
+    description = "Also deletes the agents the person connected in this workspace, with their sessions and grants. Agent identities they registered stay with the workspace.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 204, description = "Removed"),

@@ -8,8 +8,8 @@
 //! client.
 //!
 //! Two more limits (agent data model v2, slice V2b): an MCP client's sign-in that minted no token for
-//! `orgs.agent_idle_days` (14, 30, 60 or 90; off; 30 by default) is signed out, and a service agent's enrollment secret
-//! (`smith login --agent`, service agents) ends `orgs.service_credential_days` after it was made (90, 180, 365 or 730; 365
+//! `orgs.agent_idle_days` (14, 30, 60 or 90; off; 30 by default) is signed out, and an agent identity's enrollment secret
+//! (`smith login --agent`, agent identities) ends `orgs.agent_identity_credential_days` after it was made (90, 180, 365 or 730; 365
 //! by default); rotating the secret renews it. Both are checked at token mint on the agent's credential.
 
 use axum::Json;
@@ -36,8 +36,8 @@ pub const REMIND_DAYS: i32 = 7;
 pub const IDLE_PRESET_DAYS: [i32; 4] = [14, 30, 60, 90];
 /// What a workspace that has not chosen gets.
 pub const DEFAULT_IDLE_DAYS: i32 = 30;
-/// The lengths a service agent's enrollment secret may have, in days.
-pub const SERVICE_CREDENTIAL_PRESET_DAYS: [i32; 4] = [90, 180, 365, 730];
+/// The lengths an agent identity's enrollment secret may have, in days.
+pub const AGENT_IDENTITY_CREDENTIAL_PRESET_DAYS: [i32; 4] = [90, 180, 365, 730];
 /// What a workspace that has not chosen gets.
 pub const DEFAULT_SERVICE_CREDENTIAL_DAYS: i32 = 365;
 
@@ -55,10 +55,10 @@ pub struct AgentSignIn {
     pub idle_days: Option<i32>,
     /// The idle limits a workspace may pick: 14, 30, 60 or 90 (or off).
     pub idle_presets: Vec<i32>,
-    /// Days a service agent's enrollment secret lasts from when it was made; rotating it renews it.
-    pub service_credential_days: i32,
+    /// Days an agent identity's enrollment secret lasts from when it was made; rotating it renews it.
+    pub agent_identity_credential_days: i32,
     /// The lengths a workspace may pick: 90, 180, 365 or 730.
-    pub service_credential_presets: Vec<i32>,
+    pub agent_identity_credential_presets: Vec<i32>,
 }
 
 /// Each field is optional; a field left out keeps its value.
@@ -73,7 +73,7 @@ pub struct NewAgentSignIn {
     pub idle_days: Option<i32>,
     /// 90, 180, 365 or 730.
     #[serde(default)]
-    pub service_credential_days: Option<i32>,
+    pub agent_identity_credential_days: Option<i32>,
 }
 
 /// The bound workspace's three limits.
@@ -81,7 +81,7 @@ pub struct NewAgentSignIn {
 pub(crate) struct Limits {
     pub days: i32,
     pub idle_days: Option<i32>,
-    pub service_credential_days: i32,
+    pub agent_identity_credential_days: i32,
 }
 
 fn answer(l: Limits) -> AgentSignIn {
@@ -92,15 +92,15 @@ fn answer(l: Limits) -> AgentSignIn {
         remind_days: REMIND_DAYS,
         idle_days: l.idle_days,
         idle_presets: IDLE_PRESET_DAYS.to_vec(),
-        service_credential_days: l.service_credential_days,
-        service_credential_presets: SERVICE_CREDENTIAL_PRESET_DAYS.to_vec(),
+        agent_identity_credential_days: l.agent_identity_credential_days,
+        agent_identity_credential_presets: AGENT_IDENTITY_CREDENTIAL_PRESET_DAYS.to_vec(),
     }
 }
 
 /// The bound workspace's limits.
 pub(crate) async fn limits(c: &mut PgConnection, org_id: Uuid) -> Result<Limits, sql::Error> {
     let row: Option<(i32, Option<i32>, i32)> = sql::query_as(
-        "SELECT agent_sign_in_days, agent_idle_days, service_credential_days FROM orgs WHERE id = $1",
+        "SELECT agent_sign_in_days, agent_idle_days, agent_identity_credential_days FROM orgs WHERE id = $1",
     )
     .bind(org_id)
     .fetch_optional(c)
@@ -109,12 +109,12 @@ pub(crate) async fn limits(c: &mut PgConnection, org_id: Uuid) -> Result<Limits,
         Limits {
             days: DEFAULT_DAYS,
             idle_days: Some(DEFAULT_IDLE_DAYS),
-            service_credential_days: DEFAULT_SERVICE_CREDENTIAL_DAYS,
+            agent_identity_credential_days: DEFAULT_SERVICE_CREDENTIAL_DAYS,
         },
-        |(days, idle_days, service_credential_days)| Limits {
+        |(days, idle_days, agent_identity_credential_days)| Limits {
             days,
             idle_days,
-            service_credential_days,
+            agent_identity_credential_days,
         },
     ))
 }
@@ -145,14 +145,14 @@ pub async fn get(
     Ok(Json(answer(limits)))
 }
 
-/// Sets the length for the next sign-ins, the idle sign-out and the service secret length. Owners and admins only.
+/// Sets the length for the next sign-ins, the idle sign-out and the agent identity secret length. Owners and admins only.
 #[utoipa::path(
     put,
     path = "/v1/orgs/current/agent-sign-in",
     operation_id = "set_agent_sign_in",
     tag = "agents",
-    summary = "Set how long an MCP client's agent sign-in lasts, its idle sign-out and the service secret length",
-    description = "Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `service_credential_days` applies to secrets made or rotated from now on.",
+    summary = "Set how long an MCP client's agent sign-in lasts, its idle sign-out and the agent identity secret length",
+    description = "Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `agent_identity_credential_days` applies to secrets made or rotated from now on.",
     request_body = NewAgentSignIn,
     responses(
         (status = 200, description = "OK", body = AgentSignIn),
@@ -180,11 +180,11 @@ pub async fn put(
         ));
     }
     if input
-        .service_credential_days
-        .is_some_and(|d| !SERVICE_CREDENTIAL_PRESET_DAYS.contains(&d))
+        .agent_identity_credential_days
+        .is_some_and(|d| !AGENT_IDENTITY_CREDENTIAL_PRESET_DAYS.contains(&d))
     {
         return Err(ApiError::validation(
-            "`service_credential_days` must be 90, 180, 365 or 730",
+            "`agent_identity_credential_days` must be 90, 180, 365 or 730",
         ));
     }
     let limits = state
@@ -197,21 +197,21 @@ pub async fn put(
                     idle_days: input
                         .idle_days
                         .map_or(before.idle_days, |d| (d != 0).then_some(d)),
-                    service_credential_days: input
-                        .service_credential_days
-                        .unwrap_or(before.service_credential_days),
+                    agent_identity_credential_days: input
+                        .agent_identity_credential_days
+                        .unwrap_or(before.agent_identity_credential_days),
                 };
                 if before == after {
                     return Ok::<_, ApiError>(after);
                 }
                 sql::query(
-                    "UPDATE orgs SET agent_sign_in_days = $2, agent_idle_days = $3, service_credential_days = $4 \
+                    "UPDATE orgs SET agent_sign_in_days = $2, agent_idle_days = $3, agent_identity_credential_days = $4 \
                      WHERE id = $1",
                 )
                 .bind(org.org_id)
                 .bind(after.days)
                 .bind(after.idle_days)
-                .bind(after.service_credential_days)
+                .bind(after.agent_identity_credential_days)
                 .execute(&mut *c)
                 .await?;
                 if after.days != before.days {
@@ -230,11 +230,11 @@ pub async fn put(
                     );
                     audit::append(&mut *c, org.org_id, &event).await?;
                 }
-                if after.service_credential_days != before.service_credential_days {
+                if after.agent_identity_credential_days != before.agent_identity_credential_days {
                     let event = audit::org_credential_days_changed(
                         org.actor(),
                         org.org_id,
-                        i64::from(after.service_credential_days),
+                        i64::from(after.agent_identity_credential_days),
                     );
                     audit::append(&mut *c, org.org_id, &event).await?;
                 }

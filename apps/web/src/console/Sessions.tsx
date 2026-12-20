@@ -62,7 +62,7 @@ interface Row {
   s: Session;
   agent: Agent | undefined;
   live: boolean;
-  type: "person" | "service";
+  type: "person" | "agent_identity";
   product: string;
   logo: string | null;
   /** What it uses: the secret and its project, or the kind of use. */
@@ -74,11 +74,11 @@ const TYPE_LABEL = AGENT_TYPE;
 /** The Agents page with this agent's panel open: block, unblock and everything else about it are there. */
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
-/** Whose agent it is, for the Person filter: the person's email, or "Service" for one nobody signed in as. */
+/** Whose agent it is, for the Person filter: the person's email, or "Agent identity" for one nobody signed in as. */
 export function personOf(a: Agent | undefined): string {
   const p = a?.profile;
   if (p?.person) return p.person.email ?? "Unknown user";
-  return p?.type === "person" || (!p && a?.icon === "s_claude") ? "Unknown user" : "Service";
+  return p?.type === "person" || (!p && a?.icon === "s_claude") ? "Unknown user" : "Agent identity";
 }
 
 function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
@@ -89,7 +89,7 @@ function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
     s,
     agent,
     live: s.state === "active",
-    type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "service"),
+    type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "agent_identity"),
     product: p?.product ?? "",
     logo: p?.logo ?? agentLogoFor(p?.product, s.agent) ?? agentLogoOf(agent),
     uses: where,
@@ -191,7 +191,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
               filters={[
                 { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
                 { key: "status", label: "Status", options: ["Live", "Ended"] },
-                { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
+                { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.agent_identity] },
                 { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
                 {
                   key: "use",
@@ -367,8 +367,8 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
         ? `${p.person.email}'s agent`
         : "A user's agent"
       : p?.credential === "workload_identity"
-        ? "Service, signs in with a workload identity"
-        : "Service, signs in with an access key",
+        ? "Agent identity, signs in with a workload identity"
+        : "Agent identity, signs in with an access key",
   );
   add(
     "Client",

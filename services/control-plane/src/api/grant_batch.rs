@@ -10,7 +10,7 @@
 //!   whole project, or a restricted environment, is given only by those who manage the project; a production
 //!   environment too, while `protect_production` is on. A person's agent follows its user (GP-2), so it takes
 //!   keys only: give the user the environment instead.
-//! * A service agent's grant that names no end lasts six months (GP-7).
+//! * An agent identity's grant that names no end lasts six months (GP-7).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,8 +69,8 @@ pub struct NewGrants {
     /// Users also write new versions (agents only relay).
     #[serde(default)]
     pub can_write: bool,
-    /// Optional end (RFC 3339, in the future). Omit to keep it until removed; a service agent's grant then lasts
-    /// six months while `service_grants_expire` is on.
+    /// Optional end (RFC 3339, in the future). Omit to keep it until removed; an agent identity's grant then lasts
+    /// six months while `agent_identity_grants_expire` is on.
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -369,7 +369,7 @@ pub async fn give(
                             ));
                         }
                         let default_expiry = input.expires_at.is_none()
-                            && agents::service_expiry_applies(c, *a).await?;
+                            && agents::agent_identity_expiry_applies(c, *a).await?;
                         for t in &targets {
                             match t.secret_id {
                                 Some(s) => match give_agent_key(

@@ -83,8 +83,8 @@ export type ReviewedRisk = keyof McpDefaultAccess["user_agents"];
 export const CALLER_KINDS: { id: CallerKind; label: string; about: string }[] = [
   { id: "user_agents", label: "Users' agents", about: "Agents a user connected, like Claude Code or Cursor." },
   {
-    id: "service_agents",
-    label: "Service agents",
+    id: "agent_identities",
+    label: "Agent identities",
     about: "Agents that run for the workspace with no user behind them.",
   },
 ];
@@ -97,19 +97,19 @@ export const REVIEWED_RISKS: { id: ReviewedRisk; label: string }[] = [
 /** Nothing open: how a server starts when nobody chose defaults. */
 export const HIDE_ALL: McpDefaultAccess = {
   user_agents: { read: "hide", write: "hide", destructive: "hide" },
-  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  agent_identities: { read: "hide", write: "hide", destructive: "hide" },
 };
 
 /** What the connect form suggests: people's agents may read; everything else waits for an exception. */
 export const SUGGESTED_DEFAULTS: McpDefaultAccess = {
   user_agents: { read: "allow", write: "hide", destructive: "hide" },
-  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  agent_identities: { read: "hide", write: "hide", destructive: "hide" },
 };
 
 export const sameDefaults = (a: McpDefaultAccess, b: McpDefaultAccess) =>
   CALLER_KINDS.every((k) => REVIEWED_RISKS.every((r) => a[k.id][r.id] === b[k.id][r.id]));
 
-/** The defaults in one line, for a card or a confirmation: "Users' agents: read allowed. Service agents: nothing." */
+/** The defaults in one line, for a card or a confirmation: "Users' agents: read allowed. Agent identities: nothing." */
 export function defaultsSummary(d: McpDefaultAccess): string {
   return CALLER_KINDS.map((k) => {
     const open = REVIEWED_RISKS.filter((r) => d[k.id][r.id] !== "hide").map(
@@ -141,7 +141,7 @@ export const SUBJECTS: { id: SubjectKind; label: string; named: boolean }[] = [
   { id: "group", label: "A group's agents", named: true },
   { id: "project", label: "A project's agents", named: true },
   { id: "user_agents", label: "All users' agents", named: false },
-  { id: "service_agents", label: "All service agents", named: false },
+  { id: "agent_identities", label: "All agent identities", named: false },
   { id: "everyone", label: "Every agent", named: false },
 ];
 const subjectNamed = (k: SubjectKind) => SUBJECTS.find((s) => s.id === k)?.named ?? false;
@@ -157,8 +157,8 @@ export function subjectLabel(
       return "Every agent";
     case "user_agents":
       return "All users' agents";
-    case "service_agents":
-      return "All service agents";
+    case "agent_identities":
+      return "All agent identities";
     case "user":
       return `${name("user", id)}'s agents`;
     case "group":

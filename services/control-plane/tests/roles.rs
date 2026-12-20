@@ -1,6 +1,6 @@
 //! Who may act on agents, grants, workspace-wide switches and Activity (owner decision
 //! 2026-12-05): members act on their own agents, owners and admins on all of them; a grant goes
-//! only to your own agent or a service agent; a grant is revoked by whoever could give it or the
+//! only to your own agent or an agent identity; a grant is revoked by whoever could give it or the
 //! agent's own person; members read the Activity of their projects, themselves and their agents.
 
 mod common;
@@ -109,7 +109,7 @@ impl Team {
         }
     }
 
-    /// A service agent `who` registered. Only owners and admins enroll one now, so for bob it is
+    /// An agent identity `who` registered. Only owners and admins enroll one now, so for bob it is
     /// one he registered before that rule: the owner enrolls it and it is recorded as his.
     async fn register(&self, who: &str, name: &str) -> Uuid {
         let agent = id(&self
@@ -304,7 +304,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         .expect(StatusCode::FORBIDDEN);
     t.unblock("olga", bob_bot).await.expect(StatusCode::OK);
 
-    // Enrolling and removing service agents is for owners and admins (the Roles page): bob
+    // Enrolling and removing agent identities is for owners and admins (the Roles page): bob
     // neither resets nor deletes the one he registered, and enrolls no new one, even with a body
     // that would not do.
     let bobs = format!("/v1/agents/{bob_bot}");
@@ -323,7 +323,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
         assert_eq!(
             r.body["detail"],
-            "Only workspace owners and admins enroll and remove service agents."
+            "Only workspace owners and admins enroll and remove agent identities."
         );
     }
     // A block with a bad body on someone else's agent is refused for who asks first.
@@ -357,7 +357,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
 }
 
 #[tokio::test]
-async fn a_grant_goes_only_to_your_own_agent_or_a_service_agent() {
+async fn a_grant_goes_only_to_your_own_agent_or_a_agent_identity() {
     let t = Team::new().await;
     let olga_agent = t.connect("olga").await;
     let bob_agent = t.connect("bob").await;
@@ -367,7 +367,7 @@ async fn a_grant_goes_only_to_your_own_agent_or_a_service_agent() {
     t.grant("bob", olga_agent, t.dev_key)
         .await
         .expect(StatusCode::FORBIDDEN);
-    // A service agent, or his own agent, does.
+    // An agent identity, or his own agent, does.
     t.grant("bob", service, t.dev_key)
         .await
         .expect(StatusCode::CREATED);
@@ -555,7 +555,7 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
     let t = Team::new().await;
     let first = t.connect("bob").await;
     let olga_agent = t.connect("olga").await;
-    // A service agent bob registered is not his: it is not blocked with him.
+    // An agent identity bob registered is not his: it is not blocked with him.
     t.register("bob", "bob-service").await;
     let ada = t.w.person("ada").await.id;
     t.w.plant(t.org, ada, "admin").await;
@@ -747,7 +747,7 @@ async fn exchange(t: &Team, client_id: &str, code: &str, verifier: &str) -> comm
 /// by their company's directory), every agent they connected is deleted (owner decision
 /// 2026-12-14), the gateway keeps refusing them as removed while a token minted before can still
 /// verify, none of them gets a new token, and a code they approved before leaving is refused. A
-/// service agent they registered keeps working. Adding them back does not bring the agents back.
+/// agent identity they registered keeps working. Adding them back does not bring the agents back.
 #[tokio::test]
 async fn removing_a_member_ends_the_agents_they_connected() {
     let t = Team::new().await;
@@ -778,7 +778,7 @@ async fn removing_a_member_ends_the_agents_they_connected() {
         .await
         .expect(StatusCode::NO_CONTENT);
 
-    // His connected agents are refused at the gateway and get no new token; his service agent is
+    // His connected agents are refused at the gateway and get no new token; his agent identity is
     // not his. The code he approved before leaving is refused, and stays unused.
     let mut his = vec![bobs_agent, later_agent];
     his.sort();

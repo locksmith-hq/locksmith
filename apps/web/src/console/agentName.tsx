@@ -2,7 +2,7 @@ import { agentLabel } from "@locksmith-hq/ui/agent-logo";
 import type { Agent } from "./data";
 
 /** What the console calls the two kinds of agent. */
-export const AGENT_TYPE = { person: "User's agent", service: "Service" } as const;
+export const AGENT_TYPE = { person: "User's agent", agent_identity: "Agent identity" } as const;
 
 /** The email of the user whose agent it is, when it is a user's agent and the address is known. */
 const emailOf = (a: Agent | undefined): string | null => a?.profile?.person?.email ?? null;

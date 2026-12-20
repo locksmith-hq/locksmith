@@ -24,7 +24,7 @@ import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { TokenField, signInOf } from "../TokenField";
+import { AddConnection } from "../AddConnection";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
 type LiveSync = Sync & { env: string };
@@ -212,148 +212,6 @@ const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
       .filter(([, v]) => v !== ""),
   );
 
-function ConnectModal({
-  project,
-  providers,
-  onClose,
-  onMade,
-}: {
-  project: string;
-  providers: IntegrationProvider[];
-  onClose: () => void;
-  onMade: (c: Connection) => void;
-}) {
-  const usable = providers.filter((p) => p.available && p.capabilities.sync_out);
-  const [providerId, setProviderId] = useState(usable[0]?.id ?? "");
-  const provider = usable.find((p) => p.id === providerId);
-  const [method, setMethod] = useState(provider?.auth[0]?.method ?? "");
-  const auth = provider?.auth.find((a) => a.method === method) ?? provider?.auth[0];
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // The target a provider checks the sign-in on (a repository): asked here so the connection is tested first.
-  const target = provider?.scope.filter((f) => provider.check_scope.includes(f.name)) ?? [];
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!provider || !auth) return;
-    const form = new FormData(e.currentTarget);
-    setBusy(true);
-    setError("");
-    signInOf(form, auth.fields, project)
-      .then((credentials) =>
-        send((r) =>
-          r.createConnection(project, {
-            name: String(form.get("name") ?? "").trim(),
-            provider: provider.id,
-            auth_method: auth.method,
-            config: valuesOf(form, provider.config, "config"),
-            credentials,
-            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
-          }),
-        ),
-      )
-      .then(
-        (c) => c && onMade(c),
-        (err: Error) => {
-          setError(err.message);
-          setBusy(false);
-        },
-      );
-  };
-  return (
-    <Modal onClose={onClose}>
-      <form className="contents" onSubmit={submit} aria-label="Connect a system">
-        <ModalHeader>
-          <ModalTitle>Connect a system</ModalTitle>
-          <ModalDescription>
-            Locksmith checks the sign-in before saving. Your token is encrypted in this browser.
-            {workspaceAdmin() ? " Every project in this workspace can use it." : ""}
-          </ModalDescription>
-          <DocsLink topic="integrations" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          <Field>
-            <FieldLabel>System</FieldLabel>
-            <Dropdown
-              value={providerId}
-              aria-label="System"
-              onChange={(v) => {
-                setProviderId(v);
-                setMethod(usable.find((p) => p.id === v)?.auth[0]?.method ?? "");
-              }}
-            >
-              {usable.map((p) => (
-                <Option key={p.id} value={p.id}>
-                  <span className="flex items-center gap-2">
-                    <ProviderMark id={p.id} />
-                    {p.name}
-                  </span>
-                </Option>
-              ))}
-            </Dropdown>
-            {provider?.docs && (
-              <FieldDescription>
-                <a href={provider.docs} target="_blank" rel="noreferrer">
-                  {provider.name} API documentation
-                </a>
-              </FieldDescription>
-            )}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="connection-name">Name</FieldLabel>
-            <Input
-              id="connection-name"
-              name="name"
-              required
-              maxLength={100}
-              defaultValue={provider ? `${provider.name} for ${project}` : ""}
-              key={providerId}
-              autoComplete="off"
-            />
-          </Field>
-          {provider && provider.auth.length > 1 && (
-            <Field>
-              <FieldLabel>Sign in with</FieldLabel>
-              <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                {provider.auth.map((a) => (
-                  <Option key={a.method} value={a.method}>
-                    {a.label ?? a.method}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-          )}
-          {auth?.fields.map((f) =>
-            f.sealed ? (
-              <TokenField key={`${providerId}.${f.name}`} f={f} project={project} />
-            ) : (
-              <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
-            ),
-          )}
-          {provider?.config.map((f) => (
-            <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
-          ))}
-          {target.map((f) => (
-            <PlainField key={`${providerId}.check.${f.name}`} f={f} prefix="check" />
-          ))}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || !provider}>
-            {busy ? "Checking…" : "Connect"}
-          </Button>
-        </ModalFooter>
-      </form>
-    </Modal>
-  );
-}
-
 /** Add a sync. `connectionId` picks the connection, as right after connecting one; `fresh` says it was just made. */
 export function SyncModal({
   project,
@@ -361,6 +219,7 @@ export function SyncModal({
   providers,
   connectionId,
   fresh,
+  onConnectNew,
   onClose,
   onMade,
 }: {
@@ -369,6 +228,8 @@ export function SyncModal({
   providers: IntegrationProvider[];
   connectionId?: string;
   fresh?: boolean;
+  /** Opens Add connection; the sync step comes back on the connection made there. */
+  onConnectNew?: () => void;
   onClose: () => void;
   onMade: (y: LiveSync) => void;
 }) {
@@ -438,6 +299,14 @@ export function SyncModal({
                 </Option>
               ))}
             </Dropdown>
+            {onConnectNew && (
+              <FieldDescription>
+                Not listed?{" "}
+                <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
+                  Connect another system
+                </Button>
+              </FieldDescription>
+            )}
           </Field>
           {provider?.scope.map((f) => (
             <ScopeField
@@ -615,7 +484,7 @@ export function LiveSyncs({ project, say }: PageProps) {
           <Icon name="plus" />
           Connect a system
         </Button>
-        <Button type="button" onClick={() => setSheet("sync")} disabled={connections.length === 0}>
+        <Button type="button" onClick={() => setSheet(connections.length === 0 ? "connect" : "sync")}>
           <Icon name="plus" />
           Add sync
         </Button>
@@ -818,11 +687,15 @@ export function LiveSyncs({ project, say }: PageProps) {
       )}
 
       {sheet === "connect" && (
-        <ConnectModal
-          project={p}
+        <AddConnection
           providers={providers}
-          onClose={() => setSheet(null)}
-          onMade={(c) => {
+          projects={[p]}
+          project={p}
+          workspace={workspaceAdmin()}
+          onClose={() => setSheet((s) => (s === "connect" ? null : s))}
+          onConnect={async ({ body }) => {
+            const c = await send((r) => r.createConnection(p, body));
+            if (!c) return;
             setConnections((all) => [...all, c].sort((a, b) => a.name.localeCompare(b.name)));
             say(`Connected ${c.name}`);
             // One flow: the sync to it is the next step.
@@ -837,6 +710,10 @@ export function LiveSyncs({ project, say }: PageProps) {
           connections={connections}
           providers={providers}
           {...(justMade ? { connectionId: justMade, fresh: true } : {})}
+          onConnectNew={() => {
+            setJustMade(undefined);
+            setSheet("connect");
+          }}
           onClose={() => {
             setSheet(null);
             setJustMade(undefined);

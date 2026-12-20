@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AddConnection } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
@@ -69,10 +69,32 @@ const open = (onConnect = vi.fn(async () => {})) =>
   );
 
 const showComing = () => fireEvent.click(screen.getByRole("radio", { name: /Coming/ }));
+/** A system's row in the full list (a most-used one also has a tile above it, which comes first). */
+const system = (name: RegExp) => screen.getAllByRole("button", { name }).at(-1)!;
+
+it("puts the most used systems this build connects first, as tiles, and hides them while searching", () => {
+  open();
+  const row = screen.getByRole("region", { name: "Most used" });
+  const tiles = within(row)
+    .getAllByRole("button")
+    .map((b) => b.textContent);
+  // Only built ones, in the catalog's order: planned ones (Netlify in these samples) wait for their manifest.
+  expect(tiles.length).toBeGreaterThan(0);
+  expect(tiles).not.toContain("Netlify");
+  expect(tiles.indexOf("GitHub")).toBeLessThan(tiles.indexOf("Vercel"));
+  fireEvent.click(within(row).getByRole("button", { name: "Vercel" }));
+  expect(screen.getByRole("dialog", { name: /Connect Vercel/ })).toBeTruthy();
+});
+
+it("leaves the most used row out while searching", () => {
+  open();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search systems" }), { target: { value: "ver" } });
+  expect(screen.queryByRole("region", { name: "Most used" })).toBeNull();
+});
 
 it("lists the systems that connect today, keeps planned ones under Coming, and searches them", () => {
   open();
-  expect(screen.getByRole("button", { name: /Vercel/ })).toBeTruthy();
+  expect(system(/Vercel/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Netlify/ })).toBeNull();
   showComing();
   expect(screen.getByRole("button", { name: /Netlify.*Soon/ })).toBeTruthy();
@@ -80,12 +102,12 @@ it("lists the systems that connect today, keeps planned ones under Coming, and s
   fireEvent.click(screen.getByRole("radio", { name: "Available" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Search systems" }), { target: { value: "gitl" } });
   expect(screen.queryByRole("button", { name: /Vercel/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /GitLab/ })).toBeTruthy();
+  expect(system(/GitLab/)).toBeTruthy();
 });
 
 it("opens a dialog with the company's own fields", () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /Vercel/ }));
+  fireEvent.click(system(/Vercel/));
   expect(screen.getByRole("dialog", { name: /Connect Vercel/ })).toBeTruthy();
   expect(screen.getByLabelText("Team ID")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
@@ -93,7 +115,7 @@ it("opens a dialog with the company's own fields", () => {
 
 it("asks a project's admin which project it is for, and connects the whole workspace for an owner or admin", async () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /Vercel/ }));
+  fireEvent.click(system(/Vercel/));
   expect(screen.getByRole("combobox", { name: "Project" })).toBeTruthy();
   expect(screen.getByText(/Only this project can use it/)).toBeTruthy();
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for acme-api");
@@ -108,7 +130,7 @@ it("asks a project's admin which project it is for, and connects the whole works
       onConnect={onConnect}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: /Bitbucket/ }));
+  fireEvent.click(system(/Bitbucket/));
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
@@ -123,7 +145,7 @@ it("asks a project's admin which project it is for, and connects the whole works
 it("says a planned system is not available yet", () => {
   open();
   showComing();
-  fireEvent.click(screen.getByRole("button", { name: /Netlify/ }));
+  fireEvent.click(system(/Netlify/));
   expect(screen.getByText(/Syncing to Netlify is not available yet/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
 });
@@ -131,7 +153,7 @@ it("says a planned system is not available yet", () => {
 it("asks for the target the sign-in is checked on and sends it", async () => {
   const onConnect = vi.fn(async () => {});
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /Bitbucket/ }));
+  fireEvent.click(system(/Bitbucket/));
   fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
   fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
@@ -146,7 +168,7 @@ it("shows the check's answer when the sign-in is refused", async () => {
     throw new Error("CircleCI refused the sign-in");
   });
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /CircleCI/ }));
+  fireEvent.click(system(/CircleCI/));
   fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
   expect(await screen.findByText("CircleCI refused the sign-in")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
@@ -155,7 +177,7 @@ it("shows the check's answer when the sign-in is refused", async () => {
 it("encrypts a typed token in the browser and sends only its ref", async () => {
   const onConnect = vi.fn(async () => {});
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /CircleCI/ }));
+  fireEvent.click(system(/CircleCI/));
   const token = screen.getByLabelText(/API token/);
   expect(token.getAttribute("type")).toBe("password");
   fireEvent.change(token, { target: { value: "  circle-token-for-test  " } });
@@ -178,7 +200,7 @@ const fromGateway = (type: string, source: unknown) => {
 const startSignIn = async (popup: Popup, onConnect = vi.fn(async () => {})) => {
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(system(/GitLab/));
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitLab" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   return onConnect;
@@ -189,7 +211,7 @@ it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", asy
   const onConnect = vi.fn(async () => {});
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(system(/GitLab/));
   // Without a sign-in yet, Connect asks for one.
   fireEvent.submit(await screen.findByRole("form", { name: /Connect GitLab/ }));
   expect(await screen.findByText("Sign in with GitLab first.")).toBeTruthy();
@@ -256,7 +278,7 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
   let answer = () => {};
   oauth.appsGate = new Promise((r) => (answer = r));
   open();
-  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(system(/GitLab/));
   expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText(/Project or personal access token/), { target: { value: "typed" } });
   answer();
@@ -267,7 +289,7 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
 
 it("offers a token instead of OAuth", async () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(system(/GitLab/));
   fireEvent.click(await screen.findByRole("button", { name: "Use a token instead" }));
   expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
 });
@@ -275,7 +297,7 @@ it("offers a token instead of OAuth", async () => {
 it("shows only the token sign-in when the install has no OAuth app for the provider", async () => {
   oauth.apps = [];
   open();
-  fireEvent.click(screen.getByRole("button", { name: /GitLab/ }));
+  fireEvent.click(system(/GitLab/));
   expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in with GitLab" })).toBeNull());
   expect(screen.queryByRole("button", { name: "Use a token instead" })).toBeNull();
@@ -288,7 +310,7 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   const onConnect = vi.fn(async () => {});
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /GitHub/ }));
+  fireEvent.click(system(/GitHub/));
   fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   expect(oauth.started).toEqual(["acme-api:github"]);
@@ -315,7 +337,7 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
   };
   const onConnect = vi.fn(async () => {});
   open(onConnect);
-  fireEvent.click(screen.getByRole("button", { name: /AWS Secrets Manager/ }));
+  fireEvent.click(system(/AWS Secrets Manager/));
   expect(await screen.findByLabelText("Trusted principal")).toHaveProperty(
     "value",
     "arn:aws:iam::111122223333:role/locksmith-gateway",
@@ -344,7 +366,7 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
 
 it("offers only the access key when the gateway has no AWS identity", async () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /AWS Secrets Manager/ }));
+  fireEvent.click(system(/AWS Secrets Manager/));
   expect(await screen.findByLabelText(/Secret access key/)).toBeTruthy();
   await waitFor(() => expect(screen.queryByLabelText("Sign in with")).toBeNull());
   expect(screen.queryByLabelText("Trusted principal")).toBeNull();

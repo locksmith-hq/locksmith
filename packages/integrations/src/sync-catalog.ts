@@ -95,3 +95,18 @@ export const SYNC_CATALOG: SyncTarget[] = [
   { id: "databricks", name: "Databricks", category: "Data and infrastructure", what: "Secret scopes" },
   { id: "snowflake", name: "Snowflake", category: "Data and infrastructure", what: "Secrets in a schema" },
 ];
+
+/**
+ * The systems most workspaces connect first, in the order Add connection shows them above the full list. Only the
+ * ones this build can connect are shown, so a planned one joins the row by itself once its manifest lands.
+ */
+export const SYNC_MOST_USED: string[] = [
+  "github",
+  "aws-secrets-manager",
+  "vercel",
+  "gcp-secret-manager",
+  "azure-key-vault",
+  "gitlab",
+  "netlify",
+  "cloudflare-workers",
+];

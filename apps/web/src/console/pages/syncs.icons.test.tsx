@@ -86,6 +86,7 @@ test("connections and syncs show each provider's mark next to its name", async (
   expect(screen.getAllByText("Acme CI").length).toBeGreaterThan(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Connect a system" }));
-  const form = await screen.findByRole("form", { name: "Connect a system" });
-  expect(form.querySelector('[data-slot="brand-icon"][data-provider="vercel"]')).not.toBeNull();
+  // The same catalog as Add connection on Integrations, each system with its company's mark.
+  const dialog = await screen.findByRole("dialog", { name: "Add a connection" });
+  expect(dialog.querySelector('[data-slot="brand-icon"][data-provider="vercel"]')).not.toBeNull();
 });

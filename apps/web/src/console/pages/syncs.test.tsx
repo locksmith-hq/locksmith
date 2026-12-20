@@ -153,3 +153,24 @@ test("a sync waiting for its automatic run is read again only while the page is 
     vi.useRealTimers();
   }
 });
+
+test("Add sync connects another system from its Connection field, with the full catalog", async () => {
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
+  const sync = await screen.findByRole("form", { name: "Add a sync" });
+  fireEvent.click(within(sync).getByRole("button", { name: "Connect another system" }));
+  expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
+  expect(screen.queryByRole("form", { name: "Add a sync" })).toBeNull();
+});
+
+test("with nothing connected yet, Add sync starts by connecting a system", async () => {
+  fake.listConnections.mockResolvedValueOnce([]);
+  fake.listSyncs.mockResolvedValueOnce([]);
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  const add = await screen.findByRole("button", { name: "Add sync" });
+  await waitFor(() => expect(fake.listSyncs).toHaveBeenCalled());
+  expect(add.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(add);
+  expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
+});

@@ -181,7 +181,7 @@ function LimitsModal({
                     <Trash2 />
                   </Button>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <Label htmlFor={`limit-effect-${i}`}>Then</Label>
                     <Select value={row.effect} onValueChange={(v) => set(i, { effect: v as Effect })}>
@@ -286,6 +286,7 @@ function LimitsModal({
             Remove all limits
           </Button>
         )}
+        {/* The same order as every form: Cancel, then the action at the right end. */}
         <Button variant="outline" type="button" onClick={onClose}>
           Cancel
         </Button>

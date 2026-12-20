@@ -194,9 +194,9 @@ export function navModel({
       project && projectAdmin
         ? {
             id: "project",
-            label: "Project Settings",
+            label: "Project settings",
             icon: "s_window",
-            sections: [{ id: "settings", label: "Project Settings", href: `#/projects/${part(project)}/settings` }],
+            sections: [{ id: "settings", label: "Project settings", href: `#/projects/${part(project)}/settings` }],
           }
         : undefined,
   };

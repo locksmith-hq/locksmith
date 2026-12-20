@@ -231,10 +231,10 @@ function Machines({ project, say }: PageProps) {
               )}
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Add machine</Button>
               <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
+              <Button type="submit">Add machine</Button>
             </ModalFooter>
           </form>
         </Modal>

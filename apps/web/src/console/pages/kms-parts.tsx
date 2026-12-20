@@ -15,6 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { Meter } from "@locksmith-hq/ui/meter";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from "@locksmith-hq/ui/pagination";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
@@ -293,6 +294,29 @@ function Pager({
 const Limit = ({ used, limit }: { used: number; limit: number | null }) =>
   limit === null ? <>No plan limit</> : <Meter label="Plan limit" value={used} max={limit} />;
 
+/** A Settings row of the plan: what is counted, against its limit as a meter, or the count alone with no limit. */
+export const PlanLine = ({
+  title,
+  about,
+  used,
+  limit,
+}: {
+  title: string;
+  about: string;
+  used: number;
+  limit: number | null;
+}) => (
+  <SettingRow title={title} about={about}>
+    {limit === null ? (
+      <span className="set-fixed">
+        {used.toLocaleString()} <span className="text-muted-foreground">· No limit</span>
+      </span>
+    ) : (
+      <Meter className="w-56" label={title} value={used} max={limit} />
+    )}
+  </SettingRow>
+);
+
 /**
  * The strip over the keys list: how many keys against the plan, how many are enabled, rotations that are late or
  * due, and this month's operations against the plan with their last two weeks.
@@ -364,13 +388,28 @@ export function UsageChart({
     label: localDay(d.day),
   }));
   const total = data.reduce((a, d) => a + d.ok + d.refused, 0);
+  const refused = data.reduce((a, d) => a + d.refused, 0);
   return (
     <figure className="kms-chart m-0">
       <figcaption>
-        <b>Operations per day</b>
-        <span className="kms-sub">
-          Last {span} days · {total.toLocaleString()} in all
+        <span className="kms-chart-title">
+          <b>Operations per day</b>
+          <span className="kms-sub">
+            Last {span} days · {total.toLocaleString()} in all
+          </span>
         </span>
+        {total > 0 && (
+          <span className="kms-legend">
+            <span>
+              <i data-k="ok" aria-hidden="true" />
+              Succeeded
+            </span>
+            <span>
+              <i data-k="refused" aria-hidden="true" />
+              Refused {refused > 0 && <span className="mono">{refused.toLocaleString()}</span>}
+            </span>
+          </span>
+        )}
       </figcaption>
       {total === 0 ? (
         <p className="kms-sub py-6 text-center">No operations in the last {span} days.</p>
@@ -513,10 +552,10 @@ export interface GridRow {
   label: ReactNode;
   /** The words the grid's search looks in. */
   search: string;
-  /** The operations this row can have; the others read "n/a". */
+  /** The operations this row can have; the others show a dash ("Does not apply" to a screen reader). */
   supports: readonly string[];
   granted: readonly string[];
-  /** Why an operation does not apply, as the "n/a" cell's title. */
+  /** Why an operation does not apply, as the dash's title. */
   naTitle?: string;
   busy?: boolean;
   /** The checkbox's name for one operation: "ci may encrypt with orders". */
@@ -595,7 +634,8 @@ export function AccessGrid({
                         />
                       ) : (
                         <span className="na" title={r.naTitle}>
-                          n/a
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">Does not apply</span>
                         </span>
                       )}
                     </TableCell>

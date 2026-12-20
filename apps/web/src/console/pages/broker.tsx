@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
@@ -32,6 +33,7 @@ import {
   type Pages,
   SectionHead,
 } from "../kit";
+import { isoUtc, localDateTime, timeTitle } from "../time";
 import "../settings.css";
 import "./broker.css";
 
@@ -440,7 +442,7 @@ const lastUsed = (w: World, a: Acct) => {
     ? "In use now"
     : ss.length
       ? ago(Math.max(...ss.map((s) => s.ended!)))
-      : "never";
+      : "Never";
 };
 /** A line is blocked when it contains a blocked command; otherwise it may carry its own flag. */
 const flagOf = (l: Line, blocked: string[]): { text: string; hard: boolean } | null => {
@@ -609,15 +611,32 @@ const WhoEditor = ({
 }) => (
   <fieldset className="br-fs">
     <legend className="strong">{label}</legend>
-    <div className="br-edit">
-      {people.map((p) => (
-        <label key={p}>
-          <Checkbox
-            checked={draft.includes(p)}
-            onCheckedChange={(on) => setDraft((d) => (on === true ? [...d, p] : d.filter((x) => x !== p)))}
-          />
-          {p}
-        </label>
+    {/* Grouped by kind, so a long list reads at a glance. The stored value keeps its "Group: " or "Agent: " prefix. */}
+    <div className="br-kinds">
+      {(
+        [
+          ["Users", ""],
+          ["Groups", "Group: "],
+          ["Agents", "Agent: "],
+        ] as const
+      ).map(([kind, prefix]) => (
+        <div key={kind} role="group" aria-label={kind} className="br-kind">
+          <p className="br-kind-h">{kind}</p>
+          <div className="br-edit">
+            {people
+              .filter((p) => (prefix ? p.startsWith(prefix) : !/^(Group|Agent): /.test(p)))
+              .map((p) => (
+                <label key={p}>
+                  <Checkbox
+                    aria-label={p}
+                    checked={draft.includes(p)}
+                    onCheckedChange={(on) => setDraft((d) => (on === true ? [...d, p] : d.filter((x) => x !== p)))}
+                  />
+                  {prefix ? p.slice(prefix.length) : p}
+                </label>
+              ))}
+          </div>
+        </div>
       ))}
     </div>
     {draft.length === 0 && <p className="hint">With nobody selected, no one can open a session with this account.</p>}
@@ -675,11 +694,11 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
               <CommandBox cmd={done.cmd} say={say} />
             </ModalBody>
             <ModalFooter>
-              <Button asChild>
-                <a href={sl(done.id)}>Open session</a>
-              </Button>
               <Button variant="outline" type="button" onClick={onClose}>
                 Close
+              </Button>
+              <Button asChild>
+                <a href={sl(done.id)}>Open session</a>
               </Button>
             </ModalFooter>
           </>
@@ -775,11 +794,11 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={!chosen || !r || !!r.problem}>
-            {ask ? "Ask for approval" : "Start session"}
-          </Button>
           <Button variant="outline" type="button" onClick={onClose}>
             Cancel
+          </Button>
+          <Button type="submit" disabled={!chosen || !r || !!r.problem}>
+            {ask ? "Ask for approval" : "Start session"}
           </Button>
         </ModalFooter>
       </form>
@@ -868,10 +887,10 @@ function Resources({ say }: PageProps) {
               </p>
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Add resource</Button>
               <Button variant="outline" type="button" onClick={close}>
                 Cancel
               </Button>
+              <Button type="submit">Add resource</Button>
             </ModalFooter>
           </form>
         </Modal>
@@ -898,9 +917,8 @@ function Resources({ say }: PageProps) {
               <TableRow>
                 <TableHead>Resource</TableHead>
                 <TableHead>Kind</TableHead>
-                <TableHead>Where</TableHead>
-                <TableHead>Accounts</TableHead>
-                <TableHead>Live now</TableHead>
+                <TableHead className="num">Accounts</TableHead>
+                <TableHead className="num">Live now</TableHead>
                 <TableHead>Health</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -913,11 +931,13 @@ function Resources({ say }: PageProps) {
                 const n = live(w).filter((s) => s.res === r.name).length;
                 return (
                   <TableRow key={r.name}>
-                    <TableCell className="strong">{r.name}</TableCell>
-                    <TableCell>{r.kind}</TableCell>
-                    <TableCell className="text-muted-foreground">{r.where}</TableCell>
-                    <TableCell>{accts}</TableCell>
                     <TableCell>
+                      <span className="strong">{r.name}</span>
+                      <span className="br-sub">{r.where}</span>
+                    </TableCell>
+                    <TableCell>{r.kind}</TableCell>
+                    <TableCell className="num">{accts}</TableCell>
+                    <TableCell className="num">
                       {n > 0 ? (
                         <span className="br-live">
                           <i />
@@ -1065,10 +1085,10 @@ function Accounts({ say }: PageProps) {
               <WhoEditor label="Who may use it" draft={draft} setDraft={setDraft} />
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Add account</Button>
               <Button variant="outline" type="button" onClick={closeAdd}>
                 Cancel
               </Button>
+              <Button type="submit">Add account</Button>
             </ModalFooter>
           </form>
         </Modal>
@@ -1114,10 +1134,10 @@ function Accounts({ say }: PageProps) {
               >
                 Remove account
               </Button>
-              <Button type="submit">Save</Button>
               <Button variant="outline" type="button" onClick={() => setEditing(null)}>
                 Cancel
               </Button>
+              <Button type="submit">Save</Button>
             </ModalFooter>
           </form>
         </Modal>
@@ -1189,9 +1209,12 @@ function Accounts({ say }: PageProps) {
           </Table>
         </div>
       )}
-      <p className="hint">
-        <Icon name="lock" /> Passwords are generated by the broker, stored encrypted and changed after every session.
-        They are typed into the connection for you and never appear on screen, in recordings or in logs.
+      <p className="hint br-note">
+        <Icon name="lock" />
+        <span>
+          Passwords are generated by the broker, stored encrypted and changed after every session. They are typed into
+          the connection for you and never appear on screen, in recordings or in logs.
+        </span>
       </p>
     </section>
   );
@@ -1339,7 +1362,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
         </Empty>
       ) : (
         <div className="table-wrap">
-          <Table>
+          <Table className="br-sess">
             <TableHeader>
               <TableRow>
                 <TableHead>Who</TableHead>
@@ -1364,7 +1387,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                     <span className="mono">{s.acct}</span> <span className="text-muted-foreground">on {s.res}</span>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{ago(s.started)}</TableCell>
-                  <TableCell className="mono">{dur((s.ended ?? NOW) - s.started)}</TableCell>
+                  <TableCell className="br-dur">{dur((s.ended ?? NOW) - s.started)}</TableCell>
                   <TableCell>
                     {s.ended === null ? (
                       <span className="br-live">
@@ -1389,13 +1412,11 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                         Terminate
                       </Button>
                     ) : (
-                      <a
-                        className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                        href={cl(s.id)}
-                        aria-label={`Open recording of ${s.id}`}
-                      >
-                        Recording
-                      </a>
+                      <Button asChild variant="ghost" size="sm">
+                        <a href={cl(s.id)} aria-label={`Open recording of ${s.id}`}>
+                          Recording
+                        </a>
+                      </Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -1414,46 +1435,80 @@ function SessionDetail({ id, say }: { id: string; say: PageProps["say"] }) {
   if (!s) return <NotFound what="session" id={id} back={["Sessions", `${H}/sessions`]} />;
   const isLive = s.ended === null;
   const lines = isLive ? liveLines(s) : (w.recs[s.id] ?? []);
+  const at = (t: number) => (
+    <time dateTime={isoUtc(t)} title={timeTitle(t)}>
+      {localDateTime(t)} <span className="text-muted-foreground">· {ago(t)}</span>
+    </time>
+  );
   return (
     <section>
       <Crumbs trail={[["Sessions", `${H}/sessions`], [s.id]]} />
       <Head title={`${s.who} on ${s.res}`}>
-        {isLive && (
+        {isLive ? (
           <Button variant="destructive" type="button" onClick={() => terminate(set, s, say)}>
             Terminate session
           </Button>
+        ) : (
+          w.recs[s.id] && (
+            <Button asChild variant="outline">
+              <a href={cl(s.id)}>Open recording</a>
+            </Button>
+          )
         )}
       </Head>
-      <Card variant="panel" className="panel br-sec block">
-        <h2>Details</h2>
-        <Facts
-          rows={[
-            ["Who", s.who],
-            ["Account", `${s.acct} on ${s.res}`],
-            ["Reason given", s.reason || "None given"],
-            ["Approved by", s.by],
-            ["Started", ago(s.started)],
-            [isLive ? "Open for" : "Lasted", dur((s.ended ?? NOW) - s.started)],
-            ["How it ended", isLive ? `Still live. Cut off automatically after ${w.cfg.maxLen}.` : s.how],
-          ]}
-        />
-      </Card>
-      {isLive && (
-        <Card variant="panel" className="panel br-sec block">
-          <h2>Connect</h2>
-          <p className="text-muted-foreground small">
-            Run this in a terminal. The password is never shown: the broker types it in for you.
-          </p>
-          <CommandBox cmd={cmdOf(s)} say={say} />
+      <div className="br-detail">
+        <div className="br-detail-side">
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-facts">
+            <h2 id="br-d-facts">Details</h2>
+            <Facts
+              rows={[
+                [
+                  "Status",
+                  isLive ? (
+                    <span className="br-live">
+                      <i />
+                      Live
+                    </span>
+                  ) : (
+                    s.how
+                  ),
+                ],
+                ["Who", s.who],
+                [
+                  "Account",
+                  <>
+                    <span className="mono">{s.acct}</span>
+                    <span className="br-sub">on {s.res}</span>
+                  </>,
+                ],
+                ["Reason given", s.reason || "None given"],
+                ["Approved by", s.by],
+                ["Started", at(s.started)],
+                [isLive ? "Open for" : "Lasted", dur((s.ended ?? NOW) - s.started)],
+                ...(isLive
+                  ? ([["Ends", `In ${dur(left(w, s))}, at the ${w.cfg.maxLen} limit`]] as [string, React.ReactNode][])
+                  : ([["Ended", at(s.ended!)]] as [string, React.ReactNode][])),
+              ]}
+            />
+          </Card>
+          {isLive && (
+            <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-connect">
+              <h2 id="br-d-connect">Connect</h2>
+              <p className="text-muted-foreground small">
+                Run this in a terminal. The password is never shown: the broker types it in for you.
+              </p>
+              <CommandBox cmd={cmdOf(s)} say={say} />
+            </Card>
+          )}
+        </div>
+        <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-tx">
+          <SectionHead>
+            <h2 id="br-d-tx">{isLive ? "Transcript so far" : "Transcript"}</h2>
+            <span className="n">{plural(lines.length, "line")}</span>
+          </SectionHead>
+          <Tx lines={lines} blocked={w.cfg.blocked} />
         </Card>
-      )}
-      <Card variant="panel" className="panel br-sec block">
-        <SectionHead>
-          <h2>{isLive ? "Transcript so far" : "Transcript"}</h2>
-          <span className="n">{plural(lines.length, "line")}</span>
-        </SectionHead>
-        <Tx lines={lines} blocked={w.cfg.blocked} />
-      </Card>
+      </div>
     </section>
   );
 }
@@ -1499,16 +1554,22 @@ function Recordings({ sub, say }: PageProps) {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-            <label className="br-check">
-              <Checkbox checked={ui.flagged} onCheckedChange={(on) => setUiState({ flagged: on === true })} />
-              Flagged only
-            </label>
+            <ToggleGroup type="single" value={ui.flagged ? "flagged" : "all"} aria-label="Show">
+              <ToggleGroupItem size="sm" value="all" onClick={() => setUiState({ flagged: false })}>
+                All<span className="n">{all.length}</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem size="sm" value="flagged" onClick={() => setUiState({ flagged: true })}>
+                Flagged<span className="n">{all.filter(flagged).length}</span>
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
           <div className="br-split">
             {list.length === 0 ? (
-              <Empty icon="search">
-                <b>No flagged recording.</b> Turn off “Flagged only” to see them all.
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="search">
+                  <b>No flagged recording.</b> Choose “All” to see every recording.
+                </Empty>
+              </Card>
             ) : (
               <ul
                 className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs br-list"
@@ -1517,23 +1578,30 @@ function Recordings({ sub, say }: PageProps) {
                 {list.map((s) => (
                   <li key={s.id}>
                     <a
-                      className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
+                      className="row grid items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
                       href={cl(s.id)}
                       aria-current={sel?.id === s.id ? "true" : undefined}
                     >
                       <div>
-                        <b>{s.who}</b> <span className="text-muted-foreground small">{ago(s.ended)}</span>
+                        <span className="br-rec-top">
+                          <b>{s.who}</b>
+                          <span className="text-muted-foreground small">{ago(s.ended)}</span>
+                        </span>
                         <p>
-                          <span className="mono">
+                          <span className="mono small">
                             {s.acct}@{s.res}
                           </span>
                         </p>
-                        <p>
+                        <p className="text-muted-foreground small">
                           {dur(s.ended! - s.started)} · {plural((w.recs[s.id] ?? []).length - 1, "command")}
                           {flagged(s) && (
                             <>
                               {" "}
-                              · <span className="text-(--warning-text)">flagged</span>
+                              ·{" "}
+                              <span className="br-flagged">
+                                <Icon name="alert" />
+                                Flagged
+                              </span>
                             </>
                           )}
                         </p>
@@ -1545,63 +1613,73 @@ function Recordings({ sub, say }: PageProps) {
             )}
             {sel ? (
               <Card variant="panel" className="panel block" aria-label="Transcript">
-                <h2>
-                  {sel.who} on {sel.res}
-                </h2>
-                <p className="text-muted-foreground small">
-                  {sel.acct}@{sel.res} · {ago(sel.started)} · {dur(sel.ended! - sel.started)} ·{" "}
-                  {plural(flags, "flagged line")}. Sensitive values are replaced with [redacted] before the recording is
-                  stored.{" "}
-                  <a
-                    className="cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                    href={sl(sel.id)}
-                  >
-                    View session
-                  </a>
-                </p>
-                <div className="flex flex-wrap items-center gap-2" style={{ margin: "10px 0" }}>
-                  <Label
-                    className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full"
-                    style={{ flexDirection: "row", alignItems: "center" }}
-                  >
-                    Search this transcript
-                    <Input
+                <div className="br-rec-head">
+                  <div>
+                    <h2>
+                      {sel.who} on {sel.res}
+                    </h2>
+                    <p className="text-muted-foreground small">
+                      <span className="mono">
+                        {sel.acct}@{sel.res}
+                      </span>{" "}
+                      · {ago(sel.started)} · {dur(sel.ended! - sel.started)} ·{" "}
+                      <span className={flags ? "br-flagged" : undefined}>{plural(flags, "flagged line")}</span>
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm">
+                    <a href={sl(sel.id)}>View session</a>
+                  </Button>
+                </div>
+                <div className="br-txhead">
+                  <InputGroup className="h-8 w-full sm:w-64">
+                    <InputGroupAddon>
+                      <Icon name="search" />
+                    </InputGroupAddon>
+                    <InputGroupInput
                       type="search"
+                      aria-label="Search this transcript"
                       value={ui.q}
                       onChange={(e) => setUiState({ q: e.target.value })}
                       placeholder="DROP, invoices…"
                     />
-                  </Label>
-                  <span className="text-muted-foreground small">
-                    {shown} of {lines.length} lines
+                  </InputGroup>
+                  <span className="text-muted-foreground small" aria-live="polite">
+                    {shown} of {plural(lines.length, "line")}
                   </span>
-                </div>
-                <Tx lines={lines} blocked={blocked} q={ui.q} />
-                <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
                   <Button
                     variant="outline"
                     size="sm"
                     type="button"
+                    className="ml-auto"
                     onClick={() => saveText(`${sel.id}-${sel.res}.txt`, transcriptText(sel, lines, blocked), say)}
                   >
                     Download transcript
                   </Button>
                 </div>
+                <Tx lines={lines} blocked={blocked} q={ui.q} />
+                <p className="hint br-note br-redact">
+                  <Icon name="lock" />
+                  <span>Sensitive values are replaced with [redacted] before the recording is stored.</span>
+                </p>
               </Card>
             ) : sub ? (
-              <Empty icon="search">
-                <b>No recording called “{dec(sub)}”.</b> It may still be live, or the id is wrong.{" "}
-                <a
-                  className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                  href={`${H}/recordings`}
-                >
-                  Back to recordings
-                </a>
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="search">
+                  <b>No recording called “{dec(sub)}”.</b> It may still be live, or the id is wrong.{" "}
+                  <a
+                    className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
+                    href={`${H}/recordings`}
+                  >
+                    Back to recordings
+                  </a>
+                </Empty>
+              </Card>
             ) : (
-              <Empty icon="s_window">
-                <b>Pick a recording.</b> Its commands appear here, with risky lines marked.
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="s_window">
+                  <b>Pick a recording.</b> Its commands appear here, with risky lines marked.
+                </Empty>
+              </Card>
             )}
           </div>
         </>
@@ -1698,7 +1776,6 @@ function BrokerSettings({ say }: PageProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-(--destructive-text)"
                 type="button"
                 aria-label={`Stop blocking ${b}`}
                 onClick={() => setS((x) => ({ ...x, blocked: x.blocked.filter((y) => y !== b) }))}

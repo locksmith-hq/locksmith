@@ -22,14 +22,13 @@ import { Input } from "@locksmith-hq/ui/input";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
-import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import * as seed from "./data";
 import { write } from "./live";
 import { Crumbs, Head, Icon, Switch, warn } from "./kit";
-import { ago, plural } from "./time";
+import { ago, plural, timeTitle } from "./time";
 import { PictureTile } from "./WorkspaceIcon";
 
 type SetSecrets = (f: (ss: seed.Secret[]) => seed.Secret[]) => void;
@@ -426,18 +425,8 @@ function EnvironmentPage({
   return (
     <section>
       <Crumbs trail={[["Environments", "#/environments"], [env]]} />
-      <Head title={env}>
-        {!settings && (
-          <Button
-            onClick={() => setLinking(true)}
-            disabled={unlinked.length === 0}
-            title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
-          >
-            <Icon name="plus" />
-            Link projects
-          </Button>
-        )}
-      </Head>
+      {/* No action in the header: it stays the same height on both tabs, so the tabs do not move between them. */}
+      <Head title={env} />
       <PageTabs
         className="mb-5"
         label={env}
@@ -492,7 +481,20 @@ function EnvironmentPage({
           onDelete={() => setDeleting(true)}
         />
       ) : (
-        <EnvironmentProjects env={env} u={u} />
+        <EnvironmentProjects
+          env={env}
+          u={u}
+          action={
+            <Button
+              onClick={() => setLinking(true)}
+              disabled={unlinked.length === 0}
+              title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
+            >
+              <Icon name="plus" />
+              Link projects
+            </Button>
+          }
+        />
       )}
     </section>
   );
@@ -512,20 +514,24 @@ function nextDefaults(env: string, next: EnvSettings): seed.DefaultEnv[] | null 
 
 const latest = (rows: seed.Secret[]) => (rows.length ? Math.max(...rows.map((s) => s.updated)) : null);
 
-function EnvironmentProjects({ env, u }: { env: string; u: ReturnType<typeof usage> }) {
+function EnvironmentProjects({ env, u, action }: { env: string; u: ReturnType<typeof usage>; action: ReactNode }) {
   return (
     <>
-      <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
-        <Stat label="Projects" value={u.projects.length} note="Associated with this environment" />
-        <Stat label="Secrets" value={u.secrets.length} note="In this environment, across projects" />
-        <Stat
-          label="Last change"
-          value={(() => {
-            const t = latest(u.secrets);
-            return t ? ago(t) : "Never";
-          })()}
-          note="Newest secret change here"
-        />
+      {/* The tab's toolbar: the totals in one line at the left (the tab already counts the projects, and each row its
+          own secrets), the tab's action at the right. */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="m-0 text-[13px] text-muted-foreground">
+          {u.projects.length > 0 && (
+            <>
+              {plural(u.secrets.length, "secret")} across {plural(u.projects.length, "project")}.{" "}
+              {(() => {
+                const t = latest(u.secrets);
+                return t ? <span title={timeTitle(t)}>Last changed {ago(t)}.</span> : "Nothing changed here yet.";
+              })()}
+            </>
+          )}
+        </p>
+        {action}
       </div>
       {u.projects.length === 0 ? (
         <EmptyState size="compact" title="No project has this environment yet">

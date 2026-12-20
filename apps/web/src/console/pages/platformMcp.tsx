@@ -6,6 +6,8 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Fragment, createContext, useContext, useState } from "react";
 import type { Agent } from "../data";
 import { blockOf, blockedUntil, type Block } from "../AgentBlock";
@@ -14,7 +16,17 @@ import { mcpAddresses } from "../agentLogin";
 import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
-import { KIND_LABEL, clientLabel, useClients, useServers, useTools, type Layer, type Tool } from "./platform-store";
+import {
+  KIND_LABEL,
+  clientLabel,
+  useClients,
+  useServers,
+  useTools,
+  type Client,
+  type Kind,
+  type Layer,
+  type Tool,
+} from "./platform-store";
 import { isLive, write } from "../live";
 import "../settings.css";
 import "./platform.css";
@@ -125,49 +137,72 @@ function Overview() {
       </p>
       <ConnectGallery layer="agent" />
 
+      <OverviewCharts tools={tools} clients={clients} />
+
       <h2 className="pf-h">
         Connected now <span className="n">{clients.length}</span>
       </h2>
       {clients.length === 0 ? (
         <p className="pf-lead">Nothing is connected yet. Pick a tool above.</p>
       ) : (
-        <Card variant="panel" className="panel mc-list">
-          <ul>
+        // One row per client: the tool and its machine, the layer it uses, who it signed in as, and its last call. The
+        // layer tells apart the same tool on the same machine reaching two layers.
+        <Card variant="panel" className="overflow-hidden p-0">
+          <ul className="m-0 list-none p-0" aria-label="Connected tools">
             {clients.slice(0, 5).map((c) => (
-              <li key={c.id}>
+              <li
+                key={c.id}
+                className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-3 px-5 py-2.5 text-[14px] [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[24px_minmax(0,1fr)_120px_minmax(0,180px)_88px]"
+              >
                 <Logo id={integrationFor(c.app)} size={24} />
-                <span className="mc-who">
-                  <b>{c.name ?? c.app}</b>
+                <span className="min-w-0 truncate">
+                  <b className="font-semibold">{c.name ?? c.app}</b>
                   {c.host ? <span className="text-muted-foreground"> on {c.host}</span> : null}
                 </span>
-                <span className="text-muted-foreground">{c.as}</span>
-                <span className="text-muted-foreground">{ago(c.last)}</span>
+                <span className="hidden text-[13px] text-muted-foreground min-[761px]:block">{NAME[c.layer]}</span>
+                <span className="hidden truncate text-[13px] min-[761px]:block">{c.as}</span>
+                <span className="text-right text-[13px] whitespace-nowrap text-muted-foreground">{ago(c.last)}</span>
               </li>
             ))}
           </ul>
-          <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          <div className="border-t border-border px-5 py-2.5 text-[13px]">
+            <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          </div>
         </Card>
       )}
 
       <h2 className="pf-h">Where tools connect</h2>
-      <ul className="mc-layers">
-        {LAYERS.map((l) => (
-          <li key={l}>
-            <Card variant="panel" className="panel mc-layer">
-              <div className="mc-layer-top">
-                <h3>{PLAIN[l]}</h3>
-                <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+      {/* Three layers of one kind: rows of one list, each with its state, its numbers and the way in. */}
+      <Card variant="panel" className="overflow-hidden p-0">
+        <ul className="m-0 list-none p-0" aria-label="Where tools connect">
+          {LAYERS.map((l) => (
+            <li
+              key={l}
+              // mc-layer sizes the name and the line under it (platform.css).
+              className="mc-layer grid items-center gap-x-6 gap-y-2 px-5 py-3.5 [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[minmax(0,1fr)_auto]"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3>{PLAIN[l]}</h3>
+                  <span className="text-[13px] text-muted-foreground">{NAME[l]}</span>
+                  <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+                </div>
+                <p className="mb-0 max-w-[72ch] text-muted-foreground">{WHAT[l]}</p>
               </div>
-              <p>{WHAT[l]}</p>
-              <p className="pf-when">
-                {NAME[l]} · {plural(onCount(l), "tool")} on ·{" "}
-                {plural(clients.filter((c) => c.layer === l).length, "client")}
-              </p>
-              <a href={`#/mcp/${l}`}>Manage {NAME[l]}</a>
-            </Card>
-          </li>
-        ))}
-      </ul>
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+                  {plural(onCount(l), "tool")} on · {plural(clients.filter((c) => c.layer === l).length, "client")}
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <a href={`#/mcp/${l}`} aria-label={`Manage ${NAME[l]}`}>
+                    Manage
+                  </a>
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <Card variant="panel" className="panel pf-rule block">
         <h2>
@@ -180,6 +215,102 @@ function Overview() {
         </p>
       </Card>
     </>
+  );
+}
+
+/* ---------- Overview charts ---------- */
+
+const KINDS: Kind[] = ["read", "act", "change", "credential"];
+/** One colour per kind of tool, in the order of risk: the riskier kinds take the warning and the danger colour. */
+const KIND_COLOR: Record<Kind, string> = {
+  read: "var(--chart-1)",
+  act: "var(--chart-2)",
+  change: "var(--chart-4)",
+  credential: "var(--chart-5)",
+};
+const kindConfig = Object.fromEntries(
+  KINDS.map((k) => [k, { label: KIND_LABEL[k], color: KIND_COLOR[k] }]),
+) satisfies ChartConfig;
+const recentConfig = { count: { label: "Clients", color: "var(--chart-1)" } } satisfies ChartConfig;
+const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
+/** How long ago a client last called, in four steps (unix seconds). */
+const RECENT: [string, number, number][] = [
+  ["Last hour", 0, 3600],
+  ["Today", 3600, 86400],
+  ["This week", 86400, 7 * 86400],
+  ["Older", 7 * 86400, Infinity],
+];
+
+/**
+ * Two charts from what the page already holds: which kinds of tool each layer has on (what a connected tool may do),
+ * and how recently each connected client last called (what is in use and what sits idle).
+ */
+function OverviewCharts({ tools, clients }: { tools: Tool[]; clients: Client[] }) {
+  const byLayer = LAYERS.map((l) => ({
+    layer: NAME[l],
+    ...Object.fromEntries(KINDS.map((k) => [k, tools.filter((t) => t.layer === l && t.on && t.kind === k).length])),
+  }));
+  const used = KINDS.filter((k) => byLayer.some((r) => (r as unknown as Record<Kind, number>)[k] > 0));
+  const now = Date.now() / 1000;
+  const recent = RECENT.map(([label, from, upTo]) => ({
+    label,
+    count: clients.filter((c) => now - c.last > from && now - c.last <= upTo).length,
+  }));
+  return (
+    <div className="mt-5 grid gap-4 min-[1000px]:grid-cols-2">
+      <Card variant="panel" className="block p-5" role="region" aria-labelledby="mc-kinds">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="mc-kinds" className="m-0 text-[15px] font-semibold">
+            Tools on, by what they do
+          </h2>
+          <span className="inline-flex flex-wrap gap-x-3.5 gap-y-1 text-[12px] text-muted-foreground">
+            {used.map((k) => (
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <i
+                  aria-hidden="true"
+                  className="inline-block size-2.5 rounded-[2px]"
+                  style={{ background: KIND_COLOR[k] }}
+                />
+                {KIND_LABEL[k]}
+              </span>
+            ))}
+          </span>
+        </div>
+        <ChartContainer config={kindConfig} className="mt-3 aspect-auto h-[168px] w-full">
+          <BarChart data={byLayer} layout="vertical" margin={{ left: 0, right: 12, top: 4 }}>
+            <CartesianGrid horizontal={false} />
+            <XAxis type="number" allowDecimals={false} {...axis} />
+            <YAxis type="category" dataKey="layer" width={84} {...axis} />
+            <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
+            {used.map((k) => (
+              <Bar
+                key={k}
+                dataKey={k}
+                stackId="on"
+                fill={`var(--color-${k})`}
+                stroke="var(--card)"
+                strokeWidth={2}
+                maxBarSize={22}
+              />
+            ))}
+          </BarChart>
+        </ChartContainer>
+      </Card>
+      <Card variant="panel" className="block p-5" role="region" aria-labelledby="mc-recent">
+        <h2 id="mc-recent" className="m-0 text-[15px] font-semibold">
+          Connected clients, by last call
+        </h2>
+        <ChartContainer config={recentConfig} className="mt-3 aspect-auto h-[168px] w-full">
+          <BarChart data={recent} margin={{ left: 0, right: 8, top: 4 }}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="label" {...axis} />
+            <YAxis allowDecimals={false} width={28} {...axis} />
+            <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
+            <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40} />
+          </BarChart>
+        </ChartContainer>
+      </Card>
+    </div>
   );
 }
 
@@ -220,7 +351,8 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
     );
   return (
     <>
-      <Head title={NAME[layer]} />
+      {/* One title for the page; the tab under it says which layer this is. */}
+      <Head title="Connect AI tools" />
       <Tabs at={layer} />
 
       <Card variant="panel" className="panel pf-block block">
@@ -465,7 +597,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
   };
   return (
     <>
-      <Head title="MCP clients" />
+      <Head title="Connect AI tools" />
       <Tabs at="clients" />
       {note && (
         <p className="pf-note" role="status">

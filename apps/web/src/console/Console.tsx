@@ -58,8 +58,7 @@ import {
 } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
-import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
-import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
+import { SYNC_CATALOG } from "@locksmith/integrations";
 import { AddConnection } from "./AddConnection";
 import { InviteUsers, type InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
@@ -172,7 +171,7 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
-import { LiveIntegrations } from "./pages/integrations";
+import { ConnectionMark, LiveIntegrations } from "./pages/integrations";
 import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
@@ -1841,12 +1840,6 @@ function Soon({
   );
 }
 
-/** The brand mark of a secrets-sync provider ("GitLab", "Vercel"), or null for a system without one. */
-function SyncProviderMark({ name, size }: { name: string; size: number }) {
-  const icon = providerIcon(name);
-  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" /> : null;
-}
-
 function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
@@ -1914,19 +1907,7 @@ function Integrations({ say }: { say: (note: string) => void }) {
               key={c.id}
               className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
             >
-              <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                {providerIcon(c.provider) ? (
-                  <span className="inline-flex text-foreground">
-                    <SyncProviderMark name={c.provider} size={18} />
-                  </span>
-                ) : c.icon === "s_claude" ? (
-                  <span className="inline-flex self-center text-[#D97757]">
-                    <Icon name="s_claude" />
-                  </span>
-                ) : (
-                  <Icon name={c.icon} />
-                )}
-              </span>
+              <ConnectionMark provider={c.provider} icon={c.icon} />
               <div>
                 <b>{c.name}</b>{" "}
                 <span className="text-muted-foreground small">
@@ -1948,15 +1929,26 @@ function Integrations({ say }: { say: (note: string) => void }) {
                   </p>
                 )}
               </div>
-              <span className="meta">
-                <span title="Which projects may pick this connection">{c.scope}</span>
-                <ConnectionPill status={c.status} />
-                {c.status === "reconnect" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
-                    Reconnect
-                  </Button>
-                )}
-                <RowActions name={c.name} actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]} />
+              {/* Three fixed columns on a wide screen (who may pick it, its state, its actions), so they line up
+                  down the list whatever each row holds. */}
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 self-center text-[13px] text-muted-foreground max-[640px]:col-start-2 min-[641px]:grid min-[641px]:grid-cols-[176px_136px_120px] min-[641px]:gap-4">
+                <span className="truncate" title="Which projects may pick this connection">
+                  {c.scope}
+                </span>
+                <span className="min-[641px]:justify-self-start">
+                  <ConnectionPill status={c.status} />
+                </span>
+                <span className="inline-flex items-center gap-2 min-[641px]:justify-self-end">
+                  {c.status === "reconnect" && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+                      Reconnect
+                    </Button>
+                  )}
+                  <RowActions
+                    name={c.name}
+                    actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]}
+                  />
+                </span>
               </span>
             </li>
           ))}
@@ -2207,7 +2199,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                             {u.name}
                           </a>
                           <br />
-                          <span className="mono text-muted-foreground">{u.email}</span>
+                          <span className="text-[13px] text-muted-foreground">{u.email}</span>
                         </span>
                       </span>
                     </TableCell>
@@ -2218,6 +2210,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       ) : (
                         <Dropdown
                           aria-label={`Role of ${u.name}`}
+                          // One width for every row, so the role column reads as a column whichever role is picked.
+                          className="w-28"
                           value={u.role}
                           onChange={(e) =>
                             write(
@@ -2687,9 +2681,10 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
             <Table>
               <TableHeader>
                 <TableRow>
+                  {/* The secret's name leads: it is what a person scans for; where it lives follows. */}
+                  <TableHead>Name</TableHead>
                   <TableHead>Project</TableHead>
                   <TableHead>Environment</TableHead>
-                  <TableHead>Name</TableHead>
                   <TableHead>Version</TableHead>
                   <TableHead>Updated</TableHead>
                   <TableHead className="w-12">
@@ -2700,14 +2695,22 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
               <TableBody>
                 {view.rows.map((s) => (
                   <TableRow key={s.id}>
+                    <TableCell className="font-mono font-medium">{s.name}</TableCell>
                     <TableCell>
                       <a className="ls-link" href={`#/secrets/${part(s.project)}/secrets/${part(s.env)}`}>
                         {s.project}
                       </a>
                     </TableCell>
-                    <TableCell>{s.env}</TableCell>
-                    <TableCell className="font-mono">{s.name}</TableCell>
-                    <TableCell>v{s.version}</TableCell>
+                    <TableCell
+                      className={
+                        seed.projects.find((x) => x.id === s.project)?.prod.includes(s.env)
+                          ? "text-(--warning-text)"
+                          : undefined
+                      }
+                    >
+                      {s.env}
+                    </TableCell>
+                    <TableCell className="mono">v{s.version}</TableCell>
                     <TableCell title={timeTitle(s.updated)}>{ago(s.updated)}</TableCell>
                     <TableCell className="text-right">
                       <RowActions
@@ -2735,7 +2738,13 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
 }
 
 function ProjectAccess({ db, id }: { db: Db; id: string }) {
-  const rows = db.secrets.filter((s) => s.project === id).flatMap((s) => s.grants.map((g) => ({ s, g })));
+  const all = db.secrets.filter((s) => s.project === id).flatMap((s) => s.grants.map((g) => ({ s, g })));
+  // One environment at a time, or all, and a search by agent or secret: a project can hold many grants.
+  const envs = seed.projects.find((p) => p.id === id)?.envs ?? [...new Set(all.map((r) => r.s.env))];
+  const [env, setEnv] = useState("All");
+  const [q, setQ] = useState("");
+  const found = all.filter((r) => `${r.g.agent} ${r.s.name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const rows = found.filter((r) => env === "All" || r.s.env === env);
   // The grant whose revoke waits for its confirmation (UX review M6: no red link in the row).
   const [revoking, setRevoking] = useState<(typeof rows)[number] | null>(null);
   return (
@@ -2765,8 +2774,48 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
           already read until they end.
         </ConfirmDialog>
       )}
-      {rows.length === 0 ? (
+      {all.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-4">
+          <ToggleGroup type="single" value={env} aria-label="Environment">
+            {["All", ...envs].map((e) => (
+              <ToggleGroupItem key={e} size="sm" value={e} onClick={() => setEnv(e)}>
+                {e}
+                <span className="n">{e === "All" ? found.length : found.filter((r) => r.s.env === e).length}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full">
+            <span className="sr-only">Find an agent or secret</span>
+            <Icon name="search" />
+            <Input
+              type="search"
+              placeholder="Find an agent or secret"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      {all.length === 0 ? (
         <EmptyState title="No agent has access yet">Grant an agent access to a secret in this project.</EmptyState>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          kind="no-results"
+          title="No access matches these filters"
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={() => {
+                setEnv("All");
+                setQ("");
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
       ) : (
         <div className="table-wrap">
           <Table>
@@ -2776,7 +2825,9 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                 <TableHead>Secret</TableHead>
                 <TableHead>Environment</TableHead>
                 <TableHead>Expires</TableHead>
-                <TableHead />
+                <TableHead className="w-12">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -2788,7 +2839,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                     {s.env}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{until(g.expires)}</TableCell>
-                  <TableCell className="num">
+                  <TableCell className="text-right">
                     <RowActions
                       name={`${g.agent} on ${s.name} in ${s.env}`}
                       actions={[{ label: "Revoke", run: () => setRevoking({ s, g }), danger: true }]}
@@ -2862,7 +2913,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   return (
     // As wide as the workspace's Settings page: a name field the width of the screen reads as a paragraph.
     <section className="max-w-[860px]">
-      <Head title="Project Settings" />
+      <Head title="Project settings" />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
           <h2>Name and description</h2>
@@ -3453,23 +3504,31 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
       <Head
         title="Secrets"
         tools={
-          <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
-            {p.envs.map((v) => (
-              <ToggleGroupItem
-                key={v}
-                size="sm"
-                value={v}
-                aria-label={`${v}, ${plural(db.secrets.filter((s) => s.project === id && s.env === v).length, "secret")}`}
-                onClick={() => {
-                  location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
-                  setOpen(null);
-                }}
-              >
-                <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
-                <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          // One toolbar: the environment, the search beside it, and the actions at the right end.
+          <>
+            <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
+              {p.envs.map((v) => (
+                <ToggleGroupItem
+                  key={v}
+                  size="sm"
+                  value={v}
+                  aria-label={`${v}, ${plural(db.secrets.filter((s) => s.project === id && s.env === v).length, "secret")}`}
+                  onClick={() => {
+                    location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
+                    setOpen(null);
+                  }}
+                >
+                  <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
+                  <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-72 [&_[data-slot=input]]:pl-9 max-[860px]:flex-1 max-[860px]:basis-full max-[860px]:[&_[data-slot=input]]:w-full">
+              <span className="sr-only">Find a secret</span>
+              <Icon name="search" />
+              <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
+            </label>
+          </>
         }
       >
         <Button
@@ -3511,13 +3570,6 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           Add secret
         </Button>
       </Head>
-      <div className="mb-4 flex">
-        <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full max-[860px]:flex-1 max-[860px]:basis-full">
-          <span className="sr-only">Find a secret</span>
-          <Icon name="search" />
-          <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
-      </div>
       {/* A disabled button shows no tooltip, so the reason is written out. */}
       {(role === "Viewer" || prodLocked) && (
         <p className="small mb-3 text-muted-foreground" role="note">
@@ -3562,25 +3614,39 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         }
       />
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => !saving && setAdding(false)}>
           <form className="contents" onSubmit={add} aria-label="Add secret" aria-busy={saving}>
-            <h2>Add a secret to {env}</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input
-                  name="name"
-                  required
-                  readOnly={saving}
-                  autoFocus
-                  placeholder="STRIPE_SECRET_KEY"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-describedby="new-secret-name"
-                  onChange={(e) => setTypedName(e.target.value)}
-                />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+            <ModalHeader>
+              <ModalTitle>Add a secret to {env}</ModalTitle>
+              <ModalDescription>
+                The value is encrypted in this browser before it is sent. After you save it, nobody can read it back
+                here: not you, not an agent. It can only be replaced by a new version.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <div className="flex flex-col gap-1.5">
+                <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+                  Name
+                  <Input
+                    name="name"
+                    required
+                    readOnly={saving}
+                    autoFocus
+                    placeholder="STRIPE_SECRET_KEY"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                    aria-describedby="new-secret-name"
+                    onChange={(e) => setTypedName(e.target.value)}
+                  />
+                </Label>
+                <p id="new-secret-name" className="m-0 text-[13px] text-muted-foreground" aria-live="polite">
+                  {typedName.trim() && secretKey(typedName) !== typedName.trim()
+                    ? `It will be called ${secretKey(typedName)}.`
+                    : "Upper case letters, digits and underscores."}
+                </p>
+              </div>
+              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
                 Value
                 <Input
                   name="value"
@@ -3591,31 +3657,18 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                   placeholder="Paste the value"
                 />
               </Label>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="ghost" type="button" disabled={saving} onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={saving}>
                 {saving && <Spinner />}
                 {saving ? "Saving…" : "Save secret"}
               </Button>
-              <Button
-                variant="ghost"
-                type="button"
-                style={{ justifySelf: "start" }}
-                disabled={saving}
-                onClick={() => setAdding(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-            <p id="new-secret-name" className="hint empty:hidden" aria-live="polite">
-              {typedName.trim() && secretKey(typedName) !== typedName.trim()
-                ? `It will be called ${secretKey(typedName)}.`
-                : ""}
-            </p>
-            <p className="hint">
-              The value is encrypted in this browser before it is sent. After you save it, nobody can read it back here:
-              not you, not an agent. It can only be replaced by a new version.
-            </p>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
 
       {rows.length === 0 ? (
@@ -3841,7 +3894,7 @@ function SecretDetail({
   };
 
   return (
-    <div className="flex flex-col gap-5 border-l-2 border-(--brand-border,var(--border)) bg-muted/40 px-6 py-5">
+    <div className="flex flex-col gap-5 bg-muted/40 px-6 py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="m-0 text-sm font-semibold">Versions</h3>
@@ -3866,11 +3919,29 @@ function SecretDetail({
       </div>
 
       {rotating && (
-        <Card variant="panel" className="p-4">
-          <form noValidate onSubmit={save} aria-label={`New version of ${s.name}`} aria-busy={saving}>
-            <div className="flex flex-wrap items-end gap-3">
+        <Modal
+          onClose={() => {
+            if (saving) return;
+            setRotating(false);
+            setError(undefined);
+          }}
+        >
+          <form
+            noValidate
+            className="contents"
+            onSubmit={save}
+            aria-label={`New version of ${s.name}`}
+            aria-busy={saving}
+          >
+            <ModalHeader>
+              <ModalTitle>New version of {s.name}</ModalTitle>
+              <ModalDescription>
+                Saved as v{next} in {s.env}, the new current version. v{s.version} and every older version stay in the
+                history, and agents get v{next} from their next call.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody>
               <PasswordField
-                className="min-w-64 flex-1"
                 label={`Value for v${next}`}
                 name="value"
                 required
@@ -3886,15 +3957,10 @@ function SecretDetail({
                 }}
                 onChange={() => error && setError(undefined)}
               />
-            </div>
-            <div className="mt-3 flex gap-2">
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving && <Spinner />}
-                {saving ? `Saving v${next}…` : `Save v${next}`}
-              </Button>
+            </ModalBody>
+            <ModalFooter>
               <Button
                 variant="ghost"
-                size="sm"
                 type="button"
                 disabled={saving}
                 onClick={() => {
@@ -3904,9 +3970,13 @@ function SecretDetail({
               >
                 Cancel
               </Button>
-            </div>
+              <Button type="submit" disabled={saving}>
+                {saving && <Spinner />}
+                {saving ? `Saving v${next}…` : `Save v${next}`}
+              </Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
 
       {restoring !== null && (
@@ -3992,9 +4062,17 @@ function SecretDetail({
 }
 
 /** Everything known about an agent, as label and value rows of the Agents page's details. */
-function AgentProfileFacts({ p }: { p: AgentProfile }) {
+/** The label-and-value grid of an agent's facts in its side panel. */
+const FACTS =
+  "m-0 grid grid-cols-[104px_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 sm:grid-cols-[130px_minmax(0,1fr)] text-[13px] [&>dd]:m-0 [&>dd]:wrap-anywhere [&>dt]:text-muted-foreground";
+
+/**
+ * An agent's facts in its side panel, in two parts: what it is (`about`: its kind, sign-in and client) and where and when
+ * it was seen (`activity`: its connection, addresses and calls), so the long technical lines sit apart from the summary.
+ */
+function AgentProfileFacts({ p, part }: { p: AgentProfile; part: "about" | "activity" }) {
   const at = (iso: string | null) => (iso ? ago(Math.floor(Date.parse(iso) / 1000)) : null);
-  const rows: [string, React.ReactNode][] = [
+  const all: [string, React.ReactNode][] = [
     [
       "Type",
       p.type === "person"
@@ -4023,6 +4101,8 @@ function AgentProfileFacts({ p }: { p: AgentProfile }) {
         : null,
     ],
     ["Returns to", p.registration?.returns_to ?? null],
+  ];
+  const seen: [string, React.ReactNode][] = [
     [
       "Connected",
       p.connected ? [at(p.connected.at), p.connected.timezone, p.connected.location].filter(Boolean).join(" · ") : null,
@@ -4043,6 +4123,7 @@ function AgentProfileFacts({ p }: { p: AgentProfile }) {
       ) : null,
     ],
   ];
+  const rows = part === "about" ? all : seen;
   return (
     <>
       {rows
@@ -4317,6 +4398,21 @@ export function Agents({ db }: { db: Db }) {
   const [enroll, setEnroll] = useState<string | null>(null);
   // The agent whose authentication revoke (a user's agent) or key reset (a service) waits for its confirmation.
   const [signingOut, setSigningOut] = useState<string | null>(null);
+  // The agent whose removal waits for its confirmation: removing one cannot be undone.
+  const [removing, setRemoving] = useState<string | null>(null);
+  const remove = () => {
+    const it = db.agents.find((x) => x.name === removing);
+    if (!it) return;
+    write(
+      (r) => r.deleteAgent(it.name),
+      () => {
+        setOpen(null);
+        db.setAgents((as) => as.filter((x) => x !== it));
+        db.say(`Removed ${it.name}`);
+      },
+      warn,
+    );
+  };
   const leaving = db.agents.find((x) => x.name === signingOut);
   // Both replace the agent's enrollment secret, which is also a user's agent's refresh token: a user's agent then has
   // to sign in again, so its live sessions end too and no new key is shown; a service gets its new key once.
@@ -4428,33 +4524,35 @@ export function Agents({ db }: { db: Db }) {
           </Button>
         ) : null}
       </Head>
+      {/* A form, so it opens in a centred modal rather than pushing the list down. */}
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)}>
           <form className="contents" onSubmit={create} aria-label="New agent">
-            <h2>New agent</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+            <ModalHeader>
+              <ModalTitle>New agent</ModalTitle>
+              <ModalDescription>
+                A service agent, such as a CI job. It gets an access key to sign in with and only the secrets you grant
+                it.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
                 Name
-                <Input
-                  name="name"
-                  required
-                  autoFocus
-                  placeholder="claude-laptop"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
+                <Input name="name" required autoFocus placeholder="ci-deploy" autoComplete="off" spellCheck={false} />
               </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
                 Description
-                <Input name="description" placeholder="Claude Code on my laptop" autoComplete="off" />
+                <Input name="description" placeholder="Deploys acme-api from GitHub Actions" autoComplete="off" />
               </Label>
-              <Button type="submit">Create agent</Button>
-              <Button variant="ghost" type="button" style={{ justifySelf: "start" }} onClick={() => setAdding(false)}>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
+              <Button type="submit">Create agent</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {once && (
         <Card variant="panel" className="panel once block" role="status">
@@ -4576,7 +4674,14 @@ export function Agents({ db }: { db: Db }) {
         </ul>
       )}
       <Sheet open={chosen !== undefined} onOpenChange={(o) => !o && setOpen(null)}>
-        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[560px]">
+        <SheetContent
+          className="gap-0 outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-[560px]"
+          // The panel is for reading: focus goes to the panel itself, not into its first search field.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement | null)?.focus();
+          }}
+        >
           {chosen && a !== undefined && (
             <>
               <SheetHeader className="border-b border-border">
@@ -4604,9 +4709,9 @@ export function Agents({ db }: { db: Db }) {
                     </div>
                   ) : null;
                 })()}
-                <dl className="m-0 grid grid-cols-[104px_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 p-4 sm:grid-cols-[130px_minmax(0,1fr)] text-[13px] [&>dd]:m-0 [&>dd]:wrap-anywhere [&>dt]:text-muted-foreground">
+                <dl className={`${FACTS} p-4`}>
                   {a.profile ? (
-                    <AgentProfileFacts p={a.profile} />
+                    <AgentProfileFacts p={a.profile} part="about" />
                   ) : (
                     <>
                       <dt>Enrolled</dt>
@@ -4634,6 +4739,16 @@ export function Agents({ db }: { db: Db }) {
                 />
                 <AgentSessions db={db} agent={a.name} />
                 <AgentMcpAccessSection agent={a.name} />
+                {a.profile && (
+                  <section aria-labelledby="agent-seen" className="grid gap-3 border-t border-border p-4 text-[13px]">
+                    <h3 id="agent-seen" className="m-0 text-[14px] font-semibold">
+                      Connection
+                    </h3>
+                    <dl className={FACTS}>
+                      <AgentProfileFacts p={a.profile} part="activity" />
+                    </dl>
+                  </section>
+                )}
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
                 <AgentBlockButton
@@ -4648,19 +4763,9 @@ export function Agents({ db }: { db: Db }) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-(--destructive-text)"
+                  className="ml-auto text-(--destructive-text)"
                   type="button"
-                  onClick={() =>
-                    write(
-                      (r) => r.deleteAgent(a.name),
-                      () => {
-                        setOpen(null);
-                        db.setAgents((as) => as.filter((x) => x !== a));
-                        db.say(`Removed ${a.name}`);
-                      },
-                      warn,
-                    )
-                  }
+                  onClick={() => setRemoving(a.name)}
                 >
                   Remove agent
                 </Button>
@@ -4684,6 +4789,16 @@ export function Agents({ db }: { db: Db }) {
         {leaving && isUserAgent(leaving)
           ? "Within 10 seconds its live sessions end and its sign-in stops working. To use Locksmith again, its user signs in from the client once more. Its grants are kept."
           : "The old key stops working right away. A new key is shown once, to set up on the agent's machine. Its grants are kept."}
+      </ConfirmDialog>
+      <ConfirmDialog
+        danger
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        onConfirm={remove}
+        title={`Remove ${removing ?? ""}?`}
+        confirmLabel="Remove agent"
+      >
+        This deletes the agent and revokes all its grants. What it did stays in Activity.
       </ConfirmDialog>
     </section>
   );

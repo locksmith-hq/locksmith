@@ -8,7 +8,6 @@ import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
-import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
@@ -78,16 +77,19 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
       <Table aria-label={label}>
         <TableHeader>
           <TableRow>
-            <TableHead>Agent</TableHead>
+            {/* Agents in a column of their own width and servers in even columns, with the rest of the row left
+                empty, so a workspace with one server reads as a short grid rather than two halves. */}
+            <TableHead className="w-64">Agent</TableHead>
             {map.servers.map((s) => (
-              <TableHead key={s.server_id}>
-                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
+              <TableHead key={s.server_id} className="w-44">
+                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5 align-middle">
                   <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
                   {s.display_name}
                 </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
               </TableHead>
             ))}
+            <TableHead aria-hidden="true" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -96,13 +98,16 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             return (
               <TableRow key={a.agent_id}>
                 <TableCell>
-                  <a href={agentHref(name)}>{name}</a>
+                  <a href={agentHref(name)} className="font-medium">
+                    {name}
+                  </a>
                 </TableCell>
                 {map.servers.map((s) => (
                   <TableCell key={s.server_id}>
                     <CellBadge c={cell(a.agent_id, s.server_id)} />
                   </TableCell>
                 ))}
+                <TableCell aria-hidden="true" />
               </TableRow>
             );
           })}
@@ -140,7 +145,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
           {rules.map((r) => (
             <TableRow key={r.id}>
               <TableCell>
-                <a href={serverHref(r.server_id, "rules")} className="inline-flex items-center gap-1.5">
+                <a href={serverHref(r.server_id, "rules")} className="flex w-fit items-center gap-1.5">
                   {serverOf(r.server_id) && (
                     <ServerLogo
                       catalogKey={serverOf(r.server_id)?.catalog_key}
@@ -190,18 +195,24 @@ export function AccessMapPage(_: PageProps) {
   return (
     <section>
       <Head title="Access map" />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <Field className="w-64">
-          <FieldLabel htmlFor="map-project">Project</FieldLabel>
-          <Dropdown id="map-project" value={project || ALL} onChange={(v) => setProject(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every agent</Option>
-            {projects.map((p) => (
-              <Option key={p.id} value={p.id}>
-                {p.id}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
+      {/* A filter, so it sits in the toolbar row like the other tabs' filters, with its label beside it. */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <label htmlFor="map-project" className="text-[13px] text-muted-foreground">
+          Agents of
+        </label>
+        <Dropdown
+          id="map-project"
+          className="h-8 w-52"
+          value={project || ALL}
+          onChange={(v) => setProject(v === ALL ? "" : v)}
+        >
+          <Option value={ALL}>All projects</Option>
+          {projects.map((p) => (
+            <Option key={p.id} value={p.id}>
+              {p.id}
+            </Option>
+          ))}
+        </Dropdown>
       </div>
       <Problem message={failed} />
       {!map && !failed ? <Loader /> : map && <AccessGrid map={map} label="Agents by MCP servers" />}
@@ -416,19 +427,24 @@ export function McpActivity({ sub }: PageProps) {
                 const id = serverId(c.server);
                 return (
                   <TableRow key={c.id}>
+                    {/* The short columns keep to one line (cells otherwise wrap anywhere), so the reason gets the rest. */}
                     <TableCell className="small text-muted-foreground" title={timeTitle(c.at)}>
-                      {ago(secs(c.at))}
+                      <span className="whitespace-nowrap">{ago(secs(c.at))}</span>
                     </TableCell>
                     <TableCell>
-                      <a href={agentHref(c.agent)}>{c.agent}</a>
+                      <a href={agentHref(c.agent)} className="whitespace-nowrap">
+                        {c.agent}
+                      </a>
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="flex w-fit items-center gap-1.5 whitespace-nowrap">
                         {serverLogo(c.server)}
                         {id ? <a href={serverHref(id)}>{serverName(c.server)}</a> : serverName(c.server)}
                       </span>
                     </TableCell>
-                    <TableCell className="mono">{c.tool}</TableCell>
+                    <TableCell>
+                      <span className="mono whitespace-nowrap">{c.tool}</span>
+                    </TableCell>
                     <TableCell>
                       <ResultBadge c={c} />
                     </TableCell>

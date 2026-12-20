@@ -16,7 +16,35 @@ import { projects } from "../data";
 import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
 import { SyncModal } from "./syncs";
-import { Empty, Head, Icon, plural } from "../kit";
+import { Empty, Head, Icon, plural, type IconName } from "../kit";
+import { AgentLogo, agentLogoFor, isAgentLogo } from "@locksmith-hq/ui/agent-logo";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
+import { providerIcon } from "@locksmith/integrations";
+import { MessageSquare } from "lucide-react";
+
+/**
+ * The tile at the start of a connection's row: the company's own mark when the kit carries one (a sync provider, or
+ * an AI tool such as Claude Code or Codex), else a plain icon of what the system is. Decorative: the row names it.
+ */
+export function ConnectionMark({ provider, icon }: { provider: string; icon: IconName }) {
+  const brand = providerIcon(provider);
+  const agent = agentLogoFor(provider);
+  if (isAgentLogo(agent)) return <AgentLogo logo={agent} size={32} className="rounded-[9px]" />;
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-8 flex-none place-items-center rounded-[9px] border border-border bg-card text-muted-foreground"
+    >
+      {brand ? (
+        <BrandIcon svg={brand.svg} mono={brand.mono} size={18} className="text-foreground" />
+      ) : provider === "Slack" ? (
+        <MessageSquare className="size-4" />
+      ) : (
+        <Icon name={icon} />
+      )}
+    </span>
+  );
+}
 
 /** A connection with its own project's name (`project`) and the names of the projects it is shared with. */
 type Row = Connection & { project: string; sharedNames: string[] };

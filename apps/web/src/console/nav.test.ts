@@ -43,7 +43,7 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
-  expect(where("projects/acme-api/settings")).toEqual([undefined, "Project Settings", "Project Settings"]);
+  expect(where("projects/acme-api/settings")).toEqual([undefined, "Project settings", "Project settings"]);
   expect(where("projects")).toEqual([undefined, "Projects", "Projects"]);
   expect(where("secrets/acme-api/syncs")).toEqual(["Secret Management", "Lifecycle", "Syncs"]);
   expect(where("secrets/acme-api")).toEqual(["Secret Management", "Secrets", "Secrets"]);
@@ -206,7 +206,7 @@ test("a project whose name has a space, a slash or a # gets links that open it",
   const here = current(navModel(input(n)), ["secrets", "Web App/2 #a?", "syncs"]);
   expect(here && [here.page.label, here.section.label]).toEqual(["Lifecycle", "Syncs"]);
   const settings = current(navModel(input(n)), ["projects", "Web App/2 #a?", "settings"]);
-  expect(settings?.page.label).toBe("Project Settings");
+  expect(settings?.page.label).toBe("Project settings");
   expect(pageRedirect(navModel(input(n)), ["secrets", "Web App/2 #a?", "lifecycle"])).toBe(p("rotation"));
   // Picking it in the project switcher.
   const go = (hash: string[]) => scopeHref(hash, "Web App", { admin: true, tabs: ["secrets", "rotation"] });

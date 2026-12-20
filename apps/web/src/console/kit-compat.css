@@ -4,6 +4,8 @@
 .mono { font-family: var(--font-mono); font-size: 12px; font-variant-ligatures: none; }
 .field[data-required] > label::after { content: " *"; color: var(--destructive-text); }
 .field input, .field select { height: 38px; width: 260px; padding: 0 12px; border: 1px solid var(--input); border-radius: 5px; background: var(--background); font: 14px var(--font-sans); color: var(--foreground); box-shadow: inset 0 2px 2px -1px rgba(30, 25, 15, 0.12); }
+/* In a modal a field spans the form; the fixed width is for fields on a page. */
+[data-slot="modal-body"] .field :is(input, select) { width: 100%; }
 .field input.mono { font: 13px var(--font-mono); font-variant-ligatures: none; }
 .field select { appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%), linear-gradient(135deg, var(--muted-foreground) 50%, transparent 50%); background-position: calc(100% - 16px) 17px, calc(100% - 11px) 17px; background-size: 5px 5px; background-repeat: no-repeat; }
 .field input[aria-invalid="true"] { border-color: var(--destructive-text); background-color: var(--destructive-weak); }

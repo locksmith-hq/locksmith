@@ -14,7 +14,20 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
 import { live, viewer } from "../data";
 import { remote, write } from "../live";
-import { Crumbs, Empty, Head, Icon, NOW, ago, plural, type IconName, type PageProps, TabLoader } from "../kit";
+import {
+  Crumbs,
+  Empty,
+  Head,
+  Icon,
+  NOW,
+  ago,
+  localDateTime,
+  plural,
+  type IconName,
+  type PageProps,
+  TabLoader,
+} from "../kit";
+import { timeTitle } from "../time";
 import {
   CHANNEL_NAME,
   EVENTS,
@@ -97,7 +110,7 @@ export function Notifications({ sub, say }: PageProps) {
   return (
     <section>
       {at === "detail" ? (
-        <Detail id={sub ?? ""} />
+        <Detail id={sub ?? ""} say={say} />
       ) : (
         <>
           {at === "" && <Inbox say={say} unread={unread} />}
@@ -202,7 +215,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         <div className="pf-main">
           {/* Where it came from and how urgent, then what happened; the actions sit beside the first line, or last on a phone. */}
           <div className="pf-meta">
-            <span className="pf-when">
+            <span className="pf-when" title={timeTitle(x.at)}>
               {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
             </span>
             {x.level === "urgent" && (
@@ -223,7 +236,8 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           <p className="pf-body">{x.body}</p>
           <span className="pf-acts">
             {x.href && (
-              <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
+              // One quiet button per row: the Urgent and Needs action flags carry the weight, not a column of fills.
+              <Button asChild size="sm" variant="outline">
                 <a href={x.href}>{meta.action}</a>
               </Button>
             )}
@@ -305,19 +319,13 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           </div>
         ))
       )}
-      {sets() && (
-        <p className="hint">
-          Rules decide what reaches this inbox and where else it goes:{" "}
-          <a href="#/notifications/rules">open the rules</a>.
-        </p>
-      )}
     </>
   );
 }
 
 /** One notice and who was told: the place to see that a Slack or webhook delivery failed. */
-function Detail({ id }: { id: string }) {
-  const [notices] = useNotices();
+function Detail({ id, say }: { id: string; say: PageProps["say"] }) {
+  const [notices, setNotices] = useNotices();
   const x = notices.find((v) => v.id === id);
   if (!x) {
     return (
@@ -335,12 +343,64 @@ function Detail({ id }: { id: string }) {
     <>
       <Crumbs trail={[["Notifications", "#/notifications"], [x.title]]} />
       <Head title={x.title}>
+        {!x.read && (
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() =>
+              write(
+                (r) => r.readNotices(x.id),
+                () => {
+                  setNotices((ns) => ns.map((v) => (v.id === x.id ? { ...v, read: true } : v)));
+                  say("Marked read");
+                },
+                (m) => say(m),
+              )
+            }
+          >
+            <Check />
+            Mark read
+          </Button>
+        )}
         {x.href && (
           <Button asChild>
             <a href={x.href}>{meta.action}</a>
           </Button>
         )}
       </Head>
+      {/* What happened first, then who heard about it. */}
+      <Card variant="panel" className="panel block pf-block">
+        <p className="pf-detail-body">{x.body}</p>
+        <dl className="pf-facts">
+          <div>
+            <dt>Product</dt>
+            <dd>
+              <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
+              {x.product}
+            </dd>
+          </div>
+          <div>
+            <dt>Received</dt>
+            <dd title={timeTitle(x.at)}>{localDateTime(x.at)}</dd>
+          </div>
+          <div>
+            <dt>Urgency</dt>
+            <dd>
+              {x.level === "info" ? (
+                "For your information"
+              ) : (
+                <span className="pf-flag" data-l={x.level}>
+                  {x.level === "urgent" ? "Urgent" : "Needs action"}
+                </span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>{x.read ? "Read" : "Unread"}</dd>
+          </div>
+        </dl>
+      </Card>
       <Card variant="panel" className="panel block">
         <h2>Who was told</h2>
         <p className="text-muted-foreground">
@@ -360,8 +420,8 @@ function Detail({ id }: { id: string }) {
             <TableBody>
               {meta.sent.map((s) => (
                 <TableRow key={s.channel}>
-                  <TableCell className="strong">{CHANNEL_NAME[s.channel]}</TableCell>
-                  <TableCell className="wrap">{s.to}</TableCell>
+                  <TableCell className="font-medium">{CHANNEL_NAME[s.channel]}</TableCell>
+                  <TableCell className="[overflow-wrap:anywhere]">{s.to}</TableCell>
                   <TableCell>
                     <span className="pf-res" data-ok={s.ok}>
                       {s.ok ? "Delivered" : `Failed: ${s.note}`}
@@ -472,7 +532,7 @@ function RuleRows({
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>
@@ -743,7 +803,7 @@ function LiveRuleRow(props: {
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>

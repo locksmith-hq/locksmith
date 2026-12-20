@@ -67,19 +67,24 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
           title="A user's agent"
           about="Claude Code, Cursor and other tools a user connects use what that user may use, through their projects and role. A viewer's agent sees secret names only."
         >
-          <Button asChild variant="outline" size="sm">
-            <a href="#/access/agents">{plural(people, "agent")}</a>
-          </Button>
+          {/* A count that opens the list it counts: a link, read the same way as "None" below, not a button. */}
+          <a
+            href="#/access/agents"
+            className="text-[13px] font-medium whitespace-nowrap underline decoration-border underline-offset-4 hover:decoration-foreground"
+          >
+            {plural(people, "agent")}
+          </a>
         </SettingRow>
         <SettingRow
           title="A service agent"
           about="CI jobs and services you enroll use only the secrets they are given on the Grants page."
         >
-          <Button asChild variant="outline" size="sm">
-            <a href="#/access/grants">
-              {plural(services, "agent")}, {plural(grants, "grant")}
-            </a>
-          </Button>
+          <a
+            href="#/access/grants"
+            className="text-[13px] font-medium whitespace-nowrap underline decoration-border underline-offset-4 hover:decoration-foreground"
+          >
+            {plural(services, "agent")}, {plural(grants, "grant")}
+          </a>
         </SettingRow>
         <SettingRow
           title="Blocked agents"
@@ -91,7 +96,7 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-policies">
         <h2 id="gw-policies">Built-in rules</h2>
-        <p className="m-0 mb-4 text-[13px] text-muted-foreground">
+        <p className="m-0 mb-2 text-[13px] text-muted-foreground">
           On for every workspace from the start, for users and their agents alike.
           {owner ? "" : " Only the workspace owner can turn one off."}
         </p>

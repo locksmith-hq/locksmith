@@ -43,7 +43,13 @@
 .kms-tabs .n { margin-left: 4px; color: var(--muted-foreground); font-size: 12px; }
 .kms-stack .ls-facts { margin: 12px 0 4px; }
 .kms-chart { display: grid; gap: 8px; }
-.kms-chart figcaption { display: grid; gap: 2px; }
+.kms-chart figcaption { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.kms-chart-title { display: grid; gap: 2px; }
+.kms-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted-foreground); font-size: 12px; }
+.kms-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.kms-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--chart-1); }
+.kms-legend i[data-k="refused"] { background: var(--chart-5); }
+.kms-legend .mono { color: var(--foreground); }
 .kms-stack .ls-timeline { margin-top: 12px; }
 
 /* Who may do what with a key. */
@@ -51,7 +57,16 @@
 .kms-stack .matrix th, .kms-stack .matrix td { padding: 7px 10px; border-top: 1px solid var(--border); text-align: left; font-size: 13px; }
 .kms-stack .matrix thead th { border-top: 0; color: var(--muted-foreground); font-weight: 500; }
 .kms-stack .matrix td.c, .kms-stack .matrix th.c { text-align: center; width: 86px; }
-.kms-stack .matrix .na { color: var(--muted-foreground); }
+.kms-stack .matrix .na { color: var(--muted-foreground); opacity: .6; }
+/* The row's name is a header cell: no header rule under it, so every row reads with one line between. */
+.kms-stack .matrix tbody th { border-bottom: 0; }
+/* A tick box sits in the middle of its column, under the operation's name. */
+@media (min-width: 641px) { .kms-stack .matrix td.c > button { margin-inline: auto; } }
+/* A client's or agent's facts in one row of columns, each label over its value, instead of a tall list. */
+.kms-about .ls-facts { grid-template-columns: none; grid-template-rows: auto auto; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px 24px; }
+.kms-about .ls-facts dd { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.kms-about-text { margin: 2px 0 0; color: var(--muted-foreground); font-size: 13px; }
+@media (max-width: 720px) { .kms-about .ls-facts { grid-template-columns: max-content minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; } }
 
 /* What cannot be taken back lightly: turning a key off, deleting it, removing a client. */
 .kms-danger { border-color: var(--destructive-border); }
@@ -66,3 +81,8 @@
 /* A meter in a settings row: the row's title already names it, so its head shows only the numbers. */
 .kms-page .ls-set-row .ls-meter-head > span:first-child { display: none; }
 .kms-page .ls-set-row .ls-meter-head { justify-content: flex-end; }
+/* A key's rotation: the schedule picker sits in the facts, on the row of its label. */
+.kms-rot { align-items: center; }
+.kms-rot dd [data-slot="dropdown"], .kms-rot dd button { max-width: 100%; }
+/* A panel's table sits a step under the panel's title, as the access grid does under its filters. */
+.kms-stack .panel > h2 + .table-wrap, .kms-stack .panel > h2 + [data-slot="empty"] { margin-top: 12px; }

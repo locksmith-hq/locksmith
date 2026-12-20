@@ -148,9 +148,7 @@ export function AddConnection({
               if (list.length === 0) return null;
               return (
                 <section key={c} aria-label={c} className="grid gap-1">
-                  <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                    {c}
-                  </h3>
+                  <h3 className="m-0 px-2 pt-1 text-[13px] font-semibold text-muted-foreground">{c}</h3>
                   <ul className="m-0 grid list-none gap-0.5 p-0">
                     {list.map((e) => (
                       <li key={e.id}>

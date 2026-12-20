@@ -1564,11 +1564,11 @@ function GiveAccess({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={busy || !sum || blocked}>
-            Give access
-          </Button>
           <Button variant="outline" type="button" onClick={close} disabled={busy}>
             Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !sum || blocked}>
+            Give access
           </Button>
         </ModalFooter>
       </form>

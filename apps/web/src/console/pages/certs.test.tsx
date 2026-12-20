@@ -1,6 +1,6 @@
 // The certificates overview (self-host trial 6): the key and issuer cards say why they are empty, and "Issue
 // certificate" says why it is off.
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { usePki } from "./certs-data";
 import { pages } from "./certs";
@@ -52,4 +52,23 @@ test("with no certificates and no authority that can sign, the empty state offer
   for (const b of screen.getAllByRole("button", { name: "Issue certificate" }))
     expect((b as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getAllByText("No authority is active to sign it").length).toBe(2);
+});
+
+test("Revoke opens a centred form with Cancel first and the reason to pick", () => {
+  const Certificates = pages["certs/certificates"]!;
+  const live = sample.certificates.find((c) => !c.revoked_at && Date.parse(c.not_after) > Date.now())!;
+  render(<Certificates sub={live.id} say={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  const dialog = screen.getByRole("dialog");
+  const buttons = [...dialog.querySelectorAll("form button")].map((b) => b.textContent);
+  expect(buttons.slice(-2)).toEqual(["Cancel", "Revoke certificate"]);
+  expect(screen.getByRole("combobox", { name: "Reason" })).toBeTruthy();
+});
+
+test("the certificate list pages like the other product lists", () => {
+  const Certificates = pages["certs/certificates"]!;
+  render(<Certificates say={vi.fn()} />);
+  expect(screen.getByText(`1–10 of ${sample.certificates.length} certificates`)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+  expect(screen.getByText(`11–20 of ${sample.certificates.length} certificates`)).toBeTruthy();
 });

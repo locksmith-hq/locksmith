@@ -144,11 +144,11 @@ function ChangeLength({
           </Field>
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={busy || days === now.days}>
-            Save
-          </Button>
           <Button variant="outline" type="button" onClick={onClose}>
             Cancel
+          </Button>
+          <Button type="submit" disabled={busy || days === now.days}>
+            Save
           </Button>
         </ModalFooter>
       </form>

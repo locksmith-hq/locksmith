@@ -17,14 +17,6 @@ import {
   CodeBlockTitle,
 } from "@locksmith-hq/ui/code-block";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@locksmith-hq/ui/dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { FilterBar, type Filter, type FilterValue } from "@locksmith-hq/ui/filter-bar";
@@ -36,9 +28,9 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
 import { Crumbs, Head, Icon, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
 import {
@@ -61,7 +53,6 @@ import {
   issue,
   load,
   mainName,
-  pageOf,
   profileName,
   reasonName,
   revoke,
@@ -75,11 +66,14 @@ import {
   type CertStatus,
   type Certificate,
 } from "./certs-data";
+import { usePaging } from "./kms-parts";
 import "../settings.css";
+import "./kms.css";
 import "./certs.css";
 
 type Say = PageProps["say"];
-const PAGE = 20;
+/** How many of the certificates that end soon the overview lists by name. */
+const NEED = 5;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
 const day = (iso: string | null | undefined) => (iso ? localDate(iso) : "—");
 /** Date and time in the zone the viewer chose (their browser's by default), labelled with the zone. */
@@ -161,43 +155,6 @@ function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIs
   );
 }
 
-/** "21–40 of 84" with the previous and next page. */
-function Pager({
-  page,
-  pages,
-  from,
-  shown,
-  total,
-  onPage,
-}: {
-  page: number;
-  pages: number;
-  from: number;
-  shown: number;
-  total: number;
-  onPage: (p: number) => void;
-}) {
-  if (total === 0) return null;
-  return (
-    <nav className="ct-pager" aria-label="Pages">
-      <span className="text-muted-foreground small" role="status">
-        {from}–{from + shown - 1} of {total}
-      </span>
-      <span className="ct-pager-btns">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeft /> Previous
-        </Button>
-        <span className="small">
-          Page {page} of {pages}
-        </span>
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          Next <ChevronRight />
-        </Button>
-      </span>
-    </nav>
-  );
-}
-
 // Overview: counts, what needs someone (first, so it is seen without scrolling), what ends when, which keys are in use.
 
 const one = (label: string): ChartConfig => ({
@@ -207,8 +164,8 @@ const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
 function HBars({ rows, label, empty }: { rows: { name: string; count: number }[]; label: string; empty: string }) {
   if (rows.length === 0) return <p className="text-muted-foreground small m-0">{empty}</p>;
-  // shortcut: ~7.5px a character at the 12px tick size; measure the text if the chart font changes.
-  const labelWidth = Math.min(220, 16 + 7.5 * Math.max(...rows.map((r) => r.name.length)));
+  // shortcut: ~8px a character at the 12px mono tick size; measure the text if the chart font changes.
+  const labelWidth = Math.min(240, 20 + 8 * Math.max(...rows.map((r) => r.name.length)));
   return (
     <ChartContainer config={one(label)} className="w-full" style={{ height: Math.max(120, rows.length * 34 + 24) }}>
       <BarChart data={rows} layout="vertical" margin={{ left: 0, right: 12 }}>
@@ -232,9 +189,10 @@ function Overview({ say }: PageProps) {
     .filter((c) => certStatus(c) === "Ends soon")
     .sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after));
   const pending = pki.authorities.filter((a) => a.status === "pending");
+  const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const busy = pki.state === "loading";
   return (
-    <section>
+    <section className="ct-page">
       <Head title="Certificates">
         <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
@@ -272,61 +230,97 @@ function Overview({ say }: PageProps) {
         </EmptyState>
       ) : (
         <div className="ct-grid">
-          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-need">
-            <h2 id="ov-need" className="ct-card-h">
-              Needs attention
-            </h2>
+          <Card variant="panel" className="panel block ct-need-card" role="region" aria-labelledby="ov-need">
+            <div className="ct-card-head">
+              <h2 id="ov-need" className="ct-card-h">
+                Needs attention
+              </h2>
+              {soon.length > 0 && (
+                <a className="ct-link ct-more small" href={href("certificates")}>
+                  All certificates
+                </a>
+              )}
+            </div>
             {soon.length + pending.length === 0 ? (
               <p className="text-muted-foreground small m-0">
                 Nothing ends within 30 days, and no authority is waiting.
               </p>
             ) : (
-              <ul className="ct-need">
-                {soon.slice(0, 5).map((c) => (
-                  <li key={c.id}>
-                    <Status s="Ends soon" />
-                    <span>
-                      <a className="ct-link mono" href={href("certificates", c.id)}>
-                        {mainName(c)}
-                      </a>{" "}
-                      <span className="text-muted-foreground small">ends {until(c.not_after)}</span>
-                    </span>
-                  </li>
-                ))}
-                {soon.length > 5 && (
-                  <li>
-                    <a className="ct-link ct-more small" href={href("certificates")}>
-                      {plural(soon.length - 5, "more certificate")} end within 30 days
-                    </a>
-                  </li>
+              <>
+                {soon.length > 0 && (
+                  <p className="text-muted-foreground small ct-card-sub">
+                    {plural(soon.length, "certificate")} {soon.length === 1 ? "ends" : "end"} within 30 days. Issue new
+                    ones before they do.
+                  </p>
                 )}
-                {pending.map((a) => (
-                  <li key={a.id}>
-                    <Status s="Waiting for certificate" />
-                    <span>
-                      <a className="ct-link" href={href("authorities", a.id)}>
-                        {a.name}
-                      </a>{" "}
-                      <span className="text-muted-foreground small">needs its certificate from the outside root</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                <ul className="ct-need">
+                  {pending.map((a) => (
+                    <li key={a.id}>
+                      <span className="ct-need-name">
+                        <a className="ct-link" href={href("authorities", a.id)}>
+                          {a.name}
+                        </a>
+                        <span className="text-muted-foreground small">Needs its certificate from the outside root</span>
+                      </span>
+                      <Status s="Waiting for certificate" />
+                    </li>
+                  ))}
+                  {soon.slice(0, NEED).map((c) => (
+                    <li key={c.id}>
+                      <span className="ct-need-name">
+                        <a className="ct-link mono" href={href("certificates", c.id)}>
+                          {mainName(c)}
+                        </a>
+                        <span className="text-muted-foreground small">{nameOf(c.ca_id)}</span>
+                      </span>
+                      <span className="ct-need-when">
+                        <span className="small">{day(c.not_after)}</span>
+                        <span className="ct-left" data-near={(daysLeft(c.not_after) ?? 0) <= 7 || undefined}>
+                          {until(c.not_after)}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {soon.length > NEED && (
+                  <a className="ct-link ct-more small ct-gap inline-block" href={href("certificates")}>
+                    {plural(soon.length - NEED, "more certificate")} {soon.length - NEED === 1 ? "ends" : "end"} within
+                    30 days
+                  </a>
+                )}
+              </>
             )}
           </Card>
-          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-weeks">
-            <h2 id="ov-weeks" className="ct-card-h">
-              Ending in the next 13 weeks
-            </h2>
+          <Card variant="panel" className="panel block ct-chart-card" role="region" aria-labelledby="ov-weeks">
+            <div className="ct-card-head">
+              <h2 id="ov-weeks" className="ct-card-h">
+                Ending in the next 13 weeks
+              </h2>
+              <span className="ct-legend" aria-hidden="true">
+                <span>
+                  <i data-k="soon" />
+                  Within 30 days
+                </span>
+                <span>
+                  <i />
+                  Later
+                </span>
+              </span>
+            </div>
             <p className="text-muted-foreground small ct-card-sub">Certificates in use, by the week they end.</p>
-            <ChartContainer config={one("Certificates")} className="h-52 w-full">
+            <ChartContainer config={one("Certificates")} className="ct-chart w-full">
               <BarChart data={s.weeks} margin={{ left: 0, right: 8, top: 8 }}>
                 <CartesianGrid vertical={false} />
                 {/* On a narrow screen not every week fits: recharts keeps the first and last and skips what would touch. */}
                 <XAxis dataKey="week" {...axis} interval="preserveStartEnd" minTickGap={12} />
                 <YAxis allowDecimals={false} width={28} {...axis} />
                 <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-                <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40}>
+                  {/* A week that starts within 30 days is the one to act on now: the same amber as the count above. */}
+                  {s.weeks.map((w, i) => (
+                    <Cell key={w.week} fill={i * 7 < 30 ? "var(--warning)" : "var(--color-count)"} />
+                  ))}
+                </Bar>
               </BarChart>
             </ChartContainer>
           </Card>
@@ -355,8 +349,10 @@ function CertList({ say }: { say: Say }) {
   const pki = useLoaded();
   const [q, setQ] = useState("");
   const [f, setF] = useState<FilterValue>({});
-  const [page, setPage] = useState(1);
   const [issuing, setIssuing] = useState(false);
+  const matched = filterCerts(pki.certificates, pki.authorities, { q, ...f });
+  // The same pager, page sizes and counts as every other list in the console's product pages.
+  const { view, pager } = usePaging(matched, JSON.stringify([q, f]), "certificate");
   if (pki.state === "error") return <Failed error={pki.error} />;
   const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const filters: Filter[] = [
@@ -377,14 +373,14 @@ function CertList({ say }: { say: Say }) {
       options: [...new Set(pki.certificates.map((c) => algorithmName(c.key_type)))].sort(),
     },
   ];
-  const matched = filterCerts(pki.certificates, pki.authorities, { q, ...f });
-  const p = pageOf(matched, page, PAGE);
-  const rows: DataTableRow[] = p.rows.map((c) => {
+  const rows: DataTableRow[] = view.rows.map((c) => {
     const st = certStatus(c);
     const more = allNames(c).length - 1;
     return {
       id: c.id,
-      bad: st === "Ends soon" || st === "Expired",
+      // Tinted only where someone must act now: ended, or ending within a week (as on Expiry alerts), not every one
+      // of the many that end within 30 days.
+      bad: st === "Expired" || (st === "Ends soon" && (daysLeft(c.not_after) ?? 0) <= 7),
       name: (
         <span className="ct-name">
           <a className="ct-link mono" href={href("certificates", c.id)}>
@@ -413,17 +409,11 @@ function CertList({ say }: { say: Say }) {
   });
   const any = Object.values(f).some((v) => v.length) || q.trim() !== "";
   return (
-    <section>
+    <section className="ct-page">
       <Head
         title="Certificates"
         tools={
-          <FilterBar
-            filters={filters}
-            onChange={(v) => {
-              setF(v);
-              setPage(1);
-            }}
-          >
+          <FilterBar filters={filters} onChange={setF}>
             <InputGroup className="h-8 w-72">
               <InputGroupAddon>
                 <Search />
@@ -433,10 +423,7 @@ function CertList({ say }: { say: Say }) {
                 aria-label="Search certificates"
                 placeholder="Name, serial or fingerprint"
                 value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setQ(e.target.value)}
               />
             </InputGroup>
           </FilterBar>
@@ -467,14 +454,7 @@ function CertList({ say }: { say: Say }) {
           )
         }
       />
-      <Pager
-        page={p.page}
-        pages={p.pages}
-        from={p.from}
-        shown={p.rows.length}
-        total={matched.length}
-        onPage={setPage}
-      />
+      {pager}
       <IssueDialog open={issuing} onClose={() => setIssuing(false)} say={say} />
     </section>
   );
@@ -524,7 +504,7 @@ function Chain({ path, last }: { path: Authority[]; last?: ReactNode }) {
 
 function NotFound({ what, tab }: { what: string; tab: string }) {
   return (
-    <section>
+    <section className="ct-page">
       <EmptyState
         kind="no-results"
         title={`No such ${what}`}
@@ -562,20 +542,21 @@ function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClos
       )
       .finally(() => setBusy(false));
   };
+  if (!cert) return null;
   return (
-    <Dialog open={!!cert} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent>
-        <form className="grid gap-4" onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>Revoke {cert ? mainName(cert) : ""}?</DialogTitle>
-            <DialogDescription>
-              It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot
-              be undone.
-            </DialogDescription>
-          </DialogHeader>
+    <Modal onClose={() => !busy && onClose()}>
+      <form className="contents" onSubmit={submit}>
+        <ModalHeader>
+          <ModalTitle>Revoke {mainName(cert)}?</ModalTitle>
+          <ModalDescription>
+            It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot be
+            undone.
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-4 ct-form">
           <Label className="grid gap-1.5">
-            Why
-            <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Why" className="w-full">
+            Reason
+            <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
               {REASONS.filter(([id]) => id !== "ca_compromise").map(([id, l]) => (
                 <Option key={id} value={id}>
                   {l}
@@ -588,17 +569,17 @@ function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClos
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="destructive" type="submit" disabled={busy}>
-              Revoke
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="destructive" type="submit" disabled={busy}>
+            Revoke certificate
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -618,7 +599,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
     ["URI", c.names.uri],
   ];
   return (
-    <section>
+    <section className="ct-page">
       <Crumbs trail={[["Certificates", href("certificates")], [mainName(c)]]} />
       <Head title={mainName(c)}>
         {st !== "Revoked" && st !== "Expired" && (
@@ -636,6 +617,17 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
             </h2>
             <Facts
               items={[
+                {
+                  label: "Status",
+                  value: (
+                    <span className="ct-status">
+                      <Status s={st} />
+                      <span className="text-muted-foreground small">
+                        {st === "Revoked" ? `revoked ${day(c.revoked_at)}` : until(c.not_after)}
+                      </span>
+                    </span>
+                  ),
+                },
                 { label: "Use", value: profileName(c.profile) },
                 { label: "Issued", value: when(c.created_at) },
                 { label: "Key", value: <Algo id={c.key_type} /> },
@@ -903,7 +895,7 @@ function AuthList({ say }: { say: Say }) {
     };
   });
   return (
-    <section>
+    <section className="ct-page">
       <Head title="Authorities">
         <Button onClick={() => setMaking(true)} disabled={pki.state !== "ready"}>
           New authority
@@ -1208,46 +1200,49 @@ function DisableDialog({ a, onClose, say }: { a: Authority | null; onClose: () =
       )
       .finally(() => setBusy(false));
   };
+  if (!a) return null;
   return (
-    <Dialog open={!!a} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent>
-        <form className="grid gap-4" onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>Turn off {a?.name}?</DialogTitle>
-            <DialogDescription>
-              {root
-                ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
-                : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."}
-            </DialogDescription>
-          </DialogHeader>
-          {!root && (
-            <Label className="grid gap-1.5">
-              Why
-              <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Why" className="w-full">
-                {REASONS.filter(([id]) => id !== "unspecified").map(([id, l]) => (
-                  <Option key={id} value={id}>
-                    {l}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Label>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="destructive" type="submit" disabled={busy}>
-              Turn off
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Modal onClose={() => !busy && onClose()}>
+      <form className="contents" onSubmit={submit}>
+        <ModalHeader>
+          <ModalTitle>Turn off {a.name}?</ModalTitle>
+          <ModalDescription>
+            {root
+              ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
+              : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."}
+          </ModalDescription>
+        </ModalHeader>
+        {(!root || error) && (
+          <ModalBody className="grid content-start gap-4 ct-form">
+            {!root && (
+              <Label className="grid gap-1.5">
+                Reason
+                <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
+                  {REASONS.filter(([id]) => id !== "unspecified").map(([id, l]) => (
+                    <Option key={id} value={id}>
+                      {l}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Label>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </ModalBody>
+        )}
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="destructive" type="submit" disabled={busy}>
+            Turn off authority
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -1274,7 +1269,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
         ? "None, it issues certificates only"
         : String(a.path_len);
   return (
-    <section>
+    <section className="ct-page">
       <Crumbs trail={[["Authorities", href("authorities")], [a.name]]} />
       <Head title={a.name}>
         {st === "Active" && (
@@ -1305,6 +1300,17 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
             </h2>
             <Facts
               items={[
+                {
+                  label: "Status",
+                  value: (
+                    <span className="ct-status">
+                      <Status s={st} />
+                      {a.not_after && st === "Active" && (
+                        <span className="text-muted-foreground small">ends {until(a.not_after)}</span>
+                      )}
+                    </span>
+                  ),
+                },
                 { label: "Kind", value: kindName(a) },
                 { label: "Made", value: when(a.created_at) },
                 { label: "Signs with", value: <Algo id={a.algorithm} /> },
@@ -1383,21 +1389,22 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
                   <span className="text-muted-foreground small">
                     {plural(children.length, "intermediate")} below · {plural(inUse, "certificate")} in use
                   </span>
+                  {children.length > 0 && (
+                    <ul className="ct-below" aria-label={`Intermediates below ${a.name}`}>
+                      {children.map((x) => (
+                        <li key={x.id}>
+                          <span className="elbow" aria-hidden="true" />
+                          <a className="ct-link" href={href("authorities", x.id)}>
+                            {x.name}
+                          </a>
+                          <Status s={authorityStatus(x)} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               }
             />
-            {children.length > 0 && (
-              <ul className="ct-names ct-gap">
-                {children.map((x) => (
-                  <li key={x.id}>
-                    <a className="ct-link" href={href("authorities", x.id)}>
-                      {x.name}
-                    </a>
-                    <Status s={authorityStatus(x)} />
-                  </li>
-                ))}
-              </ul>
-            )}
             {a.certificate_pem && (
               <Button
                 variant="outline"

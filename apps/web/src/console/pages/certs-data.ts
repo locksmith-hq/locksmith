@@ -345,6 +345,8 @@ export const SAMPLE_AUTHORITIES: Authority[] = [
       algorithm: "ml-dsa-65",
       status: "active",
       parent_id: "ca_root",
+      // It signs Staging below it, so one more level may follow it.
+      path_len: 1,
       permitted_dns: ["acme.example", "acme.internal"],
       excluded_dns: ["admin.acme.example"],
     },

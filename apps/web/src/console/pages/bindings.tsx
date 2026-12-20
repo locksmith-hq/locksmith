@@ -778,10 +778,10 @@ function BindingPanel({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="submit">{editing ? "Save changes" : at ? "Add secret" : "Add binding"}</Button>
           <Button variant="outline" type="button" onClick={onClose}>
             Cancel
           </Button>
+          <Button type="submit">{editing ? "Save changes" : at ? "Add secret" : "Add binding"}</Button>
         </ModalFooter>
       </form>
     </Modal>
@@ -1018,34 +1018,7 @@ function Bindings({ say }: PageProps) {
 
   return (
     <section>
-      <Head
-        title="Bindings"
-        tools={
-          domains.length > 0 && (
-            <FilterBar
-              defaultValue={filters}
-              onChange={setFilters}
-              filters={[
-                { key: "type", label: "Type", options: [...new Set(domains.flatMap((d) => d.kinds.map(kindLabel)))] },
-                { key: "source", label: "Source", options: [...new Set(domains.flatMap(domainSources))] },
-              ]}
-            >
-              <InputGroup className="h-8 w-64">
-                <InputGroupAddon>
-                  <Icon name="search" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  type="search"
-                  aria-label="Search bindings"
-                  placeholder="Domain or secret"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                />
-              </InputGroup>
-            </FilterBar>
-          )
-        }
-      >
+      <Head title="Bindings">
         <Button variant="outline" asChild>
           <a href="#/access/activity/blocked">
             <Icon name="shield" />
@@ -1059,6 +1032,32 @@ function Bindings({ say }: PageProps) {
           </Button>
         )}
       </Head>
+      {/* Search and filters on their own row under the title, as on the gateway's other lists. */}
+      {domains.length > 0 && (
+        <FilterBar
+          collapsed
+          className="mb-4"
+          defaultValue={filters}
+          onChange={setFilters}
+          filters={[
+            { key: "type", label: "Type", options: [...new Set(domains.flatMap((d) => d.kinds.map(kindLabel)))] },
+            { key: "source", label: "Source", options: [...new Set(domains.flatMap(domainSources))] },
+          ]}
+        >
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Icon name="search" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search bindings"
+              placeholder="Domain or secret"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </InputGroup>
+        </FilterBar>
+      )}
       {!canEdit && (
         <p className="m-0 mb-4 text-[13px] text-muted-foreground">
           Only an owner or admin of this workspace can add, change or remove bindings.

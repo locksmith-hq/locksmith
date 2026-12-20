@@ -2,7 +2,7 @@
 // (`GET /v1/audit/events`), so a filter reaches the whole ledger and not only the page loaded. On sample data the same
 // picks filter the sample events in the browser.
 import { AGENT_TYPE } from "./agentName";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { History, Search } from "lucide-react";
 import type { AuditCategory, AuditFilter } from "@locksmith/control-plane-client";
 import { Button } from "@locksmith-hq/ui/button";
@@ -14,7 +14,7 @@ import * as seed from "./data";
 import { Head, warn } from "./kit";
 import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
-import { NOW, isoUtc, shortWhen } from "./time";
+import { NOW, isoUtc, localDay, localDayStart, localTime, shortWhen } from "./time";
 import { useScope } from "./scope";
 
 /** What a ledger code means, in words. A code missing here is shown as it is. */
@@ -417,29 +417,55 @@ const LOG_KIND = {
 /** The time of an event: the clock today, with the date before that, in the zone the viewer chose. */
 const when = (ts: number) => shortWhen(ts);
 
-/** The ledger rows, newest first, with the names the console knows in place of ids. */
-const Log = ({ events }: { events: Event[] }) => (
-  <ol className="m-0 list-none p-0" aria-label="Activity">
-    {events.map((e) => {
-      const label = eventLabel(e.label, e.outcome);
-      const kind =
-        e.outcome === "pending"
-          ? "pending"
-          : e.outcome === "ok"
-            ? /revoked|removed|deleted|blocked/i.test(label)
-              ? "revoked"
-              : "allowed"
-            : "blocked";
-      const k = LOG_KIND[kind];
-      const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
-      return (
+/** The ledger's columns: when, the mark, what happened, what it was about and who did it. */
+const LOG_COLS =
+  "grid grid-cols-[112px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 max-[1100px]:grid-cols-[112px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[112px_8px_minmax(0,1fr)]";
+
+/** The day a row falls on, said the way a reader thinks of it: today, yesterday, then the date. */
+const dayName = (ts: number) => {
+  const start = localDayStart(Date.now() / 1000);
+  if (ts >= start) return "Today";
+  if (ts >= localDayStart(Date.now() / 1000, 1)) return "Yesterday";
+  return localDay(ts);
+};
+
+/**
+ * The ledger rows, newest first, with the names the console knows in place of ids. `framed` sets them in a card with
+ * a header row and a line for each day, the way the gateway's other lists look; without it they stay bare lines.
+ */
+const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
+  const pad = framed ? "px-4" : "px-2.5";
+  const rows = events.map((e, i) => {
+    const label = eventLabel(e.label, e.outcome);
+    const kind =
+      e.outcome === "pending"
+        ? "pending"
+        : e.outcome === "ok"
+          ? /revoked|removed|deleted|blocked/i.test(label)
+            ? "revoked"
+            : "allowed"
+          : "blocked";
+    const k = LOG_KIND[kind];
+    const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+    const day = dayName(e.at);
+    const prev = events[i - 1];
+    const newDay = framed && (!prev || dayName(prev.at) !== day);
+    return (
+      <Fragment key={e.seq}>
+        {newDay && (
+          <li
+            aria-hidden="true"
+            className={`border-t border-border bg-muted/40 ${pad} py-1.5 text-xs font-medium text-muted-foreground`}
+          >
+            {day}
+          </li>
+        )}
         <li
-          key={e.seq}
           data-kind={kind}
-          className="grid min-h-[34px] grid-cols-[112px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[112px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[112px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
+          className={`${LOG_COLS} min-h-[34px] border-t border-border ${pad} text-[13px] hover:bg-accent max-[860px]:py-1.5 ${framed ? "min-h-[38px]" : "last:border-b"}`}
         >
           <time className="mono whitespace-nowrap text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
-            {when(e.at)}
+            {framed ? localTime(e.at) : when(e.at)}
           </time>
           <span className={k.mk} aria-hidden="true" />
           <span className={`truncate ${k.what}`} title={e.label}>
@@ -459,10 +485,34 @@ const Log = ({ events }: { events: Event[] }) => (
             {refName(e.actor)}
           </span>
         </li>
-      );
-    })}
-  </ol>
-);
+      </Fragment>
+    );
+  });
+  if (!framed)
+    return (
+      <ol className="m-0 list-none p-0" aria-label="Activity">
+        {rows}
+      </ol>
+    );
+  return (
+    <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-card">
+      <div
+        aria-hidden="true"
+        className={`${LOG_COLS} ${pad} py-2.5 text-xs font-medium text-muted-foreground max-[860px]:hidden`}
+      >
+        <span>Time</span>
+        <span />
+        <span>Event</span>
+        <span>Details</span>
+        <span className="text-right">By</span>
+      </div>
+      {/* The header row is only drawn on wide screens; a phone shows the first day's line at the top instead. */}
+      <ol className="m-0 list-none p-0 max-[860px]:[&>li:first-child]:border-t-0" aria-label="Activity">
+        {rows}
+      </ol>
+    </div>
+  );
+};
 
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
@@ -502,6 +552,7 @@ export function ActivityLog({
   session,
   start,
   startEmpty,
+  framed,
 }: {
   area?: AuditCategory;
   scope?: string[];
@@ -509,6 +560,8 @@ export function ActivityLog({
   start?: FilterValue;
   /** What the page says when nothing matches the filters it opened with (`start`), untouched. */
   startEmpty?: [string, string];
+  /** Set the rows in a card with a header row and a line for each day. */
+  framed?: boolean;
 }) {
   const [f, setF] = useState<FilterValue>(start ?? {});
   const [text, setText] = useState("");
@@ -663,7 +716,7 @@ export function ActivityLog({
           {emptyBody}
         </EmptyState>
       ) : (
-        <Log events={events} />
+        <Log events={events} framed={framed} />
       )}
       {live && rows?.key === key && rows.next && (
         <Button variant="outline" size="sm" type="button" className="mt-3" disabled={busy} onClick={older}>
@@ -694,6 +747,7 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
       <ActivityLog
         key={`${session ?? ""}${blocked ? ":blocked" : ""}`}
         area="gateway"
+        framed
         {...(project ? { scope: [project] } : {})}
         {...(session ? { session } : {})}
         {...(blocked ? { start: BLOCKED, startEmpty: BLOCKED_EMPTY } : {})}

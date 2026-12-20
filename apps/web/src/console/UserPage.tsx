@@ -210,6 +210,9 @@ function Panel({ title, sub, label, children }: { title?: string; sub?: string; 
   );
 }
 
+/** A short list reads at a glance: the search box shows once a list is long enough to need one. */
+const SEARCH_FROM = 7;
+
 function SearchBox({
   label,
   placeholder,
@@ -260,7 +263,9 @@ function Projects({ projects }: { projects: UserProject[] | null }) {
   const shown = projects.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <SearchBox label="Search projects" placeholder="Search by project name" value={q} set={setQ} />
+      {projects.length >= SEARCH_FROM && (
+        <SearchBox label="Search projects" placeholder="Search by project name" value={q} set={setQ} />
+      )}
       {projects.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="No projects">
           This user cannot open any project yet. Add them on a project's Members page, or give them keys on Grants.
@@ -313,7 +318,9 @@ function Groups({ groups }: { groups: string[] }) {
   const shown = groups.filter((g) => g.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <SearchBox label="Search groups" placeholder="Search groups" value={q} set={setQ} />
+      {groups.length >= SEARCH_FROM && (
+        <SearchBox label="Search groups" placeholder="Search groups" value={q} set={setQ} />
+      )}
       {groups.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="This user is in no group">
           {locked ? (
@@ -332,9 +339,10 @@ function Groups({ groups }: { groups: string[] }) {
           Clear the search to see every group.
         </EmptyState>
       ) : (
-        <ul className="m-0 grid list-none gap-1 p-0" aria-label="Groups">
+        // Group names as tags on one line, so a single group does not read as an empty text box.
+        <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Groups">
           {shown.map((g) => (
-            <li key={g} className="rounded-[10px] border border-border px-3 py-2">
+            <li key={g} className="rounded-md border border-border bg-muted/40 px-2.5 py-1 text-sm font-medium">
               {g}
             </li>
           ))}
@@ -445,7 +453,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
       label: "Email",
       value: (
         <span className="inline-flex min-w-0 items-center gap-1.5">
-          <span className="mono wrap-anywhere">{u.email}</span>
+          <span className="wrap-anywhere">{u.email}</span>
           <CopyButton value={u.email} label="email" />
         </span>
       ),

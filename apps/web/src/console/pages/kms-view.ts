@@ -91,8 +91,14 @@ export interface KeyView {
   due: number | null;
 }
 
-/** The keys list's filters, each offering only what some key has. A project filter only with two projects or more. */
-export function keyFilters(keys: readonly KeyView[]): FilterSpec[] {
+/** The rotation filter's choices: a key past its schedule, or due within two weeks. */
+const ROTATION_LABEL = { overdue: "Overdue", soon: "Due within 14 days" } as const;
+
+/**
+ * The keys list's filters, each offering only what some key has. A project filter only with two projects or more; a
+ * rotation filter, when `now` is given, only while some key is overdue or due soon.
+ */
+export function keyFilters(keys: readonly KeyView[], now?: number): FilterSpec[] {
   const out: FilterSpec[] = [
     { key: "type", label: "Key type", options: uniq(keys.map((k) => specInfo(k.spec).name)) },
     { key: "usage", label: "Usage", options: uniq(keys.map((k) => USAGE_LABEL[specInfo(k.spec).usage])) },
@@ -104,17 +110,23 @@ export function keyFilters(keys: readonly KeyView[]): FilterSpec[] {
         .map((s) => STATUS_LABEL[s]),
     },
   ];
+  if (now !== undefined) {
+    const due = (["overdue", "soon"] as const).filter((r) => keys.some((k) => rotationOf(k, now) === r));
+    out.push({ key: "rotation", label: "Rotation", options: due.map((r) => ROTATION_LABEL[r]) });
+  }
   const projects = uniq(keys.map((k) => k.project ?? ""));
   if (projects.length > 1) out.push({ key: "project", label: "Project", options: projects });
   return out.filter((f) => f.options.length > 0);
 }
 
-/** The keys that match the search (name, type or project) and every filter. */
-export function filterKeys<T extends KeyView>(keys: readonly T[], q: string, picks: Picks): T[] {
+/** The keys that match the search (name, type or project) and every filter. The rotation filter needs `now`. */
+export function filterKeys<T extends KeyView>(keys: readonly T[], q: string, picks: Picks, now?: number): T[] {
   return keys.filter((k) => {
     const info = specInfo(k.spec);
+    const r = now === undefined ? null : rotationOf(k, now);
     return (
       matches(q, k.name, info.name, k.spec, k.project) &&
+      has(picks, "rotation", r ? ROTATION_LABEL[r] : "") &&
       has(picks, "type", info.name) &&
       has(picks, "usage", USAGE_LABEL[info.usage]) &&
       has(picks, "status", STATUS_LABEL[k.status]) &&

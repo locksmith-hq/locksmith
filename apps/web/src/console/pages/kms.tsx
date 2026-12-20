@@ -8,7 +8,6 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
 import { Facts } from "@locksmith-hq/ui/facts";
-import { Meter } from "@locksmith-hq/ui/meter";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
@@ -62,6 +61,7 @@ import {
   ListFilters,
   LogView,
   NoMatch,
+  PlanLine,
   RotationCell,
   Spark,
   StatusPill,
@@ -483,7 +483,7 @@ function Keys({ say, sub }: PageProps) {
   };
   const f = useListFilter();
   const all = [...kms.keys].sort((x, y) => x.name.localeCompare(y.name)).map(viewOf);
-  const shown = filterKeys(all, f.q, f.picks);
+  const shown = filterKeys(all, f.q, f.picks, NOW);
   const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks]), "key");
   if (sub) return <KeyDetail name={decodeURIComponent(sub)} say={say} />;
   const create = (ev: React.FormEvent<HTMLFormElement>) => {
@@ -601,7 +601,7 @@ function Keys({ say, sub }: PageProps) {
           </form>
         </Modal>
       )}
-      <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name or type" />
+      <ListFilters state={f} filters={keyFilters(all, NOW)} label="Search keys" placeholder="Key name or type" />
       {kms.keys.length === 0 ? (
         <Empty icon="lock">No keys yet. Create one, then allow a client to use it.</Empty>
       ) : shown.length === 0 ? (
@@ -721,7 +721,19 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
               <Card variant="panel" className="panel block">
                 <h2>Rotation</h2>
                 <Facts
+                  className="kms-rot"
                   items={[
+                    {
+                      label: "Schedule",
+                      value: (
+                        <Sel
+                          label="Rotation schedule"
+                          value={String(k.every ?? 0)}
+                          onChange={(x) => kms.setEvery(k, Number(x) || null)}
+                          options={ROTATIONS.map(([n, t]) => [String(n), t])}
+                        />
+                      ),
+                    },
                     { label: "Last rotated", value: ago(cur.created) },
                     {
                       label: "Next rotation",
@@ -736,17 +748,9 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <SettingRow
-                  title="Schedule"
-                  about="Rotating adds a new version. Older versions still open data they protected."
-                >
-                  <Sel
-                    label="Rotation schedule"
-                    value={String(k.every ?? 0)}
-                    onChange={(x) => kms.setEvery(k, Number(x) || null)}
-                    options={ROTATIONS.map(([n, t]) => [String(n), t])}
-                  />
-                </SettingRow>
+                <p className="kms-sub m-0">
+                  Rotating adds a new version. Older versions still open data they protected.
+                </p>
               </Card>
               <HazardPanel title="Turn off or delete">
                 <SettingRow
@@ -923,8 +927,9 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
         <Crumbs trail={[["Clients", back], [c.name]]} />
         <Head title={c.name} />
       </div>
-      <Card variant="panel" className="panel block">
+      <Card variant="panel" className="panel block kms-about">
         <h2>About</h2>
+        {c.about && <p className="kms-about-text">{c.about}</p>}
         <Facts
           items={[
             { label: "Kind", value: <Badge variant="secondary">{c.kind}</Badge> },
@@ -946,8 +951,8 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
           onToggle={(r, o, on) => kms.setPerm(c.name, r.id, o as Op, on)}
         />
       </Card>
-      <div>
-        <h2 className="kms-h2">Refused requests</h2>
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-refused">
+        <h2 id="kms-refused">Refused requests</h2>
         {denied.length === 0 ? (
           <Empty icon="shield">No requests from {c.name} have been refused.</Empty>
         ) : (
@@ -976,7 +981,7 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
             </Table>
           </div>
         )}
-      </div>
+      </Card>
       <HazardPanel title="Remove">
         <SettingRow title="Remove client" about="Its permissions are deleted. Past activity stays in the log.">
           <Button
@@ -1054,7 +1059,7 @@ function Clients({ say, sub }: PageProps) {
       keys: keys ? plural(keys, "key") : <span className="text-muted-foreground">No keys</span>,
       used: <span className={used === null ? "text-muted-foreground" : undefined}>{ago(used)}</span>,
       edit: (
-        <Button asChild variant="outline" size="sm">
+        <Button asChild variant="ghost" size="sm">
           <a href={clientHref(c.name)}>Edit access</a>
         </Button>
       ),
@@ -1187,14 +1192,18 @@ function Settings({ say }: PageProps) {
       <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
         <h2 id="kms-plan">Plan usage</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Meter label="Keys" value={kms.keys.length} max={PLAN.keys} />
-          <Meter label="Operations this month" value={PLAN.operations} max={PLAN.operationsLimit} />
-        </div>
-        <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan. Only successful operations count, and the count resets on{" "}
-          {localDateTime(monthlyReset(NOW), { zone: true })}.
-        </p>
+        <PlanLine
+          title="Keys"
+          about="Keys in this workspace. Every key type is available on every plan."
+          used={kms.keys.length}
+          limit={PLAN.keys}
+        />
+        <PlanLine
+          title="Operations this month"
+          about={`Only successful operations count. Resets on ${localDateTime(monthlyReset(NOW), { zone: true })}.`}
+          used={PLAN.operations}
+          limit={PLAN.operationsLimit}
+        />
       </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">
         <h2 id="kms-keys">New keys</h2>

@@ -211,7 +211,7 @@ export function Settings({
 
   return (
     <form
-      className="settings"
+      className="settings ws-settings"
       onSubmit={(e) => {
         e.preventDefault();
         if (blocked || !dirty) return;
@@ -314,7 +314,9 @@ export function Settings({
       {tab === "sign-in" && (
         <>
           <Head title="Authentication" />
-          <Card variant="panel" className="panel block" role="region" aria-label="Sign-in methods">
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="set-methods">
+            <h2 id="set-methods">Sign-in methods</h2>
+            <p className="text-muted-foreground">How users sign in to this workspace. Keep at least one on.</p>
             {fixed && (
               <p className="text-muted-foreground">
                 {r.personal
@@ -325,9 +327,26 @@ export function Settings({
             {!fixed && anyLocked && (
               <p className="text-muted-foreground">Only owners turn 2FA off or let a sign-in method back in.</p>
             )}
-            <SettingRow title="Email and password">{toggle("password", "Allow email and password")}</SettingRow>
-            {offered("google") && <SettingRow title="Google">{toggle("google", "Allow Google sign-in")}</SettingRow>}
-            {offered("github") && <SettingRow title="GitHub">{toggle("github", "Allow GitHub sign-in")}</SettingRow>}
+            <SettingRow title="Email and password" about="Users sign in with their email address and a password.">
+              {toggle("password", "Allow email and password")}
+            </SettingRow>
+            {offered("google") && (
+              <SettingRow title="Google" about="Users sign in with their Google account.">
+                {toggle("google", "Allow Google sign-in")}
+              </SettingRow>
+            )}
+            {offered("github") && (
+              <SettingRow title="GitHub" about="Users sign in with their GitHub account.">
+                {toggle("github", "Allow GitHub sign-in")}
+              </SettingRow>
+            )}
+            {noSignIn && (
+              <Alert variant="destructive">
+                <AlertDescription>Every sign-in method is off. Turn one on, or nobody can sign in.</AlertDescription>
+              </Alert>
+            )}
+          </Card>
+          <Card variant="panel" className="panel block" role="region" aria-label="Two-factor authentication (2FA)">
             <SettingRow
               title="Require two-factor authentication (2FA)"
               badge={<DocsLink topic="sign-in" />}
@@ -339,11 +358,6 @@ export function Settings({
             >
               {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}
             </SettingRow>
-            {noSignIn && (
-              <Alert variant="destructive">
-                <AlertDescription>Every sign-in method is off. Turn one on, or nobody can sign in.</AlertDescription>
-              </Alert>
-            )}
           </Card>
           <AgentSignInCard canManage={canManage} say={say} />
         </>

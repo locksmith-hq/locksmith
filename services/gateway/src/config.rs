@@ -162,7 +162,7 @@ impl fmt::Display for ConfigError {
             ),
             Self::OAuthAppHalf(var) => write!(
                 f,
-                "environment variable {var} is not set, but the other half of that OAuth app is"
+                "environment variable {var} is not set or not valid, but the rest of that app's settings are"
             ),
             Self::InternalHostsNotSingle => write!(
                 f,

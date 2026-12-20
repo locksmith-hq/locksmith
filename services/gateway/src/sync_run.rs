@@ -488,7 +488,7 @@ pub(crate) fn config_hosts_allowed(
 }
 
 /// The connection's sign-in fields, opened: an OAuth sign-in's field is its access token, refreshed first when it is
-/// about to expire.
+/// about to expire; a GitHub App sign-in's is a token for its installation.
 async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'static str> {
     let SignIn {
         cp,
@@ -500,7 +500,8 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
         credentials,
     } = sign;
     let oauth = auth_method == ls_providers::manifest::AuthMode::Oauth2.as_str();
-    let http = if oauth {
+    let github_app = auth_method == ls_providers::manifest::AuthMode::GithubApp.as_str();
+    let http = if oauth || github_app {
         Some(client(
             state.local_test_provider,
             Arc::new(InternalHosts::default()),
@@ -512,6 +513,15 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
     let mut auth = AuthContext::new(auth_method);
     for c in credentials {
         let value = match (c.secret_id, c.version, &c.text, &http) {
+            // A GitHub App sign-in names the installation; a token for it is minted with the install's app.
+            (Some(id), Some(v), _, Some(http)) if github_app => {
+                let raw = decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?;
+                let installation =
+                    crate::github_app::installation_of(raw.expose()).ok_or("invalid")?;
+                drop(raw);
+                let app = state.oauth_apps.github().ok_or("not_configured")?;
+                app.installation_token(http, installation).await?
+            }
             (Some(id), Some(v), _, Some(http)) => {
                 let raw = decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?;
                 let refresher = crate::oauth_broker::Refresher {

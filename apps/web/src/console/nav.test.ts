@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, pageRedirect, scopeHref, type NavInput } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, topIsCurrent, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -249,4 +249,19 @@ test("Projects and Integrations are their own sidebar items under Notifications,
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
   expect(at("integrations")?.product).toBeUndefined();
+});
+
+test("a page no top link names, like User settings, marks no top link, with or without a project in scope", () => {
+  for (const project of ["acme-api", undefined]) {
+    const n = navModel(input({ project }));
+    const marked = (hash: string) =>
+      n.top.filter((t) => topIsCurrent(n, current(n, hash.split("/").filter(Boolean)), t)).map((t) => t.id);
+    expect(marked("account")).toEqual([]);
+    expect(marked("welcome")).toEqual([]);
+    expect(marked("projects")).toEqual(["projects"]);
+  }
+  const n = navModel(input());
+  expect(
+    n.top.filter((t) => topIsCurrent(n, current(n, ["projects", "acme-api", "settings"]), t)).map((t) => t.id),
+  ).toEqual(["projects"]);
 });

@@ -77,7 +77,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
-import { current, navModel, pageRedirect, scopeHref } from "./nav";
+import { current, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
   DetailTrail,
@@ -1165,14 +1165,7 @@ export function Console() {
             <SidebarMenuItem key={t.id}>
               {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
               <SidebarMenuButton asChild tooltip={t.label}>
-                <a
-                  href={t.href}
-                  aria-current={
-                    here?.section === t || (t.id === "projects" && here?.page === nav.projectSettings)
-                      ? "page"
-                      : undefined
-                  }
-                >
+                <a href={t.href} aria-current={topIsCurrent(nav, here, t) ? "page" : undefined}>
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}

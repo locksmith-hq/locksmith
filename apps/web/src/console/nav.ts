@@ -237,6 +237,15 @@ export function current(nav: Nav, route: string[]): Here | undefined {
 }
 
 /**
+ * Whether a top link (Home, Projects, ...) is the current page. Projects also stands for a project's settings page,
+ * when there is one: with no project in scope there is none, and a page no link names (User settings) marks nothing.
+ */
+export function topIsCurrent(nav: Nav, here: Here | undefined, top: Nav["top"][number]): boolean {
+  if (!here) return false;
+  return here.section === top || (top.id === "projects" && !!nav.projectSettings && here.page === nav.projectSettings);
+}
+
+/**
  * Where a page's own address goes when it is not a section's (#/secrets/<project>/lifecycle): the page's first tab.
  * Undefined when the route leads nowhere of the kind.
  */

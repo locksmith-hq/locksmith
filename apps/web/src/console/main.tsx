@@ -218,11 +218,11 @@ async function open(): Promise<boolean> {
     root.render(<Loader fill label="Signing in" />);
   };
   // A workspace that refuses this sign-in's method (such as one that requires single sign-on) says how to sign in.
-  const notAllowed = (e: unknown, openPersonal?: () => void) =>
-    root.render(refusedSignInPage(e, () => void auth.signOut(), openPersonal));
+  const notAllowed = (e: unknown, openOther?: () => void) =>
+    root.render(refusedSignInPage(e, () => void auth.signOut(), openOther));
   let listed;
   try {
-    // The user's own setting gates their personal workspace, which the list is read through.
+    // The user's own 2FA setting gates every workspace, the one the list is read through included.
     for (;;) {
       try {
         listed = await personal.listOrgs();
@@ -246,6 +246,25 @@ async function open(): Promise<boolean> {
   }
   // The signed-in user, read once: the workspace whose single sign-on they came through, and the terms below.
   const me = await personal.getMe().catch(() => null);
+  // In no workspace yet (decision WA-2: invited and single sign-on users get none of their own, and anyone can delete
+  // their last one): create one before the console, which always shows a workspace.
+  if (listed.length === 0 && setting("VITE_SINGLE_WORKSPACE") !== "1") {
+    const { FirstWorkspacePage, suggestedWorkspaceName } = await import("./FirstWorkspace");
+    const who = auth.getState();
+    const email = who.status === "signed-in" ? who.user.email : undefined;
+    root.render(
+      <FirstWorkspacePage
+        suggested={suggestedWorkspaceName(me?.email ?? email)}
+        create={async (name) => {
+          const made = await personal.send<{ id: string }>("POST", "/v1/orgs", { name });
+          rememberOrg(made.id);
+          location.reload();
+        }}
+        signOut={() => void auth.signOut()}
+      />,
+    );
+    return false;
+  }
   const { orgs: mine, ssoWorkspace } = openableOrgs(
     listed,
     me?.single_sign_on_workspace ?? null,
@@ -261,7 +280,7 @@ async function open(): Promise<boolean> {
   const chosen = chooseOrg(mine, ssoWorkspace);
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
-  const gate = chosen && !chosen.personal ? client(chosen.id) : personal;
+  const gate = chosen ? client(chosen.id) : personal;
   for (;;) {
     try {
       await gate.send("GET", "/v1/orgs/current");
@@ -272,8 +291,8 @@ async function open(): Promise<boolean> {
         continue;
       }
       if (problemType(e) === METHOD_NOT_ALLOWED) {
-        // The way out: the personal workspace, or, for a single sign-on user, the workspace they signed in through.
-        const own = mine.find((o) => o.personal) ?? mine.find((o) => o.id === ssoWorkspace);
+        // The way out: the workspace a single sign-on user signed in through, or another workspace they are in.
+        const own = mine.find((o) => o.id === ssoWorkspace) ?? mine.find((o) => o.id !== chosen?.id);
         notAllowed(
           e,
           own && own.id !== chosen?.id
@@ -314,20 +333,16 @@ async function open(): Promise<boolean> {
           request={readRequest(location.search)}
           orgs={mine}
           initialOrg={chosen?.id}
-          approve={(orgId, isPersonal, r) =>
-            (isPersonal ? personal : client(orgId)).send<{ redirect_to: string; granted: number }>(
-              "POST",
-              "/v1/oauth/authorize",
-              {
-                client_id: r.clientId,
-                redirect_uri: r.redirectUri,
-                code_challenge: r.codeChallenge,
-                code_challenge_method: r.codeChallengeMethod,
-                ...(r.state !== undefined ? { state: r.state } : {}),
-                // The person's timezone, for the agent's profile on the Agents page.
-                ...(browserTimezone() ? { timezone: browserTimezone() } : {}),
-              },
-            )
+          approve={(orgId, _personal, r) =>
+            client(orgId).send<{ redirect_to: string; granted: number }>("POST", "/v1/oauth/authorize", {
+              client_id: r.clientId,
+              redirect_uri: r.redirectUri,
+              code_challenge: r.codeChallenge,
+              code_challenge_method: r.codeChallengeMethod,
+              ...(r.state !== undefined ? { state: r.state } : {}),
+              // The person's timezone, for the agent's profile on the Agents page.
+              ...(browserTimezone() ? { timezone: browserTimezone() } : {}),
+            })
           }
         />
       </StrictMode>,

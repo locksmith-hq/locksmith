@@ -173,7 +173,7 @@ export interface SetupInput {
   members: Member[];
   /** Whole environments or projects given to agents. */
   scopeGrants: number;
-  /** An organization workspace: a personal one has nobody to invite and no sign-in rules of its own. */
+  /** A workspace that others can be invited to (every workspace, on a live console: there is one kind). */
   org: boolean;
   requireCode: boolean;
   /** This Locksmith can send email, so a sign-in code can be required. */

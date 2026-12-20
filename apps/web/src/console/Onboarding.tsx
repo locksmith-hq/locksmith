@@ -136,7 +136,7 @@ export function useOnboardingSteps(i: {
     connections: seed.connections.length,
     members: i.members,
     scopeGrants: seed.agentScopeGrants.length,
-    org: i.org && !seed.signInRules.personal,
+    org: i.org,
     requireCode: seed.signInRules.require_email_code,
     canSend: seed.signInRules.canSend,
     sso: !noSso,

@@ -245,11 +245,12 @@ impl ServerHandler for HubMcp {
         let principal = Self::principal(&context)?;
         // The same typed refusal the REST API gives (an unverified email, say). Such a person has
         // no user or org, so there is no ledger to record the call in.
-        let user = match mcp_tools::caller(&self.state, &principal).await {
+        let (user, org) = match mcp_tools::caller(&self.state, &principal).await {
             Ok(u) => u,
             Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
         };
-        let overrides = match mcp_tools::overrides_for(&self.state, user.org_id).await {
+        let org_id = org.org_id;
+        let overrides = match mcp_tools::overrides_for(&self.state, org_id).await {
             Ok(o) => o,
             Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
         };
@@ -269,6 +270,7 @@ impl ServerHandler for HubMcp {
                 mcp_tools::record_call(
                     &self.state,
                     &user,
+                    org_id,
                     layer,
                     tool,
                     outcome::DENIED,
@@ -283,9 +285,17 @@ impl ServerHandler for HubMcp {
         let result = mcp_tools::call(&self.state, &principal, def.name, request.arguments).await;
         // Fail closed: a call that cannot be recorded is reported as failed.
         let (call_outcome, reason) = mcp_tools::call_outcome(&result);
-        mcp_tools::record_call(&self.state, &user, layer, def.name, call_outcome, reason)
-            .await
-            .map_err(internal)?;
+        mcp_tools::record_call(
+            &self.state,
+            &user,
+            org_id,
+            layer,
+            def.name,
+            call_outcome,
+            reason,
+        )
+        .await
+        .map_err(internal)?;
         Ok(result?.into())
     }
 }

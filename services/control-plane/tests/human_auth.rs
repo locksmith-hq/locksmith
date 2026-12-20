@@ -451,7 +451,7 @@ async fn auth_dev_header_works_only_with_dev_auth_and_never_overrides_a_bearer_t
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    // The token's identity, not the header, picks the org: the user's own personal org.
+    // The token's identity, not the header, picks the org: the user's own first workspace.
     assert_ne!(body, DEV_ORG);
     assert!(uuid::Uuid::parse_str(&body).is_ok(), "{body}");
 }
@@ -613,15 +613,16 @@ async fn sign_in_and_sign_out_go_to_the_account_log_and_the_workspace_ledger_get
     // The workspace's ledger holds its creation only; the account's own events are the user's.
     let pg = issuer.pg.as_ref().unwrap();
     let rows = ledger(pg).await;
-    assert_eq!(kinds(&rows), ["org.personal_created"]);
+    assert_eq!(kinds(&rows), ["org.created"]);
     assert_eq!(rows[0].2.as_deref(), Some(format!("org:{org}").as_str()));
     let account = account_log(pg).await;
     assert_eq!(kinds(&account), ["auth.sign_in", "auth.sign_out"]);
-    for (_, actor, target, outcome, attrs) in rows.iter().chain(&account) {
+    for (_, actor, _, outcome, _) in rows.iter().chain(&account) {
         assert!(actor.starts_with("user:"), "{actor}");
         assert_eq!(outcome, "ok");
+    }
+    for (_, _, _, _, attrs) in &account {
         assert!(attrs.contains("idp.test"), "issuer host recorded: {attrs}");
-        let _ = target;
     }
     for (_, _, target, _, _) in &account {
         assert_eq!(target, &None, "an account event names no workspace");
@@ -736,7 +737,7 @@ async fn auth_verify_failed_is_ledgered_for_a_known_user_only() {
     // In the user's own account log, not in a workspace's ledger.
     assert_eq!(
         kinds(&ledger(issuer.pg.as_ref().unwrap()).await),
-        ["org.personal_created"]
+        ["org.created"]
     );
     let rows = account_log(issuer.pg.as_ref().unwrap()).await;
     assert_eq!(kinds(&rows), ["auth.verify_failed"]);
@@ -749,7 +750,7 @@ async fn auth_verify_failed_is_ledgered_for_a_known_user_only() {
 }
 
 #[tokio::test]
-async fn auth_linked_identity_does_not_create_a_second_personal_org_event() {
+async fn auth_linked_identity_does_not_create_a_second_workspace() {
     let key = TestKey::new("k1", 1);
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
@@ -759,9 +760,9 @@ async fn auth_linked_identity_does_not_create_a_second_personal_org_event() {
     b["email"] = json!("ada@example.com");
     call(&app, Some(&key.mint(&a)), None).await;
     call(&app, Some(&key.mint(&b)), None).await;
-    // The second identity joins the same account: no second personal org, and the link is recorded in the account.
+    // The second identity joins the same account: no second workspace, and the link is recorded in the account.
     let pg = issuer.pg.as_ref().unwrap();
-    assert_eq!(kinds(&ledger(pg).await), ["org.personal_created"]);
+    assert_eq!(kinds(&ledger(pg).await), ["org.created"]);
     assert_eq!(kinds(&account_log(pg).await), ["auth.identity_linked"]);
 }
 
@@ -796,7 +797,7 @@ async fn send(
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
 
-/// Alice and bob signed in (a personal org each), plus a team org alice owns and bob is a member
+/// Alice and bob signed in (a first workspace each), plus a team org alice owns and bob is a member
 /// of, planted by the superuser. Returns the tokens, the user ids and the org ids as text.
 struct Team {
     alice: String,
@@ -866,7 +867,7 @@ async fn team(issuer: &Issuer, key: &TestKey, app: &Router) -> Team {
 }
 
 #[tokio::test]
-async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_org() {
+async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_last_one_named() {
     let key = TestKey::new("k1", 1);
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
@@ -899,7 +900,7 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_or
     };
     assert_eq!(role_of(&t.bob, &team_header).await, "Some(Member)");
     assert_eq!(role_of(&t.alice, &team_header).await, "Some(Owner)");
-    // The personal org is not readable under the team's binding.
+    // Bob's own workspace is not readable under the team's binding.
     let personal = format!("/v1/orgs/{}", t.bob_org_p);
     assert_eq!(
         send(&app, &personal, Some(&t.bob), &team_header).await.0,
@@ -914,15 +915,15 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_personal_or
         t.team
     );
 
-    // Without the header, or naming the personal org: the personal org, as its owner.
-    for headers in [&[][..], &[(ORG, t.bob_org_p.as_str())][..]] {
+    // Without the header, the workspace bob last named (decision WA-2): the team, then his own once he names it.
+    let (_, body) = send(&app, "/v1/orgs/current", Some(&t.bob), &[]).await;
+    let org: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(org["id"].as_str(), Some(t.team_p.as_str()));
+    for headers in [&[(ORG, t.bob_org_p.as_str())][..], &[][..]] {
         let (status, body) = send(&app, "/v1/orgs/current", Some(&t.bob), headers).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let org: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(
-            (org["id"].as_str(), org["name"].as_str()),
-            (Some(t.bob_org_p.as_str()), Some("Personal"))
-        );
+        assert_eq!(org["id"].as_str(), Some(t.bob_org_p.as_str()));
         assert_eq!(role_of(&t.bob, headers).await, "Some(Owner)");
     }
 
@@ -1001,7 +1002,7 @@ async fn a_tenant_transaction_checks_the_membership_again() {
         StatusCode::NOT_FOUND
     );
 
-    // A scope with nobody to check (the personal org, the dev header, a service) is unchanged.
+    // A scope with nobody to check (the dev header, a service) is unchanged.
     assert_eq!(members(Scope::from(team_id)).await.unwrap(), 1);
 
     // A deleted org (soft delete: its rows stay) binds for nobody, a service included.
@@ -1033,7 +1034,7 @@ async fn org_header_non_member_unknown_and_malformed_get_the_same_404() {
     let simple = t.team_p.to_lowercase();
     let braced = t.team.clone();
 
-    // Carol is in no org but her own; alice is in the team but not in bob's personal org.
+    // Carol is in no org but her own; alice is in the team but not in bob's first workspace.
     let cases: [(&str, &[(&str, &str)]); 8] = [
         (&t.carol, &[(ORG, &t.team_p)]),
         (&t.carol, &[(ORG, &unknown)]),

@@ -36,9 +36,9 @@ curl -s https://locksmith.example.com/v1/projects \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-- **A person** uses an access token from the install's sign-in issuer (OIDC). They act in their personal workspace,
-  or in another workspace they belong to when the request names it in the `X-Locksmith-Org` header (its public id,
-  `org_...`).
+- **A person** uses an access token from the install's sign-in issuer (OIDC). A request acts in the workspace it names in the
+  `X-Locksmith-Org` header (its public id, `org_...`). A request that names none acts in the workspace the person last
+  named, or another they belong to. A person in no workspace gets `409` with the problem type `no-workspace`.
 - **A CI job or other workload** signs in with its own platform identity token and gets a short-lived agent token. See
   [Workload identity](../agent-gateway/workload-identity.md).
 

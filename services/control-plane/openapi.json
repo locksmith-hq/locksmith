@@ -8709,7 +8709,7 @@
             "type": "string"
           },
           "personal": {
-            "description": "The caller's own default org.",
+            "description": "The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a\nconsole may keep out of sight for a user who signed in through another workspace's single sign-on. False for\nevery workspace made since.",
             "type": "boolean"
           },
           "role": {
@@ -9345,7 +9345,7 @@
                   "type": "string"
                 },
                 "personal": {
-                  "description": "The caller's own default org.",
+                  "description": "The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a\nconsole may keep out of sight for a user who signed in through another workspace's single sign-on. False for\nevery workspace made since.",
                   "type": "boolean"
                 },
                 "role": {
@@ -12111,15 +12111,10 @@
               "can_send": {
                 "description": "This Locksmith can send email; without it a code cannot be required.",
                 "type": "boolean"
-              },
-              "personal": {
-                "description": "The workspace is the caller's personal one, which has no rules of its own: the caller's\nown \"ask every sign-in\" setting applies there.",
-                "type": "boolean"
               }
             },
             "required": [
-              "can_send",
-              "personal"
+              "can_send"
             ],
             "type": "object"
           }
@@ -12937,7 +12932,7 @@
     "securitySchemes": {
       "bearer": {
         "bearerFormat": "JWT",
-        "description": "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+        "description": "A person's access token from the install's OIDC issuer. A person acts in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it, else in the one they last opened or another they are a member of; one who is in none gets 409 no-workspace.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -30959,7 +30954,7 @@
     },
     "/v1/orgs/current/members/{user_id}/sign-in-pass": {
       "post": {
-        "description": "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
+        "description": "For a member who cannot reach their email. Owners and admins, for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
         "operationId": "give_sign_in_pass",
         "parameters": [
           {
@@ -31200,7 +31195,7 @@
         ]
       },
       "put": {
-        "description": "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
+        "description": "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required).",
         "operationId": "set_sign_in_rules",
         "requestBody": {
           "content": {

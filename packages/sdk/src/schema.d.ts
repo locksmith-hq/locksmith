@@ -2950,7 +2950,7 @@ export interface paths {
         put?: never;
         /**
          * Let a member sign in without a code for 24 hours
-         * @description For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.
+         * @description For a member who cannot reach their email. Owners and admins, for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.
          */
         post: operations["give_sign_in_pass"];
         delete?: never;
@@ -2987,7 +2987,7 @@ export interface paths {
         get: operations["get_sign_in_rules"];
         /**
          * Change the workspace's sign-in rules
-         * @description Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).
+         * @description Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required).
          */
         put: operations["set_sign_in_rules"];
         post?: never;
@@ -7039,7 +7039,11 @@ export interface components {
             /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
             id: string;
             name: string;
-            /** @description The caller's own default org. */
+            /**
+             * @description The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
+             *     console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
+             *     every workspace made since.
+             */
             personal: boolean;
             /** @description The caller's role in it. */
             role: components["schemas"]["OrgRole"];
@@ -7236,7 +7240,11 @@ export interface components {
                 /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
                 id: string;
                 name: string;
-                /** @description The caller's own default org. */
+                /**
+                 * @description The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
+                 *     console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
+                 *     every workspace made since.
+                 */
                 personal: boolean;
                 /** @description The caller's role in it. */
                 role: components["schemas"]["OrgRole"];
@@ -8226,11 +8234,6 @@ export interface components {
         SignInRulesView: components["schemas"]["SignInRulesBody"] & {
             /** @description This Locksmith can send email; without it a code cannot be required. */
             can_send: boolean;
-            /**
-             * @description The workspace is the caller's personal one, which has no rules of its own: the caller's
-             *     own "ask every sign-in" setting applies there.
-             */
-            personal: boolean;
         };
         /** @description One way the user can sign in: an identity of theirs at the issuer (`user_identities`). */
         SignInWay: components["schemas"]["LoginMethod"] & {

@@ -708,7 +708,7 @@ pub fn describe(p: &Payload) -> Described {
                 p.object_name.as_deref().unwrap_or("your account")
             ),
             format!(
-                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe and look at Sign-in activity in User settings.",
+                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe.",
                 p.count.unwrap_or(0)
             ),
             Level::Urgent,

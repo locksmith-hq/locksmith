@@ -111,12 +111,11 @@ mod tests {
             mail.text
         );
         assert!(mail.text.contains("about your own Locksmith account"));
-        // The account is in no workspace: the email sends the user to their own Sign-in activity, not to an owner.
+        // The account is in no workspace: the email sends the user to no owner.
         assert!(
             !mail.text.to_lowercase().contains("workspace"),
             "{}",
             mail.text
         );
-        assert!(mail.text.contains("Sign-in activity"), "{}", mail.text);
     }
 }

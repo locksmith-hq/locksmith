@@ -42,7 +42,6 @@ test("projects, access and sign-in can be skipped, and the review says so", asyn
   next(/^Skip$/); // projects
   next(/^Skip$/); // access
   next(/^Next$/); // sign-in
-  expect(screen.getByText("None, workspace-wide")).toBeTruthy();
   expect(screen.getByText("None yet")).toBeTruthy();
   expect(screen.getByText("Any address")).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create agent" })));
@@ -73,7 +72,8 @@ test("picked projects narrow the access step to them", () => {
   next(/^Next$/);
   next(/^Skip$/);
   next(/^Next$/);
-  expect(screen.getByText(first!.id)).toBeTruthy();
+  // The review lists only what is saved: the projects only narrowed the access step.
+  expect(screen.queryByText("Projects", { selector: "dt" })).toBeNull();
 });
 
 test("agent names and IP ranges", () => {
@@ -84,4 +84,8 @@ test("agent names and IP ranges", () => {
   expect(cidrProblem("300.1.1.1")).toBeTruthy();
   expect(cidrProblem("10.0.0.0/33")).toBeTruthy();
   expect(cidrProblem("example.com")).toBeTruthy();
+  expect(cidrProblem("10.0.0.1/24")).toBe("10.0.0.1/24 has host bits set: use 10.0.0.0/24.");
+  expect(cidrProblem("1:2")).toBeTruthy();
+  expect(cidrProblem(":")).toBeTruthy();
+  expect(cidrProblem("::1")).toBeUndefined();
 });

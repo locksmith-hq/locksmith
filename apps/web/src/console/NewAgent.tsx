@@ -50,17 +50,41 @@ const ENDS: [label: string, days: number | null | "date"][] = [
   ["Pick a date", "date"],
 ];
 
-/** An IPv4 or IPv6 address, with an optional prefix length, as the API takes it. Null when it reads well. */
+/** Whether a text is an IPv6 address, as the browser's URL parser reads one. */
+function isIpv6(addr: string) {
+  if (!addr.includes(":") || !/^[0-9a-fA-F:.]+$/.test(addr)) return false;
+  try {
+    return new URL(`http://[${addr}]/`).hostname.length > 2;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why an IP allow-list entry is refused, or undefined when the API takes it: an IPv4 or IPv6 address, or a range
+ * whose address has no bits set past its prefix (`203.0.113.0/24`, not `203.0.113.7/24`).
+ */
 export function cidrProblem(v: string): string | undefined {
+  const bad = `${v} is not an address or a range, such as 203.0.113.0/24.`;
   const [addr = "", prefix, extra] = v.split("/");
-  if (extra !== undefined) return `${v} is not an address or a range.`;
+  if (extra !== undefined) return bad;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(addr);
+  if (!v4 && !isIpv6(addr)) return bad;
+  if (v4 && v4.slice(1).some((o) => Number(o) > 255)) return bad;
+  if (prefix === undefined) return undefined;
   const max = v4 ? 32 : 128;
-  const okAddr = v4
-    ? v4.slice(1).every((o) => Number(o) <= 255)
-    : addr.includes(":") && /^[0-9a-fA-F:.]+$/.test(addr) && (addr.match(/::/g)?.length ?? 0) <= 1;
-  const okPrefix = prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= max);
-  return okAddr && okPrefix ? undefined : `${v} is not an address or a range, such as 203.0.113.0/24.`;
+  if (!/^\d{1,3}$/.test(prefix) || Number(prefix) > max) return bad;
+  if (v4) {
+    const n = v4.slice(1).reduce((acc, o) => acc * 256 + Number(o), 0);
+    const bits = Number(prefix);
+    const host = bits === 32 ? 0 : n % 2 ** (32 - bits);
+    if (host !== 0) {
+      const base = n - host;
+      const net = [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join(".");
+      return `${v} has host bits set: use ${net}/${bits}.`;
+    }
+  }
+  return undefined;
 }
 
 /** `YYYY-MM-DD` of a time in seconds, in the browser's time zone. */
@@ -312,7 +336,6 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
       </Modal>
     );
 
-  const projectNames = chosenProjects.length ? chosenProjects.join(", ") : "None, workspace-wide";
   return (
     <Modal onClose={close} wide>
       <form
@@ -533,7 +556,6 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                 <code>{name}</code>
               </Fact>
               <Fact label="Purpose">{purpose.trim()}</Fact>
-              <Fact label="Projects">{projectNames}</Fact>
               <Fact label="Access">
                 {targets.length ? (
                   <>

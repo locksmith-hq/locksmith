@@ -458,6 +458,18 @@ async fn payload(
             Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
             None => None,
         }
+    } else if kind == Kind::ProjectRestored {
+        // The project, by its name.
+        match id_attr(ev.try_get("attrs")?, "project_id") {
+            Some(project) => {
+                sql::query_scalar("SELECT name FROM projects WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(project)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::CertificateExpiring {
         // The certificate by its common name (else its subject), or the authority by name.
         let attrs: &str = ev.try_get("attrs")?;
@@ -540,6 +552,7 @@ async fn payload(
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
         Kind::AgentSignInEnding => int_attr(ev.try_get("attrs")?, "days_left"),
+        Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
         _ => None,
     };
     // Gateway events: which secret (by name), the host the gateway recorded, and why it refused.
@@ -643,6 +656,11 @@ async fn payload(
                 None => kind.link().to_owned(),
             }
         }
+        // The project's History, where the restore is listed (and can be undone).
+        Kind::ProjectRestored => match id_attr(ev.try_get("attrs")?, "project_id") {
+            Some(project) => format!("{}/{project}/history", kind.link()),
+            None => kind.link().to_owned(),
+        },
         _ => payload_link(kind, reason.as_deref()),
     };
     Ok(Payload {

@@ -4036,6 +4036,7 @@
           "agent.sign_in_ending",
           "agent.approval_requested",
           "agent.approval_decided",
+          "project.restored",
           "notification.test"
         ],
         "type": "string"

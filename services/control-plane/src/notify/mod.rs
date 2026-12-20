@@ -104,13 +104,18 @@ pub enum Kind {
     /// `denied` or `expired`).
     #[serde(rename = "agent.approval_decided")]
     AgentApprovalDecided,
+    /// A project was restored to an earlier moment (the ledger's `project.restored`, which a paid build's
+    /// point-in-time recovery writes). Owners are told. The payload names the project (`object_name`) and how many
+    /// changes the restore made (`count`).
+    #[serde(rename = "project.restored")]
+    ProjectRestored,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -134,6 +139,7 @@ impl Kind {
         Self::AgentSignInEnding,
         Self::AgentApprovalRequested,
         Self::AgentApprovalDecided,
+        Self::ProjectRestored,
         Self::Test,
     ];
 
@@ -162,6 +168,7 @@ impl Kind {
             Self::AgentSignInEnding => "agent.sign_in_ending",
             Self::AgentApprovalRequested => "agent.approval_requested",
             Self::AgentApprovalDecided => "agent.approval_decided",
+            Self::ProjectRestored => "project.restored",
             Self::Test => "notification.test",
         }
     }
@@ -193,6 +200,8 @@ impl Kind {
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
             Self::AgentApprovalRequested | Self::AgentApprovalDecided => "/access/approvals",
+            // The project's History, where the restore is listed: the fan-out names the project in the link.
+            Self::ProjectRestored => "/secrets",
             Self::Test => "/notifications",
         }
     }
@@ -542,6 +551,22 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Agent Gateway",
         ),
+        Kind::ProjectRestored => {
+            let project = p.object_name.as_deref().unwrap_or("A project");
+            let changes = match p.count {
+                Some(1) => "1 change".to_owned(),
+                Some(n) => format!("{n} changes"),
+                None => "its changes".to_owned(),
+            };
+            words(
+                format!("{project} was restored to an earlier moment"),
+                format!(
+                    "{who} restored {changes} in {project}. Any access that came back is listed in the restore's Activity entry; a restore can be undone from the project's History."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
         Kind::McpServerReconnected => words(
             format!(
                 "{} is connected again",

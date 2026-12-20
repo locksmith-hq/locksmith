@@ -269,7 +269,7 @@ async fn profile_row(
 }
 
 /// The user's identities, oldest first, the one signed in as `(issuer, subject)` marked current. Read in the
-/// transaction bound to the user's personal workspace, which tenants them.
+/// transaction bound to the user's account (migration 0122).
 async fn sign_in_ways(
     c: &mut PgConnection,
     user_id: Uuid,

@@ -310,8 +310,8 @@ pub(crate) async fn bind_human(
     user: &users::ResolvedUser,
     selected: Option<String>,
 ) -> Result<OrgBinding, ApiError> {
-    // A self-hosted install has one workspace, and every request acts in it: a hidden personal workspace from
-    // before decision WA-2 can never be chosen, by the header or by leaving it out.
+    // A self-hosted install has one workspace, and every request acts in it: no other workspace can be chosen, by the
+    // header or by leaving it out.
     let install = match state.single_workspace() {
         Some(_) => Some(
             crate::install::workspace(state.db())
@@ -625,8 +625,8 @@ impl ServiceOrgBinding {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| Uuid::parse_str(s.trim()).ok())
             .ok_or(Unauthenticated)?;
-        // A self-hosted install serves its one workspace only: an agent enrolled in someone's hidden personal org
-        // (before that was closed) gets nothing through the gateway.
+        // A self-hosted install serves its one workspace only: an agent enrolled in any other org gets nothing through
+        // the gateway.
         if state.single_workspace().is_some()
             && crate::install::workspace(state.db()).await.ok().flatten() != Some(org_id)
         {

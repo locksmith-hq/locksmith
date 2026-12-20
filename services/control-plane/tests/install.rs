@@ -33,10 +33,7 @@ async fn orgs(w: &World, who: &str) -> Vec<Value> {
 }
 
 fn workspace_of(items: &[Value]) -> &Value {
-    items
-        .iter()
-        .find(|o| o["personal"] == json!(false))
-        .expect("the workspace is listed")
+    items.first().expect("the workspace is listed")
 }
 
 #[tokio::test]
@@ -256,7 +253,31 @@ async fn with_member() -> (World, uuid::Uuid, String) {
 }
 
 #[tokio::test]
-async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
+async fn install_the_workspace_cannot_be_deleted() {
+    let (w, workspace, public) = with_member().await;
+    let refused = w
+        .as_("ada")
+        .org(workspace)
+        .delete(&format!("/v1/orgs/{public}"))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be deleted"),
+        "{}",
+        refused.body
+    );
+    // Still the install's workspace, and still served.
+    w.as_("mia")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn install_every_request_acts_in_the_workspace_never_another_org() {
     let (w, workspace, public) = with_member().await;
 
     // Without the header Mia acts in the workspace, as the member she is.
@@ -270,8 +291,8 @@ async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
     assert_eq!(items.len(), 1, "only the workspace is listed: {items:?}");
     assert_eq!(items[0]["role"], json!("member"));
 
-    // Naming a hidden personal org left from before decision WA-2 is the same as naming an org that does not exist.
-    let mia = legacy_personal(&w, "mia").await;
+    // Naming another org Mia owns, which the install does not serve, is the same as naming an org that does not exist.
+    let mia = other_org(&w, "mia").await;
     assert_ne!(mia, workspace);
     w.as_("mia")
         .org(mia)
@@ -288,10 +309,10 @@ async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
 #[tokio::test]
 async fn install_a_member_cannot_invite_anyone_with_or_without_the_header() {
     let (w, workspace, _) = with_member().await;
-    let mia = legacy_personal(&w, "mia").await;
+    let mia = other_org(&w, "mia").await;
     let outsider = json!({ "email": "outsider@evil.test", "role": "owner" });
 
-    // The trial's path: no header, so it used to land in her personal org, which she owns.
+    // The trial's path: no header, so it used to land in another org she owns.
     w.as_("mia")
         .post("/v1/orgs/current/invites", outsider.clone())
         .await
@@ -321,16 +342,17 @@ async fn install_a_member_cannot_invite_anyone_with_or_without_the_header() {
 }
 
 #[tokio::test]
-async fn install_an_invite_to_a_personal_org_admits_nobody() {
+async fn install_an_invite_to_another_org_admits_nobody() {
     let (w, _, _) = with_member().await;
-    legacy_personal(&w, "mia").await;
-    // An invite made into Mia's personal org before this was closed (an older release let a member do it).
+    other_org(&w, "mia").await;
+    // An invite made into another org of Mia's (an older release let a member do it).
     let link = "L".repeat(43);
     w.row(
         "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at) \
-         SELECT o.id, 'outsider@acme.test', 'owner', sha256(convert_to($1, 'UTF8')), u.id, \
+         SELECT m.org_id, 'outsider@acme.test', 'owner', sha256(convert_to($1, 'UTF8')), u.id, \
                 now() + interval '1 day' \
-         FROM users u JOIN orgs o ON o.legacy_personal WHERE u.subject = 'mia' RETURNING id",
+         FROM users u JOIN memberships m ON m.user_id = u.id JOIN orgs o ON o.id = m.org_id \
+         WHERE u.subject = 'mia' AND NOT o.is_install_workspace RETURNING id",
         &link,
     )
     .await;
@@ -355,15 +377,16 @@ async fn install_an_invite_to_a_personal_org_admits_nobody() {
 }
 
 #[tokio::test]
-async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
+async fn install_someone_let_in_through_another_org_is_refused_everywhere() {
     let (w, _, _) = with_member().await;
-    legacy_personal(&w, "mia").await;
-    // Carol got a user and a membership in Mia's personal org through an older release's hole.
+    other_org(&w, "mia").await;
+    // Carol got a user and a membership in another org of Mia's through an older release's hole.
     w.as_("ada").get("/v1/orgs").await.expect(StatusCode::OK);
     w.exec(
         "WITH c AS (INSERT INTO users (issuer, subject, email, email_verified, last_org_id) \
                     SELECT u.issuer, 'carol', 'carol@acme.test', true, o.id \
-                    FROM users u JOIN orgs o ON o.legacy_personal WHERE u.subject = 'mia' RETURNING id, last_org_id) \
+                    FROM users u JOIN memberships m ON m.user_id = u.id JOIN orgs o ON o.id = m.org_id \
+                    WHERE u.subject = 'mia' AND NOT o.is_install_workspace RETURNING id, last_org_id) \
          INSERT INTO memberships (org_id, user_id, role) SELECT last_org_id, id, 'member' FROM c",
         &[],
     )
@@ -521,12 +544,11 @@ async fn install_says_when_the_release_list_could_not_be_read() {
     assert_eq!(seen.body["failed_at"], json!("1970-01-01T00:00:00Z"));
 }
 
-/// A hidden personal workspace of `subject`'s, as an install signed up before decision WA-2 left one: an org they own,
-/// marked `orgs.legacy_personal` (migration 0124). Installs no longer make these.
-async fn legacy_personal(w: &World, subject: &str) -> uuid::Uuid {
+/// Another org `subject` owns, which the install does not serve (an older release could leave one).
+async fn other_org(w: &World, subject: &str) -> uuid::Uuid {
     let org: uuid::Uuid = w
         .row(
-            "WITH o AS (INSERT INTO orgs (name, legacy_personal) VALUES ('Personal', true) RETURNING id), \
+            "WITH o AS (INSERT INTO orgs (name) VALUES ('Other') RETURNING id), \
                   m AS (INSERT INTO memberships (org_id, user_id, role) \
                         SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = $1 RETURNING org_id) \
              SELECT org_id FROM m",

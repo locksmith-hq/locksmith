@@ -93,11 +93,13 @@ async fn set_up(
         .db()
         .with_org(id, move |c| {
             Box::pin(async move {
-                sql::query("INSERT INTO orgs (id, name) VALUES ($1, $2)")
-                    .bind(id)
-                    .bind(name)
-                    .execute(&mut *c)
-                    .await?;
+                sql::query(
+                    "INSERT INTO orgs (id, name, is_install_workspace) VALUES ($1, $2, true)",
+                )
+                .bind(id)
+                .bind(name)
+                .execute(&mut *c)
+                .await?;
                 sql::query(
                     "INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')",
                 )

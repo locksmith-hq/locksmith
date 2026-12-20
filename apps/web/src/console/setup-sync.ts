@@ -4,7 +4,7 @@
 
 /** The caller's progress in this workspace, as `GET /v1/me/setup` returns it. */
 export interface SetupProgress {
-  track: "workspace" | "member" | "viewer" | "personal";
+  track: "workspace" | "member" | "viewer";
   panel: "open" | "folded" | "off";
   chapter: number;
   celebrated: string[];
@@ -86,9 +86,7 @@ let showing: SetupProgress["track"] | "viewer" | undefined;
 export function showingTrack(track: "workspace" | "member" | "viewer") {
   showing = track;
 }
-const sameTrack = () =>
-  progress !== null &&
-  (showing === undefined || progress.track === showing || (showing === "workspace" && progress.track === "personal"));
+const sameTrack = () => progress !== null && (showing === undefined || progress.track === showing);
 
 /** What the server holds for this page load's workspace and track; null on sample data, a failed read, or a track the server does not keep. */
 export const serverSetup = (): SetupProgress | null => (sameTrack() ? progress : null);

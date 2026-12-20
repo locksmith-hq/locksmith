@@ -342,25 +342,34 @@ async fn users_identity_is_unique_per_issuer_and_subject() {
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
 }
 
-/// Migration 0124 on data written before it: a user with a personal workspace and no last-opened one lands there,
-/// and a self-hosted install still finds its own workspace, not the older personal one.
+/// Migrations 0124 and 0125 on data written before them: a user whose own workspace was named by the old column, with
+/// no last-opened one, lands there; a self-hosted install still finds its own workspace, not that older one; the setup
+/// walkthrough's old per-user track becomes `workspace`; and neither old column is left.
 #[tokio::test]
-async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_workspace() {
+async fn migrations_0124_and_0125_keep_where_people_land_and_the_install_workspace() {
     use sqlx_core::executor::Executor as _;
     use sqlx_core::sql_str::AssertSqlSafe;
     let pg = Pg::migrated().await;
     let mut c = pg.admin().await;
-    // The shape before 0124: the column back, the marker not yet there.
-    sql::query("ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id)")
-        .execute(&mut c)
-        .await
-        .unwrap();
-    sql::query("ALTER TABLE orgs DROP COLUMN legacy_personal")
-        .execute(&mut c)
-        .await
-        .unwrap();
-    let personal: Uuid = sql::query_scalar(
-        "INSERT INTO orgs (name, created_at) VALUES ('Personal', now() - interval '2 days') RETURNING id",
+    let run = async |c: &mut sql::PgConnection, text: String| {
+        c.execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(text)))
+            .await
+            .unwrap();
+    };
+    // The shape before 0124 (the old column and track back, no marks), as the bootstrap superuser.
+    run(
+        &mut c,
+        "ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id); \
+         DROP INDEX orgs_one_install_workspace; \
+         ALTER TABLE orgs DROP COLUMN is_install_workspace; \
+         ALTER TABLE setup_progress DROP CONSTRAINT setup_progress_track_check; \
+         ALTER TABLE setup_progress ADD CONSTRAINT setup_progress_track_check \
+             CHECK (track IN ('workspace', 'member', 'viewer', 'personal'));"
+            .to_owned(),
+    )
+    .await;
+    let own: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Ada', now() - interval '2 days') RETURNING id",
     )
     .fetch_one(&mut c)
     .await
@@ -375,26 +384,41 @@ async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_worksp
         "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
          VALUES ('https://idp.test', 'ada', 'ada@acme.test', true, $1) RETURNING id",
     )
-    .bind(personal)
+    .bind(own)
     .fetch_one(&mut c)
     .await
     .unwrap();
-
-    // The upgrade, as the migration runner applies it: one transaction, the whole file.
-    let file = include_str!("../migrations/0124_drop_personal_org_id.sql");
-    (&mut c)
-        .execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(format!(
-            "BEGIN; {file} COMMIT;"
-        ))))
+    sql::query("INSERT INTO setup_progress (org_id, user_id, track) VALUES ($1, $2, 'personal')")
+        .bind(own)
+        .bind(ada)
+        .execute(&mut c)
         .await
         .unwrap();
+    // In the team workspace Ada has both the old track and `workspace`: the old row goes, kept in `deleted_rows`.
+    sql::query(
+        "INSERT INTO setup_progress (org_id, user_id, track, chapter) \
+         VALUES ($1, $2, 'personal', 1), ($1, $2, 'workspace', 3)",
+    )
+    .bind(team)
+    .bind(ada)
+    .execute(&mut c)
+    .await
+    .unwrap();
+
+    // The upgrade, as the migration runner applies it: each file in one transaction.
+    for file in [
+        include_str!("../migrations/0124_drop_personal_org_id.sql"),
+        include_str!("../migrations/0125_install_workspace_mark.sql"),
+    ] {
+        run(&mut c, format!("BEGIN; {file} COMMIT;")).await;
+    }
 
     let last: Option<Uuid> = sql::query_scalar("SELECT last_org_id FROM users WHERE id = $1")
         .bind(ada)
         .fetch_one(&mut c)
         .await
         .unwrap();
-    assert_eq!(last, Some(personal), "Ada still lands in her old workspace");
+    assert_eq!(last, Some(own), "Ada still lands in her own workspace");
     let install: Option<Uuid> = sql::query_scalar("SELECT install_workspace()")
         .fetch_one(&mut c)
         .await
@@ -402,14 +426,43 @@ async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_worksp
     assert_eq!(
         install,
         Some(team),
-        "the older personal workspace is not the install's"
+        "the install's workspace is not Ada's own"
     );
-    let gone: bool = sql::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns \
-         WHERE table_name = 'users' AND column_name = 'personal_org_id')",
+    let track: String =
+        sql::query_scalar("SELECT track FROM setup_progress WHERE org_id = $1 AND user_id = $2")
+            .bind(own)
+            .bind(ada)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(track, "workspace");
+    let team_rows: Vec<(String, i16)> = sql::query_as(
+        "SELECT track, chapter FROM setup_progress WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(team)
+    .bind(ada)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        team_rows,
+        vec![("workspace".to_owned(), 3)],
+        "the existing workspace row stays"
+    );
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE table_name = 'setup_progress' AND org_id = $1",
+    )
+    .bind(team)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1, "the removed row is kept");
+    let left: i64 = sql::query_scalar(
+        "SELECT count(*) FROM information_schema.columns \
+         WHERE (table_name, column_name) IN (('users', 'personal_org_id'), ('orgs', 'legacy_personal'))",
     )
     .fetch_one(&mut c)
     .await
     .unwrap();
-    assert!(gone);
+    assert_eq!(left, 0);
 }

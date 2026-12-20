@@ -400,7 +400,7 @@ pub struct Scope {
 }
 
 impl From<Uuid> for Scope {
-    /// An org with nobody's membership to check: the personal org, the dev header, a service.
+    /// An org with nobody's membership to check: the dev header, a service.
     fn from(org_id: Uuid) -> Self {
         Self {
             org_id,
@@ -438,7 +438,7 @@ impl std::error::Error for OrgDeleted {}
 
 /// Bind `org_id` as the tenant for the rest of the current transaction (transaction-local, so it
 /// resets at commit or rollback). [`Database::with_org`] does this first; a sign-in transaction
-/// calls it once the personal org is known.
+/// calls it once the workspace is known.
 pub async fn bind_org(conn: &mut PgConnection, org_id: Uuid) -> sql::Result<()> {
     sql::query("SELECT set_config('app.org_id', $1, true)")
         .bind(org_id.to_string())

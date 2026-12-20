@@ -96,7 +96,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-sign-in-title architecture-sign-in-desc">
         <title id="architecture-sign-in-title">Locksmith sign-in</title>
-        <desc id="architecture-sign-in-desc">Sequence diagram of a person signing in: the console runs an auth code and PKCE flow with the identity provider and receives an access token; it calls the control plane API with the token; the API fetches the provider's keys and checks the signature, issuer, audience and expiry; on a first sign-in it creates a personal organization with the person as owner; it records the sign-in in the audit ledger; on every later call the console sends the token and an organization id and the API reads the membership row.</desc>
+        <desc id="architecture-sign-in-desc">Sequence diagram of a person signing in: the console runs an auth code and PKCE flow with the identity provider and receives an access token; it calls the control plane API with the token; the API fetches the provider's keys and checks the signature, issuer, audience and expiry; on a first sign-in it creates the person and, unless they came by invite or single sign-on, their first workspace with them as owner; it records the sign-in in the audit ledger; on every later call the console sends the token and an organization id and the API reads the membership row.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>

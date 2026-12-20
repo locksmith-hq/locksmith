@@ -7061,11 +7061,6 @@ export interface components {
             /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
             id: string;
             name: string;
-            /**
-             * @description Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older
-             *     clients that read it keep working.
-             */
-            personal: boolean;
             /** @description The caller's role in it. */
             role: components["schemas"]["OrgRole"];
         };
@@ -7261,11 +7256,6 @@ export interface components {
                 /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
                 id: string;
                 name: string;
-                /**
-                 * @description Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older
-                 *     clients that read it keep working.
-                 */
-                personal: boolean;
                 /** @description The caller's role in it. */
                 role: components["schemas"]["OrgRole"];
             }[];
@@ -8150,7 +8140,7 @@ export interface components {
          * @description Which walkthrough a user gets, from their role in the workspace.
          * @enum {string}
          */
-        SetupTrack: "workspace" | "member" | "viewer" | "personal";
+        SetupTrack: "workspace" | "member" | "viewer";
         /** @description One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value. */
         Share: {
             /** Format: date-time */

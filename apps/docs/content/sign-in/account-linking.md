@@ -43,7 +43,7 @@ you signed in this time:
   it is the same account;
 - workspaces that accept Google open with either.
 
-So adding a personal way in never gets around a company's rules, and a company's identity provider never takes over
+So adding your own way in never gets around a company's rules, and a company's identity provider never takes over
 an account on an address it has not proved.
 
 ## Email changes

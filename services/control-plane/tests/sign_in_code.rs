@@ -551,7 +551,7 @@ async fn a_user_can_ask_for_a_code_at_every_sign_in() {
         .expect(StatusCode::OK);
     assert_eq!(me.body["ask_every_sign_in"], json!(true));
 
-    // A new sign-in needs a code, even in her personal workspace; the code routes stay open.
+    // A new sign-in needs a code, even in her own workspace; the code routes stay open.
     w.as_with("alice", sid(2))
         .get("/v1/orgs/current")
         .await

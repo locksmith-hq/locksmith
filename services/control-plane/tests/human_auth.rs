@@ -901,9 +901,9 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_default_one
     assert_eq!(role_of(&t.bob, &team_header).await, "Some(Member)");
     assert_eq!(role_of(&t.alice, &team_header).await, "Some(Owner)");
     // Bob's own workspace is not readable under the team's binding.
-    let personal = format!("/v1/orgs/{}", t.bob_org_p);
+    let own = format!("/v1/orgs/{}", t.bob_org_p);
     assert_eq!(
-        send(&app, &personal, Some(&t.bob), &team_header).await.0,
+        send(&app, &own, Some(&t.bob), &team_header).await.0,
         StatusCode::NOT_FOUND
     );
     // The value is trimmed.

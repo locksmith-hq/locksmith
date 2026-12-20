@@ -132,7 +132,6 @@ const KIND_LABEL: Record<string, string> = {
   "org.sign_in_rules_changed": "Sign-in rules changed",
   "org.sign_in_rules_reset": "Sign-in rules reset on the server",
   "org.deleted": "Workspace deleted",
-  "org.personal_created": "Personal workspace created",
   "org.domain_added": "Domain added",
   "org.domain_verified": "Domain verified",
   "org.domain_unverified": "Domain no longer verified",

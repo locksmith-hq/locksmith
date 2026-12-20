@@ -105,6 +105,7 @@ export function ShareSheet({
   const [noExpiry, setNoExpiry] = useState(false);
   const [views, setViews] = useState(1);
   const [noViewLimit, setNoViewLimit] = useState(false);
+  const [, redraw] = useState(0);
   const at = new Date(`${day}T${time || "00:00"}`);
   const latest = new Date(Date.now() + MAX_TTL_DAYS * 86_400_000);
   const expiryProblem = noExpiry
@@ -147,7 +148,10 @@ export function ShareSheet({
     if (what === "value" && !s && !value) return setError("Enter a value.");
     if (s && prod && typed !== s.name) return setError(`Type ${s.name} to share a production secret.`);
     if (expiryProblem || viewsProblem) return setError(expiryProblem || viewsProblem);
+    // Worked out again now: the time picked may have come too close while the dialog stayed open.
     const ttl = noExpiry ? null : Math.floor((at.getTime() - Date.now()) / 1000);
+    // Drawing again shows the field's own message.
+    if (ttl !== null && ttl < MIN_TTL) return redraw((n) => n + 1);
     const maxViews = noViewLimit ? null : views;
     setError(undefined);
     setBusy(true);

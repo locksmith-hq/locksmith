@@ -102,3 +102,17 @@ test("a link with no limits is listed as such", () => {
   expect(screen.getByText("· No limit")).toBeTruthy();
   seed.shares.shift();
 });
+
+test("a time that came too close while the dialog was open is caught on submit", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+    // The dialog picked one day from now; a day passes before Create link is pressed.
+    vi.setSystemTime(Date.now() + 86_400_000);
+    fireEvent.submit(screen.getByRole("form", { name: "Share a secret" }));
+    expect(screen.getAllByText("Pick a time at least one minute from now.")).toHaveLength(1);
+    expect(screen.queryByLabelText("Share link")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

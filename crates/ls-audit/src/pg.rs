@@ -436,3 +436,109 @@ pub async fn record_verify_run(
 pub fn now_unix_micros() -> i64 {
     now_micros()
 }
+
+/// Lock `user_id`'s account chain head (`account_heads`, migration 0121), creating it on first use, and return its
+/// `(seq, hash)`. As [`lock_head`], for the per-user account log (decision WA-2: a user's own records live outside
+/// every workspace). The caller's transaction must have `app.account_user` bound to `user_id`.
+pub async fn lock_account_head(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(u64, Hash), Error> {
+    query("INSERT INTO account_heads (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING")
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
+    let (seq, head): (i64, Vec<u8>) =
+        query_as("SELECT seq, hash FROM account_heads WHERE user_id = $1 FOR UPDATE")
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok((to_seq(seq)?, to_hash(&head)?))
+}
+
+/// Append `event` to `user_id`'s account chain inside the caller's transaction (bound with `app.account_user`). The
+/// record is hashed exactly as a workspace ledger's, with the user's id as the chain id, so the same verifier checks
+/// it.
+pub async fn append_account_in_tx(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    event: &Event,
+) -> Result<Appended, Error> {
+    let (seq, head) = lock_account_head(conn, user_id).await?;
+    let seq = seq + 1;
+    let record = Record::new(user_id, seq, Uuid::now_v7(), now_micros(), event, head);
+    let attrs = record
+        .attrs
+        .as_ref()
+        .map(StoredAttrs::to_json)
+        .unwrap_or_default()
+        .to_string();
+    query(
+        "INSERT INTO account_events
+             (user_id, seq, id, at, kind, actor, target, outcome, attrs, prev_hash, hash)
+         VALUES ($1, $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                 $5, $6, $7, $8, $9::jsonb, $10, $11)",
+    )
+    .bind(user_id)
+    .bind(to_i64(seq)?)
+    .bind(record.id)
+    .bind(record.at_micros)
+    .bind(&record.kind)
+    .bind(&record.actor)
+    .bind(&record.target)
+    .bind(&record.outcome)
+    .bind(attrs)
+    .bind(&record.prev_hash[..])
+    .bind(&record.hash[..])
+    .execute(&mut *conn)
+    .await?;
+    query("UPDATE account_heads SET seq = $2, hash = $3, updated_at = now() WHERE user_id = $1")
+        .bind(user_id)
+        .bind(to_i64(seq)?)
+        .bind(&record.hash[..])
+        .execute(&mut *conn)
+        .await?;
+    Ok(Appended {
+        seq,
+        id: record.id,
+        hash: record.hash,
+    })
+}
+
+/// Every event of `user_id`'s account chain visible in this transaction, in `seq` order, for verification. The
+/// record's `org_id` is the chain id, here the user's id.
+pub async fn account_records_in_tx(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Vec<Record>, Error> {
+    let rows: Vec<Row> = query_as(
+        "SELECT user_id, seq, id,
+                (extract(epoch FROM at) * 1000000)::bigint,
+                kind, actor, target, outcome, attrs::text, prev_hash, hash
+         FROM account_events WHERE user_id = $1 ORDER BY seq",
+    )
+    .bind(user_id)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(
+            |(chain, seq, id, at_micros, kind, actor, target, outcome, attrs, prev, hash)| {
+                Ok(Record {
+                    org_id: chain,
+                    seq: to_seq(seq)?,
+                    id,
+                    at_micros,
+                    kind,
+                    actor,
+                    target,
+                    outcome,
+                    attrs: serde_json::from_str(&attrs)
+                        .ok()
+                        .and_then(|v| StoredAttrs::from_json(&v)),
+                    prev_hash: to_hash(&prev)?,
+                    hash: to_hash(&hash)?,
+                })
+            },
+        )
+        .collect()
+}

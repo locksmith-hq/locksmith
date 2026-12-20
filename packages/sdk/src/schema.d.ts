@@ -2290,6 +2290,26 @@ export interface paths {
         patch: operations["patch_me"];
         trace?: never;
     };
+    "/v1/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the events of your own account
+         * @description Sign-ins and sign-outs, email codes, sign-in methods added and refused sign-ins of the signed-in user, newest first. They are kept in the user's own tamper-evident log, outside every workspace, so no workspace admin can read them.
+         */
+        get: operations["list_my_account_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/avatar": {
         parameters: {
             query?: never;
@@ -3903,6 +3923,38 @@ export interface components {
             add_rule?: components["schemas"]["NewMcpRuleBody"] | null;
             default_access?: components["schemas"]["McpDefaultAccess"] | null;
             remove_rule_id?: string | null;
+        };
+        /** @description One event of the user's account log. */
+        AccountEvent: {
+            /**
+             * @description `user:<id>` when the user did it, `service:<code>` when the server did (a reset by whoever runs the install).
+             *     A user is named by public id.
+             */
+            actor: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Identifier-typed attributes only: the issuer's host, the sign-in method, a reason code. */
+            attrs: Record<string, never>;
+            /** @description This event's SHA-256 chain digest, lowercase hex. */
+            digest: string;
+            /**
+             * @description Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
+             *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.
+             */
+            kind: string;
+            /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
+            outcome: string;
+            /**
+             * Format: int64
+             * @description Position in the user's chain, starting at 1 with no gaps.
+             */
+            seq: number;
+        };
+        /** @description A page of the account log, newest first. */
+        AccountEventPage: {
+            items: components["schemas"]["AccountEvent"][];
+            /** @description The cursor for the next (older) page; absent on the last one. */
+            next?: string | null;
         };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
@@ -18698,6 +18750,67 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_my_account_events: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountEventPage"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

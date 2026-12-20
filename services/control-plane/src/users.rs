@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::human::HumanIdentity;
-use crate::db::{Database, bind_org, sql};
+use crate::db::{Database, bind_account, bind_org, sql};
 use crate::problem::ApiError;
 use crate::project_access::{InviteAccess, OpenAccess, ProjectAccessSource};
 use crate::sign_in_policy::{Admit, OpenSignIn, SignInPolicy};
@@ -253,8 +253,8 @@ pub async fn org_by_public_id(
     .await
 }
 
-/// Ledger a refusal for an identity that already has a user (an org to attribute it to). An
-/// identity with no user has no org chain to write to and gets no row at all. Best effort: the
+/// Ledger a refusal for an identity that already has a user, in that user's account log. An
+/// identity with no user has no account to write to and gets no row at all. Best effort: the
 /// refusal stands whether or not the event could be written.
 async fn record_unverified(db: &Database, identity: &HumanIdentity) {
     let issuer = identity.issuer.clone();
@@ -262,20 +262,16 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
     let result = db
         .with_login(&identity.issuer, &identity.subject, None, move |c| {
             Box::pin(async move {
-                let Some(Found {
-                    user_id, org_id, ..
-                }) = find(c, &issuer, &subject).await?
-                else {
+                let Some(Found { user_id, .. }) = find(c, &issuer, &subject).await? else {
                     return Ok::<_, ApiError>(());
                 };
-                bind_org(c, org_id).await?;
+                bind_account(c, user_id).await?;
                 let event = audit::auth_verify_failed(
                     user_id,
-                    org_id,
                     &issuer,
                     ls_audit::Code::new("email_unverified"),
                 );
-                audit::append(c, org_id, &event).await?;
+                audit::append_account(c, user_id, &event).await?;
                 Ok(())
             })
         })
@@ -526,13 +522,13 @@ async fn link(
     let Some((user_id, org_id, email_code_on)) = target else {
         return Ok(None);
     };
-    bind_org(c, org_id).await?;
+    // The identity becomes the user's: it belongs to their account (migration 0122), not to any workspace.
+    bind_account(c, user_id).await?;
     sql::query(
-        "INSERT INTO user_identities (user_id, org_id, issuer, subject, provider, email, email_verified) \
-         VALUES ($1, $2, $3, $4, $5, $6, true)",
+        "INSERT INTO user_identities (user_id, issuer, subject, provider, email, email_verified) \
+         VALUES ($1, $2, $3, $4, $5, true)",
     )
     .bind(user_id)
-    .bind(org_id)
     .bind(login.issuer)
     .bind(login.subject)
     .bind(login.provider)
@@ -540,8 +536,8 @@ async fn link(
     .execute(&mut *c)
     .await?;
     let method = crate::auth::SignInMethod::named(login.provider);
-    let event = audit::auth_identity_linked(user_id, org_id, login.issuer, method);
-    audit::append(c, org_id, &event).await?;
+    let event = audit::auth_identity_linked(user_id, login.issuer, method);
+    audit::append_account(c, user_id, &event).await?;
     Ok(Some(ResolvedUser {
         user_id,
         org_id,
@@ -742,10 +738,9 @@ pub async fn set_email_code_on(
     s: &crate::auth::HumanSession,
     on: bool,
 ) -> Result<(), ApiError> {
-    let (user_id, org_id) = (s.user_id, s.org_id);
-    db.with_login(&s.issuer, &s.subject, None, move |c| {
+    let user_id = s.user_id;
+    db.with_account(user_id, move |c| {
         Box::pin(async move {
-            bind_org(c, org_id).await?;
             sql::query("UPDATE users SET email_code_on = $2 WHERE id = $1")
                 .bind(user_id)
                 .bind(on)

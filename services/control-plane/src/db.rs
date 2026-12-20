@@ -221,7 +221,27 @@ impl Database {
             subject: subject.to_owned(),
             email: verified_email.map(str::to_lowercase),
         };
-        self.run(None, Some(login), f).instrument(span).await
+        self.run(None, Some(login), None, f).instrument(span).await
+    }
+
+    /// Run `f` in one transaction for a verified user's own account (decision WA-2, migration 0122): no workspace is
+    /// bound, and `app.account_user` opens exactly that user's account rows (their `users` row and identities, email
+    /// codes, proven sign-ins and account log). Call it only with the user of a verified sign-in.
+    pub async fn with_account<T, E, F>(&self, user_id: Uuid, f: F) -> Result<T, E>
+    where
+        T: Send,
+        E: From<sql::Error> + Send,
+        F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E> + Send,
+    {
+        let span = tracing::info_span!(
+            "db.transaction",
+            otel.kind = "client",
+            db.system.name = "postgresql",
+            error = tracing::field::Empty,
+        );
+        self.run(None, None, Some(user_id), f)
+            .instrument(span)
+            .await
     }
 
     async fn transaction<T, E, F>(&self, scope: Option<Scope>, f: F) -> Result<T, E>
@@ -229,10 +249,16 @@ impl Database {
         E: From<sql::Error>,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E>,
     {
-        self.run(scope, None, f).await
+        self.run(scope, None, None, f).await
     }
 
-    async fn run<T, E, F>(&self, scope: Option<Scope>, login: Option<Login>, f: F) -> Result<T, E>
+    async fn run<T, E, F>(
+        &self,
+        scope: Option<Scope>,
+        login: Option<Login>,
+        account: Option<Uuid>,
+        f: F,
+    ) -> Result<T, E>
     where
         E: From<sql::Error>,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E>,
@@ -296,6 +322,11 @@ impl Database {
             .execute(&mut *tx)
             .await
             .inspect_err(|_| mark_error())?;
+        }
+        if let Some(user_id) = account {
+            bind_account(&mut tx, user_id)
+                .await
+                .inspect_err(|_| mark_error())?;
         }
         match f(&mut tx).await {
             Ok(value) => {
@@ -409,6 +440,16 @@ impl std::error::Error for OrgDeleted {}
 pub async fn bind_org(conn: &mut PgConnection, org_id: Uuid) -> sql::Result<()> {
     sql::query("SELECT set_config('app.org_id', $1, true)")
         .bind(org_id.to_string())
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
+/// Open `user_id`'s own account rows for the rest of the transaction (`app.account_user`, migration 0122), beside
+/// any workspace it is bound to. Only for the user of a verified sign-in.
+pub async fn bind_account(conn: &mut PgConnection, user_id: Uuid) -> sql::Result<()> {
+    sql::query("SELECT set_config('app.account_user', $1, true)")
+        .bind(user_id.to_string())
         .execute(conn)
         .await
         .map(|_| ())

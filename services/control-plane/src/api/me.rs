@@ -24,7 +24,6 @@ use super::utc;
 use crate::app::AppState;
 use crate::auth::HumanSession;
 use crate::auth::human::LoginProvider;
-use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
 
@@ -322,7 +321,6 @@ enum Change {
 async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<Me>, ApiError> {
     let HumanSession {
         user_id,
-        org_id,
         issuer,
         subject,
         login_provider,
@@ -336,10 +334,9 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         workspaces_created,
     ) = state
         .db()
-        .with_login(&issuer, &subject, None, move |c| {
+        .with_account(user_id, move |c| {
             Box::pin(async move {
-                // The org the identity acts in: the `users` policy checks writes against it.
-                bind_org(c, org_id).await?;
+                // The user's own account (migration 0122): their row and identities, in no workspace.
                 match change {
                     Change::None => {}
                     Change::Profile {

@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use tracing::Instrument;
 
-use super::audit_append;
+use super::account_append;
 use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::audit;
@@ -37,8 +37,8 @@ pub async fn sign_in(
     let flow = ls_flows::catalog::AUTH_SIGN_IN.start();
     let result = async {
         let session = session?;
-        let event = audit::auth_sign_in(session.user_id, session.org_id, &session.issuer);
-        audit_append(&state, session.org_id, event).await?;
+        let event = audit::auth_sign_in(session.user_id, &session.issuer);
+        account_append(&state, session.user_id, event).await?;
         Ok(StatusCode::NO_CONTENT)
     }
     .instrument(flow.span().clone())
@@ -62,8 +62,8 @@ pub async fn sign_out(
     session: HumanSession,
 ) -> Result<StatusCode, ApiError> {
     // A sign-in that entered an email code stops counting as proven.
-    crate::second_step::end(state.db(), session.org_id, session.user_id, session.sign_in).await?;
-    let event = audit::auth_sign_out(session.user_id, session.org_id, &session.issuer);
-    audit_append(&state, session.org_id, event).await?;
+    crate::second_step::end(state.db(), session.user_id, session.sign_in).await?;
+    let event = audit::auth_sign_out(session.user_id, &session.issuer);
+    account_append(&state, session.user_id, event).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -21,6 +21,36 @@ pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
 /// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
 pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
+/// Append `event` to `user`'s own account log (migration 0122, decision WA-2) inside the caller's transaction, which
+/// must have the account bound ([`crate::db::Database::with_account`] or [`crate::db::bind_account`]). Holds the
+/// account's head row lock until that transaction ends.
+pub async fn append_account(
+    c: &mut PgConnection,
+    user: Uuid,
+    event: &Event,
+) -> Result<Appended, sql::Error> {
+    let span = tracing::info_span!(
+        "audit.append_account",
+        audit.kind = event.kind.as_str(),
+        audit.outcome = event.outcome.as_str(),
+    );
+    let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
+    match ls_audit::pg::append_account_in_tx(c, user, event)
+        .instrument(flow.span().clone())
+        .instrument(span)
+        .await
+    {
+        Ok(a) => {
+            flow.ok();
+            Ok(a)
+        }
+        Err(e) => {
+            crate::flows::fail_sql(&flow, &e);
+            Err(e)
+        }
+    }
+}
+
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.
 pub async fn append(
@@ -1028,7 +1058,7 @@ fn issuer_host(issuer: &str) -> Option<Host> {
 fn auth(
     kind: Code,
     user: Uuid,
-    org_id: Uuid,
+    target: Option<Target>,
     outcome: Code,
     issuer: &str,
     reason: Option<Code>,
@@ -1043,31 +1073,33 @@ fn auth(
     Event {
         kind,
         actor: Actor::User(user),
-        target: Some(Target::Org(org_id)),
+        target,
         outcome,
         attrs,
     }
 }
 
+// The account events below (`auth.*`) go to the user's own account log ([`append_account`], decision WA-2): the
+// chain is the user's, so they name no workspace.
+
 /// `auth.sign_in`: a verified human started a session.
-pub fn auth_sign_in(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(kind::AUTH_SIGN_IN, user, org_id, outcome::OK, issuer, None)
+pub fn auth_sign_in(user: Uuid, issuer: &str) -> Event {
+    auth(kind::AUTH_SIGN_IN, user, None, outcome::OK, issuer, None)
 }
 
 /// `auth.sign_out`: the human ended the session (the client discards its tokens).
-pub fn auth_sign_out(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(kind::AUTH_SIGN_OUT, user, org_id, outcome::OK, issuer, None)
+pub fn auth_sign_out(user: Uuid, issuer: &str) -> Event {
+    auth(kind::AUTH_SIGN_OUT, user, None, outcome::OK, issuer, None)
 }
 
-/// `auth.email_code.sent|passed|failed`: the second step of a sign-in, in the user's personal org.
-/// Never records the code.
-pub fn auth_email_code(kind: Code, user: Uuid, org_id: Uuid, issuer: &str) -> Event {
+/// `auth.email_code.sent|passed|failed`: the second step of a sign-in. Never records the code.
+pub fn auth_email_code(kind: Code, user: Uuid, issuer: &str) -> Event {
     let outcome = if kind == kind::AUTH_EMAIL_CODE_FAILED {
         outcome::DENIED
     } else {
         outcome::OK
     };
-    auth(kind, user, org_id, outcome, issuer, None)
+    auth(kind, user, None, outcome, issuer, None)
 }
 
 fn on_off(on: bool) -> Code {
@@ -1079,11 +1111,11 @@ fn on_off(on: bool) -> Code {
 }
 
 /// `auth.email_code.switched`: the user turned asking for a code at every sign-in on or off.
-pub fn auth_email_code_switched(user: Uuid, org_id: Uuid, on: bool) -> Event {
+pub fn auth_email_code_switched(user: Uuid, on: bool) -> Event {
     Event {
         kind: kind::AUTH_EMAIL_CODE_SWITCHED,
         actor: Actor::User(user),
-        target: Some(Target::Org(org_id)),
+        target: None,
         outcome: outcome::OK,
         attrs: Attrs::new().code(attr::ENABLED, on_off(on)),
     }
@@ -1178,11 +1210,11 @@ pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {
 }
 
 /// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's personal org.
-pub fn email_code_switched_by_server(user: Uuid, org_id: Uuid) -> Event {
+pub fn email_code_switched_by_server(user: Uuid) -> Event {
     Event {
         kind: kind::AUTH_EMAIL_CODE_SWITCHED,
         actor: Actor::Service(ls_audit::service::SERVER_COMMAND),
-        target: Some(Target::Org(org_id)),
+        target: None,
         outcome: outcome::OK,
         attrs: Attrs::new()
             .id(attr::MEMBER_ID, user)
@@ -1217,29 +1249,24 @@ pub fn org_sign_in_rules_changed(
 }
 
 /// `auth.verify_failed`: a known user's identity was refused; `reason` is a static code.
-pub fn auth_verify_failed(user: Uuid, org_id: Uuid, issuer: &str, reason: Code) -> Event {
+pub fn auth_verify_failed(user: Uuid, issuer: &str, reason: Code) -> Event {
     auth(
         kind::AUTH_VERIFY_FAILED,
         user,
-        org_id,
+        None,
         outcome::DENIED,
         issuer,
         Some(reason),
     )
 }
 
-/// `auth.identity_linked`: a new identity was added to the user by its verified email, in their personal org.
-pub fn auth_identity_linked(
-    user: Uuid,
-    org_id: Uuid,
-    issuer: &str,
-    method: crate::auth::SignInMethod,
-) -> Event {
+/// `auth.identity_linked`: a new identity was added to the user by its verified email.
+pub fn auth_identity_linked(user: Uuid, issuer: &str, method: crate::auth::SignInMethod) -> Event {
     use crate::auth::SignInMethod;
     let mut event = auth(
         kind::AUTH_IDENTITY_LINKED,
         user,
-        org_id,
+        None,
         outcome::OK,
         issuer,
         None,
@@ -1259,7 +1286,7 @@ pub fn org_personal_created(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
     auth(
         kind::ORG_PERSONAL_CREATED,
         user,
-        org_id,
+        Some(Target::Org(org_id)),
         outcome::OK,
         issuer,
         None,

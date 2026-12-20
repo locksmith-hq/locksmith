@@ -433,7 +433,7 @@ pub(crate) async fn sign_in_gate(
     let workspace_code = verdict.email_code.unwrap_or(rules.require_email_code);
     if workspace_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
-        if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
+        if !crate::second_step::is_proven(state.db(), user.user_id, key).await?
             && (user.email_code_on
                 || org_id == user.org_id
                 || !crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)

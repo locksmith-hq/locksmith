@@ -665,3 +665,109 @@ async fn grants_outside_the_apps_places_are_neither_listed_nor_revoked() {
     .await;
     assert_eq!(m["result"]["isError"], false, "{m}");
 }
+
+#[tokio::test]
+async fn the_workspaces_limits_hold_on_the_page_on_authorize_and_on_every_call() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+    // As the paid build writes them: secrets at most view; projects at most view in production.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO hub_access_limits (org_id, levels, production_levels) \
+         VALUES ($1, '{\"secrets\": \"view\"}', '{\"projects\": \"view\"}')",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE environments SET production = true WHERE id = $1")
+        .bind(b.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+
+    let limits = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/limits")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(limits["levels"]["secrets"], "view");
+    assert_eq!(limits["production_levels"]["projects"], "view");
+
+    let consent = w
+        .as_("alice")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource={RESOURCE}"
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let secrets = consent["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["area"] == "secrets")
+        .unwrap();
+    assert_eq!(secrets["levels"], json!(["none", "view"]));
+
+    let (r, _) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"secrets": "change"}),
+        &[&a],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+    let rename = |p: &Place, name: &str| {
+        call(
+            "update_environment",
+            json!({"project_id": p.project, "environment_id": p.env, "name": name}),
+        )
+    };
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev2")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    // Production is held to its own limit, whatever the person authorized; no step-up can lift it.
+    let (st, challenge, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+    // Making a production environment counts too.
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "create_environment",
+            json!({"project_id": a.project, "name": "live", "production": true}),
+        ),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+}

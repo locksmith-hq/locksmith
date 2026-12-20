@@ -78,13 +78,13 @@ fn tool_calls(body: &Value) -> Vec<(&str, Value)> {
 
 /// Whether the person's role can grant every area level in `scopes` (a step-up they cannot grant would only send the
 /// app round in circles: the call is left to fail as a tool error instead).
-fn role_can_grant(role: Role, scopes: &[String]) -> bool {
+fn role_can_grant(role: Role, limits: &crate::hub_limits::Limits, scopes: &[String]) -> bool {
     scopes.iter().all(|s| {
         let Some((area, level)) = s.split_once(':') else {
             return true;
         };
         match (Area::parse(area), Level::parse(level)) {
-            (Some(a), Some(l)) => l.within(a.max_for(role)),
+            (Some(a), Some(l)) => l.within(a.max_for(role)) && l.within(limits.cap(a, false)),
             _ => true,
         }
     })
@@ -156,8 +156,11 @@ pub async fn check(
                 .map_err(IntoResponse::into_response)?;
             let role = role.as_deref().and_then(OrgRole::parse).map(role_of);
             // Someone no longer in the workspace authorizes nothing: the call fails as theirs does.
+            let limits = crate::hub_limits::for_org(state, conn.org_id)
+                .await
+                .map_err(IntoResponse::into_response)?;
             if let Some(role) = role
-                && role_can_grant(role, &wanted)
+                && role_can_grant(role, &limits, &wanted)
             {
                 return Err(challenge(endpoint, &conn, &wanted));
             }
@@ -245,14 +248,29 @@ mod tests {
 
     #[test]
     fn a_role_cannot_be_asked_for_more_than_it_grants() {
+        let none = crate::hub_limits::Limits::default();
         assert!(!role_can_grant(
             Role::Member,
+            &none,
             &["agent_access:change".to_owned()]
         ));
         assert!(role_can_grant(
             Role::Admin,
+            &none,
             &["agent_access:change".to_owned()]
         ));
-        assert!(role_can_grant(Role::Member, &["environment:x".to_owned()]));
+        assert!(role_can_grant(
+            Role::Member,
+            &none,
+            &["environment:x".to_owned()]
+        ));
+        // Nor for more than the workspace's limit.
+        let mut limited = crate::hub_limits::Limits::default();
+        limited.levels.insert(Area::AgentAccess, Level::View);
+        assert!(!role_can_grant(
+            Role::Owner,
+            &limited,
+            &["agent_access:change".to_owned()]
+        ));
     }
 }

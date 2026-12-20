@@ -33,6 +33,18 @@ fn cases() -> Vec<Case> {
                             "pagination": { "count": 2, "next": null } }),
             want: &[("prj_1", "api"), ("prj_2", "web")],
         },
+        // https://open-api.netlify.com/#tag/site/operation/listSitesForAccount
+        Case {
+            id: "netlify",
+            auth: "token",
+            field: "site_id",
+            path: "/api/v1/acme/sites",
+            config: &[("account", "acme")],
+            instance: None,
+            answer: json!([{ "id": "site-b", "name": "web", "account_slug": "acme" },
+                           { "id": "site-a", "name": "docs", "account_slug": "acme" }]),
+            want: &[("site-a", "docs"), ("site-b", "web")],
+        },
         // https://api-docs.render.com/reference/list-services
         Case {
             id: "render",

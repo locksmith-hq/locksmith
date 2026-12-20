@@ -255,7 +255,7 @@ async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Respo
         ids.extend(uuids_in(l));
     }
     if let Some(v) = &value {
-        collect_uuids(v, &mut ids);
+        collect_uuids(v, &kept(path), &mut ids);
     }
     if ids.is_empty() {
         return Ok(Response::from_parts(parts, Body::from(bytes)));
@@ -271,7 +271,7 @@ async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Respo
     }
     let body = match value.as_mut() {
         Some(v) => {
-            swap_uuids(v, &found, &mut leaks, "$".to_owned());
+            swap_uuids(v, &kept(path), &found, &mut leaks, "$".to_owned());
             parts.headers.remove(header::CONTENT_LENGTH);
             Body::from(serde_json::to_vec(v).map_err(|_| ApiError::bare(ProblemKind::Internal))?)
         }
@@ -316,15 +316,29 @@ const FREE_TEXT: &[&str] = &[
     "email",
 ];
 
-fn collect_uuids(v: &Value, out: &mut BTreeSet<Uuid>) {
+/// Keys whose values are another system's own: where a sync writes on the provider's side, and the provider's examples.
+/// A provider may name its things by uuid (a Netlify site), which is not a row of ours.
+const PROVIDER_TEXT: &[&str] = &["scope", "check_scope", "example"];
+
+/// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
+/// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).
+fn kept(path: &str) -> Vec<&'static str> {
+    let mut keys = [FREE_TEXT, PROVIDER_TEXT].concat();
+    if path.starts_with("/v1/connections/") && path.contains("/options/") {
+        keys.push("value");
+    }
+    keys
+}
+
+fn collect_uuids(v: &Value, kept: &[&str], out: &mut BTreeSet<Uuid>) {
     match v {
         Value::String(s) => out.extend(uuids_in(s)),
-        Value::Array(items) => items.iter().for_each(|i| collect_uuids(i, out)),
+        Value::Array(items) => items.iter().for_each(|i| collect_uuids(i, kept, out)),
         Value::Object(map) => {
             for (k, v) in map {
                 out.extend(uuids_in(k));
-                if !FREE_TEXT.contains(&k.as_str()) {
-                    collect_uuids(v, out);
+                if !kept.contains(&k.as_str()) {
+                    collect_uuids(v, kept, out);
                 }
             }
         }
@@ -332,7 +346,13 @@ fn collect_uuids(v: &Value, out: &mut BTreeSet<Uuid>) {
     }
 }
 
-fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<String>, at: String) {
+fn swap_uuids(
+    v: &mut Value,
+    kept: &[&str],
+    found: &HashMap<Uuid, String>,
+    leaks: &mut Vec<String>,
+    at: String,
+) {
     match v {
         Value::String(s) => {
             if !uuids_in(s).is_empty() {
@@ -341,7 +361,7 @@ fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<Stri
         }
         Value::Array(items) => {
             for (i, item) in items.iter_mut().enumerate() {
-                swap_uuids(item, found, leaks, format!("{at}[{i}]"));
+                swap_uuids(item, kept, found, leaks, format!("{at}[{i}]"));
             }
         }
         Value::Object(map) => {
@@ -352,8 +372,8 @@ fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<Stri
                 } else {
                     replace_uuids(&k, found, leaks, &format!("{at} (a key)"))
                 };
-                if !FREE_TEXT.contains(&key.as_str()) {
-                    swap_uuids(&mut item, found, leaks, format!("{at}.{key}"));
+                if !kept.contains(&key.as_str()) {
+                    swap_uuids(&mut item, kept, found, leaks, format!("{at}.{key}"));
                 }
                 map.insert(key, item);
             }
@@ -453,10 +473,37 @@ mod tests {
         let mut leaks = Vec::new();
         let mut v =
             serde_json::json!({ "id": a, "list": [format!("agent:{a}")], (b.to_string()): 1 });
-        swap_uuids(&mut v, &found, &mut leaks, "$".into());
+        swap_uuids(&mut v, FREE_TEXT, &found, &mut leaks, "$".into());
         assert_eq!(v["id"], "prj_AAAAAAAAAAAAAA");
         assert_eq!(v["list"][0], "agent:prj_AAAAAAAAAAAAAA");
         assert_eq!(leaks, ["$ (a key)"]);
+    }
+
+    #[test]
+    fn leaves_a_provider_s_own_ids_as_they_are() {
+        let site = "3b4c1a2d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        let ours: Uuid = "0198c0de-0000-7000-8000-000000000001".parse().unwrap();
+        let found = HashMap::from([(ours, "cnx_AAAAAAAAAAAAAA".to_owned())]);
+        let mut v = serde_json::json!({ "connection_id": ours, "scope": { "site_id": site } });
+        let mut ids = BTreeSet::new();
+        collect_uuids(&v, &kept("/v1/syncs"), &mut ids);
+        assert_eq!(ids, BTreeSet::from([ours]));
+        let mut leaks = Vec::new();
+        swap_uuids(&mut v, &kept("/v1/syncs"), &found, &mut leaks, "$".into());
+        assert!(leaks.is_empty());
+        assert_eq!(v["scope"]["site_id"], site);
+        assert_eq!(v["connection_id"], "cnx_AAAAAAAAAAAAAA");
+        // A picker's choices keep the provider's ids; elsewhere a `value` is still checked.
+        let choices = serde_json::json!({ "items": [{ "value": site, "label": "web" }] });
+        let mut ids = BTreeSet::new();
+        collect_uuids(
+            &choices,
+            &kept("/v1/connections/x/options/site_id"),
+            &mut ids,
+        );
+        assert!(ids.is_empty());
+        collect_uuids(&choices, &kept("/v1/settings"), &mut ids);
+        assert_eq!(ids.len(), 1);
     }
 
     #[test]

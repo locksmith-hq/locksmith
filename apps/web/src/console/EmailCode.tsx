@@ -254,11 +254,12 @@ export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () =
 export function NotAllowedPage({
   detail,
   signOut,
-  openPersonal,
+  openOther,
 }: {
   detail: string;
   signOut: () => void;
-  openPersonal?: () => void;
+  /** Opens another workspace the user is in, which may accept this sign-in. */
+  openOther?: () => void;
 }) {
   return (
     <CardPage title="Sign in another way" lede={detail}>
@@ -266,9 +267,9 @@ export function NotAllowedPage({
         <Button size="lg" className="w-full" onClick={signOut}>
           Sign out
         </Button>
-        {openPersonal && (
-          <Button size="lg" variant="outline" className="w-full" onClick={openPersonal}>
-            Open your personal workspace
+        {openOther && (
+          <Button size="lg" variant="outline" className="w-full" onClick={openOther}>
+            Open another workspace
           </Button>
         )}
       </div>

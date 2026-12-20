@@ -277,7 +277,7 @@ export function SignIn({
  * The page for a sign-in the workspace refuses by its method (such as one that requires single sign-on): how to sign
  * in, with a way to sign out. Undefined for any other error, which the caller handles as before.
  */
-export function refusedSignInPage(e: unknown, signOut: () => void, openPersonal?: () => void) {
+export function refusedSignInPage(e: unknown, signOut: () => void, openOther?: () => void) {
   if (problemType(e) !== METHOD_NOT_ALLOWED) return undefined;
-  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openPersonal={openPersonal} />;
+  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openOther={openOther} />;
 }

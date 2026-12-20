@@ -184,7 +184,9 @@ pub struct OrgListItem {
     /// The org's public id: the value of `X-Locksmith-Org` that selects it.
     pub id: String,
     pub name: String,
-    /// The caller's own default org.
+    /// The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
+    /// console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
+    /// every workspace made since.
     pub personal: bool,
     /// The caller's role in it.
     pub role: OrgRole,
@@ -209,10 +211,17 @@ pub struct OrgListItem {
 )]
 pub async fn list(
     State(state): State<AppState>,
-    org: OrgBinding,
+    org: Result<OrgBinding, ApiError>,
     ApiQuery(page): ApiQuery<PageParams>,
 ) -> Result<Json<Paged<OrgListItem>>, ApiError> {
     let page = page.resolve()?;
+    // A user in no workspace yet (decision WA-2) is in none: an empty list, so a console offers to create one.
+    let org = match org {
+        Err(e) if e.kind == crate::problem::Kind::NoWorkspace => {
+            return Ok(Json(Paged::keyed(Vec::new(), page)));
+        }
+        other => other?,
+    };
     let org_id = org.org_id;
     let user = org.user;
     // A self-hosted install lists its workspace alone (the request is always bound to it).
@@ -237,7 +246,7 @@ pub async fn list(
                     .execute(&mut *c)
                     .await?;
                 let rows = sql::query(
-                    "SELECT o.id, o.public_id, o.name, u.personal_org_id = o.id AS personal, m.role \
+                    "SELECT o.id, o.public_id, o.name, COALESCE(u.personal_org_id = o.id, false) AS personal, m.role \
                      FROM memberships m \
                      JOIN orgs o ON o.id = m.org_id \
                      JOIN users u ON u.id = m.user_id \
@@ -414,8 +423,9 @@ pub async fn rename(
     Ok(Json(renamed))
 }
 
-/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound team org, refused while it holds a
-/// secret and for a personal org (a request with no org selected acts in it, so it must exist).
+/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound workspace, refused while it holds a secret. Any workspace
+/// may be deleted, the first one included (one kind of workspace, decision WA-2): a request that names none then acts
+/// in another of the user's, or gets `409` no-workspace.
 ///
 /// It is a soft delete: the org is marked `deleted_at` and from then on no request can act in it
 /// ([`crate::db::Database::with_org`] refuses to bind it), so it is on nobody's list and cannot
@@ -447,14 +457,6 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let has = |query: &'static str| sql::query_scalar::<_, bool>(query).bind(org_id);
-                if has("SELECT EXISTS (SELECT 1 FROM users WHERE personal_org_id = $1)")
-                    .fetch_one(&mut *c)
-                    .await?
-                {
-                    return Err(ApiError::conflict(
-                        "a personal organization cannot be deleted",
-                    ));
-                }
                 if has("SELECT EXISTS (SELECT 1 FROM secrets WHERE org_id = $1)")
                     .fetch_one(&mut *c)
                     .await?

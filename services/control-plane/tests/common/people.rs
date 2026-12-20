@@ -2,7 +2,7 @@
 //! migrated Postgres and the whole app, with requests made as a named person.
 //!
 //! A person is their token subject: `world.as_("alice")`. A first request signs them in, which
-//! creates their user and personal org. A subject that starts with `x` has an unverified email.
+//! creates their user and first workspace. A subject that starts with `x` has an unverified email.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -164,7 +164,7 @@ impl World {
         }
     }
 
-    /// Sign `subject` in (the first request creates the user and personal org) and read them back.
+    /// Sign `subject` in (the first request creates the user and their first workspace) and read them back.
     pub async fn person(&self, subject: &str) -> Person {
         self.as_(subject)
             .get("/v1/orgs/current")
@@ -172,13 +172,13 @@ impl World {
             .expect(StatusCode::OK);
         let row = self
             .row(
-                "SELECT id, personal_org_id FROM users WHERE subject = $1",
+                "SELECT id, last_org_id FROM users WHERE subject = $1",
                 subject,
             )
             .await;
         Person {
             id: row.get("id"),
-            org: row.get("personal_org_id"),
+            org: row.get("last_org_id"),
         }
     }
 

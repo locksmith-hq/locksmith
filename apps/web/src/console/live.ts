@@ -94,6 +94,8 @@ const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...row
 export interface OrgChoice {
   id: string;
   name: string;
+  /** A personal workspace from before every workspace was one kind: shown as any other, but kept out of sight for a
+   * user who signed in through another workspace's single sign-on. */
   personal: boolean;
   role: string;
 }
@@ -122,12 +124,12 @@ export function rememberOrg(orgId: string) {
   try {
     localStorage.setItem(ORG_KEY, orgId);
   } catch {
-    // Storage can be blocked; the console then opens the personal organization.
+    // Storage can be blocked; the console then opens the first workspace the person is in.
   }
 }
 /**
  * The organization to open: the one this browser last chose if the person is still in it, else `fallback` (the
- * workspace whose single sign-on they came through), else their personal one.
+ * workspace whose single sign-on they came through), else the first one they are in.
  */
 export function chooseOrg(list: OrgChoice[], fallback: string | null = null): OrgChoice | undefined {
   let want: string | null = null;
@@ -136,9 +138,7 @@ export function chooseOrg(list: OrgChoice[], fallback: string | null = null): Or
   } catch {
     // As above.
   }
-  return (
-    list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list.find((o) => o.personal) ?? list[0]
-  );
+  return list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list[0];
 }
 /**
  * The organizations the console offers. With `workspacesOnly` (a self-hosted install with one workspace, or a person
@@ -178,8 +178,18 @@ export function switchOrg(i: number): boolean {
   const o = orgs[i];
   if (!o) return false;
   rememberOrg(o.id);
+  makeDefault(o.id);
   reopen();
   return true;
+}
+
+/**
+ * Makes the workspace the one a request that names none acts in, as an agent's MCP calls do (`PUT
+ * /v1/me/workspace`, decision WA-2). Only an explicit switch does this, not every request that names a workspace,
+ * so a second tab on another workspace never moves an agent. Best effort: the console still opens it on failure.
+ */
+function makeDefault(id: string) {
+  void api?.send("PUT", "/v1/me/workspace", { workspace: id }).catch(() => undefined);
 }
 
 let api: Client | undefined;
@@ -750,9 +760,11 @@ export const remote = {
   listMcpRulesNaming(scope: McpAccessScope) {
     return api!.listMcpRulesNaming(scope);
   },
-  /** Creates a team organization owned by the signed-in person, and opens it. */
+  /** Creates a workspace owned by the signed-in user, and opens it. */
   async createOrg(name: string) {
-    rememberOrg((await api!.createOrg(name)).id);
+    const { id } = await api!.createOrg(name);
+    rememberOrg(id);
+    makeDefault(id);
     reopen();
   },
   async renameOrg(name: string) {
@@ -774,7 +786,7 @@ export const remote = {
   async setIcon(icon: string | null) {
     await api!.setOrgIcon(icon);
   },
-  /** Deletes the organization the console is showing (the control plane refuses while it holds secrets), then opens the personal one. */
+  /** Deletes the workspace the console is showing (the control plane refuses while it holds secrets), then opens another. */
   async deleteOrg() {
     await api!.deleteOrg(currentOrg);
     try {
@@ -1563,7 +1575,6 @@ export interface SignInRules {
 }
 interface SignInRulesView extends SignInRules {
   can_send: boolean;
-  personal: boolean;
 }
 
 /** A project's or an environment's name from its id, as the console names them. */
@@ -1748,6 +1759,27 @@ export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | und
 /** True when the console talks to an API, false on sample data. */
 export const isLive = () => api !== undefined;
 
+/** One event of the signed-in user's own account log (`GET /v1/me/activity`), as the API names it. */
+export interface AccountEventView {
+  seq: number;
+  at: string;
+  kind: string;
+  outcome: string;
+  actor: string;
+  attrs: Record<string, unknown>;
+  digest: string;
+}
+/** A page of the signed-in user's account log, newest first, from `cursor` (the previous page's `next`). */
+export async function accountEvents(
+  cursor: string | null,
+): Promise<{ items: AccountEventView[]; next: string | null }> {
+  const page = await api!.send<{ items: AccountEventView[]; next?: string }>(
+    "GET",
+    `/v1/me/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+  );
+  return { items: page.items, next: page.next ?? null };
+}
+
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];
@@ -1918,8 +1950,8 @@ export async function load(
       seed.workspaces,
       own.orgs.map((o) => ({
         name: o.name,
-        org: !o.personal,
-        sub: o.personal ? "Personal" : cap(o.role),
+        org: true,
+        sub: cap(o.role),
       })),
     );
   } else put(seed.workspaces, [{ name: org.name, org: true, sub: org.region }]);
@@ -2006,7 +2038,6 @@ export async function load(
       allow_github: rules.allow_github,
       require_email_code: rules.require_email_code,
       canSend: rules.can_send,
-      personal: rules.personal,
     });
   const people = [...members]
     .sort((x, y) => Number(mine(y)) - Number(mine(x)))

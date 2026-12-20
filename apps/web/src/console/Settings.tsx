@@ -99,7 +99,7 @@ export function Settings({
   holds?: WorkspaceHold[];
   setHolds?: (items: WorkspaceHold[]) => void;
 }) {
-  const { name, org } = ws;
+  const { name } = ws;
   const r = seed.signInRules;
   const first: S = {
     name,
@@ -164,8 +164,8 @@ export function Settings({
       },
     );
   };
-  // A personal workspace has no rules of its own (User settings has the code switch), and members only read them.
-  const fixed = seed.live.on && (r.personal || !canManage);
+  // Members only read them.
+  const fixed = seed.live.on && !canManage;
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((x) => ({ ...x, [k]: v }));
   // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
@@ -224,7 +224,7 @@ export function Settings({
           <Head title="General" />
           <Card variant="panel" className="panel block" role="region" aria-label="General">
             <SettingRow
-              title={org && !selfHosted() ? "Organization name" : "Workspace name"}
+              title="Workspace name"
               about={
                 selfHosted()
                   ? "Shown in the selector at the top right."
@@ -286,10 +286,10 @@ export function Settings({
           {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
           {!selfHosted() && (
             <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-              <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
+              <h2 id="set-danger">Delete this workspace</h2>
               <p className="text-muted-foreground">
                 {seed.live.on
-                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
+                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets.`
                   : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
               </p>
               <div style={{ marginTop: 12 }}>
@@ -328,13 +328,7 @@ export function Settings({
           <Card variant="panel" className="panel block" role="region" aria-labelledby="set-methods">
             <h2 id="set-methods">Sign-in methods</h2>
             <p className="text-muted-foreground">How users sign in to this workspace. Keep at least one on.</p>
-            {fixed && (
-              <p className="text-muted-foreground">
-                {r.personal
-                  ? "Your personal workspace follows your own sign-in settings, under User settings."
-                  : "Only owners and admins change how users sign in."}
-              </p>
-            )}
+            {fixed && <p className="text-muted-foreground">Only owners and admins change how users sign in.</p>}
             {!fixed && anyLocked && (
               <p className="text-muted-foreground">Only owners turn 2FA off or let a sign-in method back in.</p>
             )}

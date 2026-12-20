@@ -270,14 +270,8 @@ async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
     assert_eq!(items.len(), 1, "only the workspace is listed: {items:?}");
     assert_eq!(items[0]["role"], json!("member"));
 
-    // Naming her hidden personal org is the same as naming an org that does not exist.
-    let mia: uuid::Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "mia",
-        )
-        .await
-        .get("personal_org_id");
+    // Naming a hidden personal org left from before decision WA-2 is the same as naming an org that does not exist.
+    let mia = legacy_personal(&w, "mia").await;
     assert_ne!(mia, workspace);
     w.as_("mia")
         .org(mia)
@@ -294,13 +288,7 @@ async fn install_every_request_acts_in_the_workspace_never_a_personal_org() {
 #[tokio::test]
 async fn install_a_member_cannot_invite_anyone_with_or_without_the_header() {
     let (w, workspace, _) = with_member().await;
-    let mia: uuid::Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "mia",
-        )
-        .await
-        .get("personal_org_id");
+    let mia = legacy_personal(&w, "mia").await;
     let outsider = json!({ "email": "outsider@evil.test", "role": "owner" });
 
     // The trial's path: no header, so it used to land in her personal org, which she owns.
@@ -335,6 +323,7 @@ async fn install_a_member_cannot_invite_anyone_with_or_without_the_header() {
 #[tokio::test]
 async fn install_an_invite_to_a_personal_org_admits_nobody() {
     let (w, _, _) = with_member().await;
+    legacy_personal(&w, "mia").await;
     // An invite made into Mia's personal org before this was closed (an older release let a member do it).
     let link = "L".repeat(43);
     w.row(
@@ -368,6 +357,7 @@ async fn install_an_invite_to_a_personal_org_admits_nobody() {
 #[tokio::test]
 async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
     let (w, _, _) = with_member().await;
+    legacy_personal(&w, "mia").await;
     // Carol got a user and a membership in Mia's personal org through an older release's hole.
     w.as_("ada").get("/v1/orgs").await.expect(StatusCode::OK);
     w.exec(
@@ -527,4 +517,20 @@ async fn install_says_when_the_release_list_could_not_be_read() {
     assert_eq!(seen.body["latest"], json!(null));
     assert_eq!(seen.body["checked_at"], json!(null));
     assert_eq!(seen.body["failed_at"], json!("1970-01-01T00:00:00Z"));
+}
+
+/// A hidden personal workspace of `subject`'s, as an install signed up before decision WA-2 left one: an org they own,
+/// named by `users.personal_org_id`. Installs no longer make these.
+async fn legacy_personal(w: &World, subject: &str) -> uuid::Uuid {
+    let org: uuid::Uuid = w
+        .row(
+            "WITH o AS (INSERT INTO orgs (name) VALUES ('Personal') RETURNING id), \
+                  m AS (INSERT INTO memberships (org_id, user_id, role) \
+                        SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = $1 RETURNING org_id) \
+             UPDATE users SET personal_org_id = (SELECT org_id FROM m) WHERE subject = $1 RETURNING personal_org_id",
+            subject,
+        )
+        .await
+        .get("personal_org_id");
+    org
 }

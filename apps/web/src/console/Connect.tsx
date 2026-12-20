@@ -162,7 +162,7 @@ export function Connect({
                   <SelectContent>
                     {orgs.map((o) => (
                       <SelectItem key={o.id} value={o.id}>
-                        {o.personal ? `${o.name} (personal)` : o.name}
+                        {o.name}
                       </SelectItem>
                     ))}
                   </SelectContent>

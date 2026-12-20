@@ -6,6 +6,7 @@
 //! [`Payload`]: typed ledger columns and names looked up by id, never a copy of an event body,
 //! so no secret value can reach an inbox or an email.
 
+pub mod account;
 pub mod delivery;
 pub mod email;
 pub mod fanout;
@@ -707,7 +708,7 @@ pub fn describe(p: &Payload) -> Described {
                 p.object_name.as_deref().unwrap_or("your account")
             ),
             format!(
-                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe and tell a workspace owner.",
+                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe.",
                 p.count.unwrap_or(0)
             ),
             Level::Urgent,

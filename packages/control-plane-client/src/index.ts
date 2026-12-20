@@ -420,7 +420,7 @@ export interface Client {
   createOrg(name: string): Promise<Org>;
   /** Owner or admin. The request is bound to `orgId` itself, whichever org the client was created with. */
   renameOrg(orgId: string, name: string): Promise<Org>;
-  /** Owner only; refused (409) while the org holds a secret, and for a personal org. */
+  /** Owner only; refused (409) while the org holds a secret. */
   deleteOrg(orgId: string): Promise<void>;
   /** The orgs the signed-in person belongs to. With the dev org header: that org alone, as owner. */
   listOrgs(): Promise<OrgMembership[]>;
@@ -782,7 +782,7 @@ export function createClient(
   c.use({
     onRequest({ request }) {
       // With a token the control plane knows the person; `orgId` then names which of their
-      // organizations to act in (it checks the membership), and none means their personal one.
+      // organizations to act in (it checks the membership), and none means the one they last opened.
       if (!cookie && !getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
       else if (orgId) request.headers.set("x-locksmith-org", orgId);
       return request;

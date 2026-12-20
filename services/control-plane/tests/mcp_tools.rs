@@ -28,6 +28,7 @@ use ls_envelope::{
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
+use sqlx_core::query::query;
 use sqlx_core::query_scalar::query_scalar;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -432,10 +433,10 @@ fn id_of(v: &Value) -> Uuid {
     v["id"].as_str().unwrap().parse().unwrap()
 }
 
-/// The org a person's first tool call created for them (their personal org).
-async fn personal_org(f: &Fixture, sub: &str) -> Uuid {
+/// The workspace a person's first tool call created for them (their first workspace).
+async fn first_org(f: &Fixture, sub: &str) -> Uuid {
     let mut c = f.pg.admin().await;
-    let org: Uuid = query_scalar("SELECT personal_org_id FROM users WHERE subject = $1")
+    let org: Uuid = query_scalar("SELECT last_org_id FROM users WHERE subject = $1")
         .bind(sub)
         .fetch_one(&mut c)
         .await
@@ -516,11 +517,11 @@ async fn two_people() -> (Fixture, Person, Person, Seed, Seed) {
     let f = start().await;
     let mut alice = Person::connect(&f, "alice").await;
     let mut bob = Person::connect(&f, "bob").await;
-    // A first call signs the person in and creates their personal org.
+    // A first call signs the person in and creates their first workspace.
     alice.call("list_projects", json!({})).await;
     bob.call("list_projects", json!({})).await;
-    let a = seed(&f, personal_org(&f, "alice").await, "a").await;
-    let b = seed(&f, personal_org(&f, "bob").await, "b").await;
+    let a = seed(&f, first_org(&f, "alice").await, "a").await;
+    let b = seed(&f, first_org(&f, "bob").await, "b").await;
     (f, alice, bob, a, b)
 }
 
@@ -814,7 +815,7 @@ async fn mcp_unverified_email_is_refused_like_the_console() {
 #[tokio::test]
 async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
     let (f, mut alice, mut bob, _a, _b) = two_people().await;
-    let org_a = personal_org(&f, "alice").await;
+    let org_a = first_org(&f, "alice").await;
     let put = |org, tool: &'static str, enabled: bool| {
         let f = &f;
         async move {
@@ -871,7 +872,7 @@ async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
 async fn mcp_initialize_records_the_client_and_never_unrevokes_it() {
     let f = start().await;
     let _first = Person::connect_as(&f, "alice", Some("client-abc")).await;
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let items = rows["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{rows}");
@@ -909,8 +910,8 @@ async fn mcp_initialize_records_the_client_and_never_unrevokes_it() {
 async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_org() {
     let (f, mut alice, mut bob, a, _b) = two_people().await;
     for (who, org) in [
-        ("alice", personal_org(&f, "alice").await),
-        ("bob", personal_org(&f, "bob").await),
+        ("alice", first_org(&f, "alice").await),
+        ("bob", first_org(&f, "bob").await),
     ] {
         let _ = who;
         for tool in ["revoke_grant", "pause_agents"] {
@@ -987,7 +988,7 @@ async fn mcp_every_call_is_audited_denied_ones_too_and_arguments_are_never_recor
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
     // The first call created the person and the org.
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     for (tool, args) in [
         (
             "revoke_grant",
@@ -1052,7 +1053,7 @@ async fn mcp_every_call_is_audited_denied_ones_too_and_arguments_are_never_recor
 #[tokio::test]
 async fn mcp_revoke_grant_is_attributed_to_the_person_and_the_call_is_audited() {
     let (f, mut alice, _bob, a, _b) = two_people().await;
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     rest(
         &f,
         "PUT",
@@ -1094,7 +1095,7 @@ async fn mcp_revoking_again_after_a_new_sign_in_cuts_that_sign_in_off() {
     };
     let mut first = Person::raw(&f, token(now_secs() - 60));
     assert_eq!(first.init_status_keep().await, StatusCode::OK);
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     let path = format!("/v1/mcp/clients/{row_id}/revoke");
@@ -1126,7 +1127,7 @@ async fn mcp_a_revoked_client_is_refused_on_the_next_call_and_on_a_fresh_initial
         .send(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}))
         .await;
     assert_eq!(s, StatusCode::OK);
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     // Another client of the same person, to prove the revoke is per client.
@@ -1155,6 +1156,37 @@ async fn mcp_a_revoked_client_is_refused_on_the_next_call_and_on_a_fresh_initial
     assert_eq!(same.init_status().await, StatusCode::UNAUTHORIZED);
     let none = Person::raw(&f, token("client-abc", None));
     assert_eq!(none.init_status().await, StatusCode::UNAUTHORIZED);
+    // Opening another workspace in the console moves where her calls act (decision WA-2): the revoke still holds
+    // there, and no fresh, unrevoked row is made for the client.
+    let mut c = f.pg.admin().await;
+    let elsewhere: Uuid = query_scalar(
+        "WITH o AS (INSERT INTO orgs (name) VALUES ('Elsewhere') RETURNING id), \
+              m AS (INSERT INTO memberships (org_id, user_id, role) \
+                    SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = 'alice' RETURNING org_id) \
+         UPDATE users SET last_org_id = (SELECT org_id FROM m) WHERE subject = 'alice' RETURNING last_org_id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    let moved = Person::raw(&f, token("client-abc", Some(signed_in)));
+    assert_eq!(moved.init_status().await, StatusCode::UNAUTHORIZED);
+    let there = rest(&f, "GET", "/v1/mcp/clients", elsewhere, Value::Null).await;
+    assert!(
+        there["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["client_id"] != "client-abc"),
+        "{there}"
+    );
+    let mut c = f.pg.admin().await;
+    query("UPDATE users SET last_org_id = $1 WHERE subject = 'alice'")
+        .bind(org)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
     // The person's other client and another person with the same client id are unaffected.
     let mut other = other;
     assert!(!other.list_tools().await.is_empty());
@@ -1213,7 +1245,7 @@ async fn admin_requests(f: &Fixture) -> Vec<wiremock::Request> {
 /// Connect `alice` as `client-abc` and revoke that client; returns `(org, revoked_client)`.
 async fn revoke_alices_client(f: &Fixture) -> (Uuid, Value) {
     let _alice = Person::connect_as(f, "alice", Some("client-abc")).await;
-    let org = personal_org(f, "alice").await;
+    let org = first_org(f, "alice").await;
     let rows = rest(f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     let revoked = rest(

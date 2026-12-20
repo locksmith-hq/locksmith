@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { current, navModel, pageRedirect, scopeHref, type NavInput } from "./nav";
+import { current, menuOf, navModel, pageRedirect, scopeHref, topIsCurrent, type NavInput } from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -39,7 +39,14 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
-  expect(tabs("secrets", "Access")).toEqual([p("access"), p("mcp"), p("members"), p("machines"), p("approvals")]);
+  expect(tabs("secrets", "Access")).toEqual([
+    p("access"),
+    p("mcp"),
+    p("members"),
+    p("production"),
+    p("machines"),
+    p("approvals"),
+  ]);
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
@@ -109,10 +116,10 @@ test("Administration: admin pages only for admins", () => {
   expect(where("projects/new")).toEqual([undefined, "Projects", "Projects"]);
 });
 
-test("Home and Notifications have no product; pages outside the menu have no place", () => {
+test("Home and Notifications have no product; the user and workspace menus' pages have no sidebar place", () => {
   expect(at("")?.section.id).toBe("home");
   expect(at("notifications")?.product).toBeUndefined();
-  for (const h of ["account", "upgrade", "switch/1", "welcome", "hub-extension"]) expect(at(h)).toBeUndefined();
+  for (const h of ["account", "switch/1", "welcome", "hub-extension"]) expect(at(h)).toBeUndefined();
 });
 
 test("every section belongs to exactly one page", () => {
@@ -223,22 +230,11 @@ test("Certificates and Administration have icons of their own", () => {
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
 
-test("Administration > Settings: one tab each for General, Authentication, Single sign-on, SCIM provisioning, Audit and Holds", () => {
-  expect(tabs("workspace", "Settings")).toEqual([
-    "#/settings",
-    "#/settings/sign-in",
-    "#/settings/sso",
-    "#/settings/scim",
-    "#/settings/audit",
-    "#/settings/holds",
-  ]);
+test("Administration > Settings: one tab each for General, Authentication (with single sign-on and SCIM) and Holds", () => {
+  expect(tabs("workspace", "Settings")).toEqual(["#/settings", "#/settings/sign-in", "#/settings/holds"]);
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
-  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on (SSO)"]);
+  expect(where("settings/sign-in")).toEqual(["Administration", "Settings", "Authentication"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
-  // A personal workspace has no holds of its own.
-  expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
-  // Its Holds address then opens General, which the console draws.
-  expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
 });
 
 test("Projects and Integrations are their own sidebar items under Notifications, at the same address", () => {
@@ -249,4 +245,80 @@ test("Projects and Integrations are their own sidebar items under Notifications,
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
   expect(at("integrations")?.product).toBeUndefined();
+});
+
+test("a page no top link names, like User settings, marks no top link, with or without a project in scope", () => {
+  for (const project of ["acme-api", undefined]) {
+    const n = navModel(input({ project }));
+    const marked = (hash: string) =>
+      n.top.filter((t) => topIsCurrent(n, current(n, hash.split("/").filter(Boolean)), t)).map((t) => t.id);
+    expect(marked("account")).toEqual([]);
+    expect(marked("welcome")).toEqual([]);
+    expect(marked("projects")).toEqual(["projects"]);
+  }
+  const n = navModel(input());
+  expect(
+    n.top.filter((t) => topIsCurrent(n, current(n, ["projects", "acme-api", "settings"]), t)).map((t) => t.id),
+  ).toEqual(["projects"]);
+});
+
+test("every page sits in exactly one tree: one sidebar item or one menu, never two and never none", () => {
+  const pages = [
+    "home",
+    "notifications",
+    "projects",
+    "projects/new",
+    "integrations",
+    "account",
+    "welcome",
+    "switch/1",
+    "upgrade",
+    "billing",
+    "activity",
+    "environments",
+    "mcp",
+    "members",
+    "members/groups",
+    "settings",
+    "settings/sign-in",
+    "access",
+    "access/agents",
+    "access/grants",
+    "access/settings",
+    "access/mcp-servers",
+    "app/certs",
+    "app/keys",
+    "secrets",
+    "sharing",
+    "sm/overview",
+    "sm/activity",
+  ];
+  for (const project of [undefined, "acme-api"])
+    for (const page of pages) {
+      // The Secret Management lobby (no project open) is drawn with no project in scope, as the console does.
+      const lobby = ["secrets", "sharing", "sm"].includes(page.split("/")[0]!);
+      const n = navModel(input({ project: lobby ? undefined : project }));
+      const route = page.split("/");
+      const h = current(n, route);
+      const homes = [
+        ...n.top.filter((t) => topIsCurrent(n, h, t)).map((t) => t.id),
+        ...(h?.product ? [h.product.id] : []),
+        ...(menuOf(route) ? [menuOf(route)!] : []),
+      ];
+      expect([project, page, homes.length]).toEqual([project, page, 1]);
+    }
+  expect(where("upgrade")).toEqual(["Administration", "Plan and billing", "Plan and billing"]);
+  expect(menuOf(["account"])).toBe("user");
+  expect(menuOf(["welcome"])).toBe("workspace");
+});
+
+test("old addresses of settings that moved open the page they act on, with their card in view", async () => {
+  const { movedSetting } = await import("./nav");
+  expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
+  // The tabs that stay, and every other page, keep their address.
+  expect(movedSetting(["settings", "sign-in"])).toBeUndefined();
+  expect(movedSetting(["settings"])).toBeUndefined();
+  expect(movedSetting(["activity"])).toBeUndefined();
 });

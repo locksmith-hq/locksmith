@@ -1502,8 +1502,8 @@ async fn audit_read_api_filters() {
     };
     post(attempt(agent, stripe)).await;
     post(json!({"kind": "relay.denied", "outcome": "no_grant", "agent_id": agent, "secret_id": other})).await;
-    // A person's sign-in, appended as the sign-in route does.
-    let event = ls_control_plane::audit::auth_sign_in(user, a, "idp.example");
+    // A sign-in event in the workspace ledger, as workspaces hold from before the account log.
+    let event = ls_control_plane::audit::auth_sign_in(user, "idp.example");
     f.pg.app_db(PoolSettings::default())
         .with_org(a, move |c| {
             Box::pin(async move { ls_control_plane::audit::append(c, a, &event).await })

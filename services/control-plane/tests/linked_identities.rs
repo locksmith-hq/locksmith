@@ -64,7 +64,7 @@ async fn a_second_provider_with_the_same_verified_email_is_the_same_person() {
     assert_eq!(second.body["user_id"], first.body["user_id"]);
     assert_eq!(second.body["login"]["kind"], json!("github"));
 
-    // One user and one personal workspace; two identities, each with how it signed in.
+    // One user and one first workspace; two identities, each with how it signed in.
     let mut c = w.pg.admin().await;
     let users: i64 = ls_control_plane::db::sql::query_scalar("SELECT count(*) FROM users")
         .fetch_one(&mut c)
@@ -89,16 +89,18 @@ async fn a_second_provider_with_the_same_verified_email_is_the_same_person() {
         ]
     );
 
-    // The link is in the person's ledger and they were told by email.
+    // The link is in the user's own account log and they were told by email.
     let user = w
-        .row(
-            "SELECT id, personal_org_id FROM users WHERE subject = $1",
-            "ada-google",
-        )
+        .row("SELECT id FROM users WHERE subject = $1", "ada-google")
         .await;
     use ls_control_plane::db::sql::Row as _;
-    let org: uuid::Uuid = user.get("personal_org_id");
-    let kinds: Vec<String> = w.ledger(org).await.into_iter().map(|(k, ..)| k).collect();
+    let user: uuid::Uuid = user.get("id");
+    let kinds: Vec<String> = w
+        .account_log(user)
+        .await
+        .into_iter()
+        .map(|(k, ..)| k)
+        .collect();
     assert!(
         kinds.contains(&"auth.identity_linked".to_owned()),
         "{kinds:?}"

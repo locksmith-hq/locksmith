@@ -1,5 +1,5 @@
 //! T1 tasks 3.1 to 3.3: the users table and its RLS, the first-login transaction (user plus
-//! personal org, idempotent and race-free), the email-verified gate and verified-email-only
+//! first workspace, idempotent and race-free), the email-verified gate and verified-email-only
 //! identity linking. Needs a Docker daemon (throwaway `postgres:18`).
 
 mod common;
@@ -8,7 +8,7 @@ use common::Pg;
 use ls_control_plane::auth::human::{HumanIdentity, LoginProvider};
 use ls_control_plane::db::{Database, sql};
 use ls_control_plane::problem::Kind;
-use ls_control_plane::users::{self, PERSONAL_ORG_NAME};
+use ls_control_plane::users;
 use uuid::Uuid;
 
 const ISSUER: &str = "https://idp.test/realms/locksmith";
@@ -46,7 +46,7 @@ fn db(pg: &Pg) -> Database {
 }
 
 #[tokio::test]
-async fn users_first_login_creates_the_user_and_a_personal_org_once() {
+async fn users_first_login_creates_the_user_and_a_first_workspace_once() {
     let pg = Pg::migrated().await;
     let db = db(&pg);
     let id = identity("sub-1", Some("ada@example.com"), true);
@@ -61,7 +61,7 @@ async fn users_first_login_creates_the_user_and_a_personal_org_once() {
 
     // The org exists under that id, is reachable through RLS with it bound, and is named.
     let name: String = db
-        .with_org(first.org_id, |c| {
+        .with_org(first.org_id.unwrap(), |c| {
             Box::pin(async move {
                 sql::query_scalar("SELECT name FROM orgs")
                     .fetch_one(c)
@@ -71,7 +71,16 @@ async fn users_first_login_creates_the_user_and_a_personal_org_once() {
         .await
         .map_err(|e: sql::Error| e)
         .unwrap();
-    assert_eq!(name, PERSONAL_ORG_NAME);
+    assert_eq!(name, "Ada's workspace");
+    // The first workspace is where the user lands, and it counts as one they created.
+    let mut c = pg.admin().await;
+    let (last, created_by): (Option<Uuid>, Option<Uuid>) = sql::query_as(
+        "SELECT u.last_org_id, o.created_by FROM users u JOIN orgs o ON o.id = u.last_org_id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!((last, created_by), (first.org_id, Some(first.user_id)));
 
     // A different person gets a different org.
     let other = users::resolve(&db, &identity("sub-2", Some("bob@example.com"), true))
@@ -239,7 +248,9 @@ async fn users_rls_isolates_users_between_orgs() {
         .await
         .unwrap();
 
-    async fn visible(db: &Database, org: Option<Uuid>) -> Vec<String> {
+    // Users sit outside every workspace (decision WA-2): bound to one user's account, the app reads that user
+    // alone; bound to a workspace, it reads the workspace's members and no one else.
+    async fn visible(db: &Database, bind: Bind) -> Vec<String> {
         macro_rules! read {
             () => {
                 |c| {
@@ -251,29 +262,35 @@ async fn users_rls_isolates_users_between_orgs() {
                 }
             };
         }
-        let rows: Result<Vec<String>, sql::Error> = match org {
-            Some(o) => db.with_org(o, read!()).await,
-            None => db.without_org(read!()).await,
+        let rows: Result<Vec<String>, sql::Error> = match bind {
+            Bind::Org(o) => db.with_org(o, read!()).await,
+            Bind::Account(u) => db.with_account(u, read!()).await,
+            Bind::Nothing => db.without_org(read!()).await,
         };
         rows.unwrap()
     }
-    assert_eq!(visible(&db, Some(a.org_id)).await, vec!["a"]);
-    assert_eq!(visible(&db, Some(b.org_id)).await, vec!["b"]);
+    enum Bind {
+        Org(Uuid),
+        Account(Uuid),
+        Nothing,
+    }
+    let (a_org, b_org) = (a.org_id.unwrap(), b.org_id.unwrap());
+    assert_eq!(visible(&db, Bind::Account(a.user_id)).await, vec!["a"]);
+    assert_eq!(visible(&db, Bind::Account(b.user_id)).await, vec!["b"]);
+    assert_eq!(visible(&db, Bind::Org(a_org)).await, vec!["a"]);
+    assert_eq!(visible(&db, Bind::Org(b_org)).await, vec!["b"]);
     assert!(
-        visible(&db, None).await.is_empty(),
-        "no org bound reads nothing"
+        visible(&db, Bind::Nothing).await.is_empty(),
+        "nothing bound reads nothing"
     );
 
-    // A request bound to org A cannot create a user (the identity is not bound), nor re-point
-    // or edit B's row.
+    // A request bound to org A cannot create a user (the identity is not bound), nor edit B's row.
     let err = db
-        .with_org(a.org_id, move |c| {
+        .with_org(a_org, move |c| {
             Box::pin(async move {
                 sql::query(
-                    "INSERT INTO users (issuer, subject, email_verified, personal_org_id) \
-                     VALUES ('i', 'forged', true, $1)",
+                    "INSERT INTO users (issuer, subject, email_verified) VALUES ('i', 'forged', true)",
                 )
-                .bind(a.org_id)
                 .execute(c)
                 .await
                 .map(|_| ())
@@ -283,10 +300,11 @@ async fn users_rls_isolates_users_between_orgs() {
         .unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("42501"), "{err}");
     let hit = db
-        .with_org(a.org_id, move |c| {
+        .with_account(a.user_id, move |c| {
             Box::pin(async move {
-                sql::query("UPDATE users SET email = 'x@example.com' WHERE id = $1")
+                sql::query("UPDATE users SET last_org_id = $2 WHERE id = $1")
                     .bind(b.user_id)
+                    .bind(a_org)
                     .execute(c)
                     .await
                     .map(|r| r.rows_affected())
@@ -296,9 +314,9 @@ async fn users_rls_isolates_users_between_orgs() {
         .map_err(|e: sql::Error| e)
         .unwrap();
     assert_eq!(hit, 0);
-    // The app role cannot delete users or change who they belong to.
+    // The app role cannot delete users.
     let err = db
-        .with_org(a.org_id, move |c| {
+        .with_account(a.user_id, move |c| {
             Box::pin(async move { sql::query("DELETE FROM users").execute(c).await.map(|_| ()) })
         })
         .await
@@ -315,17 +333,136 @@ async fn users_identity_is_unique_per_issuer_and_subject() {
         .unwrap();
     // The owner role (no RLS in the way for a superuser) cannot add a second row either.
     let mut c = pg.admin().await;
-    let org: Uuid = sql::query_scalar("SELECT personal_org_id FROM users")
+    let err =
+        sql::query("INSERT INTO users (issuer, subject, email_verified) VALUES ($1, 'same', true)")
+            .bind(ISSUER)
+            .execute(&mut c)
+            .await
+            .unwrap_err();
+    assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
+}
+
+/// Migrations 0124 and 0125 on data written before them: a user whose own workspace was named by the old column, with
+/// no last-opened one, lands there; a self-hosted install still finds its own workspace, not that older one; the setup
+/// walkthrough's old per-user track becomes `workspace`; and neither old column is left.
+#[tokio::test]
+async fn migrations_0124_and_0125_keep_where_people_land_and_the_install_workspace() {
+    use sqlx_core::executor::Executor as _;
+    use sqlx_core::sql_str::AssertSqlSafe;
+    let pg = Pg::migrated().await;
+    let mut c = pg.admin().await;
+    let run = async |c: &mut sql::PgConnection, text: String| {
+        c.execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(text)))
+            .await
+            .unwrap();
+    };
+    // The shape before 0124 (the old column and track back, no marks), as the bootstrap superuser.
+    run(
+        &mut c,
+        "ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id); \
+         DROP INDEX orgs_one_install_workspace; \
+         ALTER TABLE orgs DROP COLUMN is_install_workspace; \
+         ALTER TABLE setup_progress DROP CONSTRAINT setup_progress_track_check; \
+         ALTER TABLE setup_progress ADD CONSTRAINT setup_progress_track_check \
+             CHECK (track IN ('workspace', 'member', 'viewer', 'personal'));"
+            .to_owned(),
+    )
+    .await;
+    let own: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Ada', now() - interval '2 days') RETURNING id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let team: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Acme', now() - interval '1 day') RETURNING id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let ada: Uuid = sql::query_scalar(
+        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
+         VALUES ('https://idp.test', 'ada', 'ada@acme.test', true, $1) RETURNING id",
+    )
+    .bind(own)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query("INSERT INTO setup_progress (org_id, user_id, track) VALUES ($1, $2, 'personal')")
+        .bind(own)
+        .bind(ada)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    // In the team workspace Ada has both the old track and `workspace`: the old row goes, kept in `deleted_rows`.
+    sql::query(
+        "INSERT INTO setup_progress (org_id, user_id, track, chapter) \
+         VALUES ($1, $2, 'personal', 1), ($1, $2, 'workspace', 3)",
+    )
+    .bind(team)
+    .bind(ada)
+    .execute(&mut c)
+    .await
+    .unwrap();
+
+    // The upgrade, as the migration runner applies it: each file in one transaction.
+    for file in [
+        include_str!("../migrations/0124_drop_personal_org_id.sql"),
+        include_str!("../migrations/0125_install_workspace_mark.sql"),
+    ] {
+        run(&mut c, format!("BEGIN; {file} COMMIT;")).await;
+    }
+
+    let last: Option<Uuid> = sql::query_scalar("SELECT last_org_id FROM users WHERE id = $1")
+        .bind(ada)
         .fetch_one(&mut c)
         .await
         .unwrap();
-    let err = sql::query(
-        "INSERT INTO users (issuer, subject, email_verified, personal_org_id) VALUES ($1, 'same', true, $2)",
+    assert_eq!(last, Some(own), "Ada still lands in her own workspace");
+    let install: Option<Uuid> = sql::query_scalar("SELECT install_workspace()")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(
+        install,
+        Some(team),
+        "the install's workspace is not Ada's own"
+    );
+    let track: String =
+        sql::query_scalar("SELECT track FROM setup_progress WHERE org_id = $1 AND user_id = $2")
+            .bind(own)
+            .bind(ada)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(track, "workspace");
+    let team_rows: Vec<(String, i16)> = sql::query_as(
+        "SELECT track, chapter FROM setup_progress WHERE org_id = $1 AND user_id = $2",
     )
-    .bind(ISSUER)
-    .bind(org)
-    .execute(&mut c)
+    .bind(team)
+    .bind(ada)
+    .fetch_all(&mut c)
     .await
-    .unwrap_err();
-    assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
+    .unwrap();
+    assert_eq!(
+        team_rows,
+        vec![("workspace".to_owned(), 3)],
+        "the existing workspace row stays"
+    );
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE table_name = 'setup_progress' AND org_id = $1",
+    )
+    .bind(team)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1, "the removed row is kept");
+    let left: i64 = sql::query_scalar(
+        "SELECT count(*) FROM information_schema.columns \
+         WHERE (table_name, column_name) IN (('users', 'personal_org_id'), ('orgs', 'legacy_personal'))",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
 }

@@ -326,6 +326,25 @@ pub fn render(
     time_zone: Option<&str>,
     console_url: Option<&str>,
 ) -> Rendered {
+    render_for(p, workspace, Some(workspace), time_zone, console_url)
+}
+
+/// An email about the user's own account, in no workspace (decision WA-2): the header says "Your account" and there
+/// is no Workspace row.
+pub fn render_account(p: &Payload, time_zone: Option<&str>, console_url: Option<&str>) -> Rendered {
+    render_for(p, ACCOUNT_HEADER, None, time_zone, console_url)
+}
+
+/// What an account email names in place of a workspace.
+const ACCOUNT_HEADER: &str = "Your account";
+
+fn render_for(
+    p: &Payload,
+    workspace: &str,
+    workspace_row: Option<&str>,
+    time_zone: Option<&str>,
+    console_url: Option<&str>,
+) -> Rendered {
     let Described {
         title,
         body,
@@ -338,7 +357,10 @@ pub fn render(
         ActorType::Service => "Locksmith",
         _ => a.name.as_str(),
     });
-    let mut rows = vec![("Workspace".to_owned(), workspace.to_owned())];
+    let mut rows: Vec<(String, String)> = workspace_row
+        .map(|w| ("Workspace".to_owned(), w.to_owned()))
+        .into_iter()
+        .collect();
     if let Some(by) = by {
         rows.push(("By".to_owned(), by.to_owned()));
     }

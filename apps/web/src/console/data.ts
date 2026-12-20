@@ -23,7 +23,7 @@ export const policies: { items: PolicyState[] } = {
   ],
 };
 
-/** Production access on one project beyond its managers, as the Environments page lists it. */
+/** Production access on one project beyond its managers, as its Access > Production access tab lists it. */
 export interface ProductionGrant {
   id: string;
   /** The member's email, or the group's id (groups are Team). */
@@ -548,10 +548,12 @@ export const extras: Product[] = [
   },
 ];
 
-/** A workspace is an account: personal, or an organization's. Its icon (the company logo, say) is an uploaded image. */
+/**
+ * A workspace is the account (decision WA-1): it holds the plan, the members and the data. There is one kind (WA-2).
+ * Its icon (the company logo, say) is an uploaded image.
+ */
 export interface Workspace {
   name: string;
-  org: boolean;
   sub: string;
   /** An image as a data URL, once one is uploaded. */
   icon?: string;
@@ -559,8 +561,8 @@ export interface Workspace {
   region?: string;
 }
 export const workspaces: Workspace[] = [
-  { name: "Tomer", org: false, sub: "Personal" },
-  { name: "Acme", org: true, sub: "5 members · 2 teams" },
+  { name: "Tomer's workspace", sub: "Owner" },
+  { name: "Acme", sub: "5 members · 2 teams" },
 ];
 export interface Member {
   name: string;
@@ -599,6 +601,11 @@ export const account: {
   signInMethods?: { kind: string; name: string; email: string | null; current: boolean }[];
   /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
   userId?: string;
+  /**
+   * Workspaces the user created and still owns, and the most they may create (`GET /v1/me`; `max` null when nothing
+   * limits it). Workspaces they were invited to never count.
+   */
+  workspaces?: { created: number; max: number | null };
   email?: string;
 } = {
   login: { kind: "google", name: "Google" },
@@ -606,11 +613,13 @@ export const account: {
     { kind: "google", name: "Google", email: "sam@acme.example", current: true },
     { kind: "github", name: "GitHub", email: "sam@acme.example", current: false },
   ],
+  // Sample data: both sample workspaces were created by the viewer, under the hosted service's limit of 3.
+  workspaces: { created: 2, max: 3 },
 };
 
 /**
  * How people sign in to the open workspace (`GET /v1/orgs/current/sign-in-rules`). `canSend`: this Locksmith can send
- * email, so a code can be required. `personal`: a personal workspace has no rules of its own.
+ * email, so a code can be required.
  */
 export const signInRules = {
   allow_password: true,
@@ -618,7 +627,6 @@ export const signInRules = {
   allow_github: true,
   require_email_code: false,
   canSend: true,
-  personal: false,
 };
 
 export const members: Member[] = [
@@ -760,6 +768,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["access", "Agent access", "s_terminal", "Access"],
     ["mcp", "MCP tools", "token", "Access"],
     ["members", "Members", "sessions", "Access"],
+    ["production", "Production access", "lock", "Access"],
     ["machines", "Machines", "run", "Access"],
     ["approvals", "Approvals", "token", "Access"],
     ["activity", "Activity", "doc", "Observe"],

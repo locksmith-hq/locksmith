@@ -1,3 +1,4 @@
+import { AccountActivity } from "./AccountActivity";
 import { DocsLink } from "./docs";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { ImportSecrets } from "./ImportSecrets";
@@ -64,9 +65,6 @@ import { InviteUsers, type InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
-import { CopyButton } from "@locksmith-hq/ui/copy-button";
-import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
@@ -75,7 +73,8 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { current, navModel, pageRedirect, scopeHref } from "./nav";
+import { GroupPage } from "./GroupPage";
+import { current, menuOf, movedSetting, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
   DetailTrail,
@@ -112,7 +111,7 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
-import { ProjectEnvironments } from "./ProjectEnvironments";
+import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
@@ -121,10 +120,12 @@ import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Diagnostics } from "./Diagnostics";
 import { Grants } from "./Grants";
+import { AgentKey, NewAgent } from "./NewAgent";
 import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { GatewaySettings } from "./GatewaySettings";
+import { PaidAction } from "./PaidAction";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
 import { GitHubMark, GoogleG } from "./SignIn";
 import { AvatarUpload, PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
@@ -185,10 +186,7 @@ import {
   planOf as limitsOf,
   livePlan,
   useLocked,
-  bestPlan,
   offersUpgrade,
-  salesLink,
-  workspaceCap,
   type PlanId,
 } from "./plans";
 import { PRODUCT_ICON } from "./pages/platformNotify";
@@ -353,10 +351,13 @@ function Selector({
   className,
   title,
   summary,
+  current,
   children,
 }: {
   className?: string;
   title: string;
+  /** The open page belongs to this menu (User settings to the user menu): it is marked like a sidebar link. */
+  current?: boolean;
   summary: React.ReactNode;
   children: (shut: () => void) => React.ReactNode;
 }) {
@@ -365,7 +366,7 @@ function Selector({
     <div className={className ? `ws ${className}` : "ws"}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" className="org" title={title}>
+          <Button variant="ghost" className="org" title={title} aria-current={current ? "page" : undefined}>
             {summary}
           </Button>
         </PopoverTrigger>
@@ -583,6 +584,7 @@ function Account({
           </SettingRow>
         </div>
       </Card>
+      <AccountActivity />
       <EmailCodeDialog
         api={signInCodes()}
         open={codeRetry !== null}
@@ -660,46 +662,29 @@ const Loader = () => (
 );
 
 /** Picks who the console is working for: one person, or an organization with members and teams. */
-/** Said where a workspace would be added once the plan's limit is reached, with the way past it. */
-function WorkspaceLimit({ limit }: { limit: { best: PlanId; cap: number } }) {
+/**
+ * Shown on the Create a workspace page (opened by its address) once the user has created as many as one user may
+ * (decision WA-3, on any plan); the workspace menu just leaves out New workspace instead.
+ */
+function WorkspaceLimit({ cap }: { cap: number }) {
   return (
     <p className="text-muted-foreground">
-      {limit.best === "Free" ? (
-        <>
-          The Free plan has {plural(limit.cap, "workspace")}. <a href="#/upgrade">Upgrade</a> for up to{" "}
-          {workspaceCap("Team")}.
-        </>
-      ) : (
-        <>
-          The {limit.best} plan has up to {limit.cap} workspaces.
-          {salesLink() && (
-            <>
-              {" "}
-              <a href={salesLink()}>Talk to us</a> for more.
-            </>
-          )}
-        </>
-      )}
+      You have created {plural(cap, "workspace")}, the most one user can create. Workspaces you were invited to
+      don&apos;t count. To create another, delete one you no longer use or hand it over to another owner.
     </p>
   );
 }
 
-function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: number } | null }) {
+function Workspace({ at, limit, current }: { at: number; limit: number | null; current?: boolean }) {
   const w = seed.workspaces[at]!;
   return (
     <Selector
       title="Switch workspace"
+      current={current}
       summary={
         <>
           <WorkspaceIcon w={w} />
-          <span>
-            {w.name}
-            {/* The personal workspace is called "Personal" by the API: no need to say it twice. */}
-            {/* A self-hosted install has one workspace: what kind it is says nothing there. */}
-            {!selfHosted() && w.name !== (w.org ? "Organization" : "Personal") && (
-              <small>{w.org ? "Organization" : "Personal"}</small>
-            )}
-          </span>
+          <span>{w.name}</span>
           <Chevrons />
         </>
       }
@@ -727,11 +712,8 @@ function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: numb
               {i === at && <Check />}
             </Button>
           ))}
-          {limit ? (
-            <div className="ws-limit">
-              <WorkspaceLimit limit={limit} />
-            </div>
-          ) : (
+          {/* At the limit the menu just leaves out New workspace: no note about it (owner, 2026-12-20). */}
+          {limit === null && (
             <a href="#/welcome" onClick={shut}>
               <span className="av grid size-10 place-items-center rounded-[11px] bg-muted text-[15px] font-bold text-muted-foreground [&_svg]:size-[18px]">
                 <Icon name="plus" />
@@ -854,11 +836,10 @@ export function Console() {
   const [planOf, setPlanOf] = useState<PlanId[]>(() =>
     seed.live.on ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free")) : ["Free", "Team"],
   );
-  // The account's best plan sets how many workspaces it may have (Free 1, Team 3, Enterprise by arrangement). The API
-  // does not count workspaces, so on a real workspace with no plan catalog (self-hosted) nothing limits them.
-  const best = bestPlan(planOf);
-  const wsCap = seed.live.on && !paid.plans ? null : workspaceCap(best);
-  const wsLimit = wsCap !== null && seed.workspaces.length >= wsCap ? { best, cap: wsCap } : null;
+  // A user creates at most a few workspaces on any plan (decision WA-3, `GET /v1/me`); invites never count. With no
+  // limit (self-hosted, or a server that sets none) nothing stops a new one.
+  const created = seed.account.workspaces;
+  const wsLimit = created && created.max !== null && created.created >= created.max ? created.max : null;
   const gate = gateOf(route); // the feature this address needs, when it is not in every plan
   const Billing = paid.billing ?? PlanAndBilling; // the billing module replaces the open page when a build has it
   const [viewerAt, preview] = useState(0);
@@ -942,6 +923,15 @@ export function Console() {
     )
       location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
+  // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
+  // it named is brought into view there.
+  const [settingsFocus, setSettingsFocus] = useState<string>();
+  useEffect(() => {
+    const moved = movedSetting(route);
+    if (!moved) return;
+    setSettingsFocus(moved.focus);
+    location.replace(moved.href);
+  }, [page, route[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
   const spaces = seed.live.on
@@ -949,7 +939,9 @@ export function Console() {
     : seed.spaces;
   const items = (product ? spaces[product]! : []).filter(
     ([t]) =>
-      !proj || !["members", "machines", "environments", "settings"].includes(t) || acl.roleIn(proj.id) === "Admin",
+      !proj ||
+      !["members", "production", "machines", "environments", "settings"].includes(t) ||
+      acl.roleIn(proj.id) === "Admin",
   );
   const tab = (product === "access" ? route[1] : route[2]) ?? items[0]?.[0] ?? "";
   // One sidebar for the whole console (change u1-console-navigation): products with their pages, a page's sections as tabs.
@@ -964,8 +956,6 @@ export function Console() {
     billing: !selfHosted() || !!paid.billing,
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
-    // A personal workspace has no holds of its own.
-    holds: !(seed.live.on && seed.signInRules.personal),
   });
   const here = current(nav, route);
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
@@ -996,7 +986,7 @@ export function Console() {
       admin: s !== "all" && acl.roleIn(s) === "Admin",
       tabs: (spaces.secrets ?? [])
         .map(([t]) => t)
-        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "machines"].includes(t)),
+        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "production", "machines"].includes(t)),
     });
     if (to && to !== location.hash) location.hash = to;
   };
@@ -1185,14 +1175,7 @@ export function Console() {
             <SidebarMenuItem key={t.id}>
               {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
               <SidebarMenuButton asChild tooltip={t.label}>
-                <a
-                  href={t.href}
-                  aria-current={
-                    here?.section === t || (t.id === "projects" && here?.page === nav.projectSettings)
-                      ? "page"
-                      : undefined
-                  }
-                >
+                <a href={t.href} aria-current={topIsCurrent(nav, here, t) ? "page" : undefined}>
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
@@ -1269,6 +1252,7 @@ export function Console() {
       <div className="side-foot mt-auto flex flex-col gap-3">
         <Selector
           className="user"
+          current={menuOf(route) === "user"}
           title={`${viewerRow().name}, your account`}
           summary={
             <>
@@ -1426,7 +1410,7 @@ export function Console() {
                 <PageSearch entries={searchEntries(nav, { planned: !selfHosted() })} />
                 <AnnouncementMenu />
                 <NoticeMenu />
-                <Workspace at={at} limit={wsLimit} />
+                <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />
               </div>
             </header>
             <TabBusy value={loaded.where !== where}>
@@ -1514,7 +1498,7 @@ export function Console() {
                       ) : tab === "grants" ? (
                         <Grants key={route[2] ?? ""} db={db} />
                       ) : tab === "settings" ? (
-                        <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                        <GatewaySettings db={db} owner={viewer.role === "Owner"} admin={isAdmin} />
                       ) : (
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
@@ -1561,7 +1545,7 @@ export function Console() {
                     ) : page === "settings" ? (
                       <Settings
                         key={ws.name}
-                        // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                        // The tab the nav opened, so the content matches the highlighted tab.
                         tab={here?.page.id === "settings" ? here.section.id : "general"}
                         ws={ws}
                         say={say}
@@ -1569,6 +1553,8 @@ export function Console() {
                         canLoosen={viewer.role === "Owner"}
                         holds={holds}
                         setHolds={changeHolds}
+                        focus={settingsFocus}
+                        onFocused={() => setSettingsFocus(undefined)}
                       />
                     ) : page === "integrations" ? (
                       seed.live.on ? (
@@ -1599,6 +1585,8 @@ export function Console() {
                         canManage={isAdmin}
                         viewerEmail={viewer.email}
                       />
+                    ) : page === "members" && route[1] === "groups" && route[2] ? (
+                      <GroupPage key={route[2]} id={decodePart(route[2])} />
                     ) : page === "members" ? (
                       <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                     ) : page === "account" ? (
@@ -1615,20 +1603,19 @@ export function Console() {
                         }}
                       />
                     ) : page === "welcome" ? (
-                      wsLimit ? (
+                      wsLimit !== null ? (
                         <section>
                           <Head title="Create a workspace" />
-                          <WorkspaceLimit limit={wsLimit!} />
+                          <WorkspaceLimit cap={wsLimit} />
                         </section>
                       ) : (
                         <Welcome
                           create={(w) =>
                             write(
-                              // A person has one personal workspace; what they can add is an organization.
-                              (r) =>
-                                w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace"),
+                              (r) => r.createOrg(w.name),
                               () => {
                                 seed.workspaces.push(w);
+                                if (seed.account.workspaces) seed.account.workspaces.created += 1;
                                 setPlanOf((x) => [...x, "Free"]);
                                 setAt(seed.workspaces.length - 1);
                               },
@@ -1642,7 +1629,7 @@ export function Console() {
                       // open them lands on Home, as before, rather than being told the page does not exist.
                       <NotFound />
                     ) : (
-                      <Hub db={db} org={ws.org} name={ws.name} />
+                      <Hub db={db} name={ws.name} />
                     )}
                   </UnderTabs.Provider>
                 </DetailTrail.Provider>
@@ -1661,7 +1648,7 @@ export function Console() {
         </SheetContent>
       </Sheet>
       {isAdmin ? (
-        <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />
+        <OnboardingDock workspace={ws.name} db={db} onHeight={setOnbHeight} />
       ) : (
         <MemberOnboarding
           workspace={ws.name}
@@ -1719,24 +1706,13 @@ function MemberOnboarding({
 }
 
 /** Onboarding for owners and admins, on every page; it reads the whole workspace, not only the project in scope. */
-function OnboardingDock({
-  workspace,
-  org,
-  db,
-  onHeight,
-}: {
-  workspace: string;
-  org: boolean;
-  db: Db;
-  onHeight: (px: number) => void;
-}) {
+function OnboardingDock({ workspace, db, onHeight }: { workspace: string; db: Db; onHeight: (px: number) => void }) {
   const steps = useOnboardingSteps({
     workspace,
     secrets: db.secrets,
     agents: db.agents,
     sessions: db.sessions.length,
     members: seed.members,
-    org,
   });
   return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
 }
@@ -1757,12 +1733,12 @@ function ConnectionPill({ status }: { status?: seed.ConnectionStatus }) {
   return <Pill tone={tone}>{label}</Pill>;
 }
 
-function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
+function Hub({ db, name }: { db: Db; name: string }) {
   const { project } = useScope();
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
     <section className="hub">
-      <Head title={org ? `${name} home` : "Your home"} />
+      <Head title={`${name} home`} />
       <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
@@ -2471,44 +2447,35 @@ function SignInTo({ at, from, signIn }: { at: number; from: string; signIn: (i: 
   );
 }
 
-const WHO = ["Personal", "Organization"];
 function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => void }) {
   const [name, setName] = useState("");
-  const [who, setWho] = useState(0);
   return (
     <form
       className="welcome"
       onSubmit={(e) => {
         e.preventDefault();
-        create({ name: name.trim(), org: who === 1, sub: who === 1 ? "1 member · 0 teams" : "Personal" });
+        create({ name: name.trim(), sub: "Owner" });
         location.hash = "#/home";
       }}
     >
       <Head title="Create a workspace" />
-      <ToggleGroup type="single" value={String(who)} aria-label="Who is this workspace for">
-        {WHO.map((w, i) => (
-          <ToggleGroupItem key={w} size="sm" value={String(i)} onClick={() => setWho(i)}>
-            {w}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <div
-        className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4"
-        style={{ margin: "16px 0 20px", gridTemplateColumns: "auto 1fr" }}
-      >
-        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-          {who === 0 ? "Workspace name" : "Organization name"}
+      <div className="add grid items-end gap-4" style={{ margin: "16px 0 20px", gridTemplateColumns: "auto 1fr" }}>
+        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+          Workspace name
           <Input
             required
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={who === 0 ? "Tomer" : "Acme"}
+            placeholder="Acme"
+            maxLength={100}
             autoComplete="off"
           />
         </Label>
       </div>
-      <Button type="submit">Create workspace</Button>
+      <Button type="submit" disabled={!name.trim()}>
+        Create workspace
+      </Button>
     </form>
   );
 }
@@ -3054,7 +3021,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           () => (made.avatar = avatar),
           (err: unknown) => warn(`Created ${id}, but its picture was not saved: ${(err as Error).message}`),
         );
-      // Then who can open it; a refusal leaves the project made, and its Members page can finish the job.
+      // Then its access; a refusal leaves the project made, and its Members page can finish the job.
       if (access && picks.length)
         await access
           .apply(id, picks)
@@ -3137,14 +3104,14 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </Label>
             <div className="flex flex-col gap-1.5 text-[13px] leading-5">
               <span className="flex items-center gap-2 font-semibold text-foreground">
-                Who can open it <GateBadge feature="groups" />
+                Access <GateBadge feature="groups" />
               </span>
               {access ? (
                 <access.Picker value={picks} onChange={setPicks} disabled={busy} />
               ) : (
                 <span className="text-muted-foreground">
-                  Everyone in the workspace.
-                  {groupsLocked && " With groups and project roles, choose users and groups and the role each gets."}
+                  Everyone in the workspace has access.
+                  {groupsLocked && " Upgrade for groups and project roles to choose who has access and their role."}
                 </span>
               )}
             </div>
@@ -3234,6 +3201,8 @@ function Projects({
   return (
     <section>
       <Head title={all ? "Projects" : "Secret Management"}>
+        {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
+        {all && acl.isAdmin && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
         {acl.isAdmin && (
           <Button
             type="button"
@@ -3373,6 +3342,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     );
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
+  if (tab === "production") return <ProjectProductionAccess p={p} />;
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
     return <Soon id="secrets" tab={tab} project={id} sub={envParam} say={db.say} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
@@ -4442,28 +4412,6 @@ export function Agents({ db }: { db: Db }) {
         },
       ),
     );
-  const create = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name"))
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, "-");
-    const description = String(f.get("description"));
-    write(
-      (r) => r.createAgent(name, description),
-      (secret) => {
-        db.setAgents((as) => [
-          { name, description, icon: "s_terminal", machine: "not enrolled yet", enrolled: NOW, lastSeen: NOW },
-          ...as,
-        ]);
-        setEnroll(secret ?? null);
-        setOnce(name);
-        setAdding(false);
-      },
-      warn,
-    );
-  };
   const grantsOf = (name: string) => db.secrets.filter((s) => s.grants.some((g) => g.agent === name));
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
@@ -4524,69 +4472,12 @@ export function Agents({ db }: { db: Db }) {
           </Button>
         ) : null}
       </Head>
-      {/* A form, so it opens in a centred modal rather than pushing the list down. */}
-      {adding && (
-        <Modal onClose={() => setAdding(false)}>
-          <form className="contents" onSubmit={create} aria-label="New agent">
-            <ModalHeader>
-              <ModalTitle>New agent</ModalTitle>
-              <ModalDescription>
-                A service agent, such as a CI job. It gets an access key to sign in with and only the secrets you grant
-                it.
-              </ModalDescription>
-            </ModalHeader>
-            <ModalBody className="grid content-start gap-4">
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Name
-                <Input name="name" required autoFocus placeholder="ci-deploy" autoComplete="off" spellCheck={false} />
-              </Label>
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Description
-                <Input name="description" placeholder="Deploys acme-api from GitHub Actions" autoComplete="off" />
-              </Label>
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Create agent</Button>
-            </ModalFooter>
-          </form>
-        </Modal>
-      )}
+      {/* A form in steps, so it opens in a centred modal rather than pushing the list down. */}
+      {adding && <NewAgent db={db} onClose={() => setAdding(false)} />}
       {once && (
         <Card variant="panel" className="panel once block" role="status">
           <h2>Connect {once} now</h2>
-          <p>
-            Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
-            cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
-            instead.
-          </p>
-          <p className="muted">
-            No <code>smith</code> there yet? Download it for that machine's platform from a{" "}
-            <a className="ls-link" href={SMITH_RELEASES} target="_blank" rel="noreferrer">
-              Locksmith release
-            </a>
-            , check it against the release's signed <code>manifest.json</code>, and put it on the <code>PATH</code>.
-          </p>
-          <CodeBlock size="sm" className="mb-3">
-            <CodeBlockContent language="bash">{agentLoginCommand(agentAddresses())}</CodeBlockContent>
-            <CodeBlockActions>
-              <CodeBlockCopyButton value={agentLoginCommand(agentAddresses())} />
-            </CodeBlockActions>
-          </CodeBlock>
-          {/* Blocked in Session Replay: the agent's access key. */}
-          <InputGroup data-sentry-block>
-            <InputGroupInput
-              readOnly
-              aria-label={`Access key for ${once}`}
-              className="font-mono text-xs"
-              value={enroll ?? "lse_sample_not_a_real_secret"}
-            />
-            <InputGroupAddon align="inline-end">
-              <CopyButton value={enroll ?? ""} label="access key" disabled={!enroll} />
-            </InputGroupAddon>
-          </InputGroup>
+          <AgentKey name={once} secret={enroll} />
           <Button
             variant="outline"
             size="sm"

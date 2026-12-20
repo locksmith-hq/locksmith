@@ -41,9 +41,9 @@ you signed in this time:
 
 - a workspace that **requires single sign-on** refuses your Google sign-in and asks for single sign-on, even though
   it is the same account;
-- your personal workspace, and workspaces that accept Google, open with either.
+- workspaces that accept Google open with either.
 
-So adding a personal way in never gets around a company's rules, and a company's identity provider never takes over
+So adding your own way in never gets around a company's rules, and a company's identity provider never takes over
 an account on an address it has not proved.
 
 ## Email changes

@@ -35,7 +35,7 @@ For GitHub, ask for the `user:email` scope: Locksmith needs your verified primar
 Owners and admins choose which ways to sign in their workspace accepts, under **Administration > Settings >
 Authentication**. A workspace looks at how you signed in this time, not at the other ways your account has: if Acme
 accepts only GitHub, you open Acme after a GitHub sign-in, and a Google sign-in is refused there even though it is the
-same account. Your personal workspace accepts every way.
+same account. A new workspace accepts every way until its owners change that.
 
 A workspace can also require [two-factor authentication (2FA)](two-factor-authentication.md), and on Enterprise,
 [single sign-on](single-sign-on.md#5-try-it-then-require-it).

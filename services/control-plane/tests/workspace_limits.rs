@@ -35,7 +35,15 @@ impl Mailer for Outbox {
 async fn one_person_owns_at_most_the_capped_number_of_workspaces() {
     let w = World::start_with(|s| s.with_max_owned_workspaces(2)).await;
     let ada = w.person("ada").await;
-    // Personal is the first; one more is allowed.
+    // The first workspace, made at sign-up, counts; one more is allowed.
+    let me = w.as_("ada").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(
+        (
+            &me.body["workspaces_created"],
+            &me.body["max_created_workspaces"]
+        ),
+        (&json!(1), &json!(2))
+    );
     w.as_("ada")
         .post("/v1/orgs", json!({ "name": "Acme" }))
         .await
@@ -50,6 +58,8 @@ async fn one_person_owns_at_most_the_capped_number_of_workspaces() {
         "{:?}",
         refused.body
     );
+    let me = w.as_("ada").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["workspaces_created"], json!(2));
     // A workspace someone else owns, where ada is only a member, does not count.
     let ben = w.person("ben").await;
     w.plant(ben.org, ada.id, "member").await;
@@ -57,6 +67,69 @@ async fn one_person_owns_at_most_the_capped_number_of_workspaces() {
         .post("/v1/orgs", json!({ "name": "Ben's" }))
         .await
         .expect(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn invites_never_count_even_once_the_invited_user_owns_the_workspace() {
+    let w = World::start_with(|s| s.with_max_owned_workspaces(2)).await;
+    let ada = w.person("ada").await;
+    let ben = w.person("ben").await;
+    let cy = w.person("cy").await;
+    // Ben and Cy hand ada ownership of the workspaces they created: she still created only her first one.
+    w.plant(ben.org, ada.id, "owner").await;
+    w.plant(cy.org, ada.id, "owner").await;
+    let me = w.as_("ada").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["workspaces_created"], json!(1));
+    w.as_("ada")
+        .post("/v1/orgs", json!({ "name": "Acme" }))
+        .await
+        .expect(StatusCode::CREATED);
+    // Ben created his first workspace and still owns it: it counts for him, not for ada.
+    let me = w.as_("ben").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["workspaces_created"], json!(1));
+}
+
+#[tokio::test]
+async fn a_deleted_or_handed_over_workspace_frees_its_place() {
+    let w = World::start_with(|s| s.with_max_owned_workspaces(2)).await;
+    let ada = w.person("ada").await;
+    let ben = w.person("ben").await;
+    let made = w
+        .as_("ada")
+        .post("/v1/orgs", json!({ "name": "Acme" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let acme = w.pg.internal_id(made.body["id"].as_str().unwrap()).await;
+    // Handed to ben, who becomes its owner, and ada leaves it: no longer one ada owns.
+    w.plant(acme, ben.id, "owner").await;
+    w.exec(
+        "DELETE FROM memberships WHERE org_id = $1 AND user_id = $2",
+        &[acme, ada.id],
+    )
+    .await;
+    let me = w.as_("ada").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["workspaces_created"], json!(1));
+    let made = w
+        .as_("ada")
+        .post("/v1/orgs", json!({ "name": "Acme two" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let two = w.pg.internal_id(made.body["id"].as_str().unwrap()).await;
+    // A deleted workspace frees its place too.
+    w.exec("UPDATE orgs SET deleted_at = now() WHERE id = $1", &[two])
+        .await;
+    w.as_("ada")
+        .post("/v1/orgs", json!({ "name": "Acme three" }))
+        .await
+        .expect(StatusCode::CREATED);
+    // Who created a workspace never changes.
+    let mut c = w.pg.admin().await;
+    let changed = ls_control_plane::db::sql::query("UPDATE orgs SET created_by = $1 WHERE id = $2")
+        .bind(ben.id)
+        .bind(ada.org)
+        .execute(&mut c)
+        .await;
+    assert!(changed.is_err(), "created_by changed");
 }
 
 #[tokio::test]

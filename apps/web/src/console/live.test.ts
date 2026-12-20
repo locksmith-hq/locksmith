@@ -9,7 +9,6 @@ import {
   targetName,
   chooseOrg,
   openableOrgs,
-  visibleOrgs,
   hasOlderEvents,
   load,
   pollingAllowed,
@@ -223,7 +222,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
   await load(api, "o1", { name: "Ada Lovelace", email: "ada@real.example" });
 
   expect(seed.workspaces).toEqual([
-    { name: "Real Org", org: true, sub: "eu", region: "eu", icon: "data:image/png;base64,iVBORw0KGgo=" },
+    { name: "Real Org", sub: "eu", region: "eu", icon: "data:image/png;base64,iVBORw0KGgo=" },
   ]);
   expect(seed.projects.map((p) => [p.id, p.description, p.envs])).toEqual([["shop", "The shop", ["prod"]]]);
   // The workspace's list for new projects, and each environment's production tag, come from the API.
@@ -442,6 +441,10 @@ test("write calls the API with the API's ids and changes the page only when the 
     deleteAgent: async () => {
       throw new Error("agent is in use");
     },
+    createAgent: async (...a: unknown[]) => {
+      calls.push(["createAgent", ...a]);
+      return { agent: { id: "a9" }, enrollment_secret: "lse_test" };
+    },
   } as unknown as Client;
   await load(api, "o1", { name: "Ada", email: "ada@real.example" });
   // A pending invite is listed after the members; a revoked one is not.
@@ -480,6 +483,32 @@ test("write calls the API with the API's ids and changes the page only when the 
     ],
   ]);
   expect(done).toBe(2);
+
+  // A new agent's end and IP allow-list go with it; with neither, the body has only its name and purpose.
+  calls.length = 0;
+  write(
+    (r) => r.createAgent("nightly", "Syncs billing", { expires: 1793491200, allowedCidrs: ["203.0.113.0/24"] }),
+    () => {},
+    (m) => said.push(m),
+  );
+  write(
+    (r) => r.createAgent("ci", "Runs the tests"),
+    () => {},
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(calls).toEqual([
+    [
+      "createAgent",
+      {
+        name: "nightly",
+        description: "Syncs billing",
+        expires_at: "2026-11-01T00:00:00.000Z",
+        allowed_cidrs: ["203.0.113.0/24"],
+      },
+    ],
+    ["createAgent", { name: "ci", description: "Runs the tests" }],
+  ]);
 
   // Tagging production is a PATCH of the environment; the default list is replaced as a whole.
   calls.length = 0;
@@ -723,14 +752,14 @@ test("write calls the API with the API's ids and changes the page only when the 
 
 test("the console opens the organization this browser last chose, if the person is still in it", async () => {
   const orgs = [
-    { id: "o1", name: "Ada", personal: true, role: "owner" },
-    { id: "o2", name: "Acme", personal: false, role: "admin" },
+    { id: "o1", name: "Ada's workspace", role: "owner" },
+    { id: "o2", name: "Acme", role: "admin" },
   ];
   localStorage.clear();
-  expect(chooseOrg(orgs)?.id).toBe("o1"); // nothing chosen yet: the personal one
+  expect(chooseOrg(orgs)?.id).toBe("o1"); // nothing chosen yet: the first one
   rememberOrg("o2");
   expect(chooseOrg(orgs)?.id).toBe("o2");
-  expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the personal one
+  expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the one left
   expect(chooseOrg([])).toBeUndefined();
   localStorage.removeItem("locksmith.org");
   expect(chooseOrg(orgs, "o2")?.id).toBe("o2"); // the single sign-on workspace when nothing was chosen
@@ -757,8 +786,8 @@ test("the console opens the organization this browser last chose, if the person 
   await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs, chosen: orgs[1]! });
   // The switcher offers every organization, and the console starts on the chosen one.
   expect(seed.workspaces).toEqual([
-    { name: "Ada", org: false, sub: "Personal" },
-    { name: "Acme", org: true, sub: "Admin", region: "eu" },
+    { name: "Ada's workspace", sub: "Owner" },
+    { name: "Acme", sub: "Admin", region: "eu" },
   ]);
   expect(startWorkspace()).toBe(1);
 
@@ -920,13 +949,13 @@ test("a member's console opens without the invite list, which only owners and ad
       throw new Error("Forbidden");
     },
   } as unknown as Client;
-  const team = { id: "o2", name: "Team", personal: false, role: "member" };
+  const team = { id: "o2", name: "Team", role: "member" };
   await load(
     api,
     "current",
     { name: "Bob", email: "bob@real.example" },
     {
-      orgs: [{ id: "o1", name: "Personal", personal: true, role: "owner" }, team],
+      orgs: [{ id: "o1", name: "Ada's workspace", role: "owner" }, team],
       chosen: team,
     },
   );
@@ -953,7 +982,7 @@ test("a member opens the projects their project roles give them, with that role"
     projectRoles: async () => ({ everywhere: null, projects: [{ project_id: "p2", role: "viewer" }] }),
     listBindings: async () => [],
   } as unknown as Client;
-  const team = { id: "o2", name: "Team", personal: false, role: "member" };
+  const team = { id: "o2", name: "Team", role: "member" };
   await load(api, "current", { name: "Bob", email: "bob@real.example" }, { orgs: [team], chosen: team });
   expect(seed.projectMembers).toEqual({ billing: { "bob@real.example": "Viewer" } });
 });
@@ -1102,23 +1131,16 @@ test("timers read only while the page is visible and someone used it lately, so 
   visibility.mockRestore();
 });
 
-test("a one-workspace install shows only its workspace once the person is in it", () => {
-  const personal = { id: "o1", name: "Personal", personal: true, role: "owner" };
-  const workspace = { id: "o2", name: "Acme", personal: false, role: "member" };
-  expect(visibleOrgs([personal, workspace], true)).toEqual([workspace]);
-  expect(visibleOrgs([personal], true)).toEqual([personal]);
-  expect(visibleOrgs([personal, workspace], false)).toEqual([personal, workspace]);
-  // Signed in through the workspace's own single sign-on: only workspaces, and that one opens.
-  expect(openableOrgs([personal, workspace], workspace.id, false)).toEqual({
-    orgs: [workspace],
+test("every workspace shows, and one whose single sign-on the person came through opens first", () => {
+  const older = { id: "o1", name: "Ada's workspace", role: "owner" };
+  const workspace = { id: "o2", name: "Acme", role: "member" };
+  expect(openableOrgs([older, workspace], workspace.id)).toEqual({
+    orgs: [older, workspace],
     ssoWorkspace: workspace.id,
   });
-  // Any other sign-in, or a workspace the person is not in: the personal one stays.
-  expect(openableOrgs([personal, workspace], null, false)).toEqual({ orgs: [personal, workspace], ssoWorkspace: null });
-  expect(openableOrgs([personal, workspace], "org_elsewhere", false)).toEqual({
-    orgs: [personal, workspace],
-    ssoWorkspace: null,
-  });
+  // Any other sign-in, or a workspace the person is not in: nothing opens first.
+  expect(openableOrgs([older, workspace], null)).toEqual({ orgs: [older, workspace], ssoWorkspace: null });
+  expect(openableOrgs([older, workspace], "org_elsewhere")).toEqual({ orgs: [older, workspace], ssoWorkspace: null });
 });
 
 test("ledger refs a page does not know read as words, never raw ids", () => {

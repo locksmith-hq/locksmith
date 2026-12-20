@@ -310,7 +310,7 @@ export const PLATFORM = {
   tiers: [
     {
       name: "Secrets for you",
-      text: "A personal workspace for your own projects, and a CLI that runs your code with its secrets.",
+      text: "A workspace for your own projects, and a CLI that runs your code with its secrets.",
       items: [
         { name: "smith run hands secrets to one process, never to disk" },
         { name: "smith scan finds keys in your files before a commit" },

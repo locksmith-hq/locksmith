@@ -24,7 +24,9 @@ Keys use a hybrid post-quantum scheme: see [Post-quantum cryptography](../securi
 
 ## Versions
 
-Every change makes a new version. A secret's history lists who changed it and when, never the values.
+Every change makes a new version. A secret's history lists who changed it and when, never the values. **Restore this
+version** brings an older value back as a new version; to put a whole project back, see
+[Point-in-time recovery](point-in-time-recovery.md).
 
 ## Values never render
 

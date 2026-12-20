@@ -2,7 +2,7 @@
 //! 2026-12-13), kept on the server so it follows them to any browser.
 //!
 //! The track is picked from the caller's role on every read, so a role change needs nothing to run: owners and admins
-//! get `workspace`, members `member`, and a personal workspace `personal`. Each track keeps its own row, so turning the
+//! get `workspace` and members `member`. Each track keeps its own row, so turning the
 //! panel off on one track leaves another one on. Which steps are done is never stored here: it is read from what the
 //! workspace holds. Changes are the caller's preferences, not audit events.
 
@@ -35,8 +35,6 @@ pub enum SetupTrack {
     Member,
     /// Members who can only view (picked from project permissions in a later slice).
     Viewer,
-    /// The owner of a personal workspace.
-    Personal,
 }
 
 impl SetupTrack {
@@ -45,29 +43,15 @@ impl SetupTrack {
             Self::Workspace => "workspace",
             Self::Member => "member",
             Self::Viewer => "viewer",
-            Self::Personal => "personal",
         }
     }
 
-    /// The caller's track in the bound org. Their personal org is the one their `users` row names (a row the
-    /// tenant policy shows only while that org is bound).
-    async fn of(
-        c: &mut PgConnection,
-        role: Option<OrgRole>,
-        org_id: Uuid,
-        user: Uuid,
-    ) -> Result<Self, ApiError> {
-        let personal: Option<i32> =
-            sql::query_scalar("SELECT 1 FROM users WHERE id = $1 AND personal_org_id = $2")
-                .bind(user)
-                .bind(org_id)
-                .fetch_optional(&mut *c)
-                .await?;
-        Ok(match role {
-            _ if personal.is_some() => Self::Personal,
+    /// The caller's track in the bound org, from their role.
+    fn of(role: Option<OrgRole>) -> Self {
+        match role {
             Some(OrgRole::Owner | OrgRole::Admin) => Self::Workspace,
             Some(OrgRole::Member) | None => Self::Member,
-        })
+        }
     }
 }
 
@@ -227,7 +211,7 @@ pub async fn get(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let track = SetupTrack::of(c, role, org_id, user).await?;
+                let track = SetupTrack::of(role);
                 load(c, org_id, user, track).await
             })
         })
@@ -265,7 +249,7 @@ pub async fn patch(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let track = SetupTrack::of(c, role, org_id, user).await?;
+                let track = SetupTrack::of(role);
                 // Lock the row (made first when there is none) before reading it, so two devices saving at once
                 // merge their ids one after the other instead of the second overwriting the first.
                 sql::query(

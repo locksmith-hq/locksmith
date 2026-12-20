@@ -9,7 +9,7 @@ use common::people::{Person, World};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Alice, bob, carol and dave signed in, each with a personal org.
+/// Alice, bob, carol and dave signed in, each with a first workspace.
 struct Cast {
     w: World,
     alice: Person,
@@ -176,7 +176,7 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert!(
         c.mine("alice")
             .await
-            .contains(&json!({ "id": pid, "name": "Acme", "personal": false, "role": "owner" }))
+            .contains(&json!({ "id": pid, "name": "Acme", "role": "owner" }))
     );
     let current = c.w.as_("alice").org(id).get("/v1/orgs/current").await;
     assert_eq!(current.expect(StatusCode::OK).body, res.body);
@@ -188,11 +188,14 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert_eq!(c.mine_ids("bob").await, [c.pid(c.bob.org).await]);
     let bob = c.w.as_("bob").org(id).get("/v1/orgs/current").await;
     bob.expect(StatusCode::NOT_FOUND);
-    // The personal org is listed as such.
+    // The workspace sign-up made is an ordinary one (decision WA-2).
     let alice_org = c.pid(c.alice.org).await;
-    assert!(c.mine("alice").await.iter().any(|o| {
-        o["id"] == json!(alice_org) && o["personal"] == json!(true) && o["role"] == json!("owner")
-    }));
+    assert!(
+        c.mine("alice")
+            .await
+            .iter()
+            .any(|o| { o["id"] == json!(alice_org) && o["role"] == json!("owner") })
+    );
 }
 
 #[tokio::test]
@@ -246,7 +249,7 @@ async fn the_dev_auth_create_is_unchanged_no_token_no_member_no_ledger_event() {
     let list = c.w.anonymous().dev(id).get("/v1/orgs").await;
     assert_eq!(
         list.expect(StatusCode::OK).body,
-        json!({ "items": [{ "id": pid, "name": "Dev", "personal": false, "role": "owner" }] })
+        json!({ "items": [{ "id": pid, "name": "Dev", "role": "owner" }] })
     );
 }
 
@@ -304,9 +307,12 @@ async fn an_owner_and_an_admin_rename_and_the_ledger_records_it_without_the_name
         ]
     );
     assert!(!format!("{ledger:?}").contains("Team"));
-    // The personal org can be renamed by its owner too.
-    let personal = c.org_path(c.alice.org).await;
-    let mine = c.w.as_("alice").patch(&personal, json!({ "name": "Mine" }));
+    // The workspace sign-up made can be renamed by its owner too.
+    let first = c.org_path(c.alice.org).await;
+    let mine =
+        c.w.as_("alice")
+            .org(c.alice.org)
+            .patch(&first, json!({ "name": "Mine" }));
     mine.await.expect(StatusCode::OK);
 }
 
@@ -315,7 +321,7 @@ async fn rename_member_is_403_non_member_and_other_ids_404_dev_header_401() {
     let c = cast().await;
     let team = c.team("Team").await;
     let path = c.org_path(team).await;
-    let personal = c.org_path(c.alice.org).await;
+    let first = c.org_path(c.alice.org).await;
     let no = || json!({ "name": "No" });
     let in_team = |who: &'static str| c.w.as_(who).org(team);
     in_team("carol")
@@ -328,13 +334,18 @@ async fn rename_member_is_403_non_member_and_other_ids_404_dev_header_401() {
         .expect(StatusCode::NOT_FOUND);
     // Bound to one org, naming another in the path: both ways round, and across people.
     in_team("alice")
-        .patch(&personal, no())
+        .patch(&first, no())
         .await
         .expect(StatusCode::NOT_FOUND);
-    for who in ["alice", "dave"] {
-        let r = c.w.as_(who).patch(&path, no()).await;
-        r.expect(StatusCode::NOT_FOUND);
-    }
+    c.w.as_("alice")
+        .org(c.alice.org)
+        .patch(&path, no())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    c.w.as_("dave")
+        .patch(&path, no())
+        .await
+        .expect(StatusCode::NOT_FOUND);
     in_team("alice")
         .patch("/v1/orgs/not-a-public-id", no())
         .await
@@ -443,7 +454,7 @@ async fn only_an_owner_may_delete() {
 }
 
 #[tokio::test]
-async fn delete_is_409_while_a_secret_exists_and_for_a_personal_org() {
+async fn delete_is_409_while_a_secret_exists_and_the_first_workspace_deletes_like_any_other() {
     let c = cast().await;
     let team = c.team("Doomed").await;
     let (project, env) = c.fill(team, c.alice.id).await;
@@ -471,15 +482,12 @@ async fn delete_is_409_while_a_secret_exists_and_for_a_personal_org() {
     assert_eq!(c.w.count("invites", team, "revoked_at IS NULL").await, 1);
     assert_eq!(c.w.ledger(team).await.len(), 1, "only org.created");
 
-    let personal = c.org_path(c.alice.org).await;
-    let res = c.w.as_("alice").delete(&personal).await;
-    let res = res.expect(StatusCode::CONFLICT);
-    assert_eq!(
-        res.body["detail"],
-        "a personal organization cannot be deleted"
-    );
+    // The workspace sign-up made is deleted like any other (decision WA-2).
+    let first = c.org_path(c.alice.org).await;
+    let res = c.w.as_("alice").org(c.alice.org).delete(&first).await;
+    res.expect(StatusCode::NO_CONTENT);
     assert!(
-        c.mine_ids("alice")
+        !c.mine_ids("alice")
             .await
             .contains(&c.pid(c.alice.org).await)
     );

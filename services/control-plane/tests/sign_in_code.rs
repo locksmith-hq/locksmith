@@ -263,16 +263,21 @@ async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool
     );
 
     // Stored as a hash (in the shared store: sealed, and nothing in Postgres), recorded without the code.
-    assert_eq!(
-        w.count("email_codes", alice.org, "code_hash LIKE '$argon2id$%'")
-            .await,
-        if shared { 0 } else { 2 }
-    );
+    // In the user's own account (migration 0122): the codes name no workspace.
     let mut c = w.pg.admin().await;
-    let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
-        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind LIKE 'auth.email_code.%' ORDER BY seq",
+    let stored: i64 = ls_control_plane::db::sql::query_scalar(
+        "SELECT count(*) FROM email_codes WHERE user_id = $1 AND org_id IS NULL \
+           AND code_hash LIKE '$argon2id$%'",
     )
-    .bind(alice.org)
+    .bind(alice.id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(stored, if shared { 0 } else { 2 });
+    let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
+        "SELECT kind FROM account_events WHERE user_id = $1 AND kind LIKE 'auth.email_code.%' ORDER BY seq",
+    )
+    .bind(alice.id)
     .fetch_all(&mut c)
     .await
     .unwrap();
@@ -284,6 +289,43 @@ async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool
             "auth.email_code.passed"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_deleted_account_row_is_kept_under_its_user() {
+    // Data rule: rows of a user's own account name no workspace, and a delete still keeps them in `deleted_rows`.
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    prove(&w, &outbox, "ada", 1).await;
+    let mut c = w.pg.admin().await;
+    for (table, delete) in [
+        (
+            "email_codes",
+            "DELETE FROM email_codes WHERE user_id = $1 AND org_id IS NULL",
+        ),
+        (
+            "proven_sign_ins",
+            "DELETE FROM proven_sign_ins WHERE user_id = $1 AND org_id IS NULL",
+        ),
+    ] {
+        let gone = ls_control_plane::db::sql::query(delete)
+            .bind(ada.id)
+            .execute(&mut c)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert!(gone > 0, "{table} had ada's rows");
+        let kept: (i64, i64) = ls_control_plane::db::sql::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE org_id IS NULL AND user_id = $2) \
+               FROM deleted_rows WHERE table_name = $1",
+        )
+        .bind(table)
+        .bind(ada.id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        assert_eq!((kept.0, kept.1), (gone as i64, gone as i64), "{table}");
+    }
 }
 
 #[tokio::test]
@@ -321,11 +363,13 @@ async fn wrong_tries_use_a_code_up(w: &World, outbox: &Outbox) {
             .expect(StatusCode::BAD_REQUEST);
     }
     let alice = w.person("alice").await;
-    assert_eq!(
-        w.count("audit_events", alice.org, "kind = 'auth.email_code.failed'")
-            .await,
-        1
-    );
+    let failed = w
+        .account_log(alice.id)
+        .await
+        .into_iter()
+        .filter(|(k, ..)| k == "auth.email_code.failed")
+        .count();
+    assert_eq!(failed, 1);
     let r = w
         .as_with("alice", sid(1))
         .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
@@ -343,6 +387,7 @@ async fn wrong_tries_use_a_code_up(w: &World, outbox: &Outbox) {
 async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
     let (w, outbox) = world().await;
     let (team, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
 
     // Requiring it needs the admin's own sign-in proven first.
     let rules = json!({
@@ -378,7 +423,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
             == 1
     );
 
-    // Bob is refused in the team until he enters a code; his personal workspace is not affected.
+    // Bob is refused in the team until he enters a code; his own workspace is not affected.
     let r = w
         .as_with("bob", sid(7))
         .org(org)
@@ -390,6 +435,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         json!("urn:locksmith:problem:second-step-required")
     );
     w.as_with("bob", sid(7))
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
@@ -406,7 +452,6 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         .await
         .expect(StatusCode::OK);
     assert_eq!(r.body["require_email_code"], json!(true));
-    assert_eq!(r.body["personal"], json!(false));
 
     // Signing out ends the proven sign-in.
     w.as_with("bob", sid(7))
@@ -425,6 +470,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
 async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
     let (w, _outbox) = world().await;
     let (_, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
     let google = json!({ "identity_provider": "google" });
     let only_google = json!({
         "allow_password": false, "allow_google": true, "allow_github": false, "require_email_code": false
@@ -474,18 +520,12 @@ async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    // A personal workspace has no rules of its own.
+    // Bob's own workspace keeps its own rules (decision WA-2): the team's do not reach it.
     w.as_("bob")
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    w.as_("bob")
-        .put(
-            "/v1/orgs/current/sign-in-rules",
-            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
-        )
-        .await
-        .expect(StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -511,7 +551,7 @@ async fn a_user_can_ask_for_a_code_at_every_sign_in() {
         .expect(StatusCode::OK);
     assert_eq!(me.body["ask_every_sign_in"], json!(true));
 
-    // A new sign-in needs a code, even in her personal workspace; the code routes stay open.
+    // A new sign-in needs a code, even in her own workspace; the code routes stay open.
     w.as_with("alice", sid(2))
         .get("/v1/orgs/current")
         .await
@@ -612,11 +652,12 @@ async fn an_owner_can_let_a_member_in_without_a_code_for_a_day() {
             .unwrap()
             .contains("another owner or admin")
     );
-    // Not in a personal workspace.
+    // Not in a workspace bob is not a member of.
     w.as_with("alice", sid(1))
+        .org(alice.org)
         .post(&path(&bob_public), json!({}))
         .await
-        .expect(StatusCode::CONFLICT);
+        .expect(StatusCode::NOT_FOUND);
 
     let r = w
         .as_with("alice", sid(1))
@@ -721,15 +762,39 @@ async fn the_server_reset_turns_every_rule_and_setting_off() {
         .await,
         1
     );
-    assert_eq!(
-        w.count(
-            "audit_events",
-            bob.org,
-            "kind = 'auth.email_code.switched' AND actor = 'service:server_command'"
-        )
-        .await,
-        1
-    );
+    let switched: Vec<_> = w
+        .account_log(bob.id)
+        .await
+        .into_iter()
+        .filter(|(k, actor, ..)| {
+            k == "auth.email_code.switched" && actor == "service:server_command"
+        })
+        .collect();
+    assert_eq!(switched.len(), 1);
+    // Read through the API, the event names bob by his public id: no internal id leaves.
+    let mine = w
+        .as_with("bob", sid(2))
+        .get("/v1/me/activity")
+        .await
+        .expect(StatusCode::OK);
+    let me = w
+        .as_with("bob", sid(2))
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    let event = mine.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "auth.email_code.switched" && e["actor"] == "service:server_command")
+        .expect("the reset is in bob's account log")
+        .clone();
+    assert!(!event.to_string().contains(&bob.id.to_string()), "{event}");
+    for v in event["attrs"].as_object().unwrap().values() {
+        if let Some(id) = v.get("id") {
+            assert_eq!(id, &me.body["user_id"], "{event}");
+        }
+    }
     // Nothing left to reset.
     let again = ls_control_plane::sign_in_reset::run(w.pg.bootstrap())
         .await
@@ -1161,4 +1226,57 @@ async fn without_email_a_step_up_is_not_asked() {
         .post("/v1/test/guarded", json!({}))
         .await
         .expect(StatusCode::NO_CONTENT);
+}
+
+/// A mailer the provider always refuses.
+struct Refusing;
+
+impl Mailer for Refusing {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, _mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            Err(ls_control_plane::notify::mailer::MailError {
+                code: ls_control_plane::notify::mailer::MailErrorCode::Rejected,
+                permanent: true,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_code_guessing_email_goes_once_to_a_verified_address_only() {
+    use ls_control_plane::notify::account::{SendError, send_sign_in_alert};
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    let db = w.pg.app_db(Default::default());
+    let at = time::OffsetDateTime::now_utc();
+    let mut c = w.pg.admin().await;
+    let verified = |on: bool| {
+        ls_control_plane::db::sql::query("UPDATE users SET email_verified = $2 WHERE id = $1")
+            .bind(ada.id)
+            .bind(on)
+    };
+
+    // No verified address: nothing is sent.
+    verified(false).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-1").await;
+    assert_eq!(sent, Ok(false));
+    assert!(outbox.sent().is_empty());
+
+    // Verified: one email, to that address, with the caller's key. The read runs with only Ada's account bound.
+    verified(true).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-2").await;
+    assert_eq!(sent, Ok(true));
+    let mails = outbox.sent();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, "ada@acme.test");
+    assert_eq!(mails[0].idempotency_key, "k-2");
+    assert!(mails[0].subject.contains("Repeated failed sign-ins"));
+
+    // The provider refuses: the caller hears it by name.
+    let sent = send_sign_in_alert(&db, &Refusing, None, ada.id, 3, at, "k-3").await;
+    assert_eq!(sent, Err(SendError::Mail));
 }

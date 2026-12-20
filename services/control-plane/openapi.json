@@ -315,6 +315,72 @@
         },
         "type": "object"
       },
+      "AccountEvent": {
+        "description": "One event of the user's account log.",
+        "properties": {
+          "actor": {
+            "description": "`user:<id>` when the user did it, `service:<code>` when the server did (a reset by whoever runs the install).\nA user is named by public id.",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "attrs": {
+            "description": "Identifier-typed attributes only: the issuer's host, the sign-in method, a reason code.",
+            "type": "object"
+          },
+          "digest": {
+            "description": "This event's SHA-256 chain digest, lowercase hex.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "`ok`, or `denied` for a refused sign-in or a code that stopped working.",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Position in the user's chain, starting at 1 with no gaps.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "kind",
+          "outcome",
+          "actor",
+          "attrs",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "AccountEventPage": {
+        "description": "A page of the account log, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountEvent"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The cursor for the next (older) page; absent on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ActiveGrant": {
         "description": "One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value.",
         "properties": {
@@ -2787,6 +2853,20 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "DefaultWorkspace": {
+        "additionalProperties": false,
+        "description": "The workspace to open by default.",
+        "properties": {
+          "workspace": {
+            "description": "The workspace's public id (`org_...`). The user must be a member of it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace"
         ],
         "type": "object"
       },
@@ -6212,6 +6292,15 @@
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
           },
+          "max_created_workspaces": {
+            "description": "The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sign_in_methods": {
             "description": "Every way the user can sign in, oldest first: one per provider their verified email was seen with.",
             "items": {
@@ -6220,7 +6309,7 @@
             "type": "array"
           },
           "single_sign_on_workspace": {
-            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.",
+            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it first. Grants nothing.",
             "type": [
               "string",
               "null"
@@ -6247,6 +6336,12 @@
           "user_id": {
             "description": "The user's public id (`usr_` and 14 characters).",
             "type": "string"
+          },
+          "workspaces_created": {
+            "description": "Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace\njoined by invite never counts.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -6261,6 +6356,8 @@
           "time_zone",
           "ask_every_sign_in",
           "terms",
+          "workspaces_created",
+          "max_created_workspaces",
           "issuer",
           "created_at"
         ],
@@ -8625,10 +8722,6 @@
           "name": {
             "type": "string"
           },
-          "personal": {
-            "description": "The caller's own default org.",
-            "type": "boolean"
-          },
           "role": {
             "$ref": "#/components/schemas/OrgRole",
             "description": "The caller's role in it."
@@ -8637,7 +8730,6 @@
         "required": [
           "id",
           "name",
-          "personal",
           "role"
         ],
         "type": "object"
@@ -9261,10 +9353,6 @@
                 "name": {
                   "type": "string"
                 },
-                "personal": {
-                  "description": "The caller's own default org.",
-                  "type": "boolean"
-                },
                 "role": {
                   "$ref": "#/components/schemas/OrgRole",
                   "description": "The caller's role in it."
@@ -9273,7 +9361,6 @@
               "required": [
                 "id",
                 "name",
-                "personal",
                 "role"
               ],
               "type": "object"
@@ -11758,8 +11845,7 @@
         "enum": [
           "workspace",
           "member",
-          "viewer",
-          "personal"
+          "viewer"
         ],
         "type": "string"
       },
@@ -12028,15 +12114,10 @@
               "can_send": {
                 "description": "This Locksmith can send email; without it a code cannot be required.",
                 "type": "boolean"
-              },
-              "personal": {
-                "description": "The workspace is the caller's personal one, which has no rules of its own: the caller's\nown \"ask every sign-in\" setting applies there.",
-                "type": "boolean"
               }
             },
             "required": [
-              "can_send",
-              "personal"
+              "can_send"
             ],
             "type": "object"
           }
@@ -12854,7 +12935,7 @@
     "securitySchemes": {
       "bearer": {
         "bearerFormat": "JWT",
-        "description": "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+        "description": "A person's access token from the install's OIDC issuer. A person acts in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it, else in the one they last opened or another they are a member of; one who is in none gets 409 no-workspace.",
         "scheme": "bearer",
         "type": "http"
       },
@@ -26514,6 +26595,95 @@
         ]
       }
     },
+    "/v1/me/activity": {
+      "get": {
+        "description": "Sign-ins and sign-outs, email codes, sign-in methods added and refused sign-ins of the signed-in user, newest first. They are kept in the user's own tamper-evident log, outside every workspace, so no workspace admin can read them.",
+        "operationId": "list_my_account_events",
+        "parameters": [
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountEventPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the events of your own account",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/avatar": {
       "delete": {
         "operationId": "delete_my_avatar",
@@ -27477,6 +27647,105 @@
           }
         ],
         "summary": "Accept the current terms of service",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/workspace": {
+      "put": {
+        "operationId": "set_my_default_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Set"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Set the workspace a request that names none acts in",
         "tags": [
           "me"
         ]
@@ -30787,7 +31056,7 @@
     },
     "/v1/orgs/current/members/{user_id}/sign-in-pass": {
       "post": {
-        "description": "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
+        "description": "For a member who cannot reach their email. Owners and admins, for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
         "operationId": "give_sign_in_pass",
         "parameters": [
           {
@@ -31028,7 +31297,7 @@
         ]
       },
       "put": {
-        "description": "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
+        "description": "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required).",
         "operationId": "set_sign_in_rules",
         "requestBody": {
           "content": {

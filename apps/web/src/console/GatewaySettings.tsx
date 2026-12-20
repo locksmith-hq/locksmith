@@ -10,6 +10,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { toast } from "sonner";
 import { blockOf } from "./AgentBlock";
+import { AgentSignInCard } from "./AgentSignInCard";
 import { policies, type Agent, type PolicyState, type Secret } from "./data";
 import { Head, Icon, plural, warn } from "./kit";
 import { write } from "./live";
@@ -27,7 +28,7 @@ export interface GatewaySettingsDb {
 const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; off: string }> = {
   protect_production: {
     title: "Protect production",
-    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others from the project's Environments page. A user's access applies to all of their agents.",
+    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others on the project's Access > Production access tab. A user's access applies to all of their agents.",
     off: "Off: everyone who can use a project's secrets can use and change its production secrets too.",
   },
   service_grants_expire: {
@@ -37,7 +38,16 @@ const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; of
   },
 };
 
-export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; owner?: boolean }) {
+export function GatewaySettings({
+  db,
+  owner = false,
+  admin = owner,
+}: {
+  db: GatewaySettingsDb;
+  owner?: boolean;
+  /** Owners and admins change how long an agent's sign-in lasts. */
+  admin?: boolean;
+}) {
   const [asking, setAsking] = useState(false);
   const [rules, setRules] = useState<PolicyState[]>(() => policies.items.map((p) => ({ ...p })));
   const turn = (policy: PolicyState["policy"], enabled: boolean) =>
@@ -117,7 +127,10 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
       </Card>
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-tokens">
-        <h2 id="gw-tokens">Tokens and responses</h2>
+        <h2 id="gw-tokens">Sign-in and tokens</h2>
+        {/* How long an agent signed in from an MCP client stays signed in, next to how long its token lasts: where an
+            admin looks for how long agents keep access. It used to sit on Settings > Authentication, with people's sign-in. */}
+        <AgentSignInCard bare canManage={admin} say={(note) => toast.success(note)} />
         <SettingRow
           title="Session length"
           about="An agent's token lasts 15 minutes. A short token limits what a stolen one can do, and the agent gets a new one with no extra step."

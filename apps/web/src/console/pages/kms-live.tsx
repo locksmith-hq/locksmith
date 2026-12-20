@@ -61,7 +61,6 @@ import {
   ListFilters,
   LogView,
   NoMatch,
-  PlanLine,
   RotationCell,
   Spark,
   StatusPill,
@@ -1334,8 +1333,8 @@ export function LiveActivity(_: PageProps) {
 }
 
 /**
- * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page
- * says so, and shows what the plan allows and what the workspace used.
+ * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key, and this page
+ * says so. What the plan allows and what the workspace used is on Plan and billing.
  */
 export function LiveSettings(_: PageProps) {
   const usage = useUsage();
@@ -1343,34 +1342,6 @@ export function LiveSettings(_: PageProps) {
     <section className="kms-page kms-stack">
       <Head title="Settings" />
       <UsageNote usage={usage} />
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
-        <h2 id="kms-plan">Plan usage</h2>
-        {usage ? (
-          <>
-            <PlanLine
-              title="Keys"
-              about="Keys in this workspace. Every key type is available on every plan."
-              used={usage.keys}
-              limit={usage.keysLimit}
-            />
-            <PlanLine
-              title="Operations this month"
-              about={
-                // No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8).
-                usage.operationsLimit === null
-                  ? "Only successful operations count."
-                  : `Only successful operations count. Resets on ${localDateTime(monthlyReset(NOW), { zone: true })}.`
-              }
-              used={usage.operations}
-              limit={usage.operationsLimit}
-            />
-          </>
-        ) : (
-          <p className="text-muted-foreground">
-            Your plan&apos;s limits could not be read. The API still enforces them.
-          </p>
-        )}
-      </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
         <h2 id="kms-rules">Rotation and deletion</h2>
         <SettingRow
@@ -1384,15 +1355,6 @@ export function LiveSettings(_: PageProps) {
           about="Chosen when you schedule a deletion, 7 to 30 days. The key is disabled meanwhile and you can cancel."
         >
           <span className="set-fixed">7 to 30 days</span>
-        </SettingRow>
-      </Card>
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-material">
-        <h2 id="kms-material">Key material</h2>
-        <SettingRow
-          title="Where keys are held"
-          about="Each version is wrapped by this deployment's key-encryption key. It is never shown or exported."
-        >
-          <span className="set-fixed">Held by Locksmith</span>
         </SettingRow>
       </Card>
     </section>

@@ -602,6 +602,31 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "version_copies",
         include_str!("../migrations/0120_version_copies.sql"),
     ),
+    (
+        121,
+        "org_created_by",
+        include_str!("../migrations/0121_org_created_by.sql"),
+    ),
+    (
+        122,
+        "account_log",
+        include_str!("../migrations/0122_account_log.sql"),
+    ),
+    (
+        123,
+        "first_workspace",
+        include_str!("../migrations/0123_first_workspace.sql"),
+    ),
+    (
+        124,
+        "drop_personal_org_id",
+        include_str!("../migrations/0124_drop_personal_org_id.sql"),
+    ),
+    (
+        125,
+        "install_workspace_mark",
+        include_str!("../migrations/0125_install_workspace_mark.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

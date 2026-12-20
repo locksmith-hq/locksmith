@@ -445,7 +445,7 @@ async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<()
 }
 
 /// The uuid in an identifier attribute (`{"id": "<uuid>"}`).
-fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
+pub(crate) fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
     v.get("id")
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Uuid::try_parse(s).ok())

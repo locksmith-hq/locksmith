@@ -24,7 +24,6 @@ use super::utc;
 use crate::app::AppState;
 use crate::auth::HumanSession;
 use crate::auth::human::LoginProvider;
-use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
 
@@ -131,7 +130,7 @@ pub struct Me {
     /// Every way the user can sign in, oldest first: one per provider their verified email was seen with.
     pub sign_in_methods: Vec<SignInWay>,
     /// The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
-    /// other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+    /// other sign-in. A console opens it first. Grants nothing.
     #[schema(required = true)]
     pub single_sign_on_workspace: Option<String>,
     /// The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
@@ -143,6 +142,12 @@ pub struct Me {
     /// The terms of service and whether the user accepted them; null on an install without terms.
     #[schema(required = true)]
     pub terms: Option<TermsState>,
+    /// Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace
+    /// joined by invite never counts.
+    pub workspaces_created: u32,
+    /// The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.
+    #[schema(required = true)]
+    pub max_created_workspaces: Option<u32>,
     /// The issuer that vouched for the user (its URL).
     pub issuer: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -264,7 +269,7 @@ async fn profile_row(
 }
 
 /// The user's identities, oldest first, the one signed in as `(issuer, subject)` marked current. Read in the
-/// transaction bound to the user's personal workspace, which tenants them.
+/// transaction bound to the user's account (migration 0122).
 async fn sign_in_ways(
     c: &mut PgConnection,
     user_id: Uuid,
@@ -316,7 +321,6 @@ enum Change {
 async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<Me>, ApiError> {
     let HumanSession {
         user_id,
-        org_id,
         issuer,
         subject,
         login_provider,
@@ -327,12 +331,12 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
     let (
         (public_id, email, email_verified, display_name, avatar, time_zone, created_at, accepted),
         sign_in_methods,
+        workspaces_created,
     ) = state
         .db()
-        .with_login(&issuer, &subject, None, move |c| {
+        .with_account(user_id, move |c| {
             Box::pin(async move {
-                // The org the identity acts in: the `users` policy checks writes against it.
-                bind_org(c, org_id).await?;
+                // The user's own account (migration 0122): their row and identities, in no workspace.
                 match change {
                     Change::None => {}
                     Change::Profile {
@@ -373,7 +377,8 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
                 }
                 let row = profile_row(c, user_id).await?;
                 let ways = sign_in_ways(c, user_id, &issuer_now, &subject_now).await?;
-                Ok::<_, ApiError>((row, ways))
+                let created = super::orgs::created_count(c, user_id).await?;
+                Ok::<_, ApiError>((row, ways, created))
             })
         })
         .await?;
@@ -410,6 +415,8 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         sign_in_methods,
         single_sign_on_workspace,
         ask_every_sign_in: email_code_on,
+        workspaces_created: u32::try_from(workspaces_created).unwrap_or(u32::MAX),
+        max_created_workspaces: state.max_owned_workspaces(),
         terms: state.terms().map(|t| TermsState {
             version: t.version.clone(),
             url: t.url.clone(),
@@ -520,6 +527,61 @@ pub async fn set_avatar(
         ));
     }
     run(&state, session, Change::Avatar(Some(input.avatar))).await
+}
+
+/// The workspace to open by default.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultWorkspace {
+    /// The workspace's public id (`org_...`). The user must be a member of it.
+    pub workspace: String,
+}
+
+/// `PUT /v1/me/workspace`: the workspace a request that names none acts in, for this user, set when they switch
+/// workspaces in the console (decision WA-2). Naming a workspace in a request's `X-Locksmith-Org` header does not
+/// change it, so an agent's MCP calls stay in one workspace while the console moves between others. `404` when the user
+/// is not a member of it.
+#[utoipa::path(
+    put,
+    path = "/v1/me/workspace",
+    operation_id = "set_my_default_workspace",
+    tag = "me",
+    summary = "Set the workspace a request that names none acts in",
+    request_body = DefaultWorkspace,
+    responses((status = 204, description = "Set"), WriteErrors),
+    security(("bearer" = [])),
+)]
+pub async fn set_default_workspace(
+    State(state): State<AppState>,
+    session: HumanSession,
+    ApiJson(input): ApiJson<DefaultWorkspace>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let db = state.db();
+    let org = crate::users::org_by_public_id(db, session.user_id, input.workspace)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if state.single_workspace().is_some() {
+        let install = crate::install::workspace(db).await?;
+        if install != Some(org) {
+            return Err(ApiError::not_found());
+        }
+    }
+    let (role, _) = crate::users::access_in(db, session.user_id, org).await?;
+    if role.is_none() {
+        return Err(ApiError::not_found());
+    }
+    db.with_account(session.user_id, move |c| {
+        Box::pin(async move {
+            sql::query("UPDATE users SET last_org_id = $2 WHERE id = $1")
+                .bind(session.user_id)
+                .bind(org)
+                .execute(c)
+                .await?;
+            Ok::<_, ApiError>(())
+        })
+    })
+    .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /v1/me/avatar`: remove the signed-in user's picture (their initials show instead).

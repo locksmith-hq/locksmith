@@ -9,6 +9,7 @@
 //! rotation) and the short-lived agent token from `POST /v1/agent-tokens` (`agents.rs`).
 
 pub(crate) mod access_grants;
+mod account_log;
 pub(crate) mod agent_approvals;
 mod agent_control;
 mod agent_profiles;
@@ -251,8 +252,10 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(console_auth::logout_all))
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
+        .routes(routes!(account_log::list))
         .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
+        .routes(routes!(me::set_default_workspace))
         .routes(routes!(me::accept_terms))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
         .routes(routes!(sign_in_code::step_up))
@@ -358,6 +361,23 @@ pub(crate) async fn audit_append(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 crate::audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await
+}
+
+/// Append `event` to `user`'s own account log in its own transaction (decision WA-2, migration 0122).
+pub(crate) async fn account_append(
+    state: &AppState,
+    user: Uuid,
+    event: ls_audit::Event,
+) -> Result<(), ApiError> {
+    state
+        .db()
+        .with_account(user, move |c| {
+            Box::pin(async move {
+                crate::audit::append_account(c, user, &event).await?;
                 Ok::<_, ApiError>(())
             })
         })

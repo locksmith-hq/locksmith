@@ -12,6 +12,10 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import type { Agent, Event, Member, Secret } from "./data";
 import * as seed from "./data";
 import { Head, warn } from "./kit";
+import { PaidAction } from "./PaidAction";
+import { saveFile } from "./audit-export";
+import { write } from "./live";
+import { toast } from "sonner";
 import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
 import { NOW, isoUtc, localDay, localDayStart, localTime, shortWhen } from "./time";
@@ -128,7 +132,6 @@ const KIND_LABEL: Record<string, string> = {
   "org.sign_in_rules_changed": "Sign-in rules changed",
   "org.sign_in_rules_reset": "Sign-in rules reset on the server",
   "org.deleted": "Workspace deleted",
-  "org.personal_created": "Personal workspace created",
   "org.domain_added": "Domain added",
   "org.domain_verified": "Domain verified",
   "org.domain_unverified": "Domain no longer verified",
@@ -185,6 +188,9 @@ const KIND_LABEL: Record<string, string> = {
   "group.deleted": "Group deleted",
   "group.member_added": "User added to group",
   "group.member_removed": "User removed from group",
+  "group.member_role_changed": "Group role changed",
+  "group.archived": "Group archived",
+  "group.restored": "Group restored",
   "project_role.set": "Project role set",
   "project_role.removed": "Project role removed",
   "notification.rules_changed": "Notification rules changed",
@@ -758,11 +764,48 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
 }
 
 /** Administration's Activity page: sign-ins, users, invites, groups, roles and workspace settings. */
+/**
+ * The workspace's audit log, with what an admin does with it: export the ledger as a file (every plan) and stream it
+ * to their own SIEM (Enterprise). Both used to sit on a Settings tab of their own, apart from the log they act on.
+ */
 export function WorkspaceActivity() {
   return (
     <section>
-      <Head title="Activity" />
+      <Head title="Activity">
+        <AuditExport />
+        <PaidAction feature="streaming" label="Audit streaming" />
+      </Head>
       <ActivityLog area="workspace" />
     </section>
+  );
+}
+
+/** Export the audit ledger as a file, with its proof that nothing was changed. In every plan. */
+function AuditExport() {
+  const [exporting, setExporting] = useState(false);
+  const run = () => {
+    setExporting(true);
+    write(
+      (r) => r.exportAudit(),
+      (file) => {
+        setExporting(false);
+        if (!file) return toast("The sample workspace has no audit ledger to export.");
+        saveFile(file.name, file.text);
+        toast.success(
+          file.broken === null
+            ? `Exported ${file.events} audit events. Every event links to the one before it.`
+            : `Exported ${file.events} audit events, but the chain does not link at event ${file.broken}. Tell your security team.`,
+        );
+      },
+      (m) => {
+        setExporting(false);
+        warn(m);
+      },
+    );
+  };
+  return (
+    <Button variant="outline" size="sm" type="button" onClick={run} disabled={exporting}>
+      {exporting ? "Exporting…" : "Export"}
+    </Button>
   );
 }

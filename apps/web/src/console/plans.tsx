@@ -36,8 +36,6 @@ export interface Plan {
   users: number | null;
   projects: number | null;
   agents: number | null;
-  /** Workspaces one account may have. Null is as many as it needs, arranged with sales. */
-  workspaces?: number | null;
   identities: number | null;
   requests: number | null;
   auditDays: number | null;
@@ -198,12 +196,6 @@ export const planOf = (plan: PlanId): Pick<Plan, "users" | "projects"> =>
 
 /** Problem type the API answers with when a plan's limit stops a create (403). */
 export const PLAN_LIMIT = "urn:locksmith:problem:plan-limit";
-
-/** How many workspaces an account may have on a plan: the catalog's number, else these (null: by arrangement). */
-const WORKSPACES: Record<PlanId, number | null> = { Free: 1, Team: 3, Enterprise: null };
-export const workspaceCap = (plan: PlanId) => paid.plans?.find((p) => p.id === plan)?.workspaces ?? WORKSPACES[plan];
-/** The best plan among an account's workspaces: it sets how many workspaces the account may have. */
-export const bestPlan = (plans: PlanId[]) => plans.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "Free" as PlanId);
 
 /** The plan of the workspace on screen. */
 export const PlanContext = createContext<PlanId>("Free");

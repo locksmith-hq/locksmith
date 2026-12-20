@@ -17,6 +17,7 @@ export function Modal({
   onClose,
   wide = false,
   label,
+  locked = false,
   className,
   children,
 }: {
@@ -25,6 +26,11 @@ export function Modal({
   wide?: boolean;
   /** The modal's name for screen readers when its title is not plain text. */
   label?: string;
+  /**
+   * Closes only through its own buttons: no close button, Escape or click outside. For what is shown once, such as
+   * an access key, so a stray click cannot lose it.
+   */
+  locked?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -33,6 +39,9 @@ export function Modal({
       <DialogContent
         size={wide ? "wide" : "default"}
         aria-label={label}
+        showCloseButton={!locked}
+        onEscapeKeyDown={locked ? (e) => e.preventDefault() : undefined}
+        onInteractOutside={locked ? (e) => e.preventDefault() : undefined}
         className={cn("max-h-[calc(100dvh-32px)] grid-rows-[auto_minmax(0,1fr)_auto]", className)}
       >
         {children}

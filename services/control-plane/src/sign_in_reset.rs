@@ -4,7 +4,7 @@
 //!
 //! In one transaction it turns every sign-in method back on and stops requiring a code in every workspace, and turns
 //! off every user's own "ask for a code" setting. Each workspace it changed gets `org.sign_in_rules_reset`, and each
-//! user whose setting it turned off gets `auth.email_code.switched` (off) in their personal org, both with the
+//! user whose setting it turned off gets `auth.email_code.switched` (off) in their own account log, both with the
 //! `server_command` service as the actor.
 
 use std::time::Duration;
@@ -64,19 +64,14 @@ async fn reset_in(c: &mut PgConnection) -> Result<Reset, sql::Error> {
         bind_org(c, org_id).await?;
         audit::append(c, org_id, &audit::org_sign_in_rules_reset(org_id)).await?;
     }
-    let users: Vec<(Uuid, Uuid)> = sql::query_as(
-        "UPDATE users SET email_code_on = false WHERE email_code_on RETURNING id, personal_org_id",
+    let users: Vec<Uuid> = sql::query_scalar(
+        "UPDATE users SET email_code_on = false WHERE email_code_on RETURNING id",
     )
     .fetch_all(&mut *c)
     .await?;
-    for &(user_id, org_id) in &users {
-        bind_org(c, org_id).await?;
-        audit::append(
-            c,
-            org_id,
-            &audit::email_code_switched_by_server(user_id, org_id),
-        )
-        .await?;
+    for &user_id in &users {
+        crate::db::bind_account(c, user_id).await?;
+        audit::append_account(c, user_id, &audit::email_code_switched_by_server(user_id)).await?;
     }
     Ok(Reset {
         workspaces: orgs.len(),

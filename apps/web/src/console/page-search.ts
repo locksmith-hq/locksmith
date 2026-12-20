@@ -25,7 +25,7 @@ const PAGE_WORDS: Record<string, string[]> = {
 };
 
 /** Settings found by name, with the Settings tab that holds each. */
-const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
+const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string }[] = [
   { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
   { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"] },
   { tab: "sign-in", title: "Sign-in methods", keywords: ["authentication", "login", "password", "google", "github"] },
@@ -35,18 +35,31 @@ const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
     keywords: ["2fa", "mfa", "two-factor", "second step", "otp", "email code"],
   },
   {
-    tab: "sso",
+    tab: "sign-in",
+    // Its old address: it opens Authentication with the single sign-on card in view (movedSetting in nav.ts).
+    href: "#/settings/sso",
     title: "Single sign-on (SSO)",
     keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
   },
   {
-    tab: "scim",
+    tab: "sign-in",
+    href: "#/settings/scim",
     title: "SCIM provisioning",
     keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
   },
-  { tab: "audit", title: "Audit file export", keywords: ["audit", "export", "ledger", "download"] },
-  { tab: "audit", title: "Audit streaming", keywords: ["siem", "stream", "audit", "webhook"] },
   { tab: "holds", title: "Holds", keywords: ["pause", "hold", "stop", "quarantine", "freeze"] },
+];
+
+/** Settings that sit on a page of their own rather than on a Settings tab, by that page's address. */
+const ON_PAGES: { href: string; title: string; keywords: string[] }[] = [
+  { href: "#/activity", title: "Audit file export", keywords: ["audit", "export", "ledger", "download"] },
+  { href: "#/activity", title: "Audit streaming", keywords: ["siem", "stream", "audit", "webhook"] },
+  { href: "#/projects", title: "Deleted projects", keywords: ["restore", "recover", "undelete", "deleted"] },
+  {
+    href: "#/access/settings",
+    title: "Agent sign-in length",
+    keywords: ["agent sign-in", "refresh token", "mcp client", "stay signed in", "session"],
+  },
 ];
 
 export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
@@ -72,10 +85,21 @@ export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
       out.push({
         title: s.title,
         where: `Administration / Settings / ${tab.label}`,
-        href: tab.href,
+        href: s.href ?? tab.href,
         group: "Settings",
         keywords: s.keywords,
       });
+  }
+  // Those on other pages, for owners and admins (who have Settings), where they have the page.
+  const where = new Map<string, string>(nav.top.map((t) => [t.href, t.label]));
+  for (const product of [...nav.products, nav.workspace])
+    for (const pg of product.pages)
+      for (const sec of pg.sections)
+        where.set(sec.href, pg.sections.length > 1 ? `${product.name} / ${pg.label}` : product.name);
+  for (const s of settings ? ON_PAGES : []) {
+    const at = where.get(s.href);
+    if (at !== undefined)
+      out.push({ title: s.title, where: at, href: s.href, group: "Settings", keywords: s.keywords });
   }
   return out;
 }

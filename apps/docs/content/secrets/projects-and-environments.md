@@ -28,7 +28,7 @@ changes there, and some actions, such as sharing a production secret by link, ne
 
 The **Protect production** policy is on in every new workspace. With it, members and their agents do not use or change
 secrets in a production environment. Workspace owners and admins and the project's admins can, and they give
-**production access** to other members from the project's **Environments** page, optionally with an expiry
+**production access** to other members on the project's **Access > Production access** tab, optionally with an expiry
 and a reason. A member's production access applies to every agent they connected. Giving and removing it are recorded
 in the audit log.
 

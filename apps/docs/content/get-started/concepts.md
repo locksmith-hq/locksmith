@@ -7,8 +7,8 @@ nav: Concepts
 
 ## Workspaces, projects and environments
 
-A **workspace** holds everything a team shares: its users, projects, agents and audit log. Every user has a personal
-workspace, and a company workspace can hold many users.
+A **workspace** holds everything a team shares: its users, projects, agents and audit log. Signing up makes your
+first workspace, and you can invite people to it at any time. A user can belong to many workspaces.
 
 A **project** holds the secrets of one app or service. Each project has **environments**, such as development,
 staging and production, and every secret has a value per environment. New projects get default environments.

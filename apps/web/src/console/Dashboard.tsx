@@ -173,8 +173,6 @@ export interface SetupInput {
   members: Member[];
   /** Whole environments or projects given to agents. */
   scopeGrants: number;
-  /** An organization workspace: a personal one has nobody to invite and no sign-in rules of its own. */
-  org: boolean;
   requireCode: boolean;
   /** This Locksmith can send email, so a sign-in code can be required. */
   canSend: boolean;
@@ -196,7 +194,7 @@ export interface SetupStep {
 
 /**
  * The setup of a workspace, in order, each step ticked from what the workspace already holds. Pure, so
- * dashboard.test.ts checks it. A personal workspace has no invite or sign-in step.
+ * dashboard.test.ts checks it.
  */
 export function setupOf(i: SetupInput): SetupStep[] {
   const secrets = i.secrets.filter((s) => !s.decoy);
@@ -229,21 +227,19 @@ export function setupOf(i: SetupInput): SetupStep[] {
     step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
     step("sync", "Add a connection", "#/integrations", "Add", i.connections > 0),
   ];
-  if (i.org) {
-    // The owner is the first member; an invite not yet accepted counts.
-    steps.push(step("invite", "Invite a user", "#/members", "Invite", i.members.length > 1));
-    // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
-    if (i.canSend || i.sso)
-      steps.push(
-        step(
-          "sign-in",
-          i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
-          i.canSend ? "#/settings/sign-in" : "#/settings/sso",
-          "Set up",
-          i.requireCode || i.ssoLogin,
-        ),
-      );
-  }
+  // The owner is the first member; an invite not yet accepted counts.
+  steps.push(step("invite", "Invite a user", "#/members", "Invite", i.members.length > 1));
+  // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
+  if (i.canSend || i.sso)
+    steps.push(
+      step(
+        "sign-in",
+        i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
+        i.canSend ? "#/settings/sign-in" : "#/settings/sso",
+        "Set up",
+        i.requireCode || i.ssoLogin,
+      ),
+    );
   steps.push(step("audit", "Check the audit log", "#/activity", "Open", i.auditSeen));
   return steps;
 }

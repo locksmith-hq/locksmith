@@ -47,7 +47,7 @@ async fn cast() -> Cast {
     }
 }
 
-/// Bob's personal org is the org under test: he is the caller, in whatever role the superuser
+/// Bob's first workspace is the org under test: he is the caller, in whatever role the superuser
 /// gives him; alice is a second owner and carol a member. Dave belongs to his own org only.
 async fn bobs_org() -> Cast {
     let c = cast().await;
@@ -114,7 +114,7 @@ impl Cast {
     async fn events(&self, org: Uuid) -> Vec<(String, String, Option<String>, Value)> {
         parsed(self.w.ledger(org).await)
             .into_iter()
-            .filter(|e| !e.0.starts_with("auth.") && e.0 != "org.personal_created")
+            .filter(|e| !e.0.starts_with("auth.") && e.0 != "org.created")
             .collect()
     }
 
@@ -440,24 +440,16 @@ async fn the_last_owner_cannot_be_demoted_removed_or_leave() {
         let r = r.expect(StatusCode::CONFLICT);
         assert_eq!(r.body["type"], "urn:locksmith:problem:conflict");
     }
-    // With a second owner bob is no longer the last one, but the org is his personal one, which
-    // he acts in by default with no membership check: he still cannot be removed from it or
-    // leave it.
+    assert!(c.events(c.bob.org).await.is_empty());
+    // With a second owner bob is no longer the last one. There is one kind of workspace (decision WA-2): the one
+    // sign-up made for bob is like any other, so the other owner can remove him from it.
     c.w.plant(c.bob.org, c.alice.id, "owner").await;
     let bob_path = c.member(c.bob.id).await;
     let by_alice = c.w.as_("alice").org(c.bob.org).delete(&bob_path).await;
-    let r = by_alice.expect(StatusCode::CONFLICT);
-    assert_eq!(
-        r.body["detail"],
-        "a user cannot be removed from their personal organization"
-    );
-    let leave = c.w.as_("bob").delete(&c.member(c.bob.id).await).await;
-    leave.expect(StatusCode::CONFLICT);
-    assert_eq!(
-        c.w.role_of(c.bob.org, c.bob.id).await.as_deref(),
-        Some("owner")
-    );
-    assert!(c.events(c.bob.org).await.is_empty());
+    by_alice.expect(StatusCode::NO_CONTENT);
+    assert_eq!(c.w.role_of(c.bob.org, c.bob.id).await, None);
+    let kinds: Vec<String> = c.events(c.bob.org).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["member.removed"]);
 }
 
 #[tokio::test]
@@ -486,7 +478,7 @@ async fn two_owners_demoting_each_other_at_once_leave_exactly_one_owner() {
 }
 
 #[tokio::test]
-async fn a_member_leaves_an_org_that_is_not_their_personal_one_and_its_last_owner_cannot() {
+async fn a_member_leaves_a_workspace_and_its_last_owner_cannot() {
     let c = bobs_org().await;
     let carol = c.w.as_("carol").org(c.bob.org);
     let left = carol.delete(&c.member(c.carol.id).await).await;
@@ -596,7 +588,7 @@ async fn a_stranger_changes_removes_and_reads_nothing_of_another_org() {
     assert!(c.events(c.bob.org).await.is_empty());
 }
 
-// From here alice's personal org is the org under test: she is its owner and the caller who invites.
+// From here alice's first workspace is the org under test: she is its owner and the caller who invites.
 
 #[tokio::test]
 async fn an_invite_token_is_returned_once_and_stored_only_as_its_sha256() {

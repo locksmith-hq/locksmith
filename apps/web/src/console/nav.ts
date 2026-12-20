@@ -50,20 +50,27 @@ export interface NavInput {
   selfHosted?: boolean;
   /** Whether Smith MCP has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
-  /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
-  holds?: boolean;
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
 const SETTINGS_TABS: [id: string, label: string][] = [
   ["general", "General"],
   ["sign-in", "Authentication"],
-  ["sso", "Single sign-on (SSO)"],
-  ["scim", "SCIM provisioning"],
-  ["audit", "Audit"],
   ["github-app", "GitHub App"],
   ["holds", "Holds"],
 ];
+
+/**
+ * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
+ * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
+ * Authentication, in the card with id "sso"; audit export and streaming sit on Activity.
+ */
+export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
+  if (route[0] !== "settings") return undefined;
+  if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "audit") return { href: "#/activity" };
+  return undefined;
+}
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
@@ -79,7 +86,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "production", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -87,7 +94,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
   ],
 };
 /** Sections of a project that only its admins open. */
-const adminOnly = ["members", "machines", "environments", "settings"];
+const adminOnly = ["members", "production", "machines", "environments", "settings"];
 
 const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, keep: (t: string) => boolean): Page[] => {
   const all = spaces[space] ?? [];
@@ -116,7 +123,6 @@ export function navModel({
   selfHosted = false,
   billing = true,
   mcpRequests = false,
-  holds = true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -170,9 +176,7 @@ export function navModel({
             label: "Settings",
             icon: "s_window" as IconName,
             // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
-            sections: SETTINGS_TABS.filter(
-              ([id]) => (holds || id !== "holds") && (selfHosted || id !== "github-app"),
-            ).map(([id, label]) => ({
+            sections: SETTINGS_TABS.filter(([id]) => selfHosted || id !== "github-app").map(([id, label]) => ({
               id,
               label,
               href: id === "general" ? "#/settings" : `#/settings/${id}`,
@@ -227,6 +231,9 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     if (leads(section.href) && (!best || len > best.len)) best = { page: nav.projectSettings!, section, len };
   }
   if (best) return { product: best.product, page: best.page, section: best.section };
+  // A page reached from another one sits in that one's tree: the plans to upgrade to, under Plan and billing.
+  const home = HOMES[path[0] ?? ""];
+  if (home) return current(nav, home);
   // A product's bare address (#/access, #/secrets/<p>, #/app/<id>) is its first page.
   for (const product of [...nav.products, ...nav.planned]) {
     const page = product.pages[0];
@@ -234,6 +241,32 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     if (section && parts(section.href).slice(0, -1).join("/") === path.join("/")) return { product, page, section };
   }
   return undefined;
+}
+
+/** Pages with no sidebar link of their own, and the page whose tree they sit in. */
+const HOMES: Record<string, string[]> = { upgrade: ["billing"] };
+
+/** The two menus outside the sidebar's links: the user menu (bottom) and the workspace switcher (top). */
+export type Menu = "user" | "workspace";
+
+/**
+ * The menu a page belongs to when no sidebar link leads to it: User settings is the user menu's, creating or switching
+ * a workspace is the workspace switcher's. Every page has one home: a sidebar link ([`current`]) or one of these.
+ */
+export function menuOf(route: string[]): Menu | undefined {
+  const page = route[0] ?? "";
+  if (page === "account") return "user";
+  if (page === "welcome" || page === "switch") return "workspace";
+  return undefined;
+}
+
+/**
+ * Whether a top link (Home, Projects, ...) is the current page. Projects also stands for a project's settings page,
+ * when there is one: with no project in scope there is none, and a page no link names (User settings) marks nothing.
+ */
+export function topIsCurrent(nav: Nav, here: Here | undefined, top: Nav["top"][number]): boolean {
+  if (!here) return false;
+  return here.section === top || (top.id === "projects" && !!nav.projectSettings && here.page === nav.projectSettings);
 }
 
 /**

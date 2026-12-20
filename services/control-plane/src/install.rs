@@ -10,10 +10,13 @@
 //!   in someone it adds itself through the workspace's single sign-on connection (just-in-time, or a person the
 //!   company's directory created: [`crate::sign_in_policy::SignInPolicy::admits`]). Anyone else is refused with
 //!   `not-invited` before any row is written.
-//! * No other org can be created (`POST /v1/orgs` answers `409`). Every user still has a personal org under the
-//!   hood, as everywhere, but no request can act in it: every request is bound to the workspace and needs a
-//!   membership there ([`crate::auth::OrgBinding`]), the gateway serves only the workspace, and only an invite to
-//!   the workspace admits anyone. The console shows only the workspace.
+//! * No other org can be created (`POST /v1/orgs` answers `409`). A user gets no workspace of their own (decision
+//!   WA-2), and no request can act in any other org there: every
+//!   request is bound to the workspace and needs a membership there ([`crate::auth::OrgBinding`]), the gateway serves
+//!   only the workspace, and only an invite to the workspace admits anyone. The console shows only the workspace.
+//! * The workspace is the one marked `orgs.is_install_workspace` (migration 0125; `POST /v1/setup` marks it). It
+//!   cannot be deleted (`DELETE /v1/orgs/{id}` answers `409`): with no workspace the install would refuse every
+//!   request.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -34,7 +37,8 @@ const DEFAULT_WORKSPACE_NAME: &str = "Locksmith";
 /// How this API admits people.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Install {
-    /// The hosted service: every sign-in gets a personal org and may create team orgs.
+    /// The hosted service: a sign-up gets a first workspace (unless it came by invite or single sign-on) and may
+    /// create more.
     Shared,
     /// One workspace, set up through the setup link, invite-only after that.
     Single { workspace_name: String },

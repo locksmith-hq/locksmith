@@ -94,7 +94,7 @@ pub async fn all(c: &mut PgConnection) -> Result<Vec<(PolicyKey, bool)>, ApiErro
 }
 
 /// Who manages production on a project and is exempt from `protect_production` (GP-1, GP-2): a
-/// workspace owner or admin, the owner of a personal workspace, the project's admin by a role
+/// workspace owner or admin, the project's admin by a role
 /// given on that project (directly or through a group), and the dev org header (no person). A
 /// role every member holds on every project (the open build's) does not count: there,
 /// production is the workspace owners' and admins'.
@@ -104,9 +104,8 @@ pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uui
     }
     match caller.org_role {
         Some(OrgRole::Owner | OrgRole::Admin) => true,
-        // A signed-in person with no role is in their own personal workspace (the binding
-        // refuses any other org without a membership).
-        None => true,
+        // A signed-in person always has a role in the workspace they act in (the binding refuses any other).
+        None => false,
         Some(OrgRole::Member) => scope.projects.get(&project_id) == Some(&ProjectRole::Admin),
     }
 }
@@ -439,8 +438,8 @@ pub async fn agent_person(
     Ok(row.and_then(|(person, follows)| person.map(|p| (p, follows))))
 }
 
-/// A person as a caller in the bound workspace: their membership role, or the owner of their
-/// personal workspace. `None` when they are no longer in it.
+/// A person as a caller in the bound workspace: their membership role. `None` when they are no longer in it (every
+/// workspace has its owner as a member).
 pub async fn person_caller(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -457,18 +456,7 @@ pub async fn person_caller(
             org_role: OrgRole::parse(&role),
         }));
     }
-    let personal: bool = sql::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND personal_org_id = $2)",
-    )
-    .bind(user)
-    .bind(org_id)
-    .fetch_one(c)
-    .await?;
-    Ok(personal.then_some(Caller {
-        org_id,
-        user: Some(user),
-        org_role: None,
-    }))
+    Ok(None)
 }
 
 /// What a user's agent may reach now (GP-2, agent data model v2 DM-3): `None` for a service agent, whose own grants
@@ -652,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn owners_admins_personal_owners_and_project_admins_manage_production() {
+    fn owners_admins_and_project_admins_manage_production() {
         let p = Uuid::now_v7();
         let none = ProjectScope::default();
         assert!(manages_production(&caller(false, None), &none, p));
@@ -666,7 +654,7 @@ mod tests {
             &none,
             p
         ));
-        assert!(manages_production(&caller(true, None), &none, p));
+        assert!(!manages_production(&caller(true, None), &none, p));
         let member = caller(true, Some(OrgRole::Member));
         assert!(!manages_production(&member, &none, p));
         let project_admin = ProjectScope {

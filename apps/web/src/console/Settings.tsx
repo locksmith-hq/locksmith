@@ -8,9 +8,8 @@ import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as seed from "./data";
-import { saveFile } from "./audit-export";
 import { send, signInCodes, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -20,7 +19,6 @@ import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, 
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
 import { GithubAppCard } from "./GithubAppCard";
-import { AgentSignInCard } from "./AgentSignInCard";
 import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
@@ -87,6 +85,8 @@ export function Settings({
   canLoosen = true,
   holds = [],
   setHolds = () => {},
+  focus,
+  onFocused,
 }: {
   /** The open tab (SETTINGS_TABS in nav.ts): each shows only its own settings. */
   tab?: string;
@@ -98,8 +98,16 @@ export function Settings({
   /** The workspace's live holds, and how the console learns a change to them (the agents pill reads them too). */
   holds?: WorkspaceHold[];
   setHolds?: (items: WorkspaceHold[]) => void;
+  /** A card to bring into view, by id, when an old address of a setting that moved here opened the tab. */
+  focus?: string;
+  onFocused?: () => void;
 }) {
-  const { name, org } = ws;
+  useEffect(() => {
+    if (!focus) return;
+    document.getElementById(focus)?.scrollIntoView({ block: "start" });
+    onFocused?.();
+  }, [focus, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { name } = ws;
   const r = seed.signInRules;
   const first: S = {
     name,
@@ -143,29 +151,8 @@ export function Settings({
       },
       warn,
     );
-  const [exporting, setExporting] = useState(false);
-  const exportAudit = () => {
-    setExporting(true);
-    write(
-      (r) => r.exportAudit(),
-      (file) => {
-        setExporting(false);
-        if (!file) return say("The sample workspace has no audit ledger to export.");
-        saveFile(file.name, file.text);
-        say(
-          file.broken === null
-            ? `Exported ${file.events} audit events. Every event links to the one before it.`
-            : `Exported ${file.events} audit events, but the chain does not link at event ${file.broken}. Tell your security team.`,
-        );
-      },
-      (m) => {
-        setExporting(false);
-        warn(m);
-      },
-    );
-  };
-  // A personal workspace has no rules of its own (User settings has the code switch), and members only read them.
-  const fixed = seed.live.on && (r.personal || !canManage);
+  // Members only read them.
+  const fixed = seed.live.on && !canManage;
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((x) => ({ ...x, [k]: v }));
   // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
@@ -224,7 +211,7 @@ export function Settings({
           <Head title="General" />
           <Card variant="panel" className="panel block" role="region" aria-label="General">
             <SettingRow
-              title={org && !selfHosted() ? "Organization name" : "Workspace name"}
+              title="Workspace name"
               about={
                 selfHosted()
                   ? "Shown in the selector at the top right."
@@ -272,24 +259,14 @@ export function Settings({
                 <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
               </SettingRow>
             )}
-            {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
-            {canManage && (
-              <SettingRow
-                title="Deleted projects"
-                about="Bring back a project deleted inside your plan's restore window, with its environments, secrets and values."
-                badge={<GateBadge feature="recovery" />}
-              >
-                <Paid feature="recovery" action="View" />
-              </SettingRow>
-            )}
           </Card>
           {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
           {!selfHosted() && (
             <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
-              <h2 id="set-danger">Delete {org && !selfHosted() ? "this organization" : "this workspace"}</h2>
+              <h2 id="set-danger">Delete this workspace</h2>
               <p className="text-muted-foreground">
                 {seed.live.on
-                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets, and your personal workspace cannot be deleted.`
+                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets.`
                   : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
               </p>
               <div style={{ marginTop: 12 }}>
@@ -328,13 +305,7 @@ export function Settings({
           <Card variant="panel" className="panel block" role="region" aria-labelledby="set-methods">
             <h2 id="set-methods">Sign-in methods</h2>
             <p className="text-muted-foreground">How users sign in to this workspace. Keep at least one on.</p>
-            {fixed && (
-              <p className="text-muted-foreground">
-                {r.personal
-                  ? "Your personal workspace follows your own sign-in settings, under User settings."
-                  : "Only owners and admins change how users sign in."}
-              </p>
-            )}
+            {fixed && <p className="text-muted-foreground">Only owners and admins change how users sign in.</p>}
             {!fixed && anyLocked && (
               <p className="text-muted-foreground">Only owners turn 2FA off or let a sign-in method back in.</p>
             )}
@@ -357,6 +328,32 @@ export function Settings({
               </Alert>
             )}
           </Card>
+          {/* Company sign-in sits with the other sign-in settings: an admin looks for it under Authentication. */}
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="set-sso" id="sso">
+            <h2 id="set-sso">Single sign-on (SSO)</h2>
+            <SettingRow
+              title="Identity provider"
+              about="Users sign in through your company's OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
+              badge={
+                <>
+                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
+                </>
+              }
+            >
+              <Paid feature="sso" action="Set up" />
+            </SettingRow>
+            <SettingRow
+              title="SCIM provisioning"
+              about="Your identity provider adds and removes users and groups here as they change there, through a SCIM 2.0 address and token."
+              badge={
+                <>
+                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
+                </>
+              }
+            >
+              <Paid feature="scim" action="Set up" />
+            </SettingRow>
+          </Card>
           <Card variant="panel" className="panel block" role="region" aria-label="Two-factor authentication (2FA)">
             <SettingRow
               title="Require two-factor authentication (2FA)"
@@ -368,72 +365,6 @@ export function Settings({
               }
             >
               {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}
-            </SettingRow>
-          </Card>
-          <AgentSignInCard canManage={canManage} say={say} />
-        </>
-      )}
-
-      {tab === "sso" && (
-        <>
-          <Head title="Single sign-on (SSO)" />
-          <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on (SSO)">
-            <SettingRow
-              title="Identity provider"
-              about="An OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
-              badge={
-                <>
-                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
-                </>
-              }
-            >
-              <Paid feature="sso" action="Set up" />
-            </SettingRow>
-          </Card>
-        </>
-      )}
-
-      {tab === "scim" && (
-        <>
-          <Head title="SCIM provisioning" />
-          <Card variant="panel" className="panel block" role="region" aria-label="SCIM provisioning">
-            <SettingRow
-              title="SCIM"
-              about="The SCIM 2.0 address and token your identity provider uses."
-              badge={
-                <>
-                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
-                </>
-              }
-            >
-              <Paid feature="scim" action="Set up" />
-            </SettingRow>
-          </Card>
-        </>
-      )}
-
-      {tab === "audit" && (
-        <>
-          <Head title="Audit" />
-          <Card variant="panel" className="panel block" role="region" aria-label="Audit">
-            <SettingRow
-              title="Audit file export"
-              about="Export the audit ledger as a file, with its proof that nothing was changed. In every plan."
-            >
-              <Button variant="outline" size="sm" type="button" onClick={exportAudit} disabled={exporting}>
-                {exporting ? "Exporting…" : "Export"}
-              </Button>
-            </SettingRow>
-            <SettingRow
-              title="Audit streaming"
-              about={FEATURES.streaming.about}
-              badge={
-                <>
-                  <GateBadge feature="streaming" /> <DocsLink topic="audit" />
-                </>
-              }
-            >
-              <Paid feature="streaming" action="Set up" />
             </SettingRow>
           </Card>
         </>

@@ -473,9 +473,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
       <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
         <Panel label="Details">
           <Facts items={facts} />
-          {canManage && !u.invited && u.email !== viewerEmail && !seed.signInRules.personal && (
-            <SignInPass name={u.name} userId={u.id} />
-          )}
+          {canManage && !u.invited && u.email !== viewerEmail && <SignInPass name={u.name} userId={u.id} />}
           {canManage &&
             selfHosted() &&
             !u.invited &&

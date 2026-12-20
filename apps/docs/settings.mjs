@@ -206,7 +206,7 @@ export const settings = [
     group: "server",
     default: "*compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",
     meaning:
-      "Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself.",
+      "Where the server calls the gateway to share a saved secret by link or restore a version, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself.",
   },
   {
     name: "LOCKSMITH_OIDC_ISSUER",
@@ -479,7 +479,7 @@ export const settings = [
     group: "server",
     default: "unset: no limit",
     meaning:
-      "A server shared by many workspaces: the most workspaces one person may own, their Personal one included. Creating one more is refused (`403`). Workspaces they joined by invite do not count. A self-hosted install has one workspace and ignores it.",
+      "A server shared by many workspaces: the most workspaces one user may create and still own, the first one made at sign-up included. Creating one more is refused (`403`). Workspaces they joined by invite never count, even once they own one, and deleting or handing over one of theirs makes room. A self-hosted install has one workspace and ignores it.",
   },
   {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",

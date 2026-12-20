@@ -348,7 +348,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
         const resumedAt = Number(stored(sessionStorage, RESUMING_KEY)) || 0;
         const authTime = (u.profile.auth_time ?? 0) * 1000;
         const reused = resumedAt > 0 && authTime > 0 && authTime < resumedAt - RESUME_SKEW_MS;
-        // Records auth.sign_in and creates the user and personal org on first sign-in. Back from a setup or invite
+        // Records auth.sign_in and creates the user and their first workspace on first sign-in. Back from a setup or invite
         // link, the link is what lets a new user in (an invite-only install refuses them before it), so the console
         // records the sign-in after it has used the link.
         const skip = reused || isAdmissionLink(returnTo);

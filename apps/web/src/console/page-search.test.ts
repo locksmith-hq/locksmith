@@ -21,8 +21,13 @@ const find = (word: string, over?: Partial<NavInput>, planned = true) =>
     .map(([, e]) => [e.title, e.href]);
 
 test("sso, scim, licence and kms each lead to their page or setting", () => {
+  // Single sign-on and SCIM go by their old addresses, which open Authentication with their card in view.
   expect(find("sso")).toEqual([["Single sign-on (SSO)", "#/settings/sso"]]);
   expect(find("scim")).toEqual([["SCIM provisioning", "#/settings/scim"]]);
+  // Settings that sit on the page they act on are found there.
+  expect(find("siem")).toEqual([["Audit streaming", "#/activity"]]);
+  expect(find("restore")).toContainEqual(["Deleted projects", "#/projects"]);
+  expect(find("refresh token")).toEqual([["Agent sign-in length", "#/access/settings"]]);
   expect(find("licence")).toEqual([["Plan and billing", "#/billing"]]);
   expect(find("kms").map(([, href]) => href)).toContain("#/app/keys/keys");
 });
@@ -38,7 +43,6 @@ test("members see no workspace settings, and a self-hosted install no planned pr
   const member = searchEntries(nav({ isAdmin: false }), { planned: true });
   expect(member.filter((e) => e.group === "Settings")).toEqual([]);
   expect(find("kms", undefined, false)).toEqual([]);
-  expect(find("pause", { holds: false })).toEqual([]);
 });
 
 test("letters scattered through a word do not match", () => {

@@ -114,7 +114,7 @@ impl Modify for DevOrgSecurity {
                     .scheme(HttpAuthScheme::Bearer)
                     .bearer_format("JWT")
                     .description(Some(
-                        "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+                        "A person's access token from the install's OIDC issuer. A person acts in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it, else in the one they last opened or another they are a member of; one who is in none gets 409 no-workspace.",
                     ))
                     .build(),
             ),
@@ -201,7 +201,7 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
-    /// The most workspaces one person may own, their Personal one included; `None` is no limit.
+    /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
     max_owned_workspaces: Option<u32>,
     update_check: Option<crate::update_check::UpdateCheck>,
     diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,

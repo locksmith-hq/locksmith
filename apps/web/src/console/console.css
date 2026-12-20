@@ -321,8 +321,6 @@ main select[aria-hidden="true"] { min-width: 0; }
 .plan-action { margin-top: auto; padding-top: 12px; min-height: 48px; }
 @media (max-width: 700px) { .plans { grid-template-columns: minmax(0, 1fr); } }
 .plans [data-current] { border-color: var(--brand); }
-.ws-limit { padding: 8px 10px; font-size: 13px; }
-.ws-limit a { display: inline; height: auto; padding: 0; background: none; color: var(--brand-text); text-decoration: underline; }
 .plan-limit { margin-top: 8px; font-weight: 600; }
 .av { overflow: hidden; }
 .av img { width: 100%; height: 100%; object-fit: cover; }
@@ -386,6 +384,9 @@ main select[aria-hidden="true"] { min-width: 0; }
   .menu-btn { display: grid; }
   .crumbbar { flex: 1 1 0; flex-wrap: nowrap; }
   .crumbbar > :is(i, span) { display: none; }
+  /* A detail page deep in a trail keeps one way back: the nearest list, not every step of the trail. */
+  .crumbbar > a.crumb-link:not(:last-of-type) { display: none; }
+  .crumbbar > a.crumb-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .crumbbar .org > span:not(.av) { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
   .top-notes:empty { display: none; }
   .top-tools .ws .org > span:not(.av) { display: none; }
@@ -519,3 +520,6 @@ button.onb-pill svg[data-slot="progress-ring"] { width: 22px; height: 22px; }
 .onb-go { height: 24px; padding-inline: 8px; font-size: 12px; }
 .onb-step[data-next] .onb-mark { animation-name: onb-pulse-sm; }
 @keyframes onb-pulse-sm { 50% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--onb) 18%, transparent); } }
+/* A page that belongs to a menu outside the sidebar's links (User settings, Create a workspace) marks that menu's
+   button like the current sidebar link: every page sits in one tree. */
+.ws .org[aria-current="page"] { background: var(--sidebar-accent); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-xs); }

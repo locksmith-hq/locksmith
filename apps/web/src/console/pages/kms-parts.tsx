@@ -15,7 +15,6 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { Meter } from "@locksmith-hq/ui/meter";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from "@locksmith-hq/ui/pagination";
 import { Pill } from "@locksmith-hq/ui/pill";
-import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
@@ -293,29 +292,6 @@ function Pager({
 /** Used against a plan limit, as a meter; a plan with no limit says so. */
 const Limit = ({ used, limit }: { used: number; limit: number | null }) =>
   limit === null ? <>No plan limit</> : <Meter label="Plan limit" value={used} max={limit} />;
-
-/** A Settings row of the plan: what is counted, against its limit as a meter, or the count alone with no limit. */
-export const PlanLine = ({
-  title,
-  about,
-  used,
-  limit,
-}: {
-  title: string;
-  about: string;
-  used: number;
-  limit: number | null;
-}) => (
-  <SettingRow title={title} about={about}>
-    {limit === null ? (
-      <span className="set-fixed">
-        {used.toLocaleString()} <span className="text-muted-foreground">· No limit</span>
-      </span>
-    ) : (
-      <Meter className="w-56" label={title} value={used} max={limit} />
-    )}
-  </SettingRow>
-);
 
 /**
  * The strip over the keys list: how many keys against the plan, how many are enabled, rotations that are late or

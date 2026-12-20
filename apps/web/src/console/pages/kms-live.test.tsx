@@ -217,12 +217,11 @@ test("activity reads the ledger's KMS events, refusals with their reason", async
   expect(fake.kmsEvents).toHaveBeenCalledWith(null);
 });
 
-test("settings show the plan's KMS usage", async () => {
+test("settings leave the plan's KMS usage to Plan and billing", async () => {
   render(<LiveSettings say={vi.fn()} />);
-  const keys = await screen.findByRole("meter", { name: "Keys" });
-  expect([keys.getAttribute("aria-valuenow"), keys.getAttribute("aria-valuemax")]).toEqual(["2", "3"]);
-  const ops = screen.getByRole("meter", { name: "Operations this month" });
-  expect([ops.getAttribute("aria-valuenow"), ops.getAttribute("aria-valuemax")]).toEqual(["10", "1000"]);
+  expect(await screen.findByRole("region", { name: "Rotation and deletion" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Plan usage" })).toBeNull();
+  expect(screen.queryByRole("meter", { name: "Operations this month" })).toBeNull();
 });
 
 test("a key's activity tab lists only that key's events", async () => {

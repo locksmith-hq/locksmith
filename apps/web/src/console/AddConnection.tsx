@@ -27,6 +27,7 @@ import { Dropdown, Option } from "../Dropdown";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
 import { send } from "./live";
+import { selfHosted } from "./runtimeSettings";
 import { OAuthSignIn, TokenField, signInOf } from "./TokenField";
 
 type ProviderField = IntegrationProvider["config"][number];
@@ -368,6 +369,12 @@ function ConnectDialog({
                     ))}
                   </Dropdown>
                 </Field>
+              )}
+              {!oauthApp && selfHosted() && p?.auth.some((a) => a.method === "github-app") && (
+                <FieldDescription>
+                  To connect without a token, an owner or admin can create this install's GitHub App in{" "}
+                  <a href="#/settings/github-app">Settings, GitHub App</a>.
+                </FieldDescription>
               )}
               {auth.fields.map((f) =>
                 brokered(auth.method) && f.sealed ? (

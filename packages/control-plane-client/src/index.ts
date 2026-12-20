@@ -151,6 +151,8 @@ export type ConnectionChoice = components["schemas"]["Choice"];
 export type NewIntegrationCredential = components["schemas"]["NewIntegrationCredential"];
 /** An OAuth sign-in started for a connection: open `start_url` in a popup, then read the flow until it is done. */
 export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
+export type GithubAppStatus = components["schemas"]["GithubAppStatus"];
+export type GithubAppSetupStarted = components["schemas"]["GithubAppSetupStarted"];
 /** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
 export type OAuthFlow = components["schemas"]["OAuthFlow"];
 /** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
@@ -533,6 +535,10 @@ export interface Client {
   startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
   /** How a sign-in this user started went. */
   getOAuthFlow(flowId: string): Promise<OAuthFlow>;
+  /** The install's GitHub App, and whether one can be made here (owners and admins). */
+  getGithubApp(): Promise<GithubAppStatus>;
+  /** Starts making the install's own GitHub App, in `organization` or the creator's own account. */
+  startGithubAppSetup(organization?: string): Promise<GithubAppSetupStarted>;
   /** Removes the connection and its syncs; what they wrote stays in the other system. */
   deleteConnection(connectionId: string): Promise<void>;
   /** A project's syncs with their last run (those who manage the project). */
@@ -1098,6 +1104,9 @@ export function createClient(
           params: { path: { flow_id } },
         }),
       ),
+    getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
+    startGithubAppSetup: (organization) =>
+      run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),
     createIntegrationCredential: async (project_id, environment_id, body) =>
       (
         await run(

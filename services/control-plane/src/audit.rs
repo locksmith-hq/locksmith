@@ -1506,6 +1506,16 @@ fn integration_attrs(f: &IntegrationFacts) -> Attrs {
 }
 
 /// `integration.connection_*` or `integration.sync_*` (`kind`) for an add, change or removal.
+/// `integration.github_app_setup_started`: the person and the org, nothing else.
+pub fn github_app_setup_started(actor: Actor, org_id: Uuid) -> Event {
+    admin(
+        ls_audit::kind::GITHUB_APP_SETUP,
+        actor,
+        Target::Org(org_id),
+        Attrs::new(),
+    )
+}
+
 pub fn integration_event(kind: Code, actor: Actor, f: &IntegrationFacts) -> Event {
     admin(kind, actor, Target::Org(f.org_id), integration_attrs(f))
 }

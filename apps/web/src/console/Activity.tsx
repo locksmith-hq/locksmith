@@ -108,6 +108,7 @@ const KIND_LABEL: Record<string, string> = {
   "integration.connection_shared": "Connection shared with a project",
   "integration.connection_unshared": "Connection no longer shared with a project",
   "integration.connection_deleted": "Connection removed",
+  "integration.github_app_setup_started": "GitHub App setup started",
   "integration.sync_created": "Sync added",
   "integration.sync_changed": "Sync changed",
   "integration.sync_deleted": "Sync removed",

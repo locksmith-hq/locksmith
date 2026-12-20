@@ -19,6 +19,7 @@ import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
+import { GithubAppCard } from "./GithubAppCard";
 import { AgentSignInCard } from "./AgentSignInCard";
 import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
@@ -425,6 +426,13 @@ export function Settings({
               <Paid feature="streaming" action="Set up" />
             </SettingRow>
           </Card>
+        </>
+      )}
+
+      {tab === "github-app" && (
+        <>
+          <Head title="GitHub App" />
+          <GithubAppCard say={say} />
         </>
       )}
 

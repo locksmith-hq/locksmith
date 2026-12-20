@@ -1613,6 +1613,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The install's GitHub App, and whether one can be made here */
+        get: operations["get_integration_github_app"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/github-app/setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start making the install's own GitHub App */
+        post: operations["start_integration_github_app_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/oauth-apps": {
         parameters: {
             query?: never;
@@ -4981,6 +5015,34 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description A setup started: open `start_url` in a popup and hand it `binding`. */
+        GithubAppSetupStarted: {
+            /**
+             * @description Hand it to the popup only: when its page posts `{type: "locksmith-github-app-ready"}`, answer
+             *     `{type: "locksmith-github-app-binding", binding}` with `postMessage` to the gateway's origin. Never put it in a
+             *     URL.
+             */
+            binding: string;
+            /** @description The gateway's `/oauth/github-app/new` for this setup, valid for an hour, once. */
+            start_url: string;
+        };
+        /** @description Whether the install has a GitHub App, and whether one can be made from the console. */
+        GithubAppStatus: {
+            app?: components["schemas"]["GithubAppView"] | null;
+            /** @description A self-hosted install with no app, whose gateway can save one. */
+            can_create: boolean;
+        };
+        /** @description The install's GitHub App as the gateway reports it (`GET /internal/v1/github-app`). */
+        GithubAppView: {
+            /** @description The app's page on GitHub. */
+            html_url: string;
+            /** @description The account that owns it, for an app made from the console. */
+            owner?: string | null;
+            /** @description The app's URL name (`github.com/apps/<slug>`). */
+            slug: string;
+            /** @description `environment` (set in the gateway's settings) or `created` (made from the console). */
+            source: string;
+        };
         /** @description What one call gave. */
         GivenGrants: {
             /** @description Given to users (new or given again). */
@@ -6274,6 +6336,13 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        NewGithubAppSetup: {
+            /**
+             * @description The GitHub organization to make the app in (its login). Without it the app is made in the account of whoever
+             *     creates it, and only that account can install it.
+             */
+            organization?: string | null;
         };
         NewGrants: {
             /** @description Agents to give to. */
@@ -15229,6 +15298,140 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integration_github_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app, if any */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppStatus"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_integration_github_app_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGithubAppSetup"];
+            };
+        };
+        responses: {
+            /** @description Open the popup */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppSetupStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

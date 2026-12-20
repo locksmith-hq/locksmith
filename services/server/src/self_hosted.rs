@@ -111,6 +111,7 @@ fn with_defaults(lookup: Lookup) -> Lookup {
         lookup(k).or_else(|| match k {
             ls_control_plane::install::ENV_INSTALL => Some("single".to_owned()),
             ls_gateway::config::ENV_ORG_MODE => Some("token".to_owned()),
+            ls_gateway::github_app_setup::ENV_FILE => github_app_file(&lookup),
             ls_control_plane::config::ENV_REDIS_URL => {
                 valkey_if(lookup(ls_control_plane::config::ENV_REDIS_KEY))
             }
@@ -138,9 +139,21 @@ pub fn gateway_defaults(lookup: Lookup) -> Lookup {
             ls_gateway::short_lived_redis::ENV_URL => {
                 valkey_if(lookup(ls_gateway::short_lived_redis::ENV_KEY))
             }
+            ls_gateway::github_app_setup::ENV_FILE => github_app_file(&lookup),
             _ => None,
         })
     })
+}
+
+/// The GitHub App the console's "Create GitHub App" makes is kept on the data volume, next to the keys.
+fn github_app_file(lookup: &Lookup) -> Option<String> {
+    let dir = lookup(crate::keys::ENV_DATA_DIR).filter(|d| !d.trim().is_empty())?;
+    Some(
+        std::path::Path::new(dir.trim())
+            .join("github-app.json")
+            .display()
+            .to_string(),
+    )
 }
 
 /// [`VALKEY_URL`] when the store's sealing key is there, so a URL is never defaulted without the key it needs.
@@ -165,6 +178,24 @@ fn join(a: Option<Companion>, b: Companion) -> Companion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_github_app_file_is_on_the_data_volume_when_there_is_one() {
+        let none: Lookup = Arc::new(|_: &str| None);
+        let key = ls_gateway::github_app_setup::ENV_FILE;
+        assert_eq!(gateway_defaults(none.clone())(key), None);
+        assert_eq!(with_defaults(none)(key), None);
+        let data: Lookup =
+            Arc::new(|k: &str| (k == crate::keys::ENV_DATA_DIR).then(|| "/data".to_owned()));
+        assert_eq!(
+            gateway_defaults(data.clone())(key).as_deref(),
+            Some("/data/github-app.json")
+        );
+        assert_eq!(
+            with_defaults(data)(key).as_deref(),
+            Some("/data/github-app.json")
+        );
+    }
 
     #[test]
     fn a_self_hosted_install_has_one_workspace_unless_told_otherwise() {

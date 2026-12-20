@@ -126,7 +126,12 @@ test("every page has a Markdown copy, and the site has a sitemap and llms.txt", 
   const md = await page.getByRole("link", { name: "View as Markdown" }).getAttribute("href");
   const copy = await request.get(md!);
   expect(copy.ok()).toBe(true);
-  expect(await copy.text()).toMatch(/^# Upgrade\n/);
+  const text = await copy.text();
+  // Front matter with the page's facts for agents, then the page.
+  expect(text).toMatch(
+    /^---\ntitle: "Upgrade"\n[\s\S]*\nplans: \[free, team, enterprise\]\n[\s\S]*\n---\n\n# Upgrade\n/,
+  );
+  expect(await page.locator('link[rel="alternate"][type="text/markdown"]').getAttribute("href")).toContain(md!);
   const sitemap = await (await request.get("/sitemap.xml")).text();
   expect(sitemap).toContain("/self-hosting/upgrade/</loc>");
   const llms = await (await request.get("/llms.txt")).text();

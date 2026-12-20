@@ -4,6 +4,18 @@ The public docs at docs.withlocksmith.com: a Vite + React static site built from
 
 Run it with `just dev docs`, test it with `just e2e-docs`.
 
+## For agents
+
+Next to the HTML pages the build writes what AI agents read (`lib/agents.mjs`):
+
+- a Markdown copy of every page (`/a/b.md`, linked from the page's head as `rel="alternate"`), with front matter that
+  gives its plans (`plans`), where it runs (`runs`), its status, the docs version and its addresses;
+- `llms.txt` (the index, with the rules for agents) and `llms-full.txt` (every page in one file);
+- `docs-index.json`, every page split at its headings, for the docs MCP server to search and read.
+
+A page that names no `plans` or `runs` is on every plan and runs everywhere; name them when that is not so.
+`context7.json` at the repository root points Context7 at `content/` and carries the same rules (a test keeps them equal).
+
 ## Hosting
 
 Cloudflare serves `dist/` as Workers static assets (`wrangler.jsonc`, headers in `public/_headers`, the 404 page for unknown paths). Cloudflare Workers Builds builds `main` from the repository root and deploys it; the repository holds no Cloudflare or cloud token.

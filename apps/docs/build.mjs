@@ -4,7 +4,8 @@
 //   2. builds the browser bundle and a prerender bundle with Vite (vite.config.ts);
 //   3. renders every page under content/ to dist/<address>/index.html, plus 404.html, and a redirect at each
 //      section's address that has no page of its own (/get-started/ -> the section's first page);
-//   4. writes search.json, sitemap.xml, robots.txt, llms.txt, llms-full.txt and a .md copy of every page;
+//   4. writes search.json, sitemap.xml, robots.txt, llms.txt, llms-full.txt, a .md copy of every page (its facts in
+//      front matter) and docs-index.json, what the docs MCP server searches (lib/agents.mjs);
 //   5. fails on a page in no section, a section naming a missing page, or a link to a page or anchor that does
 //      not exist.
 // DOCS_SITE_URL is the address the site is served at (for the sitemap and canonical links); DOCS_BASE its path.
@@ -12,6 +13,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { AGENT_RULES, agentFrontMatter, availability, latestVersion, pageParts } from "./lib/agents.mjs";
 import { SETTINGS_PAGE, settingsMarkdown, settingsPage } from "./lib/settings-page.mjs";
 import { resolveLink, slug } from "./lib/core.mjs";
 import { readPages } from "./lib/pages.mjs";
@@ -81,7 +83,7 @@ const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
  * The <head> tags of one page: description, share tags, canonical address and structured data. `canonical` null
  * (the 404 page) means noindex and no structured data. `crumbs` is the breadcrumb trail, empty on the home page.
  */
-export function headTags({ title, description, canonical, updated, crumbs }) {
+export function headTags({ title, description, canonical, updated, crumbs, markdown }) {
   const tags = [
     `<meta name="description" content="${escapeAttr(description)}" />`,
     `<meta property="og:title" content="${escapeAttr(title)}" />`,
@@ -112,6 +114,7 @@ export function headTags({ title, description, canonical, updated, crumbs }) {
     ...tags,
     `<meta property="og:url" content="${escapeAttr(canonical)}" />`,
     `<link rel="canonical" href="${escapeAttr(canonical)}" />`,
+    ...(markdown ? [`<link rel="alternate" type="text/markdown" href="${escapeAttr(markdown)}" />`] : []),
     `<script type="application/ld+json">${scriptJson({ "@context": "https://schema.org", "@graph": data })}</script>`,
   ].join("\n    ");
 }
@@ -122,7 +125,15 @@ export function checkLinks(rendered, base) {
   const ids = new Map(
     rendered.map(({ route, html }) => [route, new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]),
   );
-  const files = new Set(["search.json", "sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "favicon.svg"]);
+  const files = new Set([
+    "search.json",
+    "sitemap.xml",
+    "robots.txt",
+    "llms.txt",
+    "llms-full.txt",
+    "docs-index.json",
+    "favicon.svg",
+  ]);
   for (const { route, html } of rendered) {
     for (const [, raw] of html.matchAll(/\shref="([^"]+)"/g)) {
       const url = raw.replace(/&amp;/g, "&");
@@ -241,12 +252,25 @@ async function build() {
           canonical: page && pageUrl(page.route),
           updated: page?.updated,
           crumbs: page ? crumbs(page) : [],
+          markdown: page && pageUrl(mdPath(page.route)),
         }),
       )
       .replace("<!--route-->", escapeAttr(route))
       .replace("<!--app-->", rendered.html);
 
   const copyBody = (page) => absoluteLinks(page.body.replace(/^# .+\n+/m, ""), page.file, pageUrl);
+  const version = latestVersion();
+  const sectionOf = (route) => (route === "/" ? "Docs" : (locate(route)?.section.title ?? "Docs"));
+  const facts = (page) => ({
+    url: pageUrl(page.route),
+    markdownUrl: pageUrl(mdPath(page.route)),
+    section: sectionOf(page.route),
+    version,
+  });
+  /** A page as an agent reads it: front matter, title, description, a pointer to the index, then the page. */
+  const agentCopy = (page) =>
+    `${agentFrontMatter(page, facts(page))}\n\n# ${page.title}\n\n${page.description}\n\n` +
+    `> Every page of these docs is listed in ${pageUrl("/llms.txt")}.\n\n${copyBody(page)}`;
   const rendered = [];
   for (const page of pages) {
     const out = await server.render(page.route);
@@ -257,7 +281,7 @@ async function build() {
     // The page as Markdown, for agents and "View as Markdown".
     const md = join(dist, mdPath(page.route));
     mkdirSync(dirname(md), { recursive: true });
-    writeFileSync(md, `# ${page.title}\n\n${page.description}\n\n${copyBody(page)}`);
+    writeFileSync(md, agentCopy(page));
   }
   writeFileSync(join(dist, "404.html"), fill("/404/", await server.render("/404/"), null));
   for (const { from, to } of [...sectionRedirects(pages, SECTIONS), ...MOVED]) {
@@ -272,7 +296,6 @@ async function build() {
     process.exit(1);
   }
 
-  const sectionOf = (route) => (route === "/" ? "Docs" : (locate(route)?.section.title ?? "Docs"));
   writeFileSync(join(dist, "search.json"), JSON.stringify(searchIndex(pages, sectionOf)));
   writeFileSync(
     join(dist, "sitemap.xml"),
@@ -296,6 +319,12 @@ async function build() {
       "",
       "> Locksmith keeps credentials away from AI coding agents: secrets management, and an agent gateway that uses a secret on the agent's behalf.",
       "",
+      `These docs describe Locksmith ${version}. Each link below is the page as Markdown; its front matter gives the plans it is on (\`plans\`) and where it runs (\`runs\`).`,
+      "",
+      "Rules for agents that work with Locksmith:",
+      "",
+      ...AGENT_RULES.map((r) => `- ${r}`),
+      "",
       ...SECTIONS.flatMap((s) => [
         `## ${s.title}`,
         "",
@@ -304,14 +333,56 @@ async function build() {
           .map((p) => `- [${p.title}](${mdUrl(p)}): ${p.description}`),
         "",
       ]),
+      "## Optional",
+      "",
+      `- [All pages in one file](${pageUrl("/llms-full.txt")}): every page above, in reading order.`,
+      `- [HTTP API reference (OpenAPI)](${OPENAPI}): every route, parameter and response of the Locksmith API.`,
+      "",
     ].join("\n"),
   );
   writeFileSync(
     join(dist, "llms-full.txt"),
-    ordered.map((p) => `# ${p.title}\n\nSource: ${pageUrl(p.route)}\n\n${copyBody(p)}`).join("\n\n---\n\n"),
+    ordered.map((p) => `${agentFrontMatter(p, facts(p))}\n\n# ${p.title}\n\n${copyBody(p)}`).join("\n\n"),
+  );
+  writeFileSync(
+    join(dist, "docs-index.json"),
+    JSON.stringify(
+      docsIndex(ordered, { site: pageUrl("/"), version, facts, body: copyBody, sections: SECTIONS, sectionOf }),
+    ),
   );
   rmSync(ssrOut, { recursive: true, force: true });
   console.log(`docs: ${pages.length} pages in ${relative(process.cwd(), dist) || "."}`);
+}
+
+/** The API's OpenAPI document, as the HTTP API page points to it. */
+export const OPENAPI = "https://github.com/locksmith-hq/locksmith/blob/main/services/control-plane/openapi.json";
+
+/**
+ * docs-index.json, what the docs MCP server (worker/) searches and reads: every page in reading order with its facts,
+ * split at its headings (lib/agents.mjs pageParts), plus the sections of the navigation and the rules for agents.
+ */
+export function docsIndex(pages, { site, version, facts, body, sections, sectionOf }) {
+  return {
+    site,
+    version,
+    rules: AGENT_RULES,
+    sections: sections.map((s) => ({ id: s.id, title: s.title, blurb: s.blurb })),
+    pages: pages.map((p) => {
+      const f = facts(p);
+      return {
+        path: p.route,
+        url: f.url,
+        markdown_url: f.markdownUrl,
+        title: p.title,
+        description: p.description,
+        section: sectionOf(p.route),
+        ...availability(p),
+        status: p.status,
+        updated: p.updated ? p.updated.slice(0, 10) : null,
+        parts: pageParts(body(p)),
+      };
+    }),
+  };
 }
 
 /** Where the Markdown copy of the page at `route` is served: `/x/y/` -> `/x/y.md`, `/` -> `/index.md`. */

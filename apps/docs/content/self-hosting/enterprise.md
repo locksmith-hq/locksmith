@@ -1,6 +1,8 @@
 ---
 description: Run the Enterprise image, add a licence, read its seats and dates, and send usage.
 nav: Enterprise licence
+plans: [enterprise]
+runs: [self-hosted]
 ---
 
 # Enterprise licence

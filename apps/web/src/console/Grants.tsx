@@ -1016,7 +1016,7 @@ export function Picked({
 }
 
 /** What a grant can cover: one key, every secret of one environment, or every secret of a whole project. */
-interface Target {
+export interface Target {
   /** `key:<secret id>`, `env:<project>/<env>` or `project:<project>`. */
   value: string;
   project: string;
@@ -1096,7 +1096,7 @@ export const everyWord = (value: string, search: string, keywords?: string[]) =>
 };
 
 /** How long what is given lasts. A user's access defaults to until removed, an agent's to 7 days. */
-const LASTS: [label: string, secs: number | null][] = [
+export const LASTS: [label: string, secs: number | null][] = [
   ["1 hour", HOUR],
   ["1 day", DAY],
   ["7 days", 7 * DAY],
@@ -1104,7 +1104,7 @@ const LASTS: [label: string, secs: number | null][] = [
   ["90 days", 90 * DAY],
   ["Until removed", null],
 ];
-const LASTS_AGENT = 2;
+export const LASTS_AGENT = 2;
 const LASTS_USER = 5;
 
 /** "Lea Park", "Lea Park and Sam Ito", "3 users". */

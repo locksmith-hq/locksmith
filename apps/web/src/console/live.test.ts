@@ -441,6 +441,10 @@ test("write calls the API with the API's ids and changes the page only when the 
     deleteAgent: async () => {
       throw new Error("agent is in use");
     },
+    createAgent: async (...a: unknown[]) => {
+      calls.push(["createAgent", ...a]);
+      return { agent: { id: "a9" }, enrollment_secret: "lse_test" };
+    },
   } as unknown as Client;
   await load(api, "o1", { name: "Ada", email: "ada@real.example" });
   // A pending invite is listed after the members; a revoked one is not.
@@ -479,6 +483,32 @@ test("write calls the API with the API's ids and changes the page only when the 
     ],
   ]);
   expect(done).toBe(2);
+
+  // A new agent's end and IP allow-list go with it; with neither, the body has only its name and purpose.
+  calls.length = 0;
+  write(
+    (r) => r.createAgent("nightly", "Syncs billing", { expires: 1793491200, allowedCidrs: ["203.0.113.0/24"] }),
+    () => {},
+    (m) => said.push(m),
+  );
+  write(
+    (r) => r.createAgent("ci", "Runs the tests"),
+    () => {},
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(calls).toEqual([
+    [
+      "createAgent",
+      {
+        name: "nightly",
+        description: "Syncs billing",
+        expires_at: "2026-11-01T00:00:00.000Z",
+        allowed_cidrs: ["203.0.113.0/24"],
+      },
+    ],
+    ["createAgent", { name: "ci", description: "Runs the tests" }],
+  ]);
 
   // Tagging production is a PATCH of the environment; the default list is replaced as a whole.
   calls.length = 0;

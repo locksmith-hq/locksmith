@@ -228,6 +228,23 @@ export function ShareSheet({
             <DocsLink topic="share" />
           </ModalHeader>
           <ModalBody className="grid content-start gap-5 pb-2">
+            {(prod || noExpiry) && (
+              // Warnings first, one line each.
+              <div className="grid gap-2">
+                {prod && (
+                  <Alert variant="warning">
+                    <Icon name="alert" />
+                    <AlertTitle>Shares a production secret</AlertTitle>
+                  </Alert>
+                )}
+                {noExpiry && (
+                  <Alert variant="warning">
+                    <Icon name="alert" />
+                    <AlertTitle>{noViewLimit ? "Never expires and has no view limit" : "Never expires"}</AlertTitle>
+                  </Alert>
+                )}
+              </div>
+            )}
             {!secret && (
               <Field>
                 <FieldLabel id="share-what">Source</FieldLabel>
@@ -353,34 +370,19 @@ export function ShareSheet({
                 </Label>
               </div>
             </div>
-            {noExpiry && (
-              <Alert variant="warning">
-                <Icon name="alert" />
-                <AlertTitle>This link never expires</AlertTitle>
-                <AlertDescription>
-                  {noViewLimit
-                    ? "Anyone who gets the link can open the secret, any number of times, until you revoke it. Set an expiration date unless the recipient needs lasting access."
-                    : "It works until it reaches its view limit or you revoke it. Set an expiration date unless the recipient needs lasting access."}
-                </AlertDescription>
-              </Alert>
-            )}
             {s && prod && (
-              <Alert variant="warning">
-                <Icon name="alert" />
-                <AlertTitle>Production secret</AlertTitle>
-                <AlertDescription>
-                  <p className="m-0">The recipient will have a production credential. Type {s.name} to confirm.</p>
-                  <Input
-                    aria-label={`Type ${s.name} to confirm`}
-                    value={typed}
-                    onChange={(e) => setTyped(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="mono mt-2"
-                    placeholder={s.name}
-                  />
-                </AlertDescription>
-              </Alert>
+              <Field>
+                <FieldLabel htmlFor="share-confirm">Type {s.name} to confirm</FieldLabel>
+                <Input
+                  id="share-confirm"
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="mono"
+                  placeholder={s.name}
+                />
+              </Field>
             )}
             {error && (
               <Alert variant="destructive">

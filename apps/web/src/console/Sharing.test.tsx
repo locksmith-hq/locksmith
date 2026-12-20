@@ -61,11 +61,11 @@ test("a project's page lists only its links, and the workspace page names each l
 test("a link can be made with no expiration and no view limit, after a warning", async () => {
   const onMade = vi.fn();
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} onMade={onMade} />);
-  expect(screen.queryByText("This link never expires")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "No expiration" }));
-  expect(screen.getByText("This link never expires")).toBeTruthy();
+  expect(screen.getByText("Never expires")).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: "No view limit" }));
-  expect(screen.getByText(/any number of times, until you revoke it/)).toBeTruthy();
+  expect(screen.getByText("Never expires and has no view limit")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByLabelText("Share link");
   expect(onMade).toHaveBeenCalledWith(expect.objectContaining({ expires: null, maxViews: null }));

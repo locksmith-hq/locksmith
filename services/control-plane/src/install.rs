@@ -14,6 +14,9 @@
 //!   WA-2), and no request can act in any other org there: every
 //!   request is bound to the workspace and needs a membership there ([`crate::auth::OrgBinding`]), the gateway serves
 //!   only the workspace, and only an invite to the workspace admits anyone. The console shows only the workspace.
+//! * The workspace is the one marked `orgs.is_install_workspace` (migration 0125; `POST /v1/setup` marks it). It
+//!   cannot be deleted (`DELETE /v1/orgs/{id}` answers `409`): with no workspace the install would refuse every
+//!   request.
 
 use std::sync::Mutex;
 use std::time::Duration;

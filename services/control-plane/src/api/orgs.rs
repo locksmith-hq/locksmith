@@ -446,10 +446,18 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
     let me = org.manager(false)?;
+    let single = state.single_workspace().is_some();
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                // A self-hosted single-workspace install serves only its own workspace (migration 0125 marks it):
+                // deleting it would leave the install with none and refuse every request.
+                if single && crate::install::workspace_in(&mut *c).await? == Some(org_id) {
+                    return Err(ApiError::conflict(
+                        "this install's workspace cannot be deleted",
+                    ));
+                }
                 let has = |query: &'static str| sql::query_scalar::<_, bool>(query).bind(org_id);
                 if has("SELECT EXISTS (SELECT 1 FROM secrets WHERE org_id = $1)")
                     .fetch_one(&mut *c)

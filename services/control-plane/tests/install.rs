@@ -253,6 +253,30 @@ async fn with_member() -> (World, uuid::Uuid, String) {
 }
 
 #[tokio::test]
+async fn install_the_workspace_cannot_be_deleted() {
+    let (w, workspace, public) = with_member().await;
+    let refused = w
+        .as_("ada")
+        .org(workspace)
+        .delete(&format!("/v1/orgs/{public}"))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        refused.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be deleted"),
+        "{}",
+        refused.body
+    );
+    // Still the install's workspace, and still served.
+    w.as_("mia")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
 async fn install_every_request_acts_in_the_workspace_never_another_org() {
     let (w, workspace, public) = with_member().await;
 

@@ -394,6 +394,16 @@ async fn migrations_0124_and_0125_keep_where_people_land_and_the_install_workspa
         .execute(&mut c)
         .await
         .unwrap();
+    // In the team workspace Ada has both the old track and `workspace`: the old row goes, kept in `deleted_rows`.
+    sql::query(
+        "INSERT INTO setup_progress (org_id, user_id, track, chapter) \
+         VALUES ($1, $2, 'personal', 1), ($1, $2, 'workspace', 3)",
+    )
+    .bind(team)
+    .bind(ada)
+    .execute(&mut c)
+    .await
+    .unwrap();
 
     // The upgrade, as the migration runner applies it: each file in one transaction.
     for file in [
@@ -426,6 +436,27 @@ async fn migrations_0124_and_0125_keep_where_people_land_and_the_install_workspa
             .await
             .unwrap();
     assert_eq!(track, "workspace");
+    let team_rows: Vec<(String, i16)> = sql::query_as(
+        "SELECT track, chapter FROM setup_progress WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(team)
+    .bind(ada)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        team_rows,
+        vec![("workspace".to_owned(), 3)],
+        "the existing workspace row stays"
+    );
+    let kept: i64 = sql::query_scalar(
+        "SELECT count(*) FROM deleted_rows WHERE table_name = 'setup_progress' AND org_id = $1",
+    )
+    .bind(team)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1, "the removed row is kept");
     let left: i64 = sql::query_scalar(
         "SELECT count(*) FROM information_schema.columns \
          WHERE (table_name, column_name) IN (('users', 'personal_org_id'), ('orgs', 'legacy_personal'))",

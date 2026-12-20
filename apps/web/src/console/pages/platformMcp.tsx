@@ -131,11 +131,7 @@ function Overview() {
       <Head title="Connect AI tools" />
       <Tabs at="" />
 
-      <h2 className="pf-h">Connect an AI tool</h2>
-      <p className="pf-lead">
-        Pick your tool. Coding tools and chat apps sign in as you and can use only the secrets you can.
-      </p>
-      <ConnectGallery layer="agent" />
+      {address("agent") !== undefined && <ConnectGallery layer="agent" />}
 
       <OverviewCharts tools={tools} clients={clients} />
 

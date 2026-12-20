@@ -162,6 +162,11 @@ struct Spec {
     /// the internal list, as a relay reaches one only through a binding an owner or admin saved.
     #[serde(default)]
     internal_allowed: bool,
+    /// Set while a person imports (`skip` or `overwrite`): read the other system into the environment instead.
+    #[serde(default)]
+    import: Option<String>,
+    #[serde(default)]
+    environment_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Default)]
@@ -633,7 +638,13 @@ async fn carry_out(
         *g = (spec.org_public_id.clone(), spec.sync_public_id.clone());
     }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
-    if !manifest.capabilities.sync_out {
+    let importing = match spec.import.as_deref() {
+        None => None,
+        Some("skip") => Some(false),
+        Some("overwrite") => Some(true),
+        Some(_) => return Err("spec"),
+    };
+    if importing.is_none() && !manifest.capabilities.sync_out {
         return Err("unsupported");
     }
     // The internal list counts only for a connection an owner or admin pointed somewhere.
@@ -676,6 +687,51 @@ async fn carry_out(
         },
     )
     .await?;
+    if let Some(overwrite) = importing {
+        let http = client(state.local_test_provider, internal, refused.clone())?;
+        let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
+            .map_err(|e| e.slug())?;
+        let mut scope = Scope::new();
+        for (k, v) in &spec.scope {
+            scope = scope.field(k, v);
+        }
+        for (k, v) in &spec.config {
+            scope = scope.config(k, v);
+        }
+        let job = crate::sync_import::ImportJob {
+            org,
+            sync_id,
+            environment_id: spec.environment_id.ok_or("spec")?,
+            overwrite,
+            prefix: &spec.options.prefix,
+            suffix: &spec.options.suffix,
+            env_name: &spec.environment_name,
+            project_name: &spec.project_name,
+            existing: spec
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), e.secret_id, e.version))
+                .collect(),
+        };
+        let done = crate::sync_import::import(
+            &cp,
+            state.unwrapper.as_ref(),
+            &decryptor,
+            provider.as_ref(),
+            &scope,
+            job,
+            &why,
+        )
+        .await?;
+        return Ok(RunReport {
+            sync_id,
+            created: done.created,
+            updated: done.updated,
+            unchanged: done.unchanged,
+            skipped: done.skipped,
+            ..RunReport::default()
+        });
+    }
     let mut desired: Vec<(String, SecretBytes)> = Vec::with_capacity(spec.entries.len());
     for s in &spec.entries {
         let value = decryptor
@@ -1502,5 +1558,139 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 (Uuid::from_u128(2), "created")
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_import_seals_the_new_keys_to_the_environment_and_leaves_unchanged_ones() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use ls_envelope::{
+            Binding, DataKey, Header, Purpose, SealKeyKind, SealPrivateKey, open_dek_hpke,
+            open_version,
+        };
+        const ENV: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e1);
+        const SEAL_KEY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e2);
+        let server = MockServer::start().await;
+        let sealed = testkit::seal(ORG, SECRET, 2, b"canary-sync-value");
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/spec")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sync_id": SYNC,
+                "provider": "fake",
+                "auth_method": "api-key",
+                "config": { "url": server.uri() },
+                "credentials": [{ "field": "token", "secret_id": SECRET, "version": 2 }],
+                "scope": { "app": "web" },
+                "options": { "prefix": "{env}_" },
+                "environment_name": "PROD",
+                "project_name": "shop",
+                "entries": [{ "name": "API_KEY", "secret_id": SECRET, "version": 2 }],
+                "managed": [],
+                "import": "overwrite",
+                "environment_id": ENV,
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/2/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/environments/{ENV}/reseal-key")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "key_id": SEAL_KEY,
+                "environment_id": ENV,
+                "wrap_key_id": testkit::key().to_string(),
+                "wrapped_key": B64.encode(&sealed.wrapped),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/imported")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let store = Store::default();
+        Mock::given(path_regex("^/apps/web/env.*"))
+            .and(header("authorization", "Bearer canary-sync-value"))
+            .respond_with(store.clone())
+            .mount(&server)
+            .await;
+        {
+            let mut s = store.0.lock().unwrap();
+            // The same value as ours: unchanged. A new one: imported. One without the prefix: not this sync's.
+            s.insert("PROD_API_KEY".into(), "canary-sync-value".into());
+            s.insert("PROD_NEW_KEY".into(), "canary-imported-value".into());
+            s.insert("DEV_OTHER".into(), "canary-other-value".into());
+        }
+        let cp = ControlPlane::new(
+            Url::parse(&server.uri()).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.manifests = Arc::new(move |id| (id == "fake").then(|| manifest_of(true)));
+        state.local_test_provider = true;
+        let r = report(router(state)).await;
+        assert_eq!(r["error"], serde_json::Value::Null, "{r}");
+        assert_eq!(
+            (
+                r["created"].as_u64(),
+                r["unchanged"].as_u64(),
+                r["updated"].as_u64()
+            ),
+            (Some(1), Some(1), Some(0))
+        );
+        // Nothing was written to the other system.
+        assert_eq!(store.0.lock().unwrap().len(), 3);
+
+        let put = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.method.as_str() == "PUT" && r.url.path().ends_with("/imported"))
+            .unwrap();
+        let text = String::from_utf8(put.body.clone()).unwrap();
+        assert!(!text.contains("canary-"), "only sealed values leave");
+        let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entries = body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(
+            (e["name"].as_str(), e["version"].as_u64()),
+            (Some("NEW_KEY"), Some(1))
+        );
+        assert_eq!(e["key_id"], SEAL_KEY.to_string());
+        let secret: Uuid = e["secret_id"].as_str().unwrap().parse().unwrap();
+        assert_ne!(secret, SECRET);
+        // The environment key opens it, bound to the new secret's first version.
+        let bound = |purpose| Binding {
+            org_id: *ORG.as_bytes(),
+            secret_id: *secret.as_bytes(),
+            version: 1,
+            purpose,
+        };
+        let private = SealPrivateKey::from_secret(
+            SealKeyKind::XWing,
+            ls_envelope::SecretKey32::from_bytes(sealed.dek),
+        );
+        let wrapped = B64.decode(e["wrapped_dek"].as_str().unwrap()).unwrap();
+        let ciphertext = B64.decode(e["ciphertext"].as_str().unwrap()).unwrap();
+        let dek = open_dek_hpke(&private, &bound(Purpose::DekWrap), &wrapped).unwrap();
+        let key = DataKey::from_parts(Header::parse(&ciphertext).unwrap().key_id, dek);
+        let value = open_version(&key, &bound(Purpose::SecretPayload), &ciphertext).unwrap();
+        assert_eq!(value.expose(), b"canary-imported-value");
     }
 }

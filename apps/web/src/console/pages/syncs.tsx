@@ -53,7 +53,22 @@ const ERRORS: Record<string, string> = {
   gateway_unavailable: "The gateway did not answer. Run it again.",
   gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
   gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
+  too_many: "There are more than 500 keys to import. Give the sync a prefix that picks fewer.",
+  seal_key: "The environment's seal key could not be opened. Try again, or ask a workspace owner to check the gateway.",
+  expired: "The import took too long and was stopped. Try again.",
+  store: "The values were read but could not be saved. Try again.",
 };
+
+/** An import's counts as a short phrase: "2 added, 1 replaced, 4 already the same, 3 left as they were". */
+export function importSummary(r: { created: number; updated: number; unchanged: number; skipped: number }): string {
+  const parts = [
+    r.created ? `${r.created} added` : "",
+    r.updated ? `${r.updated} replaced` : "",
+    r.unchanged ? `${r.unchanged} already the same` : "",
+    r.skipped ? `${r.skipped} left as they were` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "nothing to import";
+}
 
 /**
  * The project a connection listed here belongs to, when it is another one that shared it with this project; its
@@ -211,6 +226,89 @@ const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
       .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "").trim()] as const)
       .filter(([, v]) => v !== ""),
   );
+
+/** Import: copy the keys the sync's place holds into its environment, sealed by the gateway. */
+function ImportModal({
+  sync,
+  system,
+  onClose,
+  onDone,
+}: {
+  sync: LiveSync;
+  system: string;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [overwrite, setOverwrite] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const affix = [sync.options.prefix, sync.options.suffix].filter(Boolean);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    send((r) => r.importSync(sync.id, overwrite)).then(
+      (r) => {
+        if (!r) return;
+        if (r.error) {
+          setError(errorText(r.error));
+          setBusy(false);
+          return;
+        }
+        onDone(`Imported from ${system}: ${importSummary(r)}`);
+      },
+      (err: Error) => {
+        setError(err.message);
+        setBusy(false);
+      },
+    );
+  };
+  return (
+    <Modal onClose={onClose}>
+      <form className="contents" onSubmit={submit} aria-label={`Import from ${system}`}>
+        <ModalHeader>
+          <ModalTitle>Import from {system}</ModalTitle>
+          <ModalDescription>
+            Copies the keys at {Object.values(sync.scope).join(" / ") || system} into {sync.env}. The gateway reads them
+            and encrypts each value to the environment key; the API never sees one.
+          </ModalDescription>
+          <DocsLink topic="integrations" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          {affix.length > 0 && (
+            <FieldDescription>
+              Only keys named with this sync's {sync.options.prefix ? <code>{sync.options.prefix}</code> : null}
+              {sync.options.prefix && sync.options.suffix ? " and " : null}
+              {sync.options.suffix ? <code>{sync.options.suffix}</code> : null} are imported, without it.
+            </FieldDescription>
+          )}
+          <Field orientation="horizontal">
+            <Switch id="import-overwrite" checked={overwrite} onCheckedChange={setOverwrite} />
+            <FieldLabel htmlFor="import-overwrite">Replace values {sync.env} already has</FieldLabel>
+          </Field>
+          <FieldDescription>
+            {overwrite
+              ? `A key ${sync.env} already has gets ${system}'s value as a new version; the old one stays in its history.`
+              : `Off: a key ${sync.env} already has keeps its value. Only keys it does not have are added.`}
+          </FieldDescription>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Importing…" : "Import"}
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
+  );
+}
 
 /** Add a sync. `connectionId` picks the connection, as right after connecting one; `fresh` says it was just made. */
 export function SyncModal({
@@ -401,6 +499,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   const [justMade, setJustMade] = useState<string>();
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
+  // The sync an import dialog is open for.
+  const [importing, setImporting] = useState<LiveSync>();
   // Removing a sync can take the keys it wrote with it, where the other system lets them be deleted.
   const [wipe, setWipe] = useState(false);
 
@@ -426,6 +526,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   useEffect(load, [load]);
 
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  // A sync whose system gives values back, so its keys can be imported.
+  const importable = (y: LiveSync) => !!providers.find((x) => x.id === y.provider)?.capabilities.import;
   // A sync that wrote keys to a system that lets them be deleted.
   const wipeable = (y: LiveSync) => y.managed > 0 && !!providers.find((x) => x.id === y.provider)?.capabilities.delete;
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
@@ -602,7 +704,12 @@ export function LiveSyncs({ project, say }: PageProps) {
                       </Button>
                       <RowActions
                         name={y.name}
-                        actions={[{ label: "Remove", run: () => setRemoving({ kind: "sync", y }), danger: true }]}
+                        actions={[
+                          ...(importable(y)
+                            ? [{ label: `Import from ${providerName(y.provider)}`, run: () => setImporting(y) }]
+                            : []),
+                          { label: "Remove", run: () => setRemoving({ kind: "sync", y }), danger: true },
+                        ]}
                       />
                     </span>
                   </TableCell>
@@ -749,6 +856,19 @@ export function LiveSyncs({ project, say }: PageProps) {
             setJustMade(undefined);
             say("Added the sync. Running it now.");
             run(y);
+          }}
+        />
+      )}
+      {importing && (
+        <ImportModal
+          sync={importing}
+          system={providerName(importing.provider)}
+          onClose={() => setImporting(undefined)}
+          onDone={(message) => {
+            setImporting(undefined);
+            say(message);
+            // New values change the environment: its syncs are out of date now.
+            load();
           }}
         />
       )}

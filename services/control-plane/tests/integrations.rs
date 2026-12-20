@@ -2678,6 +2678,11 @@ async fn removing_a_sync_with_its_keys_deletes_them_first_and_keeps_the_sync_whe
         .rposition(|k| k == "integration.sync_deleted")
         .unwrap();
     assert!(ran < gone, "{kinds:?}");
+    // A failed removal tells nobody: the person removing the sync saw it.
+    assert!(
+        !kinds.iter().any(|k| k == "integration.sync_failing"),
+        "{kinds:?}"
+    );
 }
 
 /// The spec the gateway reads while `sync` runs, as an ordinary run or a removal.
@@ -2698,4 +2703,261 @@ async fn spec_while_running(s: &Setup, sync: Uuid, removing: bool) -> Value {
         .await
         .expect(StatusCode::OK)
         .body
+}
+
+#[tokio::test]
+async fn an_import_runs_in_the_gateway_and_leaves_the_sync_as_it_was() {
+    let s = setup("int-import").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
+        created: 2,
+        unchanged: 1,
+        skipped: 3,
+        ..RunReport::default()
+    }));
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                &format!("/v1/syncs/{sync}/import"),
+                json!({ "overwrite": true }),
+            )
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(
+        (&r["created"], &r["unchanged"], &r["skipped"], &r["error"]),
+        (&json!(2), &json!(1), &json!(3), &Value::Null)
+    );
+    assert_eq!(s.gw.asked.lock().unwrap().as_slice(), [(s.org, sync)]);
+    // The sync's own state and last run are as before; the import is in the ledger.
+    let mut c = s.w.pg.admin().await;
+    let (state, ran, importing): (String, Option<time::OffsetDateTime>, Option<String>) =
+        sql::query_as("SELECT state, last_run_at, importing FROM integration_syncs WHERE id = $1")
+            .bind(sync)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), ran, importing), ("pending", None, None));
+    let ledger = s.w.ledger(s.org).await;
+    let imported = ledger
+        .iter()
+        .rfind(|e| e.0 == "integration.sync_imported")
+        .unwrap();
+    assert!(imported.3.contains("\"created\""), "{}", imported.3);
+
+    // A member who does not manage the project cannot import.
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    s.w.as_("mia")
+        .org(s.org)
+        .post(&format!("/v1/syncs/{sync}/import"), json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or_nothing() {
+    let s = setup("int-import-store").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let mut c = s.w.pg.admin().await;
+    let key: Uuid = sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
+             wrapped_private_key, wrap_key_id, signature, signing_key_id) \
+         VALUES ($1, $2, $3, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), \
+             'gateway:v1', decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let uri = format!("/internal/v1/syncs/{sync}/imported");
+    let value = |name: &str, secret: Uuid, version: u32, key: Uuid| {
+        json!({
+            "name": name,
+            "secret_id": secret,
+            "version": version,
+            "key_id": key,
+            "ciphertext": blob(1, Uuid::from_u128(0xd0d0), 72),
+            "wrapped_dek": blob(4, key, 1188),
+        })
+    };
+    let put = |org: Uuid, entries: Vec<Value>| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+            .put(&uri, json!({ "entries": entries }))
+    };
+    let fresh = Uuid::now_v7();
+    // Not importing: nothing to store into.
+    put(s.org, vec![value("NEW_KEY", fresh, 1, key)])
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    let importing = async |mode: &str| {
+        let mut c = s.w.pg.admin().await;
+        sql::query(
+            "UPDATE integration_syncs SET state = 'running', last_run_at = now(), importing = $2 WHERE id = $1",
+        )
+        .bind(sync)
+        .bind(mode)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    };
+    let versions = async |secret: Uuid| -> i64 {
+        let mut c = s.w.pg.admin().await;
+        sql::query_scalar("SELECT count(*) FROM secret_versions WHERE secret_id = $1")
+            .bind(secret)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    importing("skip").await;
+    // Keeping ours: a key the environment has refuses the whole set, the new one included.
+    put(
+        s.org,
+        vec![
+            value("NEW_KEY", fresh, 1, key),
+            value("DATABASE_URL", s.value_secret, 2, key),
+        ],
+    )
+    .await
+    .expect(StatusCode::CONFLICT);
+    assert_eq!(versions(fresh).await, 0);
+    // A key that is not the environment's, the connection's own sign-in secret, another org: refused.
+    put(s.org, vec![value("NEW_KEY", fresh, 1, Uuid::now_v7())])
+        .await
+        .expect(StatusCode::CONFLICT);
+    importing("overwrite").await;
+    put(s.org, vec![value("RENDER_API_KEY", s.token_secret, 2, key)])
+        .await
+        .expect(StatusCode::CONFLICT);
+    put(s.other, vec![value("NEW_KEY", fresh, 1, key)])
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    // A version that is not the next one.
+    put(s.org, vec![value("DATABASE_URL", s.value_secret, 5, key)])
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    // Replacing ours and adding a new key, at once.
+    put(
+        s.org,
+        vec![
+            value("NEW_KEY", fresh, 1, key),
+            value("DATABASE_URL", s.value_secret, 2, key),
+        ],
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        (versions(fresh).await, versions(s.value_secret).await),
+        (1, 2)
+    );
+    let (name, env, key_id): (String, Uuid, String) = sql::query_as(
+        "SELECT s.name, s.environment_id, v.key_id FROM secrets s \
+         JOIN secret_versions v ON v.secret_id = s.id WHERE s.id = $1",
+    )
+    .bind(fresh)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        (name.as_str(), env, key_id),
+        ("NEW_KEY", s.env, format!("seal:{key}"))
+    );
+    let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.contains(&"secret.created".to_owned()), "{kinds:?}");
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| *k == "secret.version_created")
+            .count(),
+        2,
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_sync_that_fails_for_good_is_told_once_until_a_run_works_again() {
+    let s = setup("int-sync-failing").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let run = async |next: Result<RunReport, RunError>| {
+        s.answer(next);
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let failing = async || -> Vec<String> {
+        s.w.ledger(s.org)
+            .await
+            .into_iter()
+            .filter(|e| e.0 == "integration.sync_failing")
+            .map(|e| e.3)
+            .collect()
+    };
+    let refused = || {
+        Ok(RunReport {
+            error: Some("auth".into()),
+            ..RunReport::default()
+        })
+    };
+
+    // A failure that may pass is retried by itself: nobody is told yet.
+    let y = run(transient()).await;
+    assert!(y["next_run_at"].is_string());
+    assert!(failing().await.is_empty());
+
+    // A refused sign-in will not pass by itself: the ledger says so once, with the sync's ids and why.
+    run(refused()).await;
+    let told = failing().await;
+    assert_eq!(told.len(), 1);
+    let attrs: Value = serde_json::from_str(&told[0]).unwrap();
+    assert_eq!(attrs["reason"]["code"], "auth");
+    assert_eq!(attrs["sync_id"]["id"], sync.to_string());
+    assert_eq!(attrs["connection_id"]["id"], conn.to_string());
+    assert_eq!(attrs["project_id"]["id"], s.project.to_string());
+
+    // Failing again, the same way or another, tells nobody again.
+    run(refused()).await;
+    run(Err(RunError::Unavailable)).await;
+    assert_eq!(failing().await.len(), 1);
+
+    // Once a run works, the next failure for good is told again.
+    run(worked()).await;
+    run(refused()).await;
+    assert_eq!(failing().await.len(), 2);
+
+    // Retries running out: every try but the last is quiet, the last is told once.
+    run(worked()).await;
+    for _ in 0..MAX_AUTO_ATTEMPTS - 1 {
+        let y = run(transient()).await;
+        assert!(y["next_run_at"].is_string(), "{y}");
+    }
+    assert_eq!(failing().await.len(), 2);
+    let y = run(transient()).await;
+    assert!(y["next_run_at"].is_null(), "{y}");
+    assert_eq!(failing().await.len(), 3);
+
+    // A sync that runs only when a person asks: a failure that may pass is theirs to see, one that will not is told.
+    run(worked()).await;
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&format!("/v1/syncs/{sync}"), json!({ "auto_sync": false }))
+        .await
+        .expect(StatusCode::OK);
+    run(transient()).await;
+    run(Err(RunError::Unavailable)).await;
+    assert_eq!(failing().await.len(), 3);
+    run(refused()).await;
+    assert_eq!(failing().await.len(), 4);
 }

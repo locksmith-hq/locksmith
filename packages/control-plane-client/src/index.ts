@@ -162,6 +162,7 @@ export type NewConnection = components["schemas"]["NewConnection"];
 export type ConnectionUpdate = components["schemas"]["ConnectionUpdate"];
 /** One environment copied to a place in a connected system, with its last run. */
 export type Sync = components["schemas"]["Sync"];
+export type ImportResult = components["schemas"]["ImportResult"];
 export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
 /** A KMS key: its spec, usage, state and versions. Never key material. */
@@ -559,6 +560,8 @@ export interface Client {
   deleteSync(syncId: string, removeKeys?: boolean): Promise<void>;
   /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
   runSync(syncId: string): Promise<Sync>;
+  /** Copies the keys the sync's place in the other system holds into its environment, sealed by the gateway. */
+  importSync(syncId: string, overwrite: boolean): Promise<ImportResult>;
   /** A project's KMS keys, by name (the project's viewers). */
   listKmsKeys(projectId: string): Promise<KmsKey[]>;
   createKmsKey(body: NewKmsKey): Promise<KmsKey>;
@@ -1161,6 +1164,8 @@ export function createClient(
       );
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
+    importSync: (sync_id, overwrite) =>
+      run(c.POST("/v1/syncs/{sync_id}/import", { params: { path: { sync_id } }, body: { overwrite } })),
     listKmsKeys: async (project_id) =>
       (
         await run(

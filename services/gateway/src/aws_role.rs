@@ -33,6 +33,8 @@ pub struct AwsTrust {
     pub sts_endpoint: Option<String>,
     /// Where the gateway's own credentials are read from: the process environment outside tests.
     pub env: std::sync::Arc<dyn Env>,
+    /// The gateway's own AWS account, read once: a role there is never assumed for a customer.
+    pub own_account: std::sync::Arc<tokio::sync::OnceCell<String>>,
 }
 
 impl Default for AwsTrust {
@@ -40,7 +42,24 @@ impl Default for AwsTrust {
         Self {
             sts_endpoint: None,
             env: std::sync::Arc::new(ProcessEnv),
+            own_account: Default::default(),
         }
+    }
+}
+
+/// An STS failure as a run's error slug: an unreachable, slow or busy STS is `transient`; anything else (an untrusted
+/// role, a wrong external id, a missing role) refuses the sign-in. STS's own text is dropped here, never logged.
+fn sts_failure(e: &str) -> &'static str {
+    let busy = [
+        "request failed",
+        "could not read the response",
+        "HTTP 5",
+        "Throttling",
+    ];
+    if busy.iter().any(|b| e.contains(b)) {
+        "transient"
+    } else {
+        "auth"
     }
 }
 
@@ -98,6 +117,8 @@ pub async fn ambient(env: &dyn Env, http: &reqwest::Client) -> Result<Credential
         .var("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE")
         .and_then(|p| env.file(&p))
         .or_else(|| env.var("AWS_CONTAINER_AUTHORIZATION_TOKEN"))
+        // Wrapped as read (moved, not copied), so the untrimmed value is wiped too.
+        .map(Zeroizing::new)
         .map(|t| Zeroizing::new(t.trim().to_owned()));
     let mut rb = http.get(url).timeout(Duration::from_secs(5));
     if let Some(t) = &token {
@@ -145,6 +166,11 @@ pub fn valid_role_arn(arn: &str) -> bool {
         })
 }
 
+/// The account of a role ARN [`valid_role_arn`] accepted.
+fn role_account(arn: &str) -> Option<&str> {
+    arn.split(':').nth(4)
+}
+
 /// Assumes the connection's role for one run and answers the adapter's sign-in: the short-lived credentials under the
 /// `aws-role` method. `external_id` is the run's workspace public id.
 pub async fn sign_in(
@@ -158,14 +184,33 @@ pub async fn sign_in(
         return Err("invalid");
     }
     let base = ambient(trust.env.as_ref(), http).await?;
+    // A role in the gateway's own account is Locksmith's, not a customer's: one that trusts the gateway without an
+    // external id condition would otherwise be assumed for any workspace that names it. The account is read once.
+    let known = trust.own_account.get().cloned();
+    if known
+        .as_deref()
+        .is_some_and(|own| role_account(role_arn) == Some(own))
+    {
+        return Err("invalid");
+    }
     let (role_arn, region, external_id) = (
         role_arn.to_owned(),
         region.to_owned(),
         external_id.to_owned(),
     );
     let endpoint = trust.sts_endpoint.clone();
-    let assumed = tokio::task::spawn_blocking(move || {
-        ls_proxy::aws::sts::assume_role(
+    let (own, assumed) = tokio::task::spawn_blocking(move || {
+        let own = match known {
+            Some(own) => own,
+            None => match ls_proxy::aws::sts::caller_account(&base, &region, endpoint.as_deref()) {
+                Ok(own) => own,
+                Err(e) => return (None, Err(Err(sts_failure(&e)))),
+            },
+        };
+        if role_account(&role_arn) == Some(own.as_str()) {
+            return (Some(own), Err(Err("invalid")));
+        }
+        let assumed = ls_proxy::aws::sts::assume_role(
             &base,
             &region,
             &role_arn,
@@ -175,11 +220,20 @@ pub async fn sign_in(
             SESSION_SECS,
             endpoint.as_deref(),
         )
+        .map_err(Ok);
+        (Some(own), assumed)
     })
     .await
     .map_err(|_| "transient")?;
-    // STS refuses an untrusted role, a wrong external id or a missing role alike: the sign-in is refused.
-    let (creds, _expiry) = assumed.map_err(|_| "auth")?;
+    if let Some(own) = own {
+        let _ = trust.own_account.set(own);
+    }
+    // STS refuses an untrusted role, a wrong external id or a missing role alike: the sign-in is refused. `Err(Ok(e))`
+    // is STS's answer, `Err(Err(slug))` a refusal before it.
+    let (creds, _expiry) = assumed.map_err(|e: Result<String, &'static str>| match e {
+        Ok(e) => sts_failure(&e),
+        Err(slug) => slug,
+    })?;
     Ok(AuthContext::new("aws-role")
         .with("access_key_id", Zeroizing::new(creds.access_key_id.clone()))
         .with("secret_access_key", creds.secret_access_key)
@@ -190,7 +244,7 @@ pub async fn sign_in(
 mod tests {
     use std::collections::HashMap;
 
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{body_string_contains, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -224,7 +278,21 @@ mod tests {
         AwsTrust {
             sts_endpoint: Some(format!("{}/", sts.uri())),
             env: std::sync::Arc::new(e),
+            own_account: Default::default(),
         }
+    }
+
+    /// STS answers `GetCallerIdentity` with the gateway's own account, 111122223333.
+    async fn identity(sts: &MockServer) {
+        Mock::given(method("POST"))
+            .and(body_string_contains("Action=GetCallerIdentity"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<GetCallerIdentityResponse><GetCallerIdentityResult>\
+                 <Arn>arn:aws:sts::111122223333:assumed-role/gw/x</Arn><UserId>AROA:x</UserId>\
+                 <Account>111122223333</Account></GetCallerIdentityResult></GetCallerIdentityResponse>",
+            ))
+            .mount(sts)
+            .await;
     }
 
     const ROLE: &str = "arn:aws:iam::123456789012:role/locksmith-sync";
@@ -254,8 +322,10 @@ mod tests {
     #[tokio::test]
     async fn assumes_the_role_with_the_workspace_as_external_id() {
         let sts = MockServer::start().await;
+        identity(&sts).await;
         Mock::given(method("POST"))
             .and(path("/"))
+            .and(body_string_contains("Action=AssumeRole"))
             .respond_with(sts_ok())
             .expect(1)
             .mount(&sts)
@@ -272,6 +342,9 @@ mod tests {
         assert_eq!(auth.get("secret_access_key"), Some("temp-secret"));
         assert_eq!(auth.get("session_token"), Some("temp-token"));
         let reqs = sts.received_requests().await.unwrap();
+        // GetCallerIdentity first (the gateway's own account), then the assume.
+        assert_eq!(reqs.len(), 2);
+        let reqs = &reqs[1..];
         let form: HashMap<String, String> = url::form_urlencoded::parse(&reqs[0].body)
             .into_owned()
             .collect();
@@ -292,7 +365,9 @@ mod tests {
     #[tokio::test]
     async fn a_refused_assume_is_an_auth_failure_and_no_credentials_is_not_configured() {
         let sts = MockServer::start().await;
+        identity(&sts).await;
         Mock::given(method("POST"))
+            .and(body_string_contains("Action=AssumeRole"))
             .respond_with(ResponseTemplate::new(403).set_body_string(
                 "<ErrorResponse><Error><Code>AccessDenied</Code><Message>not trusted</Message></Error></ErrorResponse>",
             ))
@@ -317,6 +392,71 @@ mod tests {
         )
         .await;
         assert_eq!(err.err(), Some("invalid"));
+    }
+
+    #[tokio::test]
+    async fn a_role_in_the_gateway_s_own_account_is_never_assumed() {
+        let sts = MockServer::start().await;
+        identity(&sts).await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("Action=AssumeRole"))
+            .respond_with(sts_ok())
+            .expect(0)
+            .mount(&sts)
+            .await;
+        let t = trust(
+            &sts,
+            env(&[
+                ("AWS_ACCESS_KEY_ID", "AKID"),
+                ("AWS_SECRET_ACCESS_KEY", "s"),
+            ]),
+        );
+        let own = "arn:aws:iam::111122223333:role/locksmith-internal";
+        assert_eq!(
+            sign_in(&t, &http(), own, "us-east-1", "org_x").await.err(),
+            Some("invalid")
+        );
+        // Read once: the second refusal needs no STS call.
+        assert_eq!(
+            sign_in(&t, &http(), own, "us-east-1", "org_x").await.err(),
+            Some("invalid")
+        );
+        let calls = sts.received_requests().await.unwrap().len();
+        assert_eq!(calls, 1, "one GetCallerIdentity, no AssumeRole");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_or_busy_sts_is_transient_not_a_refusal() {
+        let t = AwsTrust {
+            sts_endpoint: Some("http://127.0.0.1:9/".into()),
+            env: std::sync::Arc::new(env(&[
+                ("AWS_ACCESS_KEY_ID", "AKID"),
+                ("AWS_SECRET_ACCESS_KEY", "s"),
+            ])),
+            own_account: Default::default(),
+        };
+        assert_eq!(
+            sign_in(&t, &http(), ROLE, "us-east-1", "org_x").await.err(),
+            Some("transient")
+        );
+        let sts = MockServer::start().await;
+        identity(&sts).await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("Action=AssumeRole"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("unavailable"))
+            .mount(&sts)
+            .await;
+        let t = trust(
+            &sts,
+            env(&[
+                ("AWS_ACCESS_KEY_ID", "AKID"),
+                ("AWS_SECRET_ACCESS_KEY", "s"),
+            ]),
+        );
+        assert_eq!(
+            sign_in(&t, &http(), ROLE, "us-east-1", "org_x").await.err(),
+            Some("transient")
+        );
     }
 
     #[tokio::test]

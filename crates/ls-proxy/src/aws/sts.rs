@@ -91,6 +91,28 @@ pub fn assume_role(
     ))
 }
 
+/// The account `base` belongs to (STS `GetCallerIdentity`), as its 12 digits.
+pub fn caller_account(
+    base: &Credentials,
+    region: &str,
+    endpoint: Option<&str>,
+) -> Result<String, String> {
+    check_region(region)?;
+    let url = endpoint
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://sts.{region}.{}/", dns_suffix(region)));
+    let params = [("Action", "GetCallerIdentity"), ("Version", "2011-06-15")];
+    let xml = post_query(base, &url, region, "sts", &params)?;
+    let account = between(&xml, "Account")
+        .map(unescape)
+        .ok_or("GetCallerIdentity: response has no Account")?;
+    if account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(account)
+    } else {
+        Err("GetCallerIdentity: response has a bad Account".into())
+    }
+}
+
 /// Contained fallback (task 2.1): [`assume_role`] for [`CONTAINED_DURATION_SECS`] with the
 /// project policy as a REQUIRED session policy. Print [`CONTAINED_NOTICE`] when handing them out.
 pub fn contained(

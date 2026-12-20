@@ -80,7 +80,9 @@ pub struct App {
 #[derive(Default)]
 pub struct Apps {
     apps: BTreeMap<String, App>,
-    github: Option<GithubApp>,
+    /// Set at start from the environment or the app file, or later by the manifest flow
+    /// ([`crate::github_app_setup`]).
+    github: std::sync::RwLock<Option<Arc<GithubApp>>>,
 }
 
 /// `LOCKSMITH_OAUTH_GITLAB` for `gitlab`.
@@ -123,19 +125,29 @@ impl Apps {
                 (Some(_), None) => return Err(secret_var),
             }
         }
-        let github = GithubApp::from_lookup(&get)?;
-        Ok(Self { apps, github })
+        let github = GithubApp::from_lookup(&get)?.map(Arc::new);
+        Ok(Self {
+            apps,
+            github: std::sync::RwLock::new(github),
+        })
     }
 
     /// The GitHub App given directly (tests).
-    pub fn with_github(mut self, app: GithubApp) -> Self {
-        self.github = Some(app);
+    pub fn with_github(self, app: GithubApp) -> Self {
+        self.set_github(app);
         self
     }
 
     /// The install's GitHub App, if it has one.
-    pub fn github(&self) -> Option<&GithubApp> {
-        self.github.as_ref()
+    pub fn github(&self) -> Option<Arc<GithubApp>> {
+        self.github.read().ok().and_then(|g| g.clone())
+    }
+
+    /// Use `app` from now on (the manifest flow made it, or the app file names it).
+    pub fn set_github(&self, app: GithubApp) {
+        if let Ok(mut g) = self.github.write() {
+            *g = Some(Arc::new(app));
+        }
     }
 
     /// Apps given directly (tests).
@@ -153,7 +165,7 @@ impl Apps {
     /// The providers a connection can sign in to through this gateway: OAuth apps, and `github` with the GitHub App.
     pub fn ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.apps.keys().cloned().collect();
-        if self.github.is_some() && !ids.iter().any(|i| i == github_app::PROVIDER) {
+        if self.github().is_some() && !ids.iter().any(|i| i == github_app::PROVIDER) {
             ids.push(github_app::PROVIDER.to_owned());
             ids.sort();
         }
@@ -165,7 +177,7 @@ impl Apps {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.apps.is_empty() && self.github.is_none()
+        self.apps.is_empty() && self.github().is_none()
     }
 }
 

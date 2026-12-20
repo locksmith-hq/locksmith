@@ -41,12 +41,68 @@ impl AppsError {
 
 pub type AppsFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<String>, AppsError>> + Send + 'a>>;
 
+/// The install's GitHub App as the gateway reports it (`GET /internal/v1/github-app`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct GithubAppView {
+    /// The app's URL name (`github.com/apps/<slug>`).
+    pub slug: String,
+    /// The app's page on GitHub.
+    pub html_url: String,
+    /// The account that owns it, for an app made from the console.
+    pub owner: Option<String>,
+    /// `environment` (set in the gateway's settings) or `created` (made from the console).
+    pub source: String,
+}
+
+/// Whether the install has a GitHub App, and whether one can be made from the console.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct GithubAppStatus {
+    pub app: Option<GithubAppView>,
+    /// A self-hosted install with no app, whose gateway can save one.
+    pub can_create: bool,
+}
+
+/// Why no GitHub App setup started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupError {
+    /// The install has an app already, or this gateway cannot make one.
+    NotAvailable,
+    /// The organization name is not a GitHub login.
+    BadOrganization,
+    /// Too many setups are waiting.
+    Busy,
+    Unavailable,
+}
+
+pub type StatusFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<GithubAppStatus, AppsError>> + Send + 'a>>;
+pub type SetupFuture<'a> = Pin<Box<dyn Future<Output = Result<String, SetupError>> + Send + 'a>>;
+
 /// The providers with an OAuth app, and where a sign-in starts.
 pub trait OAuthApps: Send + Sync {
     /// Provider ids (`gitlab`, `bitbucket`...) whose OAuth app the gateway has.
     fn providers(&self) -> AppsFuture<'_>;
     /// The popup's address for a flow's `state`.
     fn start_url(&self, state: &str) -> String;
+    /// The install's GitHub App (slice S4c).
+    fn github_app(&self) -> StatusFuture<'_> {
+        Box::pin(async { Err(AppsError::Unavailable) })
+    }
+    /// Start making the install's GitHub App: the gateway's state for the popup. `binding_hash` is the base64url
+    /// SHA-256 of the binding only the admin's console gets.
+    fn github_app_setup<'a>(
+        &'a self,
+        binding_hash: &'a str,
+        organization: Option<&'a str>,
+    ) -> SetupFuture<'a> {
+        let _ = (binding_hash, organization);
+        Box::pin(async { Err(SetupError::NotAvailable) })
+    }
+    /// The popup's address for a GitHub App setup's `state`.
+    fn github_app_setup_url(&self, state: &str) -> String {
+        let _ = state;
+        String::new()
+    }
 }
 
 #[derive(Deserialize)]
@@ -160,6 +216,96 @@ impl OAuthApps for GatewayOAuthApps {
     fn start_url(&self, state: &str) -> String {
         let mut url =
             Self::url(&self.public, &["oauth", "start"]).unwrap_or_else(|_| self.public.clone());
+        url.query_pairs_mut().append_pair("state", state);
+        url.into()
+    }
+
+    fn github_app(&self) -> StatusFuture<'_> {
+        Box::pin(async move {
+            let resp = self
+                .client
+                .get(Self::url(
+                    &self.internal,
+                    &["internal", "v1", "github-app"],
+                )?)
+                .bearer_auth(self.token.expose_secret())
+                .send()
+                .await
+                .map_err(|_| AppsError::Unavailable)?;
+            if resp.status() != StatusCode::OK {
+                return Err(AppsError::Unavailable);
+            }
+            let bytes = resp.bytes().await.map_err(|_| AppsError::Unavailable)?;
+            if bytes.len() > MAX_ANSWER {
+                return Err(AppsError::Malformed);
+            }
+            let status: GithubAppStatus =
+                serde_json::from_slice(&bytes).map_err(|_| AppsError::Malformed)?;
+            // An app made since the list was kept: read the list again next time, so the connect dialog offers it at
+            // once.
+            if status.app.is_some()
+                && let Ok(mut g) = self.cache.lock()
+                && g.as_ref()
+                    .is_some_and(|(_, v)| !v.iter().any(|p| p == "github"))
+            {
+                *g = None;
+            }
+            Ok(status)
+        })
+    }
+
+    fn github_app_setup<'a>(
+        &'a self,
+        binding_hash: &'a str,
+        organization: Option<&'a str>,
+    ) -> SetupFuture<'a> {
+        Box::pin(async move {
+            let url = Self::url(&self.internal, &["internal", "v1", "github-app", "setups"])
+                .map_err(|_| SetupError::Unavailable)?;
+            let resp = self
+                .client
+                .post(url)
+                .bearer_auth(self.token.expose_secret())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(
+                    serde_json::json!({
+                        "binding_hash": binding_hash,
+                        "organization": organization,
+                    })
+                    .to_string(),
+                )
+                .send()
+                .await
+                .map_err(|_| SetupError::Unavailable)?;
+            match resp.status() {
+                StatusCode::OK => {}
+                StatusCode::CONFLICT => return Err(SetupError::NotAvailable),
+                StatusCode::BAD_REQUEST => return Err(SetupError::BadOrganization),
+                StatusCode::TOO_MANY_REQUESTS => return Err(SetupError::Busy),
+                _ => return Err(SetupError::Unavailable),
+            }
+            let bytes = resp.bytes().await.map_err(|_| SetupError::Unavailable)?;
+            #[derive(Deserialize)]
+            struct Made {
+                state: String,
+            }
+            let made: Made = serde_json::from_slice(&bytes).map_err(|_| SetupError::Unavailable)?;
+            let ok = made.state.len() == 43
+                && made
+                    .state
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if ok {
+                Ok(made.state)
+            } else {
+                Err(SetupError::Unavailable)
+            }
+        })
+    }
+
+    fn github_app_setup_url(&self, state: &str) -> String {
+        let mut url = Self::url(&self.public, &["oauth", "github-app", "new"])
+            .unwrap_or_else(|_| self.public.clone());
         url.query_pairs_mut().append_pair("state", state);
         url.into()
     }

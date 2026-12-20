@@ -799,7 +799,7 @@ export const settings = [
     group: "gateway",
     default: "unset: GitHub connects with a token only",
     meaning:
-      "The GitHub App this install registered, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets and Members (organization, read and write; Members read only, to check the installer is an owner). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
+      "The GitHub App this install registered by hand, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Easier: leave these unset and press **Create GitHub App** in **Settings, GitHub App**, which saves the app in `LOCKSMITH_GITHUB_APP_FILE`. To register it by hand, register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets and Members (organization, read and write; Members read only, to check the installer is an owner). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
   },
   {
     name: "LOCKSMITH_GITHUB_APP_SLUG",
@@ -828,6 +828,13 @@ export const settings = [
     default: "unset",
     meaning:
       "The app's private key (PEM; `\\n` written out is read as a line break). Only the gateway holds it: it mints a short-lived token for the connection's installation on each run.",
+  },
+  {
+    name: "LOCKSMITH_GITHUB_APP_FILE",
+    group: "gateway",
+    default: "`$LOCKSMITH_DATA_DIR/github-app.json` with a data volume; otherwise unset",
+    meaning:
+      "Where the gateway keeps the GitHub App an owner or admin made with **Create GitHub App** (Settings, GitHub App), readable by the gateway only (`0600`). Read at every start; an unreadable file stops the start. To make the app again, delete it on GitHub, move this file away and restart. Self-hosted installs only (`LOCKSMITH_INSTALL=single`); the `LOCKSMITH_GITHUB_APP_*` settings win when set.",
   },
   {
     name: "LOCKSMITH_GATEWAY_MCP_STATE_KEY",

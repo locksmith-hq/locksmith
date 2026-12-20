@@ -134,6 +134,8 @@ pub enum ConfigError {
     InternalHostsNotSingle,
     /// An OAuth app's client id or secret is set without the other: names the missing variable.
     OAuthAppHalf(String),
+    /// The GitHub App file ([`crate::github_app_setup::ENV_FILE`]) is there but cannot be read: names it.
+    GithubAppFile(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -163,6 +165,11 @@ impl fmt::Display for ConfigError {
             Self::OAuthAppHalf(var) => write!(
                 f,
                 "environment variable {var} is not set or not valid, but the rest of that app's settings are"
+            ),
+            Self::GithubAppFile(path) => write!(
+                f,
+                "the GitHub App file {path} cannot be read or its key does not parse; fix it, or move it away and \
+                 create the app again"
             ),
             Self::InternalHostsNotSingle => write!(
                 f,
@@ -220,6 +227,8 @@ pub struct Config {
     pub public_url: Option<Url>,
     /// The install's OAuth apps for connections (`LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`).
     pub oauth_apps: crate::oauth_broker::Apps,
+    /// Making the install's own GitHub App ([`crate::github_app_setup::ENV_FILE`]).
+    pub github_setup: crate::github_app_setup::Setup,
 }
 
 /// Bytes that are a secret: never printed.
@@ -1118,6 +1127,19 @@ impl Config {
         };
         let oauth_apps =
             crate::oauth_broker::Apps::from_lookup(&get).map_err(ConfigError::OAuthAppHalf)?;
+        // With no app in the environment, the one the manifest flow saved.
+        let github_setup = crate::github_app_setup::Setup::new(
+            // Only a self-hosted install makes its own app; the hosted gateway never reads or writes one.
+            nonempty(crate::github_app_setup::ENV_FILE)
+                .filter(|_| {
+                    get(ENV_INSTALL).is_some_and(|m| m.trim().eq_ignore_ascii_case("single"))
+                })
+                .map(std::path::PathBuf::from),
+            oauth_apps.github().is_some(),
+        );
+        github_setup
+            .load(&oauth_apps)
+            .map_err(ConfigError::GithubAppFile)?;
         // An OAuth app needs a redirect URI on this gateway.
         if !oauth_apps.is_empty() && public_url.is_none() {
             return Err(ConfigError::Missing(ENV_PUBLIC_URL));
@@ -1131,6 +1153,7 @@ impl Config {
         Ok(Self {
             public_url,
             oauth_apps,
+            github_setup,
             console_url,
             mcp_state_key,
             bind,

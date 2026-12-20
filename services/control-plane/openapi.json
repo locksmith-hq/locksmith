@@ -3312,6 +3312,77 @@
         ],
         "type": "object"
       },
+      "GithubAppSetupStarted": {
+        "description": "A setup started: open `start_url` in a popup and hand it `binding`.",
+        "properties": {
+          "binding": {
+            "description": "Hand it to the popup only: when its page posts `{type: \"locksmith-github-app-ready\"}`, answer\n`{type: \"locksmith-github-app-binding\", binding}` with `postMessage` to the gateway's origin. Never put it in a\nURL.",
+            "type": "string"
+          },
+          "start_url": {
+            "description": "The gateway's `/oauth/github-app/new` for this setup, valid for an hour, once.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_url",
+          "binding"
+        ],
+        "type": "object"
+      },
+      "GithubAppStatus": {
+        "description": "Whether the install has a GitHub App, and whether one can be made from the console.",
+        "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GithubAppView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_create": {
+            "description": "A self-hosted install with no app, whose gateway can save one.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_create"
+        ],
+        "type": "object"
+      },
+      "GithubAppView": {
+        "description": "The install's GitHub App as the gateway reports it (`GET /internal/v1/github-app`).",
+        "properties": {
+          "html_url": {
+            "description": "The app's page on GitHub.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The account that owns it, for an app made from the console.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "description": "The app's URL name (`github.com/apps/<slug>`).",
+            "type": "string"
+          },
+          "source": {
+            "description": "`environment` (set in the gateway's settings) or `created` (made from the console).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "html_url",
+          "source"
+        ],
+        "type": "object"
+      },
       "GivenGrants": {
         "description": "What one call gave.",
         "properties": {
@@ -6881,6 +6952,19 @@
           "name",
           "spec"
         ],
+        "type": "object"
+      },
+      "NewGithubAppSetup": {
+        "additionalProperties": false,
+        "properties": {
+          "organization": {
+            "description": "The GitHub organization to make the app in (its login). Without it the app is made in the account of whoever\ncreates it, and only that account can install it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewGrants": {
@@ -21962,6 +22046,174 @@
         "summary": "Whether a newer release is out (owners and admins)",
         "tags": [
           "orgs"
+        ]
+      }
+    },
+    "/v1/integrations/github-app": {
+      "get": {
+        "operationId": "get_integration_github_app",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubAppStatus"
+                }
+              }
+            },
+            "description": "The app, if any"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The install's GitHub App, and whether one can be made here",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integrations/github-app/setups": {
+      "post": {
+        "operationId": "start_integration_github_app_setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGithubAppSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubAppSetupStarted"
+                }
+              }
+            },
+            "description": "Open the popup"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Start making the install's own GitHub App",
+        "tags": [
+          "integrations"
         ]
       }
     },

@@ -1,7 +1,8 @@
 //! Connecting GitHub by installing the install's GitHub App (plan easier-integrations.md, slice S4).
 //!
 //! The app is this gateway's setting: `LOCKSMITH_GITHUB_APP_ID`, `_SLUG`, `_CLIENT_ID`, `_CLIENT_SECRET` and
-//! `_PRIVATE_KEY` (PEM). Register it with "Request user authorization (OAuth) during installation" on, the callback URL
+//! `_PRIVATE_KEY` (PEM), or on a self-hosted install the app an admin made from the console
+//! ([`crate::github_app_setup`]). Register it with "Request user authorization (OAuth) during installation" on, the callback URL
 //! `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the repository permissions Secrets and Environments (read and
 //! write) plus the organization permissions Secrets (read and write) and Members (read, for the owner check).
 //!
@@ -128,6 +129,23 @@ impl GithubApp {
         self.web = web;
         self.api = api;
         self
+    }
+
+    /// Whether the app's key signs (a PEM that parses as an RSA key).
+    pub fn key_works(&self) -> bool {
+        app_jwt(&self.creds(0), 0).is_ok()
+    }
+
+    /// The app's URL name (`github.com/apps/<slug>`).
+    pub fn slug(&self) -> &str {
+        &self.slug
+    }
+
+    /// The app's page on GitHub.
+    pub fn html_url(&self) -> String {
+        Self::join(&self.web, &format!("/apps/{}", self.slug))
+            .map(String::from)
+            .unwrap_or_default()
     }
 
     fn creds(&self, installation_id: u64) -> AppCreds {
@@ -383,7 +401,9 @@ struct InstallationToken {
 }
 
 /// Sends with GitHub's headers and reads at most [`MAX_RESPONSE`] bytes. Any failure to reach GitHub is `transient`.
-async fn send(rb: reqwest::RequestBuilder) -> Result<(u16, Zeroizing<Vec<u8>>), &'static str> {
+pub(crate) async fn send(
+    rb: reqwest::RequestBuilder,
+) -> Result<(u16, Zeroizing<Vec<u8>>), &'static str> {
     let mut resp = rb
         .header(header::ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")

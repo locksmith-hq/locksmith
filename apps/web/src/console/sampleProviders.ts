@@ -75,7 +75,7 @@ export const sampleProviders: IntegrationProvider[] = [
             label: "Secret access key",
             sealed: true,
             required: true,
-            help: "An IAM user's access key with secretsmanager:ListSecrets, GetSecretValue, CreateSecret, PutSecretValue, RestoreSecret and DeleteSecret.",
+            help: "An IAM user's access key with secretsmanager:ListSecrets, DescribeSecret, GetSecretValue, CreateSecret, PutSecretValue, RestoreSecret and DeleteSecret.",
           },
         ],
       },

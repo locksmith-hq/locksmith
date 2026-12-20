@@ -5,7 +5,9 @@ id = "aws-parameter-store"
 name = "AWS Parameter Store"
 category = "cloud"
 docs = "https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-parameter-store.html"
-egress = ["*.amazonaws.com", "config:endpoint"]
+# AWS's own hosts only (regional, FIPS and VPC endpoints are all under them): a connection's endpoint setting cannot
+# send values anywhere else.
+egress = ["*.amazonaws.com", "*.amazonaws.com.cn"]
 adapter = "native"
 
 [capabilities]
@@ -37,7 +39,7 @@ name = "endpoint"
 label = "Endpoint URL"
 required = false
 pattern = "https://[A-Za-z0-9.-]+(:[0-9]+)?/?"
-help = "Leave it empty, unless the account reaches Systems Manager through a VPC or FIPS endpoint."
+help = "Leave it empty, unless the account reaches Systems Manager through a VPC or FIPS endpoint (a host under amazonaws.com)."
 
 [scope]
 fields = [

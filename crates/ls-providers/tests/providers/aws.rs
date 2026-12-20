@@ -44,6 +44,8 @@ pub struct Aws {
     /// Secrets scheduled for deletion.
     pub deleted: Arc<Mutex<BTreeSet<String>>>,
     pub params: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Secrets whose deletion AWS refuses while they are active (a primary secret with replicas).
+    pub replicated: Arc<Mutex<BTreeSet<String>>>,
     /// Operations called, in order.
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The session token a request must carry and sign, when set.
@@ -187,6 +189,17 @@ impl Aws {
                     None => error("ResourceNotFoundException"),
                 }
             }
+            "DescribeSecret" => {
+                let id = id.unwrap_or_default();
+                if !s.contains_key(&id) {
+                    return error("ResourceNotFoundException");
+                }
+                let mut out = json!({"Name": id});
+                if deleted.contains(&id) {
+                    out["DeletedDate"] = json!(1_797_760_000.0);
+                }
+                ok(out)
+            }
             "RestoreSecret" => {
                 let id = id.unwrap_or_default();
                 if !s.contains_key(&id) {
@@ -203,6 +216,9 @@ impl Aws {
                 }
                 if !s.contains_key(&id) {
                     return error("ResourceNotFoundException");
+                }
+                if self.replicated.lock().unwrap().contains(&id) && !deleted.contains(&id) {
+                    return error("InvalidRequestException");
                 }
                 if !deleted.insert(id.clone()) {
                     return error("InvalidRequestException");
@@ -323,6 +339,18 @@ impl Respond for Aws {
     }
 }
 
+/// The built-in manifest with the fake's host allowed: the only change is `config:endpoint` in its egress (a real
+/// connection's endpoint must be an AWS host).
+fn at_fake(id: &str) -> Arc<ls_providers::manifest::Manifest> {
+    let src = registry::BUILTIN.iter().find(|(i, _)| *i == id).unwrap().1;
+    let fake = src.replace(
+        r#"egress = ["*.amazonaws.com", "*.amazonaws.com.cn"]"#,
+        r#"egress = ["*.amazonaws.com", "*.amazonaws.com.cn", "config:endpoint"]"#,
+    );
+    assert_ne!(fake, src, "{id}: egress line found");
+    Arc::new(ls_providers::manifest::Manifest::parse(&fake).unwrap())
+}
+
 fn aws(id: &str, secret: &str, session_token: Option<&str>) -> AwsProvider {
     let mut auth = AuthContext::new("api-key")
         .with("access_key_id", Zeroizing::new(KEY_ID.into()))
@@ -331,7 +359,7 @@ fn aws(id: &str, secret: &str, session_token: Option<&str>) -> AwsProvider {
         auth = auth.with("session_token", Zeroizing::new(t.into()));
     }
     AwsProvider::new(
-        registry::find(id).unwrap(),
+        at_fake(id),
         ls_http::builder().unwrap().build().unwrap(),
         auth,
     )
@@ -439,6 +467,7 @@ async fn secrets_manager_restores_a_secret_scheduled_for_deletion() {
         [
             "secretsmanager.ListSecrets",
             "secretsmanager.CreateSecret",
+            "secretsmanager.DescribeSecret",
             "secretsmanager.RestoreSecret",
             "secretsmanager.PutSecretValue",
         ]
@@ -481,6 +510,36 @@ async fn parameter_store_lists_only_direct_children_on_every_page() {
     p.delete(&s, &keys).await.unwrap();
     let left: Vec<String> = fake.params.lock().unwrap().keys().cloned().collect();
     assert_eq!(left, ["/app/prod/nested/DEEP", "/app/production/OTHER"]);
+}
+
+#[tokio::test]
+async fn secrets_manager_reports_a_refused_delete_and_accepts_one_already_scheduled() {
+    let fake = Aws::default();
+    fake.secrets.lock().unwrap().extend([
+        ("app/REPLICATED".to_owned(), "v".to_owned()),
+        ("app/PENDING".to_owned(), "v".to_owned()),
+    ]);
+    fake.replicated
+        .lock()
+        .unwrap()
+        .insert("app/REPLICATED".into());
+    fake.deleted.lock().unwrap().insert("app/PENDING".into());
+    let server = serve(fake.clone()).await;
+    let p = aws("aws-secrets-manager", SECRET, None);
+    let s = sm_scope(&server, "app/");
+    assert_eq!(
+        err(p.delete(&s, &[RemoteKey::named("REPLICATED")]).await),
+        ProviderError::Invalid
+    );
+    assert!(!fake.deleted.lock().unwrap().contains("app/REPLICATED"));
+    p.delete(&s, &[RemoteKey::named("PENDING")]).await.unwrap();
+    // A secret scheduled for deletion reads as gone.
+    assert!(
+        p.get(&s, &[RemoteKey::named("PENDING")])
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -537,7 +596,30 @@ async fn throttling_is_a_rate_limit() {
 }
 
 #[tokio::test]
-async fn the_region_must_look_like_one_and_the_endpoint_must_be_aws_or_configured() {
+async fn the_endpoint_must_be_an_aws_host() {
+    let server = serve(Aws::default()).await;
+    let p = AwsProvider::new(
+        registry::find("aws-secrets-manager").unwrap(),
+        ls_http::builder().unwrap().build().unwrap(),
+        AuthContext::new("api-key")
+            .with("access_key_id", Zeroizing::new(KEY_ID.into()))
+            .with("secret_access_key", Zeroizing::new(SECRET.into())),
+    )
+    .unwrap()
+    .allow_http_for_tests();
+    assert_eq!(
+        err(p.check(&sm_scope(&server, "a/")).await),
+        ProviderError::EgressDenied
+    );
+    let s = Scope::new()
+        .field("prefix", "a/")
+        .config("region", REGION)
+        .config("endpoint", "https://secrets.attacker.example");
+    assert_eq!(err(p.check(&s).await), ProviderError::EgressDenied);
+}
+
+#[tokio::test]
+async fn the_region_must_look_like_one() {
     let p = aws("aws-secrets-manager", SECRET, None);
     let bad = Scope::new()
         .field("prefix", "a/")

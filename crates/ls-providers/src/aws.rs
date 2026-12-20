@@ -222,8 +222,14 @@ impl AwsProvider {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| {
                 format!(
-                    "https://{}.{region}.amazonaws.com",
-                    self.service.signing_name()
+                    "https://{}.{region}.{}",
+                    self.service.signing_name(),
+                    // The China regions have their own domain.
+                    if region.starts_with("cn-") {
+                        "amazonaws.com.cn"
+                    } else {
+                        "amazonaws.com"
+                    }
                 )
             });
         let url = url::Url::parse(&format!("{base}/")).map_err(|_| ProviderError::Invalid)?;
@@ -621,20 +627,40 @@ impl AwsProvider {
                     Ok(()) => Ok(()),
                     // Scheduled for deletion: restore it, then write.
                     Err(e) if e.code == "InvalidRequestException" => {
-                        self.sm_restore(scope, id, value).await
+                        self.sm_restore_pending(scope, id, value, e.kind).await
                     }
                     Err(e) => Err(e.kind),
                 }
             }
-            // A secret of that name is scheduled for deletion.
+            // A secret of that name may be scheduled for deletion.
             Err(e) if e.code == "InvalidRequestException" => {
-                self.sm_restore(scope, id, value).await
+                self.sm_restore_pending(scope, id, value, e.kind).await
             }
             Err(e) => Err(e.kind),
         }
     }
 
-    async fn sm_restore(&self, scope: &Scope, id: &str, value: &[u8]) -> Result<(), ProviderError> {
+    /// Whether the secret is scheduled for deletion. AWS answers `InvalidRequestException` for that and for other
+    /// refusals too (a primary secret with replicas, a secret another AWS service manages), so it is asked.
+    async fn sm_pending_deletion(&self, scope: &Scope, id: &str) -> Result<bool, ProviderError> {
+        let v = self
+            .plain(scope, "DescribeSecret", json!({"SecretId": id}), false)
+            .await
+            .map_err(|e| e.kind)?;
+        Ok(v.get("DeletedDate").is_some_and(|d| !d.is_null()))
+    }
+
+    /// Restores a secret scheduled for deletion and writes it; any other refusal stays `refused`.
+    async fn sm_restore_pending(
+        &self,
+        scope: &Scope,
+        id: &str,
+        value: &[u8],
+        refused: ProviderError,
+    ) -> Result<(), ProviderError> {
+        if !self.sm_pending_deletion(scope, id).await? {
+            return Err(refused);
+        }
         self.plain(scope, "RestoreSecret", json!({"SecretId": id}), true)
             .await
             .map_err(|e| e.kind)?;
@@ -690,10 +716,13 @@ impl Provider for AwsProvider {
                                 out.push(Item::new(k.clone(), value));
                             }
                         }
-                        // Gone, or scheduled for deletion.
-                        Err(e)
-                            if e.kind == ProviderError::NotFound
-                                || e.code == "InvalidRequestException" => {}
+                        Err(e) if e.kind == ProviderError::NotFound => {}
+                        // Scheduled for deletion counts as gone; any other refusal is an error.
+                        Err(e) if e.code == "InvalidRequestException" => {
+                            if !self.sm_pending_deletion(scope, &id).await? {
+                                return Err(e.kind);
+                            }
+                        }
                         Err(e) => return Err(e.kind),
                     }
                 }
@@ -785,16 +814,20 @@ impl Provider for AwsProvider {
             Service::SecretsManager => {
                 let prefix = Self::prefix(scope)?;
                 for k in keys {
-                    let body = json!({
-                        "SecretId": format!("{prefix}{}", k.name),
-                        "RecoveryWindowInDays": RECOVERY_DAYS,
-                    });
+                    let id = format!("{prefix}{}", k.name);
+                    let body = json!({"SecretId": id, "RecoveryWindowInDays": RECOVERY_DAYS});
                     match self.plain(scope, "DeleteSecret", body, true).await {
                         Ok(_) => {}
-                        // Gone, or already scheduled for deletion.
-                        Err(e)
-                            if e.kind == ProviderError::NotFound
-                                || e.code == "InvalidRequestException" => {}
+                        Err(e) if e.kind == ProviderError::NotFound => {}
+                        // Already scheduled for deletion is done; a refusal (replicas, a secret another service
+                        // manages) is not, and the secret stays managed.
+                        Err(e) if e.code == "InvalidRequestException" => {
+                            match self.sm_pending_deletion(scope, &id).await {
+                                Ok(true) | Err(ProviderError::NotFound) => {}
+                                Ok(false) => return Err(e.kind),
+                                Err(other) => return Err(other),
+                            }
+                        }
                         Err(e) => return Err(e.kind),
                     }
                 }

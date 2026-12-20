@@ -21,8 +21,8 @@ const find = (word: string, over?: Partial<NavInput>, planned = true) =>
     .map(([, e]) => [e.title, e.href]);
 
 test("sso, scim, licence and kms each lead to their page or setting", () => {
-  expect(find("sso")).toEqual([["Single sign-on (SSO)", "#/settings/sso"]]);
-  expect(find("scim")).toEqual([["SCIM provisioning", "#/settings/scim"]]);
+  expect(find("sso")).toEqual([["Single sign-on (SSO)", "#/settings/sign-in"]]);
+  expect(find("scim")).toEqual([["SCIM provisioning", "#/settings/sign-in"]]);
   expect(find("licence")).toEqual([["Plan and billing", "#/billing"]]);
   expect(find("kms").map(([, href]) => href)).toContain("#/app/keys/keys");
 });

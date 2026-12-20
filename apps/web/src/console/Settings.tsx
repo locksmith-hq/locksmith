@@ -357,6 +357,32 @@ export function Settings({
               </Alert>
             )}
           </Card>
+          {/* Company sign-in sits with the other sign-in settings: an admin looks for it under Authentication. */}
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="set-sso" id="sso">
+            <h2 id="set-sso">Single sign-on (SSO)</h2>
+            <SettingRow
+              title="Identity provider"
+              about="Users sign in through your company's OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
+              badge={
+                <>
+                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
+                </>
+              }
+            >
+              <Paid feature="sso" action="Set up" />
+            </SettingRow>
+            <SettingRow
+              title="SCIM provisioning"
+              about="Your identity provider adds and removes users and groups here as they change there, through a SCIM 2.0 address and token."
+              badge={
+                <>
+                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
+                </>
+              }
+            >
+              <Paid feature="scim" action="Set up" />
+            </SettingRow>
+          </Card>
           <Card variant="panel" className="panel block" role="region" aria-label="Two-factor authentication (2FA)">
             <SettingRow
               title="Require two-factor authentication (2FA)"
@@ -371,44 +397,6 @@ export function Settings({
             </SettingRow>
           </Card>
           <AgentSignInCard canManage={canManage} say={say} />
-        </>
-      )}
-
-      {tab === "sso" && (
-        <>
-          <Head title="Single sign-on (SSO)" />
-          <Card variant="panel" className="panel block" role="region" aria-label="Single sign-on (SSO)">
-            <SettingRow
-              title="Identity provider"
-              about="An OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
-              badge={
-                <>
-                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
-                </>
-              }
-            >
-              <Paid feature="sso" action="Set up" />
-            </SettingRow>
-          </Card>
-        </>
-      )}
-
-      {tab === "scim" && (
-        <>
-          <Head title="SCIM provisioning" />
-          <Card variant="panel" className="panel block" role="region" aria-label="SCIM provisioning">
-            <SettingRow
-              title="SCIM"
-              about="The SCIM 2.0 address and token your identity provider uses."
-              badge={
-                <>
-                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
-                </>
-              }
-            >
-              <Paid feature="scim" action="Set up" />
-            </SettingRow>
-          </Card>
         </>
       )}
 

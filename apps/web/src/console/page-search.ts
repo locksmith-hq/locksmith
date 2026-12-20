@@ -35,12 +35,12 @@ const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
     keywords: ["2fa", "mfa", "two-factor", "second step", "otp", "email code"],
   },
   {
-    tab: "sso",
+    tab: "sign-in",
     title: "Single sign-on (SSO)",
     keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
   },
   {
-    tab: "scim",
+    tab: "sign-in",
     title: "SCIM provisioning",
     keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
   },

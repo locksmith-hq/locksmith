@@ -58,8 +58,6 @@ export interface NavInput {
 const SETTINGS_TABS: [id: string, label: string][] = [
   ["general", "General"],
   ["sign-in", "Authentication"],
-  ["sso", "Single sign-on (SSO)"],
-  ["scim", "SCIM provisioning"],
   ["audit", "Audit"],
   ["github-app", "GitHub App"],
   ["holds", "Holds"],

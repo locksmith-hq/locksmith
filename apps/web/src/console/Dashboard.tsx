@@ -238,7 +238,7 @@ export function setupOf(i: SetupInput): SetupStep[] {
         step(
           "sign-in",
           i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
-          i.canSend ? "#/settings/sign-in" : "#/settings/sso",
+          "#/settings/sign-in",
           "Set up",
           i.requireCode || i.ssoLogin,
         ),

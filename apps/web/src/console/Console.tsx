@@ -928,6 +928,10 @@ export function Console() {
     )
       location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
+  // Single sign-on and SCIM provisioning had tabs of their own; they now sit on Authentication.
+  useEffect(() => {
+    if (page === "settings" && (route[1] === "sso" || route[1] === "scim")) location.replace("#/settings/sign-in");
+  }, [page, route[1]]);
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
   const spaces = seed.live.on

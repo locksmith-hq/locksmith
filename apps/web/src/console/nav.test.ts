@@ -223,17 +223,15 @@ test("Certificates and Administration have icons of their own", () => {
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
 
-test("Administration > Settings: one tab each for General, Authentication, Single sign-on, SCIM provisioning, Audit and Holds", () => {
+test("Administration > Settings: one tab each for General, Authentication (with single sign-on and SCIM), Audit and Holds", () => {
   expect(tabs("workspace", "Settings")).toEqual([
     "#/settings",
     "#/settings/sign-in",
-    "#/settings/sso",
-    "#/settings/scim",
     "#/settings/audit",
     "#/settings/holds",
   ]);
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
-  expect(where("settings/sso")).toEqual(["Administration", "Settings", "Single sign-on (SSO)"]);
+  expect(where("settings/sign-in")).toEqual(["Administration", "Settings", "Authentication"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
   // A personal workspace has no holds of its own.
   expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");

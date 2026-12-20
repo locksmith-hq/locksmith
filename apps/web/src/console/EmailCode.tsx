@@ -12,6 +12,8 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
+/** A change that wants a code entered in the last few minutes (restoring a project, say), even on a proven sign-in. */
+export const STEP_UP = "urn:locksmith:problem:step-up-required";
 export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allowed";
 
 /** The problem type of an API error, if it has one. */
@@ -40,6 +42,17 @@ type Send = (method: "GET" | "POST", path: `/v1/${string}`, body?: unknown) => P
 export const codeApi = (send: Send): CodeApi => ({
   status: () => send("GET", "/v1/me/sign-in-code") as Promise<CodeStatus>,
   send: () => send("POST", "/v1/me/sign-in-code", {}) as Promise<CodeStatus>,
+  verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
+});
+
+/**
+ * The calls for a step-up: a new code even when this sign-in is proven (`POST /v1/me/sign-in-code/step-up`). The
+ * status reads as not proven, so the form asks for the code; entering it proves the sign-in anew. Use it with
+ * [`EmailCodeDialog`] when a change answers [`STEP_UP`], then make the change again.
+ */
+export const stepUpApi = (send: Send): CodeApi => ({
+  status: () => (send("GET", "/v1/me/sign-in-code") as Promise<CodeStatus>).then((s) => ({ ...s, proven: false })),
+  send: () => send("POST", "/v1/me/sign-in-code/step-up", {}) as Promise<CodeStatus>,
   verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
 });
 

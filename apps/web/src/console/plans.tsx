@@ -140,6 +140,13 @@ export const FEATURES = {
     title: "Outside roots",
     about: "Run an authority under a root you already have, such as your corporate root, instead of a Locksmith root.",
   },
+  recovery: {
+    plan: "Team",
+    key: "point_in_time_recovery",
+    title: "Point-in-time recovery",
+    about:
+      "Restore a project to how it was at an earlier moment: deleted secrets, environments, bindings and settings come back. Restoring one secret's earlier version is in every plan.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 

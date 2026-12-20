@@ -254,6 +254,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(me::set_avatar, me::delete_avatar))
         .routes(routes!(me::accept_terms))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
+        .routes(routes!(sign_in_code::step_up))
         .routes(routes!(sign_in_code::verify))
         .routes(routes!(sign_in_code::set))
         .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))

@@ -793,3 +793,55 @@ async fn a_hold_and_its_release_reach_the_owners_inbox_once() {
         "Billing lifted its hold, so what it stopped works again."
     );
 }
+
+#[tokio::test]
+async fn a_project_restore_tells_the_owners_with_the_project_and_the_changes() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    let project = Uuid::now_v7();
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'shop')",
+        &[bob.org, project],
+    )
+    .await;
+    let restore = Uuid::now_v7();
+    ledger(
+        &w,
+        bob.org,
+        audit::project_restored(
+            Actor::User(bob.id),
+            bob.org,
+            project,
+            restore,
+            1_700_000_000,
+            14,
+        ),
+    )
+    .await;
+    let page = inbox(&w, "bob").await;
+    let item = items(&page)
+        .iter()
+        .find(|i| i["kind"] == "project.restored")
+        .expect("the owner is told");
+    assert_eq!(item["title"], "shop was restored to an earlier moment");
+    assert!(
+        item["body"]
+            .as_str()
+            .unwrap()
+            .contains("restored 14 changes in shop")
+    );
+    assert_eq!(item["payload"]["count"], 14);
+    assert!(
+        item["payload"]["link"]
+            .as_str()
+            .unwrap()
+            .ends_with("/history"),
+        "{item}"
+    );
+    // And by email, on the plan's default rules.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !outbox.sent().iter().any(|m| m.subject.contains("shop")) {
+        assert!(std::time::Instant::now() < deadline, "no email");
+        w.as_("bob").get("/v1/notifications").await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}

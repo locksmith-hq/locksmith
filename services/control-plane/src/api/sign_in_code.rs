@@ -3,6 +3,8 @@
 //!
 //! * `GET /v1/me/sign-in-code`: where this sign-in stands.
 //! * `POST /v1/me/sign-in-code`: email a code for this sign-in.
+//! * `POST /v1/me/sign-in-code/step-up`: email a code even when this sign-in is proven, for a change that asks for
+//!   a recent one (`403` step-up-required); entering it with `verify` proves the sign-in anew.
 //! * `POST /v1/me/sign-in-code/verify`: enter it.
 //! * `PUT /v1/me/sign-in-code/setting`: ask for a code at every sign-in, or stop asking.
 //! * `GET` and `PUT /v1/orgs/current/sign-in-rules`: the methods a workspace accepts and whether
@@ -107,6 +109,38 @@ pub async fn send(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
+    send_code(&state, &s, false).await
+}
+
+/// `POST /v1/me/sign-in-code/step-up`: email a code for a change that asks for a recent one.
+#[utoipa::path(
+    post,
+    path = "/v1/me/sign-in-code/step-up",
+    operation_id = "send_step_up_code",
+    tag = "me",
+    summary = "Email a code to confirm a sensitive change",
+    description = "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).",
+    responses(
+        (status = 200, description = "Sent", body = SignInCode),
+        (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
+        WriteErrors,
+    ),
+    security(("bearer" = [])),
+)]
+pub async fn step_up(
+    State(state): State<AppState>,
+    s: HumanSession,
+) -> Result<Json<SignInCode>, ApiError> {
+    let mut sent = send_code(&state, &s, true).await?;
+    sent.0.proven = false;
+    Ok(sent)
+}
+
+async fn send_code(
+    state: &AppState,
+    s: &HumanSession,
+    again: bool,
+) -> Result<Json<SignInCode>, ApiError> {
     let mailer = state.mailer().cloned().ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
@@ -123,10 +157,11 @@ pub async fn send(
         s.user_id,
         to,
         s.sign_in,
+        again,
     )
     .await?
     {
-        Sent::Proven(code) => Ok(Json(view(&state, &s, code, s.email_code_on))),
+        Sent::Proven(code) => Ok(Json(view(state, s, code, s.email_code_on))),
         Sent::TooSoon(code) => {
             let wait = code
                 .send_after
@@ -151,8 +186,8 @@ pub async fn send(
                 s.org_id,
                 &s.issuer,
             );
-            audit_append(&state, s.org_id, event).await?;
-            Ok(Json(view(&state, &s, code, s.email_code_on)))
+            audit_append(state, s.org_id, event).await?;
+            Ok(Json(view(state, s, code, s.email_code_on)))
         }
     }
 }

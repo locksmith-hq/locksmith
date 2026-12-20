@@ -34,6 +34,9 @@ pub enum Kind {
     /// The workspace, or the user, asks for a code sent by email and this sign-in has not entered
     /// one yet.
     SecondStepRequired,
+    /// The change asks for a code by email entered in the last few minutes (a step-up), and this sign-in has not
+    /// entered one that recently.
+    StepUpRequired,
     /// The workspace does not accept the way this user signed in (Google, GitHub, password).
     SignInMethodNotAllowed,
     NotFound,
@@ -59,6 +62,7 @@ impl Kind {
             | Kind::PlanLimit
             | Kind::PolicyDenied
             | Kind::SecondStepRequired
+            | Kind::StepUpRequired
             | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
@@ -86,6 +90,7 @@ impl Kind {
             Kind::PolicyDenied => "policy-denied",
             Kind::WorkspaceHeld => "workspace-held",
             Kind::SecondStepRequired => "second-step-required",
+            Kind::StepUpRequired => "step-up-required",
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
@@ -111,6 +116,7 @@ impl Kind {
             Kind::PolicyDenied => "Refused by a workspace policy",
             Kind::WorkspaceHeld => "Workspace on hold",
             Kind::SecondStepRequired => "Two-factor authentication required",
+            Kind::StepUpRequired => "Recent two-factor authentication required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
@@ -208,6 +214,14 @@ impl ApiError {
         Self::new(
             Kind::SecondStepRequired,
             "Enter the code we send to your email address to continue.",
+        )
+    }
+
+    /// `403` step-up-required: enter a new code to confirm this change.
+    pub fn step_up_required() -> Self {
+        Self::new(
+            Kind::StepUpRequired,
+            "Enter the code we send to your email address to confirm this change.",
         )
     }
 

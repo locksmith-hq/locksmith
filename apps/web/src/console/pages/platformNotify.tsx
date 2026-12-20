@@ -639,6 +639,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A disconnected MCP server answers again. Owners and admins are told in the inbox.",
   },
   {
+    kind: "project.restored",
+    product: "Secret Management",
+    label: "Project restored",
+    about: "Someone restored a project to an earlier moment (point-in-time recovery).",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",

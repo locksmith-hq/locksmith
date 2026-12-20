@@ -44,6 +44,9 @@ pub const MAX_PER_HOUR: i64 = 5;
 pub const PROVEN_LIFE: Duration = Duration::days(30);
 /// The same, for an issuer that sets no session marker: the key is then the user alone.
 pub const PROVEN_LIFE_UNMARKED: Duration = Duration::hours(12);
+/// How recent a code must be for a change that asks for one again (a step-up): restoring a project to an earlier
+/// moment, say. A code entered longer ago than this, or a sign-in never proven, is asked for again.
+pub const STEP_UP_WITHIN: Duration = Duration::minutes(10);
 /// How long a sign-in pass from an owner or admin lets a member into their workspace without a code (MF-7).
 pub const PASS_LIFE: Duration = Duration::hours(24);
 
@@ -269,6 +272,7 @@ pub enum Sent {
 
 /// Store a new code for `key` and write its email, unless the sign-in is proven or the user was
 /// sent one too recently. Older live codes of the sign-in are spent, so only the newest works.
+/// With `again` (a step-up) a proven sign-in gets a code too: entering it proves the sign-in anew.
 pub async fn issue(
     db: &Database,
     codes: Option<&RedisSessions>,
@@ -276,8 +280,9 @@ pub async fn issue(
     user_id: Uuid,
     to: String,
     key: SignInKey,
+    again: bool,
 ) -> Result<Sent, ApiError> {
-    if codes.is_some() && is_proven(db, personal_org, user_id, key).await? {
+    if !again && codes.is_some() && is_proven(db, personal_org, user_id, key).await? {
         return Ok(Sent::Proven(CodeState {
             proven: true,
             code_expires_at: None,
@@ -319,7 +324,7 @@ pub async fn issue(
                     .execute(&mut *c)
                     .await?;
                 let before = state_in(c, user_id, key).await?;
-                if before.proven {
+                if before.proven && !again {
                     return Ok::<_, ApiError>(None);
                 }
                 if before.send_after.is_some() {
@@ -520,6 +525,55 @@ async fn check_shared(
         .await
         .map_err(unavailable)?;
     Ok(Checked::Proven)
+}
+
+/// Whether `key` entered a right code within `within` (and is still proven), read in the user's personal org.
+pub async fn proven_within(
+    db: &Database,
+    personal_org: Uuid,
+    user_id: Uuid,
+    key: SignInKey,
+    within: Duration,
+) -> Result<bool, ApiError> {
+    db.with_org(personal_org, move |c| {
+        Box::pin(async move {
+            let fresh: bool = sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM proven_sign_ins \
+                 WHERE user_id = $1 AND sign_in = $2 AND expires_at > now() AND proven_at > now() - $3)",
+            )
+            .bind(user_id)
+            .bind(key.bytes())
+            .bind(within)
+            .fetch_one(c)
+            .await?;
+            Ok(fresh)
+        })
+    })
+    .await
+}
+
+/// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`
+/// step-up-required, which the console answers by sending a code (`POST /v1/me/sign-in-code/step-up`), asking for
+/// it and trying again. A Locksmith that cannot send email cannot ask, so it does not (as a workspace cannot require
+/// a code there either). An account with no email address is refused (`403`): no code can reach it.
+pub async fn require_step_up(
+    state: &crate::app::AppState,
+    s: &crate::auth::HumanSession,
+) -> Result<(), ApiError> {
+    if state.mailer().is_none() {
+        return Ok(());
+    }
+    if s.email.is_none() {
+        // No address to send the code to: say so, instead of asking for a code that cannot come.
+        return Err(ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "This change needs a code sent to your email address, and this account has none. Sign in with an account that has an email address.",
+        ));
+    }
+    if proven_within(state.db(), s.org_id, s.user_id, s.sign_in, STEP_UP_WITHIN).await? {
+        return Ok(());
+    }
+    Err(ApiError::step_up_required())
 }
 
 /// End a proven sign-in (sign-out). Nothing happens when it was not proven.

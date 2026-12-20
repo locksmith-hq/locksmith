@@ -1,6 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { EmailCodeForm, EmailCodePage, InviteRefusedPage, type CodeApi, type CodeStatus } from "./EmailCode";
+import {
+  EmailCodeForm,
+  EmailCodePage,
+  InviteRefusedPage,
+  STEP_UP,
+  stepUpApi,
+  type CodeApi,
+  type CodeStatus,
+} from "./EmailCode";
 
 const base: CodeStatus = { proven: false, ask_every_sign_in: false, email_hint: "t•••@acme.test", can_send: true };
 
@@ -94,4 +102,25 @@ test("a sign-in pass is offered only when the workspace asks for the code, not w
   );
   expect(await screen.findByText(/a sign-in pass does not skip them/)).toBeTruthy();
   expect(screen.queryByText(/Ask an owner or admin/)).toBeNull();
+});
+
+test("a step-up asks for a new code even on a proven sign-in", async () => {
+  // What a change behind a step-up answers (problem type), for the page that makes it.
+  expect(STEP_UP).toBe("urn:locksmith:problem:step-up-required");
+  const calls: string[] = [];
+  const send = vi.fn(async (method: string, path: string) => {
+    calls.push(`${method} ${path}`);
+    if (path.endsWith("/verify")) return { ...base, proven: true };
+    if (path.endsWith("/step-up")) return { ...base, code_expires_at: new Date(Date.now() + 600_000).toISOString() };
+    return { ...base, proven: true };
+  });
+  const api = stepUpApi(send);
+  expect((await api.status()).proven).toBe(false);
+  await api.send();
+  await api.verify("123456");
+  expect(calls).toEqual([
+    "GET /v1/me/sign-in-code",
+    "POST /v1/me/sign-in-code/step-up",
+    "POST /v1/me/sign-in-code/verify",
+  ]);
 });

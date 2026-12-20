@@ -14,7 +14,7 @@ const SERVICE: Record<string, string> = {
 };
 
 /** The AWS console's page that makes a stack from a published template, with its parameters filled in. */
-export function quickCreateUrl(setup: AwsRoleSetup, provider: string, region?: string): string | null {
+function quickCreateUrl(setup: AwsRoleSetup, provider: string, region?: string): string | null {
   if (!setup.template_url || !setup.principal) return null;
   const q = new URLSearchParams({
     templateURL: setup.template_url,

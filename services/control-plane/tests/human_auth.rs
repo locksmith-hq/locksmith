@@ -867,7 +867,7 @@ async fn team(issuer: &Issuer, key: &TestKey, app: &Router) -> Team {
 }
 
 #[tokio::test]
-async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_last_one_named() {
+async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_default_one() {
     let key = TestKey::new("k1", 1);
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
@@ -915,11 +915,8 @@ async fn org_header_member_acts_in_the_team_org_and_no_header_is_the_last_one_na
         t.team
     );
 
-    // Without the header, the workspace bob last named (decision WA-2): the team, then his own once he names it.
-    let (_, body) = send(&app, "/v1/orgs/current", Some(&t.bob), &[]).await;
-    let org: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(org["id"].as_str(), Some(t.team_p.as_str()));
-    for headers in [&[(ORG, t.bob_org_p.as_str())][..], &[][..]] {
+    // Without the header, bob's own workspace: naming the team did not move his default (decision WA-2).
+    for headers in [&[][..], &[(ORG, t.bob_org_p.as_str())][..]] {
         let (status, body) = send(&app, "/v1/orgs/current", Some(&t.bob), headers).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let org: Value = serde_json::from_str(&body).unwrap();

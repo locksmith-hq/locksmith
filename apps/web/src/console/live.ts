@@ -178,8 +178,18 @@ export function switchOrg(i: number): boolean {
   const o = orgs[i];
   if (!o) return false;
   rememberOrg(o.id);
+  makeDefault(o.id);
   reopen();
   return true;
+}
+
+/**
+ * Makes the workspace the one a request that names none acts in, as an agent's MCP calls do (`PUT
+ * /v1/me/workspace`, decision WA-2). Only an explicit switch does this, not every request that names a workspace,
+ * so a second tab on another workspace never moves an agent. Best effort: the console still opens it on failure.
+ */
+function makeDefault(id: string) {
+  void api?.send("PUT", "/v1/me/workspace", { workspace: id }).catch(() => undefined);
 }
 
 let api: Client | undefined;
@@ -752,7 +762,9 @@ export const remote = {
   },
   /** Creates a workspace owned by the signed-in user, and opens it. */
   async createOrg(name: string) {
-    rememberOrg((await api!.createOrg(name)).id);
+    const { id } = await api!.createOrg(name);
+    rememberOrg(id);
+    makeDefault(id);
     reopen();
   },
   async renameOrg(name: string) {

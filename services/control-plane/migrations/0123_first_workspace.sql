@@ -35,4 +35,30 @@ $$;
 REVOKE ALL ON FUNCTION has_open_invite(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION has_open_invite(text) TO locksmith_app;
 
+-- A hub client is revoked for the person, not for one workspace. Before WA-2 every hub call ran in the personal
+-- workspace, so its one `mcp_clients` row carried the revoke. Now a call runs in whichever workspace the person last
+-- named, so a revoke made in one workspace must hold in all of them. `hub_client_revoked_at(client, principal)` gives
+-- the latest revoke of that client for that person in any workspace (NULL if none), under the same owner-only lookup
+-- pattern as above.
+CREATE POLICY hub_revoke_lookup ON mcp_clients FOR SELECT TO locksmith_owner
+    USING (current_setting('app.hub_revoke_lookup', true) = 'on');
+
+CREATE FUNCTION hub_client_revoked_at(client text, who text) RETURNS timestamptz
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = public, pg_temp
+    AS $$
+DECLARE
+    latest timestamptz;
+BEGIN
+    PERFORM set_config('app.hub_revoke_lookup', 'on', true);
+    SELECT max(revoked_at) FROM mcp_clients
+     WHERE layer = 'hub' AND client_id = client AND principal = who
+      INTO latest;
+    PERFORM set_config('app.hub_revoke_lookup', '', true);
+    RETURN latest;
+END
+$$;
+REVOKE ALL ON FUNCTION hub_client_revoked_at(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub_client_revoked_at(text, text) TO locksmith_app;
+
 RESET ROLE;

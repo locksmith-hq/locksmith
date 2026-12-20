@@ -330,18 +330,16 @@ pub(crate) async fn bind_human(
             if install.is_some_and(|w| w != chosen) {
                 return Err(ApiError::not_found());
             }
+            // Naming a workspace does not make it the default: only an explicit switch does (`PUT
+            // /v1/me/workspace`), so an agent's calls that name none stay where they were.
             let (role, rules) = users::access_in(state.db(), user.user_id, chosen).await?;
-            if role.is_some() && install.is_none() && user.org_id != Some(chosen) {
-                // The workspace a later request that names none acts in (decision WA-2).
-                users::remember_last_org(state.db(), user.user_id, chosen).await;
-            }
             (chosen, role, rules)
         }
         (None, Some(workspace)) => {
             let (role, rules) = users::access_in(state.db(), user.user_id, workspace).await?;
             (workspace, role, rules)
         }
-        // No workspace named: the one the user last opened, else any they are a member of (one kind of
+        // No workspace named: the one the user last switched to, else any they are a member of (one kind of
         // workspace, decision WA-2). A user in none is told to create one.
         (None, None) => {
             let mut found = None;

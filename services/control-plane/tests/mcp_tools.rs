@@ -28,6 +28,7 @@ use ls_envelope::{
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
+use sqlx_core::query::query;
 use sqlx_core::query_scalar::query_scalar;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -1155,6 +1156,37 @@ async fn mcp_a_revoked_client_is_refused_on_the_next_call_and_on_a_fresh_initial
     assert_eq!(same.init_status().await, StatusCode::UNAUTHORIZED);
     let none = Person::raw(&f, token("client-abc", None));
     assert_eq!(none.init_status().await, StatusCode::UNAUTHORIZED);
+    // Opening another workspace in the console moves where her calls act (decision WA-2): the revoke still holds
+    // there, and no fresh, unrevoked row is made for the client.
+    let mut c = f.pg.admin().await;
+    let elsewhere: Uuid = query_scalar(
+        "WITH o AS (INSERT INTO orgs (name) VALUES ('Elsewhere') RETURNING id), \
+              m AS (INSERT INTO memberships (org_id, user_id, role) \
+                    SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = 'alice' RETURNING org_id) \
+         UPDATE users SET last_org_id = (SELECT org_id FROM m) WHERE subject = 'alice' RETURNING last_org_id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    let moved = Person::raw(&f, token("client-abc", Some(signed_in)));
+    assert_eq!(moved.init_status().await, StatusCode::UNAUTHORIZED);
+    let there = rest(&f, "GET", "/v1/mcp/clients", elsewhere, Value::Null).await;
+    assert!(
+        there["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["client_id"] != "client-abc"),
+        "{there}"
+    );
+    let mut c = f.pg.admin().await;
+    query("UPDATE users SET last_org_id = $1 WHERE subject = 'alice'")
+        .bind(org)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
     // The person's other client and another person with the same client id are unaffected.
     let mut other = other;
     assert!(!other.list_tools().await.is_empty());

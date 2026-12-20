@@ -98,7 +98,7 @@ async fn an_invited_address_gets_no_workspace_of_its_own_and_lands_in_the_inviti
 }
 
 #[tokio::test]
-async fn a_request_with_no_header_acts_in_the_workspace_last_named_and_falls_back_when_it_is_gone()
+async fn a_request_with_no_header_acts_in_the_workspace_switched_to_and_falls_back_when_it_is_gone()
 {
     let w = World::start().await;
     let alice = w.person("alice").await;
@@ -110,13 +110,26 @@ async fn a_request_with_no_header_acts_in_the_workspace_last_named_and_falls_bac
     let team_public = team.body["id"].as_str().unwrap().to_owned();
     let team_id = w.internal_id(&team_public).await;
 
-    // Naming the team makes it the default for the next request that names none.
+    // Naming the team in a request does not move the default: an agent's calls that name none stay put.
     w.as_("alice")
         .org(team_id)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
+    assert_eq!(last_org(&w, "alice").await, Some(alice.org));
+    // Switching to it does.
+    w.as_("alice")
+        .put("/v1/me/workspace", json!({ "workspace": team_public }))
+        .await
+        .expect(StatusCode::NO_CONTENT);
     assert_eq!(last_org(&w, "alice").await, Some(team_id));
+    // Not to a workspace she is not in.
+    let bob = w.person("bob").await;
+    let bobs = w.public_id("orgs", bob.org).await;
+    w.as_("alice")
+        .put("/v1/me/workspace", json!({ "workspace": bobs }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
     let current = w
         .as_("alice")
         .get("/v1/orgs/current")

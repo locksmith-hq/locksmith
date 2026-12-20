@@ -529,6 +529,61 @@ pub async fn set_avatar(
     run(&state, session, Change::Avatar(Some(input.avatar))).await
 }
 
+/// The workspace to open by default.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultWorkspace {
+    /// The workspace's public id (`org_...`). The user must be a member of it.
+    pub workspace: String,
+}
+
+/// `PUT /v1/me/workspace`: the workspace a request that names none acts in, for this user, set when they switch
+/// workspaces in the console (decision WA-2). Naming a workspace in a request's `X-Locksmith-Org` header does not
+/// change it, so an agent's MCP calls stay in one workspace while the console moves between others. `404` when the user
+/// is not a member of it.
+#[utoipa::path(
+    put,
+    path = "/v1/me/workspace",
+    operation_id = "set_my_default_workspace",
+    tag = "me",
+    summary = "Set the workspace a request that names none acts in",
+    request_body = DefaultWorkspace,
+    responses((status = 204, description = "Set"), WriteErrors),
+    security(("bearer" = [])),
+)]
+pub async fn set_default_workspace(
+    State(state): State<AppState>,
+    session: HumanSession,
+    ApiJson(input): ApiJson<DefaultWorkspace>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let db = state.db();
+    let org = crate::users::org_by_public_id(db, session.user_id, input.workspace)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if state.single_workspace().is_some() {
+        let install = crate::install::workspace(db).await?;
+        if install != Some(org) {
+            return Err(ApiError::not_found());
+        }
+    }
+    let (role, _) = crate::users::access_in(db, session.user_id, org).await?;
+    if role.is_none() {
+        return Err(ApiError::not_found());
+    }
+    db.with_account(session.user_id, move |c| {
+        Box::pin(async move {
+            sql::query("UPDATE users SET last_org_id = $2 WHERE id = $1")
+                .bind(session.user_id)
+                .bind(org)
+                .execute(c)
+                .await?;
+            Ok::<_, ApiError>(())
+        })
+    })
+    .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 /// `DELETE /v1/me/avatar`: remove the signed-in user's picture (their initials show instead).
 #[utoipa::path(
     delete,

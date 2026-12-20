@@ -473,8 +473,8 @@ pub async fn record_client(
         .await
 }
 
-/// Whether this token's client has been revoked for the person. A client row is keyed by the
-/// token's OAuth client id and the person; a revoked row refuses every token issued before the
+/// Whether this token's client has been revoked for the person, in any of their workspaces. A client row is keyed
+/// by the workspace, the token's OAuth client id and the person; a revoked row refuses every token issued before the
 /// revoke (`auth_time` older than `revoked_at`, or absent). A fresh sign-in after the revoke
 /// carries a newer `auth_time` and is let through. A token with no client id, or no row yet, is
 /// not revoked. A person who cannot be resolved is left to the tool handlers to refuse.
@@ -483,29 +483,27 @@ pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Resul
         return Ok(false);
     };
     // An unverified email has no org and no client row: the handlers refuse it as the console
-    // does. Any other failure fails closed (the middleware answers 401).
-    let org = match caller(state, principal).await {
-        Ok((_, org)) => org,
-        Err(e) if e.kind == Kind::EmailVerificationRequired => return Ok(false),
+    // does. Any other failure fails closed (the middleware answers 401). A user in no workspace yet
+    // has no client row either.
+    match caller(state, principal).await {
+        Ok(_) => {}
+        Err(e) if e.kind == Kind::EmailVerificationRequired || e.kind == Kind::NoWorkspace => {
+            return Ok(false);
+        }
         Err(e) => return Err(e),
-    };
+    }
     let who = format!("{}|{}", principal.0.issuer, principal.0.subject);
+    // A revoke in any of the person's workspaces holds in all of them (migration 0123): a call acts in the workspace
+    // the person last named, which can change between calls.
     let revoked_at: Option<OffsetDateTime> = state
         .db()
-        .with_org(org, move |c| {
+        .without_org(move |c| {
             Box::pin(async move {
-                let row = sql::query(
-                    "SELECT revoked_at FROM mcp_clients \
-                     WHERE layer = 'hub' AND client_id = $1 AND principal = $2",
-                )
-                .bind(client_id)
-                .bind(who)
-                .fetch_optional(c)
-                .await?;
-                match row {
-                    Some(r) => Ok::<_, ApiError>(r.try_get("revoked_at")?),
-                    None => Ok(None),
-                }
+                sql::query_scalar("SELECT hub_client_revoked_at($1, $2)")
+                    .bind(client_id)
+                    .bind(who)
+                    .fetch_one(c)
+                    .await
             })
         })
         .await?;

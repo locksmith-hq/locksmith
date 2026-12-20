@@ -2996,8 +2996,10 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const groupsLocked = useLocked("groups");
   const access = groupsLocked ? undefined : paid.projectAccess;
   // With project roles in the build, Access is a second step; without them it is one line under the details.
-  const [step, setStep] = useState(0);
+  const [chosenStep, setStep] = useState(0);
   const last = access ? 1 : 0;
+  // A plan change can take Access away while it is open: then the details are the only step.
+  const step = Math.min(chosenStep, last);
   const id = projectSlug(name);
   const taken = !!id && seed.projects.some((p) => p.id === id);
   const reset = () => {

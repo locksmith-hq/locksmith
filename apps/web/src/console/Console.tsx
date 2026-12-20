@@ -3013,6 +3013,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     e.preventDefault();
     if (!id || taken) return;
     if (step < last) {
+      setProblem(undefined);
       setStep(step + 1);
       return;
     }
@@ -3149,7 +3150,15 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                 Cancel
               </Button>
             ) : (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => setStep(step - 1)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setProblem(undefined);
+                  setStep(step - 1);
+                }}
+              >
                 Back
               </Button>
             )}

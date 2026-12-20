@@ -76,7 +76,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "production", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -84,7 +84,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
   ],
 };
 /** Sections of a project that only its admins open. */
-const adminOnly = ["members", "machines", "environments", "settings"];
+const adminOnly = ["members", "production", "machines", "environments", "settings"];
 
 const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, keep: (t: string) => boolean): Page[] => {
   const all = spaces[space] ?? [];

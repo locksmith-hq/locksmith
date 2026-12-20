@@ -35,3 +35,17 @@ test("placing a hold from the modal saves its stops and reason", async () => {
   expect(saved).toHaveLength(1);
   expect(saved[0]).toMatchObject({ key: "admin.hold", stops: ["changes"], reason: "Incident review" });
 });
+
+test("agents are stopped from Pause all agents, so a new hold offers only changes and relayed requests", () => {
+  render(<HoldsCard holds={[]} setHolds={vi.fn()} canManage say={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Place a hold" }));
+  expect(screen.queryByText("Agents")).toBeNull();
+  expect(screen.getByText("Changes")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Pause all agents" }).getAttribute("href")).toBe("#/access/settings");
+});
+
+test("a hold placed earlier that stops agents keeps that choice, so it can be taken off", () => {
+  render(<HoldsCard holds={[{ ...held, stops: ["agents"] }]} setHolds={vi.fn()} canManage say={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Change hold" }));
+  expect(screen.getAllByText("Agents").length).toBeGreaterThan(0);
+});

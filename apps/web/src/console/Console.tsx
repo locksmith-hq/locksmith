@@ -113,7 +113,7 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
-import { ProjectEnvironments } from "./ProjectEnvironments";
+import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
@@ -942,7 +942,9 @@ export function Console() {
     : seed.spaces;
   const items = (product ? spaces[product]! : []).filter(
     ([t]) =>
-      !proj || !["members", "machines", "environments", "settings"].includes(t) || acl.roleIn(proj.id) === "Admin",
+      !proj ||
+      !["members", "production", "machines", "environments", "settings"].includes(t) ||
+      acl.roleIn(proj.id) === "Admin",
   );
   const tab = (product === "access" ? route[1] : route[2]) ?? items[0]?.[0] ?? "";
   // One sidebar for the whole console (change u1-console-navigation): products with their pages, a page's sections as tabs.
@@ -989,7 +991,7 @@ export function Console() {
       admin: s !== "all" && acl.roleIn(s) === "Admin",
       tabs: (spaces.secrets ?? [])
         .map(([t]) => t)
-        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "machines"].includes(t)),
+        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "production", "machines"].includes(t)),
     });
     if (to && to !== location.hash) location.hash = to;
   };
@@ -3371,6 +3373,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     );
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
+  if (tab === "production") return <ProjectProductionAccess p={p} />;
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
     return <Soon id="secrets" tab={tab} project={id} sub={envParam} say={db.say} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.

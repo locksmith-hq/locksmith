@@ -39,7 +39,14 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
   expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
-  expect(tabs("secrets", "Access")).toEqual([p("access"), p("mcp"), p("members"), p("machines"), p("approvals")]);
+  expect(tabs("secrets", "Access")).toEqual([
+    p("access"),
+    p("mcp"),
+    p("members"),
+    p("production"),
+    p("machines"),
+    p("approvals"),
+  ]);
   // Project Settings is one page with no tabs: its environments are on it.
   expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);

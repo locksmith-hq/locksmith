@@ -1227,3 +1227,56 @@ async fn without_email_a_step_up_is_not_asked() {
         .await
         .expect(StatusCode::NO_CONTENT);
 }
+
+/// A mailer the provider always refuses.
+struct Refusing;
+
+impl Mailer for Refusing {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, _mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            Err(ls_control_plane::notify::mailer::MailError {
+                code: ls_control_plane::notify::mailer::MailErrorCode::Rejected,
+                permanent: true,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_code_guessing_email_goes_once_to_a_verified_address_only() {
+    use ls_control_plane::notify::account::{SendError, send_sign_in_alert};
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    let db = w.pg.app_db(Default::default());
+    let at = time::OffsetDateTime::now_utc();
+    let mut c = w.pg.admin().await;
+    let verified = |on: bool| {
+        ls_control_plane::db::sql::query("UPDATE users SET email_verified = $2 WHERE id = $1")
+            .bind(ada.id)
+            .bind(on)
+    };
+
+    // No verified address: nothing is sent.
+    verified(false).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-1").await;
+    assert_eq!(sent, Ok(false));
+    assert!(outbox.sent().is_empty());
+
+    // Verified: one email, to that address, with the caller's key. The read runs with only Ada's account bound.
+    verified(true).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-2").await;
+    assert_eq!(sent, Ok(true));
+    let mails = outbox.sent();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, "ada@acme.test");
+    assert_eq!(mails[0].idempotency_key, "k-2");
+    assert!(mails[0].subject.contains("Repeated failed sign-ins"));
+
+    // The provider refuses: the caller hears it by name.
+    let sent = send_sign_in_alert(&db, &Refusing, None, ada.id, 3, at, "k-3").await;
+    assert_eq!(sent, Err(SendError::Mail));
+}

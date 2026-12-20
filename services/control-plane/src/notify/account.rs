@@ -67,7 +67,7 @@ pub async fn send_sign_in_alert(
     Ok(true)
 }
 
-/// The alert's payload: the same words as the workspace alert of old, about the user by email.
+/// The alert's payload, about the user by email.
 pub fn sign_in_alert(email: &str, count: u64, at: OffsetDateTime) -> Payload {
     Payload {
         kind: Kind::SecurityAlert,
@@ -111,5 +111,12 @@ mod tests {
             mail.text
         );
         assert!(mail.text.contains("about your own Locksmith account"));
+        // The account is in no workspace: the email sends the user to their own Sign-in activity, not to an owner.
+        assert!(
+            !mail.text.to_lowercase().contains("workspace"),
+            "{}",
+            mail.text
+        );
+        assert!(mail.text.contains("Sign-in activity"), "{}", mail.text);
     }
 }

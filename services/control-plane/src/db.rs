@@ -226,7 +226,9 @@ impl Database {
 
     /// Run `f` in one transaction for a verified user's own account (decision WA-2, migration 0122): no workspace is
     /// bound, and `app.account_user` opens exactly that user's account rows (their `users` row and identities, email
-    /// codes, proven sign-ins and account log). Call it only with the user of a verified sign-in.
+    /// codes, proven sign-ins and account log). Call it only with the user of a verified sign-in, or from server work
+    /// that acts for that one user and was handed their id by the database itself (the paid build's security watch,
+    /// which emails a user their own sign-in alert), never with an id read from a request.
     pub async fn with_account<T, E, F>(&self, user_id: Uuid, f: F) -> Result<T, E>
     where
         T: Send,

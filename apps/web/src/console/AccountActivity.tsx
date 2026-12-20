@@ -24,7 +24,7 @@ const LABEL: Record<string, string> = {
   "auth.email_code.failed": "2FA code used up by wrong tries",
   "auth.email_code.switched": "2FA turned on or off",
   // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
-  "security.alert": "Repeated wrong codes: you were emailed",
+  "security.alert": "Repeated wrong codes",
 };
 /** An event that is a warning, whatever its outcome: shown as a refusal is. */
 const warns = (e: AccountEventView) => e.outcome !== "ok" || e.kind === "security.alert";

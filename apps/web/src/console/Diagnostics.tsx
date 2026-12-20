@@ -249,12 +249,12 @@ function ExportLogs({
           </Field>
         </ModalBody>
         <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
           <Button type="submit" disabled={busy}>
             <Download />
             Export
-          </Button>
-          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-            Cancel
           </Button>
         </ModalFooter>
       </form>

@@ -9,6 +9,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -17,7 +18,7 @@ import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
 import { Picked, TargetRow, describe, everyWord, targetFrom } from "./Grants";
-import { Empty, Head, Icon, ago, warn } from "./kit";
+import { Head, Icon, ago, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 
 /** A trusted agent platform as the page shows it. `access` items are "project" or "project/environment". */
@@ -133,15 +134,26 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
   return (
     <section>
       <Head title="Agent platforms">
-        <Button type="button" onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-          Add platform
-        </Button>
+        {/* With none yet, the way to add one sits in the empty state, under what a platform is for. */}
+        {list.length > 0 && (
+          <Button type="button" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            Add platform
+          </Button>
+        )}
       </Head>
       {list.length === 0 ? (
-        <Empty icon="sessions">
-          <b>No agent platforms yet.</b> Add one to let its agents connect to the gateway without an access key.
-        </Empty>
+        <EmptyState
+          title="No agent platforms yet"
+          action={
+            <Button type="button" onClick={() => setAdding(true)}>
+              <Icon name="plus" />
+              Add platform
+            </Button>
+          }
+        >
+          Add one to let its agents connect to the gateway without an access key.
+        </EmptyState>
       ) : (
         <div className="table-wrap">
           <DataTable
@@ -364,11 +376,11 @@ function AddPlatform({
           </Field>
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={busy}>
-            Add platform
-          </Button>
           <Button variant="outline" type="button" onClick={onClose}>
             Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            Add platform
           </Button>
         </ModalFooter>
       </form>

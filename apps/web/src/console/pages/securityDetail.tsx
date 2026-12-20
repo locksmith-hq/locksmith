@@ -203,7 +203,7 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                 The finding moves to Not a secret with your reason. You can reopen it later.
               </ModalDescription>
             </ModalHeader>
-            <ModalBody className="sc-form">
+            <ModalBody>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
                 Reason
                 <Input
@@ -216,10 +216,10 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
               </Label>
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Mark as not a secret</Button>
               <Button variant="outline" type="button" onClick={() => setAsking(false)}>
                 Cancel
               </Button>
+              <Button type="submit">Mark as not a secret</Button>
             </ModalFooter>
           </form>
         </Modal>

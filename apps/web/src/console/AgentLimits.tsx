@@ -286,12 +286,12 @@ function LimitsModal({
             Remove all limits
           </Button>
         )}
-        {/* The same order as the gateway's other forms: the action, then Cancel. */}
-        <Button type="submit" form="agent-limits-form" disabled={saving || !!problem}>
-          Save limits
-        </Button>
+        {/* The same order as every form: Cancel, then the action at the right end. */}
         <Button variant="outline" type="button" onClick={onClose}>
           Cancel
+        </Button>
+        <Button type="submit" form="agent-limits-form" disabled={saving || !!problem}>
+          Save limits
         </Button>
       </ModalFooter>
     </Modal>

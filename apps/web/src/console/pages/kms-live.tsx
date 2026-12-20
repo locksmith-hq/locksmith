@@ -11,7 +11,6 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
 import { Facts } from "@locksmith-hq/ui/facts";
-import { Meter } from "@locksmith-hq/ui/meter";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
@@ -62,6 +61,7 @@ import {
   ListFilters,
   LogView,
   NoMatch,
+  PlanLine,
   RotationCell,
   Spark,
   StatusPill,
@@ -1193,8 +1193,8 @@ function LiveClientDetail({
           />
         )}
       </Card>
-      <div>
-        <h2 className="kms-h2">Refused requests</h2>
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-refused">
+        <h2 id="kms-refused">Refused requests</h2>
         {refused.length === 0 ? (
           <Empty icon="shield">No recent requests from {name} were refused.</Empty>
         ) : (
@@ -1263,7 +1263,7 @@ function LiveClientDetail({
             </Table>
           </div>
         )}
-      </div>
+      </Card>
       {mine.length > 0 && (
         <HazardPanel title="Remove">
           <SettingRow
@@ -1332,29 +1332,6 @@ export function LiveActivity(_: PageProps) {
     </section>
   );
 }
-
-/** Used against a plan limit as a meter, or the count alone when the plan has no limit. */
-const PlanLine = ({
-  title,
-  about,
-  used,
-  limit,
-}: {
-  title: string;
-  about: string;
-  used: number;
-  limit: number | null;
-}) => (
-  <SettingRow title={title} about={about}>
-    {limit === null ? (
-      <span className="set-fixed">
-        {used.toLocaleString()} <span className="text-muted-foreground">· No limit</span>
-      </span>
-    ) : (
-      <Meter className="w-48" label={title} value={used} max={limit} />
-    )}
-  </SettingRow>
-);
 
 /**
  * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page

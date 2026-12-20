@@ -77,16 +77,19 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
       <Table aria-label={label}>
         <TableHeader>
           <TableRow>
-            <TableHead>Agent</TableHead>
+            {/* Agents in a column of their own width and servers in even columns, with the rest of the row left
+                empty, so a workspace with one server reads as a short grid rather than two halves. */}
+            <TableHead className="w-64">Agent</TableHead>
             {map.servers.map((s) => (
-              <TableHead key={s.server_id}>
-                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
+              <TableHead key={s.server_id} className="w-44">
+                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5 align-middle">
                   <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
                   {s.display_name}
                 </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
               </TableHead>
             ))}
+            <TableHead aria-hidden="true" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -95,13 +98,16 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             return (
               <TableRow key={a.agent_id}>
                 <TableCell>
-                  <a href={agentHref(name)}>{name}</a>
+                  <a href={agentHref(name)} className="font-medium">
+                    {name}
+                  </a>
                 </TableCell>
                 {map.servers.map((s) => (
                   <TableCell key={s.server_id}>
                     <CellBadge c={cell(a.agent_id, s.server_id)} />
                   </TableCell>
                 ))}
+                <TableCell aria-hidden="true" />
               </TableRow>
             );
           })}
@@ -139,7 +145,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
           {rules.map((r) => (
             <TableRow key={r.id}>
               <TableCell>
-                <a href={serverHref(r.server_id, "rules")} className="inline-flex items-center gap-1.5">
+                <a href={serverHref(r.server_id, "rules")} className="flex w-fit items-center gap-1.5">
                   {serverOf(r.server_id) && (
                     <ServerLogo
                       catalogKey={serverOf(r.server_id)?.catalog_key}
@@ -431,7 +437,7 @@ export function McpActivity({ sub }: PageProps) {
                       </a>
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="flex w-fit items-center gap-1.5 whitespace-nowrap">
                         {serverLogo(c.server)}
                         {id ? <a href={serverHref(id)}>{serverName(c.server)}</a> : serverName(c.server)}
                       </span>

@@ -311,12 +311,12 @@ export function ShareSheet({
             </p>
           </ModalBody>
           <ModalFooter>
+            <Button variant="ghost" type="button" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
             <Button type="submit" disabled={busy || (!!s && prod && typed !== s.name)}>
               {busy && <Spinner />}
               {busy ? "Creating link…" : "Create link"}
-            </Button>
-            <Button variant="ghost" type="button" disabled={busy} onClick={close}>
-              Cancel
             </Button>
           </ModalFooter>
         </form>

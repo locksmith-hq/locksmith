@@ -254,16 +254,21 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
       </ModalBody>
       <ModalFooter>
         {!rows ? (
-          <Button type="button" onClick={() => review(text.current?.value ?? "")}>
-            Review
-          </Button>
+          <>
+            <Button type="button" variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => review(text.current?.value ?? "")}>
+              Review
+            </Button>
+          </>
         ) : (
           <>
-            <Button type="button" onClick={() => void run()} disabled={!todo.length || !!progress}>
-              Import {todo.length} {todo.length === 1 ? "secret" : "secrets"}
-            </Button>
             <Button type="button" variant="outline" onClick={reset} disabled={!!progress}>
               Start over
+            </Button>
+            <Button type="button" onClick={() => void run()} disabled={!todo.length || !!progress}>
+              Import {todo.length} {todo.length === 1 ? "secret" : "secrets"}
             </Button>
           </>
         )}

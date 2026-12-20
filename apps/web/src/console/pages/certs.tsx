@@ -17,14 +17,6 @@ import {
   CodeBlockTitle,
 } from "@locksmith-hq/ui/code-block";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@locksmith-hq/ui/dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { FilterBar, type Filter, type FilterValue } from "@locksmith-hq/ui/filter-bar";
@@ -36,7 +28,7 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
@@ -61,7 +53,6 @@ import {
   issue,
   load,
   mainName,
-  pageOf,
   profileName,
   reasonName,
   revoke,
@@ -75,11 +66,12 @@ import {
   type CertStatus,
   type Certificate,
 } from "./certs-data";
+import { usePaging } from "./kms-parts";
 import "../settings.css";
+import "./kms.css";
 import "./certs.css";
 
 type Say = PageProps["say"];
-const PAGE = 20;
 /** How many of the certificates that end soon the overview lists by name. */
 const NEED = 5;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
@@ -163,43 +155,6 @@ function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIs
   );
 }
 
-/** "21–40 of 84" with the previous and next page. */
-function Pager({
-  page,
-  pages,
-  from,
-  shown,
-  total,
-  onPage,
-}: {
-  page: number;
-  pages: number;
-  from: number;
-  shown: number;
-  total: number;
-  onPage: (p: number) => void;
-}) {
-  if (total === 0) return null;
-  return (
-    <nav className="ct-pager" aria-label="Pages">
-      <span className="text-muted-foreground small" role="status">
-        {from}–{from + shown - 1} of {total}
-      </span>
-      <span className="ct-pager-btns">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeft /> Previous
-        </Button>
-        <span className="small">
-          Page {page} of {pages}
-        </span>
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          Next <ChevronRight />
-        </Button>
-      </span>
-    </nav>
-  );
-}
-
 // Overview: counts, what needs someone (first, so it is seen without scrolling), what ends when, which keys are in use.
 
 const one = (label: string): ChartConfig => ({
@@ -237,7 +192,7 @@ function Overview({ say }: PageProps) {
   const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const busy = pki.state === "loading";
   return (
-    <section>
+    <section className="ct-page">
       <Head title="Certificates">
         <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
       </Head>
@@ -394,8 +349,10 @@ function CertList({ say }: { say: Say }) {
   const pki = useLoaded();
   const [q, setQ] = useState("");
   const [f, setF] = useState<FilterValue>({});
-  const [page, setPage] = useState(1);
   const [issuing, setIssuing] = useState(false);
+  const matched = filterCerts(pki.certificates, pki.authorities, { q, ...f });
+  // The same pager, page sizes and counts as every other list in the console's product pages.
+  const { view, pager } = usePaging(matched, JSON.stringify([q, f]), "certificate");
   if (pki.state === "error") return <Failed error={pki.error} />;
   const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const filters: Filter[] = [
@@ -416,9 +373,7 @@ function CertList({ say }: { say: Say }) {
       options: [...new Set(pki.certificates.map((c) => algorithmName(c.key_type)))].sort(),
     },
   ];
-  const matched = filterCerts(pki.certificates, pki.authorities, { q, ...f });
-  const p = pageOf(matched, page, PAGE);
-  const rows: DataTableRow[] = p.rows.map((c) => {
+  const rows: DataTableRow[] = view.rows.map((c) => {
     const st = certStatus(c);
     const more = allNames(c).length - 1;
     return {
@@ -454,17 +409,11 @@ function CertList({ say }: { say: Say }) {
   });
   const any = Object.values(f).some((v) => v.length) || q.trim() !== "";
   return (
-    <section>
+    <section className="ct-page">
       <Head
         title="Certificates"
         tools={
-          <FilterBar
-            filters={filters}
-            onChange={(v) => {
-              setF(v);
-              setPage(1);
-            }}
-          >
+          <FilterBar filters={filters} onChange={setF}>
             <InputGroup className="h-8 w-72">
               <InputGroupAddon>
                 <Search />
@@ -474,10 +423,7 @@ function CertList({ say }: { say: Say }) {
                 aria-label="Search certificates"
                 placeholder="Name, serial or fingerprint"
                 value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setQ(e.target.value)}
               />
             </InputGroup>
           </FilterBar>
@@ -508,14 +454,7 @@ function CertList({ say }: { say: Say }) {
           )
         }
       />
-      <Pager
-        page={p.page}
-        pages={p.pages}
-        from={p.from}
-        shown={p.rows.length}
-        total={matched.length}
-        onPage={setPage}
-      />
+      {pager}
       <IssueDialog open={issuing} onClose={() => setIssuing(false)} say={say} />
     </section>
   );
@@ -565,7 +504,7 @@ function Chain({ path, last }: { path: Authority[]; last?: ReactNode }) {
 
 function NotFound({ what, tab }: { what: string; tab: string }) {
   return (
-    <section>
+    <section className="ct-page">
       <EmptyState
         kind="no-results"
         title={`No such ${what}`}
@@ -603,20 +542,21 @@ function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClos
       )
       .finally(() => setBusy(false));
   };
+  if (!cert) return null;
   return (
-    <Dialog open={!!cert} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent>
-        <form className="grid gap-4" onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>Revoke {cert ? mainName(cert) : ""}?</DialogTitle>
-            <DialogDescription>
-              It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot
-              be undone.
-            </DialogDescription>
-          </DialogHeader>
+    <Modal onClose={() => !busy && onClose()}>
+      <form className="contents" onSubmit={submit}>
+        <ModalHeader>
+          <ModalTitle>Revoke {mainName(cert)}?</ModalTitle>
+          <ModalDescription>
+            It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot be
+            undone.
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-4 ct-form">
           <Label className="grid gap-1.5">
-            Why
-            <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Why" className="w-full">
+            Reason
+            <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
               {REASONS.filter(([id]) => id !== "ca_compromise").map(([id, l]) => (
                 <Option key={id} value={id}>
                   {l}
@@ -629,17 +569,17 @@ function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClos
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="destructive" type="submit" disabled={busy}>
-              Revoke
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="destructive" type="submit" disabled={busy}>
+            Revoke certificate
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -659,7 +599,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
     ["URI", c.names.uri],
   ];
   return (
-    <section>
+    <section className="ct-page">
       <Crumbs trail={[["Certificates", href("certificates")], [mainName(c)]]} />
       <Head title={mainName(c)}>
         {st !== "Revoked" && st !== "Expired" && (
@@ -955,7 +895,7 @@ function AuthList({ say }: { say: Say }) {
     };
   });
   return (
-    <section>
+    <section className="ct-page">
       <Head title="Authorities">
         <Button onClick={() => setMaking(true)} disabled={pki.state !== "ready"}>
           New authority
@@ -1260,46 +1200,49 @@ function DisableDialog({ a, onClose, say }: { a: Authority | null; onClose: () =
       )
       .finally(() => setBusy(false));
   };
+  if (!a) return null;
   return (
-    <Dialog open={!!a} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent>
-        <form className="grid gap-4" onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>Turn off {a?.name}?</DialogTitle>
-            <DialogDescription>
-              {root
-                ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
-                : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."}
-            </DialogDescription>
-          </DialogHeader>
-          {!root && (
-            <Label className="grid gap-1.5">
-              Why
-              <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Why" className="w-full">
-                {REASONS.filter(([id]) => id !== "unspecified").map(([id, l]) => (
-                  <Option key={id} value={id}>
-                    {l}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Label>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="destructive" type="submit" disabled={busy}>
-              Turn off
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <Modal onClose={() => !busy && onClose()}>
+      <form className="contents" onSubmit={submit}>
+        <ModalHeader>
+          <ModalTitle>Turn off {a.name}?</ModalTitle>
+          <ModalDescription>
+            {root
+              ? "It signs nothing more, and neither does anything under it. Certificates already issued stay valid until they end or are revoked."
+              : "It signs nothing more, and goes on its parent's revocation list at once, so systems stop trusting what it issued. This cannot be undone."}
+          </ModalDescription>
+        </ModalHeader>
+        {(!root || error) && (
+          <ModalBody className="grid content-start gap-4 ct-form">
+            {!root && (
+              <Label className="grid gap-1.5">
+                Reason
+                <Dropdown value={reason} onChange={(v) => setReason(String(v))} aria-label="Reason" className="w-full">
+                  {REASONS.filter(([id]) => id !== "unspecified").map(([id, l]) => (
+                    <Option key={id} value={id}>
+                      {l}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Label>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </ModalBody>
+        )}
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="destructive" type="submit" disabled={busy}>
+            Turn off authority
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 
@@ -1326,7 +1269,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
         ? "None, it issues certificates only"
         : String(a.path_len);
   return (
-    <section>
+    <section className="ct-page">
       <Crumbs trail={[["Authorities", href("authorities")], [a.name]]} />
       <Head title={a.name}>
         {st === "Active" && (

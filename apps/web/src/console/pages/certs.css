@@ -22,8 +22,9 @@
 .ct-chart-card { display: flex; flex-direction: column; }
 .ct-chart { flex: 1 1 auto; min-height: 220px; aspect-ratio: auto; }
 /* Numbered steps, where the order is the point. */
-.ct-steps { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
-.ct-steps li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.ct-steps { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; counter-reset: ct-step; }
+.ct-steps li { display: flex; align-items: center; gap: 12px; font-size: 13px; counter-increment: ct-step; }
+.ct-steps li::before { content: counter(ct-step); display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 6px; background: var(--muted); color: var(--foreground); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ct-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted-foreground); font-size: 12px; }
 .ct-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .ct-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--chart-1); }
@@ -67,3 +68,13 @@
 }
 /* A field's hint sits inside its label: keep it at body weight, not the label's. */
 .ct-form label .small { font-weight: 400; }
+/* Every Certificates page: one width, centred, as on the KMS pages, so a very wide screen leaves even margins. */
+section.ct-page { width: 100%; max-width: 1280px; margin-inline: auto; }
+/* Two cards side by side that read as a pair: the same height, a form's button at the foot of its card. */
+.ct-cols.ct-even { align-items: stretch; }
+.ct-form-card { display: flex; flex-direction: column; }
+.ct-alert-form { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+.ct-form-end { display: flex; justify-content: flex-end; }
+/* A section of a page under the cards: its title with its one control at the right. */
+.ct-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; }
+.ct-section-head .ct-card-h { margin: 0; }

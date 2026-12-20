@@ -271,10 +271,10 @@ function Sources({ say }: PageProps) {
               </Label>
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Add source</Button>
               <Button variant="outline" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
+              <Button type="submit">Add source</Button>
             </ModalFooter>
           </form>
         </Modal>
@@ -316,20 +316,17 @@ function Sources({ say }: PageProps) {
                         <span className="cnt" data-open={n > 0}>
                           {n} open
                         </span>
-                        <label className="small sc-sw">
-                          <Switch
-                            label={`Scan ${s.name}`}
-                            checked={s.on && !(g === "Agent transcripts" && !w.settings.transcripts)}
-                            disabled={g === "Agent transcripts" && !w.settings.transcripts}
-                            onChange={(on) =>
-                              setW({
-                                ...w,
-                                sources: rows.map((x) => (x.id === s.id ? { ...x, on: on } : x)),
-                              })
-                            }
-                          />
-                          {reason ? "Off" : "On"}
-                        </label>
+                        <Switch
+                          label={`Scan ${s.name}`}
+                          checked={s.on && !(g === "Agent transcripts" && !w.settings.transcripts)}
+                          disabled={g === "Agent transcripts" && !w.settings.transcripts}
+                          onChange={(on) =>
+                            setW({
+                              ...w,
+                              sources: rows.map((x) => (x.id === s.id ? { ...x, on: on } : x)),
+                            })
+                          }
+                        />
                         <Button
                           variant="outline"
                           size="sm"
@@ -424,73 +421,75 @@ function Rules({ say }: PageProps) {
       <h2 className="group-h">
         Ignored paths<span className="n">{w.paths.length}</span>
       </h2>
-      <form
-        className="flex flex-wrap items-center gap-2 sc-pathform"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const p = path.trim();
-          if (p && !w.paths.includes(p))
-            setPaths([...w.paths, p], (n) =>
-              n
-                ? `Ignoring ${p}. Moved ${plural(n, "finding")} to Not a secret.`
-                : `Ignoring ${p}. No open finding is in those files.`,
-            );
-          setPath("");
-        }}
-      >
-        <Input
-          aria-label="Path to ignore"
-          placeholder="vendor/**"
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <Button variant="outline" type="submit" disabled={!path.trim()}>
-          Ignore path
-        </Button>
-      </form>
-      {w.paths.length === 0 ? (
-        <Empty icon="doc">
-          <b>Every file is scanned.</b> Add a path such as <span className="mono">tests/fixtures/**</span> to skip
-          sample data.
-        </Empty>
-      ) : (
-        <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
-          {w.paths.map((p) => {
-            const n = w.findings.filter((f) => ignored([p], f)).length;
-            return (
-              <li
-                key={p}
-                className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sc-prow"
-              >
-                <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                  <Icon name="doc" />
-                </span>
-                <div>
-                  <span className="strong mono">{p}</span>
-                  <p>{n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}</p>
-                </div>
-                {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
-                <RowActions
-                  name={p}
-                  actions={[
-                    {
-                      label: "Stop ignoring",
-                      run: () =>
-                        setPaths(
-                          w.paths.filter((y) => y !== p),
-                          (m) =>
-                            m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
-                        ),
-                    },
-                  ]}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <div className="sc-paths rounded-[14px] border border-border bg-card shadow-xs">
+        <form
+          className="sc-pathbar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const p = path.trim();
+            if (p && !w.paths.includes(p))
+              setPaths([...w.paths, p], (n) =>
+                n
+                  ? `Ignoring ${p}. Moved ${plural(n, "finding")} to Not a secret.`
+                  : `Ignoring ${p}. No open finding is in those files.`,
+              );
+            setPath("");
+          }}
+        >
+          <Input
+            aria-label="Path to ignore"
+            placeholder="vendor/**"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <Button variant="outline" type="submit" disabled={!path.trim()}>
+            Ignore path
+          </Button>
+        </form>
+        {w.paths.length === 0 ? (
+          <Empty icon="doc">
+            <b>Every file is scanned.</b> Add a path such as <span className="mono">tests/fixtures/**</span> to skip
+            sample data.
+          </Empty>
+        ) : (
+          <ul className="list m-0 list-none p-0" aria-label="Ignored paths">
+            {w.paths.map((p) => {
+              const n = w.findings.filter((f) => ignored([p], f)).length;
+              return (
+                <li
+                  key={p}
+                  className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sc-prow"
+                >
+                  <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
+                    <Icon name="doc" />
+                  </span>
+                  <div>
+                    <span className="strong mono">{p}</span>
+                    <p>{n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}</p>
+                  </div>
+                  {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
+                  <RowActions
+                    name={p}
+                    actions={[
+                      {
+                        label: "Stop ignoring",
+                        run: () =>
+                          setPaths(
+                            w.paths.filter((y) => y !== p),
+                            (m) =>
+                              m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
+                          ),
+                      },
+                    ]}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

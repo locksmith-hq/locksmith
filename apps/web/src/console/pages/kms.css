@@ -84,3 +84,5 @@
 /* A key's rotation: the schedule picker sits in the facts, on the row of its label. */
 .kms-rot { align-items: center; }
 .kms-rot dd [data-slot="dropdown"], .kms-rot dd button { max-width: 100%; }
+/* A panel's table sits a step under the panel's title, as the access grid does under its filters. */
+.kms-stack .panel > h2 + .table-wrap, .kms-stack .panel > h2 + [data-slot="empty"] { margin-top: 12px; }

@@ -29,6 +29,7 @@ import {
 import { RollbackAsk } from "./lifecycleUi";
 import { LiveSyncs } from "./syncs";
 import { isLive } from "../live";
+import { formatMoment, localDayStart, localTime, timeTitle } from "../time";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import "./lifecycle.css";
 
@@ -40,13 +41,21 @@ function History({ project, say }: PageProps) {
   const [env, setEnv] = useState("All");
   const [q, setQ] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
+  const asked = s.hist.find((h) => h.id === asking);
   const base = s.hist.filter((h) => h.name.toLowerCase().includes(q.trim().toLowerCase()));
   const shown = base.filter((h) => env === "All" || h.env === env);
   const filtered = env !== "All" || q !== "";
   const days: [string, Entry[]][] = [];
+  // Grouped by calendar day in the viewer's time zone, so each row can show its clock time under the right day.
+  const today = localDayStart(NOW);
   for (const r of shown) {
-    const n = Math.max(0, Math.floor((NOW - r.at) / DAY));
-    const label = n === 0 ? "Today" : n === 1 ? "Yesterday" : `${n} days ago`;
+    const n = Math.max(0, Math.round((today - localDayStart(r.at)) / DAY));
+    const label =
+      n === 0
+        ? "Today"
+        : n === 1
+          ? "Yesterday"
+          : formatMoment(r.at, { weekday: "long", month: "short", day: "numeric" });
     const g = days.find((d) => d[0] === label);
     if (g) g[1].push(r);
     else days.push([label, [r]]);
@@ -100,48 +109,33 @@ function History({ project, say }: PageProps) {
               {items.map((e) => (
                 <li
                   key={e.id}
-                  className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border lc-row"
+                  className="row grid items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border lc-row lc-hist"
                   data-undone={e.undone ? "true" : undefined}
                 >
                   <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground [&_svg]:size-4">
                     <Icon name={ACT_ICON[e.act]} />
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <b>{e.act}</b> <span className="mono">{e.name}</span>{" "}
                     {e.env && <Badge variant="secondary">{e.env}</Badge>}
+                    {e.undone && (
+                      <Badge variant="outline" className="lc-undone">
+                        Undone
+                      </Badge>
+                    )}
                     <p>
                       {e.who}: {e.note}
                     </p>
-                    {asking === e.id && (
-                      <RollbackAsk
-                        s={s}
-                        e={e}
-                        onCancel={() => setAsking(null)}
-                        onApply={() => {
-                          up((x) => rollback(x, p, e));
-                          setAsking(null);
-                          say(`Rolled back ${e.name} in ${e.env}`);
-                        }}
-                      />
-                    )}
                   </div>
-                  <span className="meta">
-                    <span title="Time of the change">{ago(e.at)}</span>
-                    {e.undone ? (
-                      <span className="lc-st">Undone</span>
-                    ) : (
-                      canRoll(s, e) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          type="button"
-                          aria-haspopup="dialog"
-                          aria-label={`Roll back ${e.name} in ${e.env} to here`}
-                          onClick={() => setAsking(e.id)}
-                        >
-                          Roll back to here
-                        </Button>
-                      )
+                  <span className="lc-when" title={timeTitle(e.at)}>
+                    {localTime(e.at)}
+                  </span>
+                  <span className="lc-act">
+                    {!e.undone && canRoll(s, e) && (
+                      <RowActions
+                        name={`${e.act.toLowerCase()} of ${e.name} in ${e.env}`}
+                        actions={[{ label: "Roll back to here", run: () => setAsking(e.id) }]}
+                      />
                     )}
                   </span>
                 </li>
@@ -149,6 +143,18 @@ function History({ project, say }: PageProps) {
             </ul>
           </Fragment>
         ))
+      )}
+      {asked && (
+        <RollbackAsk
+          s={s}
+          e={asked}
+          onCancel={() => setAsking(null)}
+          onApply={() => {
+            up((x) => rollback(x, p, asked));
+            setAsking(null);
+            say(`Rolled back ${asked.name} in ${asked.env}`);
+          }}
+        />
       )}
     </section>
   );
@@ -227,10 +233,10 @@ function Syncs({ project, say }: PageProps) {
               </Field>
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Add and sync</Button>
               <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
+              <Button type="submit">Add and sync</Button>
             </ModalFooter>
           </form>
         </Modal>

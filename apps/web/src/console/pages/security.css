@@ -23,10 +23,7 @@
 
 /* Finding view and layout helpers. */
 .sc-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); color: var(--foreground); font-weight: 500; }
-.sc-sw { display: inline-flex; align-items: center; gap: 8px; }
 .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr) auto; }
-.sc-pathform { margin-bottom: 10px; }
-.sc-pathform input { width: 320px; max-width: 100%; }
 .sc-cols { align-items: start; }
 .sc-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .sc-stack .panel h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
@@ -39,15 +36,23 @@
   .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr); }
   .sc-prow .sec-meta { grid-column: 1 / -1; justify-content: flex-start; }
   .sc-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-
-  .sc-pathform input { flex: 1 1 200px; width: auto; }
 }
 
-/* Polish: the findings filter row, paths that wrap at slashes, modal fields that span the form. */
+/* Polish: the findings filter row and paths that wrap at slashes. */
 .sc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 16px; }
 .sc-filters [data-slot="filter-bar"] { flex: 1 1 420px; margin: 0; }
 .fnd .mono { overflow-wrap: break-word; word-break: normal; }
-.sc-form .field input,
-.sc-form .field select { width: 100%; }
 .sc-status { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
 .sc-status > * { flex: none; }
+
+/* Pass 2: findings columns sized to their content, so paths stay on one line at desktop widths. */
+.fnd th:nth-child(1) { width: 36%; }
+.fnd th:nth-child(2) { width: 26%; }
+.fnd td:nth-child(3), .fnd td:nth-child(4) { white-space: nowrap; }
+.fnd td:nth-child(5) .small { max-width: 32ch; }
+/* Rules: the add-a-path field sits in the list it adds to. */
+.sc-paths { overflow: hidden; }
+.sc-pathbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--secondary); }
+.sc-pathbar input { width: 320px; max-width: 100%; }
+@media (max-width: 860px) { .sc-pathbar input { flex: 1 1 200px; width: auto; } }
+.sc-paths [data-slot="empty"], .sc-paths .empty { margin: 0; border: 0; }

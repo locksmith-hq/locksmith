@@ -14,8 +14,18 @@
 .lc-sub { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 8px; }
 .lc-sub h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
 
+/* History: the clock time and the row's menu each keep a column of their own, so every row lines up. */
+.list .lc-hist { grid-template-columns: 32px minmax(0, 1fr) 5.5rem 36px; }
+.lc-when { text-align: right; color: var(--muted-foreground); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lc-act { display: flex; justify-content: flex-end; }
+.lc-row .lc-undone { margin-left: 6px; }
+.lc-row[data-undone="true"] .lc-undone { text-decoration: none; }
+
 @media (max-width: 600px) {
   .list .lc-row { grid-template-columns: 32px minmax(0, 1fr); align-items: start; }
   .list .lc-row .meta { grid-column: 2; justify-content: flex-start; }
   .lc-sub { flex-wrap: wrap; }
+  .list .lc-hist { grid-template-columns: 32px minmax(0, 1fr) 36px; }
+  .list .lc-hist .lc-when { grid-column: 2; grid-row: 2; text-align: left; }
+  .list .lc-hist .lc-act { grid-column: 3; grid-row: 1; }
 }

@@ -341,11 +341,11 @@ function ConnectModal({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={busy || !provider}>
-            {busy ? "Checking…" : "Connect"}
-          </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !provider}>
+            {busy ? "Checking…" : "Connect"}
           </Button>
         </ModalFooter>
       </form>
@@ -484,11 +484,11 @@ export function SyncModal({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button type="submit" disabled={busy || !conn}>
-            Add sync
-          </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
             {fresh ? "Later" : "Cancel"}
+          </Button>
+          <Button type="submit" disabled={busy || !conn}>
+            Add sync
           </Button>
         </ModalFooter>
       </form>

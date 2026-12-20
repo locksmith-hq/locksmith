@@ -451,6 +451,7 @@ export function Dashboard(props: DashboardProps) {
           note="answers withheld this week"
         />
       </div>
+      {/* Paired by height: the two session views, then the two taller charts, then the two short ranked lists. */}
       {Object.values(charts).some(Boolean) && (
         <div className="dash-charts">
           {charts.sessions && (
@@ -491,6 +492,11 @@ export function Dashboard(props: DashboardProps) {
               </ChartContainer>
             </Panel>
           )}
+          {charts.agents && (
+            <Panel title="Grants by agent" note="Secrets each agent may use">
+              <Ranked rows={d.byAgent} label="Grants" />
+            </Panel>
+          )}
           {charts.roles && (
             <Panel title="Users by role" note="Everyone in this workspace">
               <Ranked rows={d.byRole} label="Users" />
@@ -499,11 +505,6 @@ export function Dashboard(props: DashboardProps) {
           {charts.projects && (
             <Panel title="Secrets by project" note="Every secret you can see">
               <Ranked rows={d.byProject} label="Secrets" />
-            </Panel>
-          )}
-          {charts.agents && (
-            <Panel title="Grants by agent" note="Secrets each agent may use">
-              <Ranked rows={d.byAgent} label="Grants" />
             </Panel>
           )}
         </div>

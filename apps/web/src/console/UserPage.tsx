@@ -339,9 +339,10 @@ function Groups({ groups }: { groups: string[] }) {
           Clear the search to see every group.
         </EmptyState>
       ) : (
-        <ul className="m-0 grid list-none gap-1 p-0" aria-label="Groups">
+        // Group names as tags on one line, so a single group does not read as an empty text box.
+        <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Groups">
           {shown.map((g) => (
-            <li key={g} className="rounded-[10px] border border-border px-3 py-2">
+            <li key={g} className="rounded-md border border-border bg-muted/40 px-2.5 py-1 text-sm font-medium">
               {g}
             </li>
           ))}
@@ -452,7 +453,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
       label: "Email",
       value: (
         <span className="inline-flex min-w-0 items-center gap-1.5">
-          <span className="mono wrap-anywhere">{u.email}</span>
+          <span className="wrap-anywhere">{u.email}</span>
           <CopyButton value={u.email} label="email" />
         </span>
       ),

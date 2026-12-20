@@ -58,8 +58,7 @@ import {
 } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
-import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
-import { SYNC_CATALOG, providerIcon } from "@locksmith/integrations";
+import { SYNC_CATALOG } from "@locksmith/integrations";
 import { AddConnection } from "./AddConnection";
 import { InviteUsers, type InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
@@ -172,7 +171,7 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
-import { LiveIntegrations } from "./pages/integrations";
+import { ConnectionMark, LiveIntegrations } from "./pages/integrations";
 import { AgentMcpAccessSection } from "./pages/mcp-access";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
@@ -1841,12 +1840,6 @@ function Soon({
   );
 }
 
-/** The brand mark of a secrets-sync provider ("GitLab", "Vercel"), or null for a system without one. */
-function SyncProviderMark({ name, size }: { name: string; size: number }) {
-  const icon = providerIcon(name);
-  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" /> : null;
-}
-
 function Integrations({ say }: { say: (note: string) => void }) {
   const [rows, setRows] = useState(seed.connections);
   const [kind, setKind] = useState<seed.Kind | "All">("All");
@@ -1914,19 +1907,7 @@ function Integrations({ say }: { say: (note: string) => void }) {
               key={c.id}
               className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
             >
-              <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                {providerIcon(c.provider) ? (
-                  <span className="inline-flex text-foreground">
-                    <SyncProviderMark name={c.provider} size={18} />
-                  </span>
-                ) : c.icon === "s_claude" ? (
-                  <span className="inline-flex self-center text-[#D97757]">
-                    <Icon name="s_claude" />
-                  </span>
-                ) : (
-                  <Icon name={c.icon} />
-                )}
-              </span>
+              <ConnectionMark provider={c.provider} icon={c.icon} />
               <div>
                 <b>{c.name}</b>{" "}
                 <span className="text-muted-foreground small">
@@ -1948,15 +1929,26 @@ function Integrations({ say }: { say: (note: string) => void }) {
                   </p>
                 )}
               </div>
-              <span className="meta">
-                <span title="Which projects may pick this connection">{c.scope}</span>
-                <ConnectionPill status={c.status} />
-                {c.status === "reconnect" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
-                    Reconnect
-                  </Button>
-                )}
-                <RowActions name={c.name} actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]} />
+              {/* Three fixed columns on a wide screen (who may pick it, its state, its actions), so they line up
+                  down the list whatever each row holds. */}
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 self-center text-[13px] text-muted-foreground max-[640px]:col-start-2 min-[641px]:grid min-[641px]:grid-cols-[176px_136px_120px] min-[641px]:gap-4">
+                <span className="truncate" title="Which projects may pick this connection">
+                  {c.scope}
+                </span>
+                <span className="min-[641px]:justify-self-start">
+                  <ConnectionPill status={c.status} />
+                </span>
+                <span className="inline-flex items-center gap-2 min-[641px]:justify-self-end">
+                  {c.status === "reconnect" && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+                      Reconnect
+                    </Button>
+                  )}
+                  <RowActions
+                    name={c.name}
+                    actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]}
+                  />
+                </span>
               </span>
             </li>
           ))}
@@ -2207,7 +2199,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                             {u.name}
                           </a>
                           <br />
-                          <span className="mono text-muted-foreground">{u.email}</span>
+                          <span className="text-[13px] text-muted-foreground">{u.email}</span>
                         </span>
                       </span>
                     </TableCell>
@@ -2218,6 +2210,8 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       ) : (
                         <Dropdown
                           aria-label={`Role of ${u.name}`}
+                          // One width for every row, so the role column reads as a column whichever role is picked.
+                          className="w-28"
                           value={u.role}
                           onChange={(e) =>
                             write(
@@ -2744,7 +2738,13 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
 }
 
 function ProjectAccess({ db, id }: { db: Db; id: string }) {
-  const rows = db.secrets.filter((s) => s.project === id).flatMap((s) => s.grants.map((g) => ({ s, g })));
+  const all = db.secrets.filter((s) => s.project === id).flatMap((s) => s.grants.map((g) => ({ s, g })));
+  // One environment at a time, or all, and a search by agent or secret: a project can hold many grants.
+  const envs = seed.projects.find((p) => p.id === id)?.envs ?? [...new Set(all.map((r) => r.s.env))];
+  const [env, setEnv] = useState("All");
+  const [q, setQ] = useState("");
+  const found = all.filter((r) => `${r.g.agent} ${r.s.name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const rows = found.filter((r) => env === "All" || r.s.env === env);
   // The grant whose revoke waits for its confirmation (UX review M6: no red link in the row).
   const [revoking, setRevoking] = useState<(typeof rows)[number] | null>(null);
   return (
@@ -2774,8 +2774,48 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
           already read until they end.
         </ConfirmDialog>
       )}
-      {rows.length === 0 ? (
+      {all.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-4">
+          <ToggleGroup type="single" value={env} aria-label="Environment">
+            {["All", ...envs].map((e) => (
+              <ToggleGroupItem key={e} size="sm" value={e} onClick={() => setEnv(e)}>
+                {e}
+                <span className="n">{e === "All" ? found.length : found.filter((r) => r.s.env === e).length}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-80 [&_[data-slot=input]]:pl-9 max-[860px]:[&_[data-slot=input]]:w-full">
+            <span className="sr-only">Find an agent or secret</span>
+            <Icon name="search" />
+            <Input
+              type="search"
+              placeholder="Find an agent or secret"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      {all.length === 0 ? (
         <EmptyState title="No agent has access yet">Grant an agent access to a secret in this project.</EmptyState>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          kind="no-results"
+          title="No access matches these filters"
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={() => {
+                setEnv("All");
+                setQ("");
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
       ) : (
         <div className="table-wrap">
           <Table>
@@ -2785,7 +2825,9 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                 <TableHead>Secret</TableHead>
                 <TableHead>Environment</TableHead>
                 <TableHead>Expires</TableHead>
-                <TableHead />
+                <TableHead className="w-12">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -2797,7 +2839,7 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                     {s.env}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{until(g.expires)}</TableCell>
-                  <TableCell className="num">
+                  <TableCell className="text-right">
                     <RowActions
                       name={`${g.agent} on ${s.name} in ${s.env}`}
                       actions={[{ label: "Revoke", run: () => setRevoking({ s, g }), danger: true }]}
@@ -4504,10 +4546,10 @@ export function Agents({ db }: { db: Db }) {
               </Label>
             </ModalBody>
             <ModalFooter>
-              <Button type="submit">Create agent</Button>
               <Button variant="outline" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
+              <Button type="submit">Create agent</Button>
             </ModalFooter>
           </form>
         </Modal>

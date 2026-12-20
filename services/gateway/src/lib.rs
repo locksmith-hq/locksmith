@@ -8,6 +8,7 @@
 
 pub mod agent_access;
 pub mod app;
+pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod aws;

@@ -334,6 +334,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/relay-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask what to do with a relay call that waits for a person (gateway only)
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.
+         */
+        post: operations["hold_relay_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/gateway/relay-approvals/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give back a one-call pass the call didn't use (gateway only)
+         * @description The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.
+         */
+        post: operations["release_relay_pass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/holds": {
         parameters: {
             query?: never;
@@ -801,6 +841,66 @@ export interface paths {
         get: operations["export_diagnostic_logs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agents' actions that wait for a person's yes
+         * @description Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered). An open approval past its end is closed (`expired`) first.
+         */
+        get: operations["list_agent_approvals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals/{approval_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let an agent's held call through
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.
+         */
+        post: operations["approve_agent_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals/{approval_id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse an agent's held call
+         * @description The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.
+         */
+        post: operations["deny_agent_approval"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3838,6 +3938,40 @@ export interface components {
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };
+        /** @description One action of an agent that waits, or waited, for a person's yes. */
+        AgentApproval: {
+            agent_id: string;
+            agent_name: string;
+            approve_scope?: components["schemas"]["ApproveScope"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: string | null;
+            decision_note: string;
+            /**
+             * Format: date-time
+             * @description An open approval closes unanswered then.
+             */
+            expires_at: string;
+            id: string;
+            /**
+             * Format: date-time
+             * @description An approval lets calls through until then; one call is used once (`spent_at`).
+             */
+            pass_until?: string | null;
+            preview: components["schemas"]["CallPreview"];
+            /** @description The person of a user's agent, who is told the answer; none for a service agent. */
+            requested_by?: string | null;
+            /** @description The key the call would use. */
+            secret_id?: string | null;
+            secret_name?: string | null;
+            /** @description The connection the call came from, when known. */
+            session_id?: string | null;
+            /** Format: date-time */
+            spent_at?: string | null;
+            state: components["schemas"]["ApprovalState"];
+        };
         /**
          * @description An agent's block. While `blocked`, the gateway refuses its every request (its tokens already
          *     handed out included) within 10 seconds; it keeps its sign-in and resumes on its own at
@@ -4143,6 +4277,23 @@ export interface components {
              */
             seq: number;
         };
+        /** @enum {string} */
+        ApprovalState: "open" | "approved" | "denied" | "expired" | "withdrawn";
+        /** @description A person's yes. */
+        ApproveInput: {
+            /**
+             * Format: int32
+             * @description For `rule`: 1 to 24 hours (default 1).
+             */
+            hours?: number | null;
+            note?: string | null;
+            scope?: components["schemas"]["ApproveScope"] | null;
+        };
+        /**
+         * @description What an approval lets through.
+         * @enum {string}
+         */
+        ApproveScope: "call" | "rule";
         /** @description Ask for a code at every sign-in, or stop asking. */
         AskEverySignIn: {
             ask_every_sign_in: boolean;
@@ -4431,6 +4582,14 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        /** @description What the person deciding sees of a held relay call. */
+        CallPreview: {
+            host: string;
+            /** @description Upper case. */
+            method: string;
+            /** @description The path only: no query. */
+            path: string;
+        };
         /**
          * @description The directory's groups, in the order the console lists them.
          * @enum {string}
@@ -4618,6 +4777,10 @@ export interface components {
         /** @description The workspace's list of environments for new projects, in the order they are created. */
         DefaultEnvironments: {
             items: components["schemas"]["DefaultEnvironment"][];
+        };
+        /** @description A person's no. */
+        DenyInput: {
+            note?: string | null;
         };
         /** @description One log event, redacted, with OpenTelemetry's field names. */
         DiagnosticLog: {
@@ -4870,6 +5033,38 @@ export interface components {
         };
         /** @enum {string} */
         HeldOutcome: "pass" | "waiting" | "denied" | "no_approver" | "hidden" | "busy";
+        /** @description A relay call a limits rule holds for a person's yes. Never the call itself: its hash, and a preview. */
+        HeldRelay: {
+            /** Format: uuid */
+            agent_id: string;
+            /**
+             * @description The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
+             *     with another key is another approval.
+             */
+            operation_id?: string | null;
+            /** @description SHA-256 of the call: method, URL and body. Lowercase hex. */
+            payload_sha256: string;
+            preview: components["schemas"]["CallPreview"];
+            /** @description SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex. */
+            rule_sha256: string;
+            /** Format: uuid */
+            secret_id: string;
+            /**
+             * Format: uuid
+             * @description The verified token's `jti`, to name the session; absent for a short-lived credential.
+             */
+            token_jti?: string | null;
+        };
+        HeldRelayAnswer: {
+            /**
+             * @description The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
+             *     call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+             */
+            approval_id: string | null;
+            outcome: components["schemas"]["HeldRelayOutcome"];
+        };
+        /** @enum {string} */
+        HeldRelayOutcome: "pass" | "waiting" | "denied" | "busy";
         /** @description One live hold on a workspace. */
         Hold: {
             /** @description Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`. */
@@ -5045,7 +5240,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "notification.test";
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -6730,6 +6925,43 @@ export interface components {
             next?: string | null;
         };
         /** @description One page of a list. `next` is absent on the last page. */
+        Paged_AgentApproval: {
+            items: {
+                agent_id: string;
+                agent_name: string;
+                approve_scope?: components["schemas"]["ApproveScope"] | null;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                decided_at?: string | null;
+                decided_by?: string | null;
+                decision_note: string;
+                /**
+                 * Format: date-time
+                 * @description An open approval closes unanswered then.
+                 */
+                expires_at: string;
+                id: string;
+                /**
+                 * Format: date-time
+                 * @description An approval lets calls through until then; one call is used once (`spent_at`).
+                 */
+                pass_until?: string | null;
+                preview: components["schemas"]["CallPreview"];
+                /** @description The person of a user's agent, who is told the answer; none for a service agent. */
+                requested_by?: string | null;
+                /** @description The key the call would use. */
+                secret_id?: string | null;
+                secret_name?: string | null;
+                /** @description The connection the call came from, when known. */
+                session_id?: string | null;
+                /** Format: date-time */
+                spent_at?: string | null;
+                state: components["schemas"]["ApprovalState"];
+            }[];
+            next?: string | null;
+        };
+        /** @description One page of a list. `next` is absent on the last page. */
         Paged_AgentGrant: {
             items: {
                 agent_id: string;
@@ -7394,6 +7626,13 @@ export interface components {
          * @enum {string}
          */
         RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        /** @description A one-call pass the gateway set aside and didn't use. */
+        ReleasePass: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The approval `pass` named (`apv_...`). */
+            approval_id: string;
+        };
         /** @description One session the gateway saw since its last report. */
         ReportedSession: {
             /**
@@ -9325,6 +9564,184 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PinnedBinding"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hold_relay_call: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldRelay"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldRelayAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    release_relay_pass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleasePass"];
+            };
+        };
+        responses: {
+            /** @description Given back, or nothing to give back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -11407,6 +11824,260 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_agent_approvals: {
+        parameters: {
+            query?: {
+                /** @description Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`). */
+                state?: string;
+                /** @description Only one agent's. */
+                agent_id?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of approvals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_AgentApproval"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approve_agent_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approval id */
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveInput"];
+            };
+        };
+        responses: {
+            /** @description The approval, approved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApproval"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deny_agent_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approval id */
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DenyInput"];
+            };
+        };
+        responses: {
+            /** @description The approval, denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApproval"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

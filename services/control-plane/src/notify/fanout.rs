@@ -61,6 +61,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     crate::api::agent_sign_in::remind_due(&mut *c, org_id).await?;
     // Held-call requests nobody answered in time end here, so the person who asked hears it.
     crate::api::mcp_servers::held::expire_due(&mut *c, org_id).await?;
+    crate::api::agent_approvals::expire_due(&mut *c, org_id).await?;
     let events = sql::query(
         "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -212,6 +213,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
 ///   server its stewards, but none of the people who asked.
 /// * `mcp.request_decided`: the people who asked (the requester and everyone who joined).
 /// * `agent.sign_in_ending`: the person who connected the agent.
+/// * `agent.approval_requested`: a user's agent's person; for a service agent, owners and admins.
+/// * `agent.approval_decided`: a user's agent's person.
 async fn scoped_audience(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -254,6 +257,29 @@ async fn scoped_audience(
                     .chain(stewards)
                     .filter(|u| !askers.contains(u))
                     .collect()
+            }
+        }
+        Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
+            let agent = match parse_ref(ev.try_get("target")?) {
+                Some((k, id)) if k == "agent" => Uuid::try_parse(&id).ok(),
+                _ => None,
+            };
+            let person: Option<Uuid> = match agent {
+                Some(agent) => sql::query_scalar(
+                    "SELECT owner_user_id FROM agents WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(agent)
+                .fetch_optional(&mut *c)
+                .await?
+                .flatten(),
+                None => None,
+            };
+            match (kind, person) {
+                (_, Some(person)) => vec![person],
+                // A service agent's ask goes to the people who manage the workspace.
+                (Kind::AgentApprovalRequested, None) => owners_and_admins.to_vec(),
+                _ => Vec::new(),
             }
         }
         Kind::AgentSignInEnding => {
@@ -571,6 +597,17 @@ async fn payload(
         // What became of it, as the event says (the row may have moved on since).
         let decision = code_attr(ev.try_get("attrs")?, "decision")
             .filter(|d| REQUEST_DECISIONS.contains(&d.as_str()));
+        (None, None, decision)
+    } else if kind == Kind::AgentApprovalRequested {
+        // The key the call would use, by name.
+        let secret = match id_attr(ev.try_get("attrs")?, "secret_id") {
+            Some(id) => secret_name(&mut *c, org_id, id).await?,
+            None => None,
+        };
+        (secret, None, None)
+    } else if kind == Kind::AgentApprovalDecided {
+        let decision = code_attr(ev.try_get("attrs")?, "decision")
+            .filter(|d| ["approved", "denied", "expired"].contains(&d.as_str()));
         (None, None, decision)
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.

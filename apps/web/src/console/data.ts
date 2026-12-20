@@ -736,6 +736,8 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["sessions", "Sessions", "clock"],
     ["agents", "Agents", "sessions"],
     ["platforms", "Agent platforms", "run"],
+    // Calls an agent's limits hold for a person's yes (agent data model v2, V6).
+    ["approvals", "Approvals", "token"],
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
     ["mcp-servers", "MCP servers", "s_terminal"],

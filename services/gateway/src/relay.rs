@@ -153,6 +153,9 @@ pub struct Relay {
     internal_hosts: Arc<InternalHosts>,
     /// Locksmith KMS keys (`/v1/kms/keys/...`); `None`: those routes answer `503`.
     kms: Option<Arc<dyn crate::kms::KmsSource>>,
+    /// Where calls a limits rule holds for a person's yes are asked (the control plane in production); `None`
+    /// refuses them as `approval_required`.
+    approvals: Option<Arc<dyn crate::approvals::ApprovalSource>>,
 }
 
 impl Relay {
@@ -177,6 +180,7 @@ impl Relay {
             git: crate::git::GitState::default(),
             aws: crate::aws::AwsOptions::default(),
             kms: None,
+            approvals: None,
             short_lived: crate::short_lived::ShortLivedStore::default(),
             revoked_agents: None,
             pinner: None,
@@ -250,6 +254,12 @@ impl Relay {
                 true
             }
         }
+    }
+
+    /// Ask `source` about calls a limits rule holds for a person's yes (the control plane in production).
+    pub fn with_approvals(mut self, source: Arc<dyn crate::approvals::ApprovalSource>) -> Self {
+        self.approvals = Some(source);
+        self
     }
 
     /// Serve Locksmith KMS keys from `source` (the control plane in production).
@@ -371,6 +381,9 @@ struct ErrorBody {
     /// For `bad_request`: which check failed, a fixed slug (never a value from the request).
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
+    /// For `approval_required` and `approval_denied`: the approval a person decides (`apv_...`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_id: Option<String>,
     request_id: String,
 }
 
@@ -407,6 +420,7 @@ fn error_with(
         Json(ErrorBody {
             error: slug,
             reason,
+            approval_id: None,
             request_id: request_id.to_owned(),
         }),
     )
@@ -481,6 +495,8 @@ struct Failure {
     status: StatusCode,
     slug: &'static str,
     upstream_status: Option<u16>,
+    /// The approval a held call waits on or was denied by (`apv_...`), for the agent to tell its person.
+    approval_id: Option<String>,
 }
 
 impl Failure {
@@ -490,7 +506,13 @@ impl Failure {
             status,
             slug,
             upstream_status: None,
+            approval_id: None,
         }
+    }
+
+    fn with_approval(mut self, approval_id: Option<String>) -> Self {
+        self.approval_id = approval_id;
+        self
     }
 
     fn redaction(upstream_status: u16) -> Self {
@@ -875,7 +897,25 @@ async fn handle_scoped(
             }
             Err(f) => {
                 tracing::warn!("relay refused or failed");
-                error(f.status, f.slug, &request_id)
+                match f.approval_id {
+                    Some(id) => {
+                        let mut r = (
+                            f.status,
+                            Json(ErrorBody {
+                                error: f.slug,
+                                reason: None,
+                                approval_id: Some(id),
+                                request_id: request_id.clone(),
+                            }),
+                        )
+                            .into_response();
+                        if let Ok(v) = HeaderValue::from_str(&request_id) {
+                            r.headers_mut().insert("x-request-id", v);
+                        }
+                        r
+                    }
+                    None => error(f.status, f.slug, &request_id),
+                }
             }
         }
     }
@@ -988,6 +1028,8 @@ async fn run(
     // 4c. The limits on the grants of every secret the call uses, and on their agent (agent data model v2, V5):
     // method, host and path, before any DNS, fetch or unwrap. Checked after the binding, so a call the binding
     // refuses doesn't use up a rate.
+    // A one-call pass is given back if the call fails before it is sent.
+    let mut pass = crate::approvals::PassGuard::none();
     let mut used = binding.secret_ids();
     if !used.contains(&req.secret_id) {
         used.push(req.secret_id);
@@ -1004,15 +1046,83 @@ async fn run(
             path: req.url.path(),
         },
     ) {
-        tracing::info!(
-            reason = refused.as_str(),
-            "relay refused by the grant's limits"
-        );
-        let status = match refused {
-            crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            _ => StatusCode::FORBIDDEN,
+        let held = match &refused {
+            crate::grants::LimitRefusal::ApprovalRequired { rule_sha256 } => match &relay.approvals
+            {
+                Some(source) => {
+                    source
+                        .held(crate::approvals::HeldCall {
+                            agent_id,
+                            token_jti: call.token_jti,
+                            secret_id: req.secret_id,
+                            rule_sha256,
+                            method: req.method.as_str(),
+                            url: &req.url,
+                            body: &req.body,
+                        })
+                        .await
+                }
+                None => None,
+            },
+            _ => None,
         };
-        return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+        match held {
+            // A person approved this call or the rule that holds it.
+            Some(crate::approvals::Held::Pass(id)) => {
+                tracing::info!(
+                    "relay held by the grant's limits, let through by a person's approval"
+                );
+                if let Some(source) = &relay.approvals {
+                    pass = crate::approvals::PassGuard::new(source.clone(), agent_id, id);
+                }
+            }
+            Some(crate::approvals::Held::Waiting(id)) => {
+                tracing::info!(
+                    reason = "approval_required",
+                    "relay held for a person's approval"
+                );
+                return Err(Failure::new(
+                    Outcome::Denied,
+                    StatusCode::FORBIDDEN,
+                    "approval_required",
+                )
+                .with_approval(id));
+            }
+            Some(crate::approvals::Held::Denied(id)) => {
+                tracing::info!(
+                    reason = "approval_denied",
+                    "relay refused: a person denied this call"
+                );
+                return Err(Failure::new(
+                    Outcome::Denied,
+                    StatusCode::FORBIDDEN,
+                    "approval_denied",
+                )
+                .with_approval(id));
+            }
+            Some(crate::approvals::Held::Busy) => {
+                tracing::info!(
+                    reason = "approvals_busy",
+                    "relay refused: too many approvals open"
+                );
+                return Err(Failure::new(
+                    Outcome::Denied,
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "approvals_busy",
+                ));
+            }
+            None => {
+                tracing::info!(
+                    reason = refused.as_str(),
+                    "relay refused by the grant's limits"
+                );
+                let status = match refused {
+                    crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+                    _ => StatusCode::FORBIDDEN,
+                };
+                return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+            }
+        }
     }
 
     drop(grants);
@@ -1103,6 +1213,7 @@ async fn run(
         reqwest::header::ACCEPT_ENCODING,
         HeaderValue::from_static("identity"),
     );
+    pass.used();
     let sent = client
         .request(req.method, url)
         .headers(headers)
@@ -1674,6 +1785,8 @@ mod tests {
         internal_hosts: &'static str,
         /// A shared short-lived credential store (as on Lambda); none: this process's memory.
         short_lived: Option<Arc<dyn crate::short_lived::TokenBackend>>,
+        /// Where held calls are asked; none refuses them as `approval_required`.
+        approvals: Option<Arc<dyn crate::approvals::ApprovalSource>>,
     }
 
     impl Default for Setup {
@@ -1693,6 +1806,7 @@ mod tests {
                 secret_binding: None,
                 internal_hosts: "",
                 short_lived: None,
+                approvals: None,
                 options: RelayOptions {
                     connect_timeout: Duration::from_secs(2),
                     timeout: Duration::from_millis(1500),
@@ -1861,6 +1975,9 @@ mod tests {
         }
         if let Some(pinner) = setup.pinner {
             relay = relay.with_pinner(pinner);
+        }
+        if let Some(approvals) = setup.approvals {
+            relay = relay.with_approvals(approvals);
         }
         if let Some(backend) = setup.short_lived {
             relay = relay.with_short_lived(
@@ -2961,6 +3078,117 @@ mod tests {
             "{}",
             reason(&raw)
         );
+    }
+
+    /// A source that answers every held call the same way, and remembers what it was asked.
+    struct StubApprovals {
+        answer: crate::approvals::Held,
+        asked: std::sync::Mutex<Vec<(Uuid, Uuid, String)>>,
+        released: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl crate::approvals::ApprovalSource for StubApprovals {
+        fn held<'a>(
+            &'a self,
+            call: crate::approvals::HeldCall<'a>,
+        ) -> crate::approvals::HeldFuture<'a> {
+            self.asked.lock().unwrap().push((
+                call.agent_id,
+                call.secret_id,
+                call.rule_sha256.to_owned(),
+            ));
+            let answer = self.answer.clone();
+            Box::pin(async move { Some(answer) })
+        }
+
+        fn release(
+            &self,
+            _agent_id: Uuid,
+            approval_id: String,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            self.released.lock().unwrap().push(approval_id);
+            Box::pin(async {})
+        }
+    }
+
+    /// Review of V6: a one-call pass is given back when the call fails before it is sent, and used once it is.
+    #[tokio::test]
+    async fn a_one_call_pass_comes_back_when_the_call_is_never_sent() {
+        let source = Arc::new(StubApprovals {
+            answer: crate::approvals::Held::Pass(Some("apv_abcdefghij1234".into())),
+            asked: std::sync::Mutex::new(Vec::new()),
+            released: std::sync::Mutex::new(Vec::new()),
+        });
+        let h = harness(Setup {
+            approvals: Some(source.clone()),
+            ..Setup::default()
+        })
+        .await;
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [{"methods": ["GET"], "effect": "approve"}]},
+        ]))
+        .unwrap();
+        h.grants.set(AGENT, vec![g]);
+        // A host the binding doesn't allow: refused after the pass, before anything is sent.
+        let (status, _) = h.relay_get(SECRET, "https://elsewhere.example/ok").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for _ in 0..50 {
+            if !source.released.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(*source.released.lock().unwrap(), ["apv_abcdefghij1234"]);
+        // Sent upstream: the pass is used, not given back.
+        let (status, _) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::OK);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(source.released.lock().unwrap().len(), 1);
+    }
+
+    /// A call a rule holds for approval asks the control plane: `waiting` refuses it with the approval to decide,
+    /// `pass` lets it through to the upstream.
+    #[tokio::test]
+    async fn a_held_call_waits_for_a_person_and_goes_through_once_approved() {
+        for (answer, want) in [
+            (
+                crate::approvals::Held::Waiting(Some("apv_abcdefghij1234".into())),
+                StatusCode::FORBIDDEN,
+            ),
+            (crate::approvals::Held::Pass(None), StatusCode::OK),
+        ] {
+            let source = Arc::new(StubApprovals {
+                answer,
+                asked: std::sync::Mutex::new(Vec::new()),
+                released: std::sync::Mutex::new(Vec::new()),
+            });
+            let h = harness(Setup {
+                approvals: Some(source.clone()),
+                ..Setup::default()
+            })
+            .await;
+            let mut g = grant(SECRET, "STRIPE_KEY", None);
+            g.limits = serde_json::from_value(serde_json::json!([
+                {"v": 1, "rules": [{"methods": ["GET"], "effect": "approve"}]},
+            ]))
+            .unwrap();
+            h.grants.set(AGENT, vec![g]);
+            let (status, raw) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+            assert_eq!(status, want, "{}", String::from_utf8_lossy(&raw));
+            if want == StatusCode::FORBIDDEN {
+                let body = String::from_utf8_lossy(&raw);
+                assert!(body.contains("\"approval_required\""), "{body}");
+                assert!(body.contains("\"apv_abcdefghij1234\""), "{body}");
+                assert_eq!(h.kms_calls().await, 0, "no KMS decrypt call");
+            }
+            let asked = source.asked.lock().unwrap().clone();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(
+                (asked[0].0, asked[0].1, asked[0].2.len()),
+                (AGENT, SECRET, 64)
+            );
+        }
     }
 
     /// Spec "No grant" / "Caller without a grant": `403`, no material fetch, no KMS decrypt, no

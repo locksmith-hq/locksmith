@@ -17,6 +17,8 @@ export type AgentSignIn = components["schemas"]["AgentSignIn"];
 /** Rules on what an agent may call through the gateway (method, host, path): allow, wait for approval, or deny. */
 export type Limits = components["schemas"]["AgentLimits"];
 export type LimitRule = components["schemas"]["LimitRule"];
+/** One agent call that waits, or waited, for a person's yes. */
+export type AgentApproval = components["schemas"]["AgentApproval"];
 export type AgentGrant = components["schemas"]["AgentGrant"];
 export type NewAgent = components["schemas"]["NewAgent"];
 export type NewAgentGrant = components["schemas"]["NewAgentGrant"];
@@ -651,6 +653,16 @@ export interface Client {
   unblockAgent(agentId: string): Promise<AgentBlock>;
   /** Puts limits on every call the agent relays, or takes them off with `null`. */
   setAgentLimits(agentId: string, limits: Limits | null): Promise<Agent>;
+  /** Agents' calls that wait, or waited, for a person's yes, newest first, every page (at most `max`). */
+  listAgentApprovals(filter?: { state?: AgentApproval["state"]; max?: number }): Promise<AgentApproval[]>;
+  /** Lets a held call through: once (`call`), or every call its rule holds for `hours` (`rule`). */
+  approveAgentApproval(
+    approvalId: string,
+    choice: { scope: "call" } | { scope: "rule"; hours: number },
+    note?: string,
+  ): Promise<AgentApproval>;
+  /** Refuses a held call. */
+  denyAgentApproval(approvalId: string, note?: string): Promise<AgentApproval>;
   /** Revoke every live session; returns how many. Agents keep their grants. */
   revokeAllAgentSessions(): Promise<number>;
   /** Whether every agent of the org is paused. */
@@ -1464,6 +1476,35 @@ export function createClient(
       ),
     setAgentLimits: (agent_id, limits) =>
       run(c.PUT("/v1/agents/{agent_id}/limits", { params: { path: { agent_id } }, body: { limits } })),
+    listAgentApprovals: async (filter = {}) => {
+      const out: AgentApproval[] = [];
+      const max = filter.max ?? 500;
+      let cursor: string | undefined;
+      do {
+        const page = await run(
+          c.GET("/v1/agent-approvals", {
+            params: { query: { ...(filter.state ? { state: filter.state } : {}), limit: 100, cursor } },
+          }),
+        );
+        out.push(...page.items);
+        cursor = page.next ?? undefined;
+      } while (cursor && out.length < max);
+      return out.slice(0, max);
+    },
+    approveAgentApproval: (approval_id, choice, note) =>
+      run(
+        c.POST("/v1/agent-approvals/{approval_id}/approve", {
+          params: { path: { approval_id } },
+          body: { ...choice, ...(note ? { note } : {}) },
+        }),
+      ),
+    denyAgentApproval: (approval_id, note) =>
+      run(
+        c.POST("/v1/agent-approvals/{approval_id}/deny", {
+          params: { path: { approval_id } },
+          body: note ? { note } : {},
+        }),
+      ),
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,

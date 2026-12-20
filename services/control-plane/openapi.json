@@ -521,6 +521,114 @@
         ],
         "type": "object"
       },
+      "AgentApproval": {
+        "description": "One action of an agent that waits, or waited, for a person's yes.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "approve_scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApproveScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision_note": {
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "An open approval closes unanswered then.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pass_until": {
+            "description": "An approval lets calls through until then; one call is used once (`spent_at`).",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview": {
+            "$ref": "#/components/schemas/CallPreview"
+          },
+          "requested_by": {
+            "description": "The person of a user's agent, who is told the answer; none for a service agent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "description": "The key the call would use.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "description": "The connection the call came from, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ApprovalState"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "preview",
+          "state",
+          "decision_note",
+          "expires_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "AgentBlock": {
         "description": "An agent's block. While `blocked`, the gateway refuses its every request (its tokens already\nhanded out included) within 10 seconds; it keeps its sign-in and resumes on its own at\n`until`. `until` is `null` for a block that lasts until someone unblocks the agent, and when\nit is not blocked.",
         "properties": {
@@ -1314,6 +1422,58 @@
         ],
         "type": "object"
       },
+      "ApprovalState": {
+        "enum": [
+          "open",
+          "approved",
+          "denied",
+          "expired",
+          "withdrawn"
+        ],
+        "type": "string"
+      },
+      "ApproveInput": {
+        "additionalProperties": false,
+        "description": "A person's yes.",
+        "properties": {
+          "hours": {
+            "description": "For `rule`: 1 to 24 hours (default 1).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApproveScope",
+                "description": "`call` (default): this exact call, once, within an hour. `rule`: any call the same rule holds, for `hours`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ApproveScope": {
+        "description": "What an approval lets through.",
+        "enum": [
+          "call",
+          "rule"
+        ],
+        "type": "string"
+      },
       "AskEverySignIn": {
         "additionalProperties": false,
         "description": "Ask for a code at every sign-in, or stop asking.",
@@ -2060,6 +2220,32 @@
         ],
         "type": "string"
       },
+      "CallPreview": {
+        "additionalProperties": false,
+        "description": "What the person deciding sees of a held relay call.",
+        "properties": {
+          "host": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "method": {
+            "description": "Upper case.",
+            "maxLength": 16,
+            "type": "string"
+          },
+          "path": {
+            "description": "The path only: no query.",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "host",
+          "path"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "The directory's groups, in the order the console lists them.",
         "enum": [
@@ -2602,6 +2788,20 @@
         "required": [
           "items"
         ],
+        "type": "object"
+      },
+      "DenyInput": {
+        "additionalProperties": false,
+        "description": "A person's no.",
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "DiagnosticLog": {
@@ -3310,6 +3510,83 @@
         ],
         "type": "string"
       },
+      "HeldRelay": {
+        "additionalProperties": false,
+        "description": "A relay call a limits rule holds for a person's yes. Never the call itself: its hash, and a preview.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "operation_id": {
+            "description": "The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made\nwith another key is another approval.",
+            "maxLength": 128,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload_sha256": {
+            "description": "SHA-256 of the call: method, URL and body. Lowercase hex.",
+            "type": "string"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/CallPreview"
+          },
+          "rule_sha256": {
+            "description": "SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex.",
+            "type": "string"
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "token_jti": {
+            "description": "The verified token's `jti`, to name the session; absent for a short-lived credential.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "secret_id",
+          "rule_sha256",
+          "payload_sha256",
+          "preview"
+        ],
+        "type": "object"
+      },
+      "HeldRelayAnswer": {
+        "properties": {
+          "approval_id": {
+            "description": "The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact\ncall whose pass was set aside, so the gateway can give it back if the call fails before it is sent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/HeldRelayOutcome"
+          }
+        },
+        "required": [
+          "outcome",
+          "approval_id"
+        ],
+        "type": "object"
+      },
+      "HeldRelayOutcome": {
+        "enum": [
+          "pass",
+          "waiting",
+          "denied",
+          "busy"
+        ],
+        "type": "string"
+      },
       "Hold": {
         "description": "One live hold on a workspace.",
         "properties": {
@@ -3757,6 +4034,8 @@
           "mcp.request_opened",
           "mcp.request_decided",
           "agent.sign_in_ending",
+          "agent.approval_requested",
+          "agent.approval_decided",
           "notification.test"
         ],
         "type": "string"
@@ -8374,6 +8653,132 @@
         ],
         "type": "object"
       },
+      "Paged_AgentApproval": {
+        "description": "One page of a list. `next` is absent on the last page.",
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One action of an agent that waits, or waited, for a person's yes.",
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "agent_name": {
+                  "type": "string"
+                },
+                "approve_scope": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ApproveScope"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "decided_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decided_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decision_note": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "description": "An open approval closes unanswered then.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "pass_until": {
+                  "description": "An approval lets calls through until then; one call is used once (`spent_at`).",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "preview": {
+                  "$ref": "#/components/schemas/CallPreview"
+                },
+                "requested_by": {
+                  "description": "The person of a user's agent, who is told the answer; none for a service agent.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "secret_id": {
+                  "description": "The key the call would use.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "secret_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "session_id": {
+                  "description": "The connection the call came from, when known.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "spent_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/ApprovalState"
+                }
+              },
+              "required": [
+                "id",
+                "agent_id",
+                "agent_name",
+                "preview",
+                "state",
+                "decision_note",
+                "expires_at",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Paged_AgentGrant": {
         "description": "One page of a list. `next` is absent on the last page.",
         "properties": {
@@ -10424,6 +10829,25 @@
           "redaction_failed"
         ],
         "type": "string"
+      },
+      "ReleasePass": {
+        "additionalProperties": false,
+        "description": "A one-call pass the gateway set aside and didn't use.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "The approval `pass` named (`apv_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "approval_id"
+        ],
+        "type": "object"
       },
       "ReportedSession": {
         "additionalProperties": false,
@@ -14013,6 +14437,237 @@
         ]
       }
     },
+    "/internal/v1/gateway/relay-approvals": {
+      "post": {
+        "description": "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
+        "operationId": "hold_relay_call",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldRelay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldRelayAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Ask what to do with a relay call that waits for a person (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/gateway/relay-approvals/release": {
+      "post": {
+        "description": "The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.",
+        "operationId": "release_relay_pass",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleasePass"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Given back, or nothing to give back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Give back a one-call pass the call didn't use (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/holds": {
       "get": {
         "description": "For a service that checks a stop name of its own, such as a feature that a hold stops by name. Never cache it longer than a few seconds.",
@@ -16845,6 +17500,368 @@
         "summary": "Export recent log events as NDJSON, OTLP JSON or CSV. Needs diagnostics.export; written to the audit log.",
         "tags": [
           "diagnostics"
+        ]
+      }
+    },
+    "/v1/agent-approvals": {
+      "get": {
+        "description": "Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered). An open approval past its end is closed (`expired`) first.",
+        "operationId": "list_agent_approvals",
+        "parameters": [
+          {
+            "description": "Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`).",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only one agent's.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paged_AgentApproval"
+                }
+              }
+            },
+            "description": "A page of approvals"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List agents' actions that wait for a person's yes",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agent-approvals/{approval_id}/approve": {
+      "post": {
+        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.",
+        "operationId": "approve_agent_approval",
+        "parameters": [
+          {
+            "description": "Approval id",
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApproval"
+                }
+              }
+            },
+            "description": "The approval, approved"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Let an agent's held call through",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agent-approvals/{approval_id}/deny": {
+      "post": {
+        "description": "The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.",
+        "operationId": "deny_agent_approval",
+        "parameters": [
+          {
+            "description": "Approval id",
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DenyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApproval"
+                }
+              }
+            },
+            "description": "The approval, denied"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Refuse an agent's held call",
+        "tags": [
+          "agents"
         ]
       }
     },

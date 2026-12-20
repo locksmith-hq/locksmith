@@ -94,13 +94,23 @@ pub enum Kind {
     /// the agent is told. The payload names the agent (`object_name`) and the days left (`count`).
     #[serde(rename = "agent.sign_in_ending")]
     AgentSignInEnding,
+    /// An agent's call waits for a person's yes (the ledger's `agent.approval_requested`, agent data model v2, V6).
+    /// A user's agent asks its person; a service agent's ask goes to owners and admins. The payload names the agent
+    /// (`object_name`) and the key (`secret_name`).
+    #[serde(rename = "agent.approval_requested")]
+    AgentApprovalRequested,
+    /// An approval was decided, or nobody decided it in time (the ledger's `agent.approval_decided`). The agent's
+    /// person is told. The payload names the agent (`object_name`) and what became of it (`reason`: `approved`,
+    /// `denied` or `expired`).
+    #[serde(rename = "agent.approval_decided")]
+    AgentApprovalDecided,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -122,6 +132,8 @@ impl Kind {
         Self::McpRequestOpened,
         Self::McpRequestDecided,
         Self::AgentSignInEnding,
+        Self::AgentApprovalRequested,
+        Self::AgentApprovalDecided,
         Self::Test,
     ];
 
@@ -148,6 +160,8 @@ impl Kind {
             Self::McpRequestOpened => "mcp.request_opened",
             Self::McpRequestDecided => "mcp.request_decided",
             Self::AgentSignInEnding => "agent.sign_in_ending",
+            Self::AgentApprovalRequested => "agent.approval_requested",
+            Self::AgentApprovalDecided => "agent.approval_decided",
             Self::Test => "notification.test",
         }
     }
@@ -178,6 +192,7 @@ impl Kind {
             Self::CertificateExpiring => "/app/certs/certificates",
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
+            Self::AgentApprovalRequested | Self::AgentApprovalDecided => "/access/approvals",
             Self::Test => "/notifications",
         }
     }
@@ -626,6 +641,35 @@ pub fn describe(p: &Payload) -> Described {
             Level::Action,
             GATEWAY,
         ),
+        Kind::AgentApprovalRequested => words(
+            match p.secret_name.as_deref() {
+                Some(k) => format!("{agent} is waiting for your yes to use {k}"),
+                None => format!("{agent} is waiting for your yes"),
+            },
+            "One of its limits asks a person before this call. Approve it once or for a while, or deny it; the agent then tries again. Nobody answering in a day closes it.".into(),
+            Level::Action,
+            GATEWAY,
+        ),
+        Kind::AgentApprovalDecided => {
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{who} let a call of {agent} through"),
+                    "The held call goes through when the agent tries it again.".to_owned(),
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{who} refused a call of {agent}"),
+                    "The same call is refused for an hour. The approval says why when they left a note.".to_owned(),
+                    Level::Action,
+                ),
+                _ => (
+                    format!("A call of {agent} was not approved in time"),
+                    "Nobody decided it within a day, so it closed. The agent asks again when it tries the call again.".to_owned(),
+                    Level::Info,
+                ),
+            };
+            words(title, body, level, GATEWAY)
+        }
         Kind::Test => words(
             "Email alerts work".into(),
             "This is the test you asked for. Security alerts for this workspace will reach this address.".into(),

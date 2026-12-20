@@ -908,6 +908,43 @@ pub fn grant_limited(actor: Actor, grant_id: Uuid, agent_id: Uuid, rules: Option
     admin(kind::GRANT_LIMITED, actor, Target::Grant(grant_id), attrs)
 }
 
+/// `agent.approval_requested`: an agent's call waits for a person's yes. The approval and the key it is about, never
+/// the call itself.
+pub fn agent_approval_requested(
+    agent_id: Uuid,
+    approval_id: Uuid,
+    secret_id: Option<Uuid>,
+) -> Event {
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, approval_id);
+    if let Some(secret_id) = secret_id {
+        attrs = attrs.id(attr::SECRET_ID, secret_id);
+    }
+    admin(
+        kind::AGENT_APPROVAL_REQUESTED,
+        Actor::Agent(agent_id),
+        Target::Agent(agent_id),
+        attrs,
+    )
+}
+
+/// `agent.approval_decided` with what became of it (`decision`: `approved`, `denied` or `expired`), so the fan-out
+/// tells the person who asked what happened, not what the row says later.
+pub fn agent_approval_decided(
+    actor: Actor,
+    agent_id: Uuid,
+    approval_id: Uuid,
+    decision: &'static str,
+) -> Event {
+    admin(
+        kind::AGENT_APPROVAL_DECIDED,
+        actor,
+        Target::Agent(agent_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, approval_id)
+            .code(attr::DECISION, Code::new(decision)),
+    )
+}
+
 /// `grant.revoked`.
 pub fn grant_revoked(actor: Actor, grant_id: Uuid, agent_id: Uuid) -> Event {
     admin(

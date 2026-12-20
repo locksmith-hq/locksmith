@@ -871,6 +871,200 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     assert_eq!(kinds, ["agent.limited", "grant.limited", "agent.limited"]);
 }
 
+/// Agent data model v2, slice V6: a relay call a limits rule holds opens an approval (once, however often the agent
+/// tries); a person lets that exact call through once, or every call the rule holds for a while, or refuses it for an
+/// hour. Each ask and each decision is in the ledger.
+#[tokio::test]
+async fn a_held_relay_call_waits_for_a_persons_yes() {
+    let f = Fixture::start().await;
+    let (agent, _) = f.agent(f.a.org, "careful").await;
+    let rule = "a".repeat(64);
+    let post = async |path: &str, body: Value| -> Reply {
+        let req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        send(&f.app, req).await
+    };
+    let hold_with = async |payload: &str, secret: Uuid| -> Reply {
+        post(
+            "/internal/v1/gateway/relay-approvals",
+            json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
+                   "payload_sha256": payload,
+                   "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds"}}),
+        )
+        .await
+    };
+    let hold = async |payload: &str| -> Reply { hold_with(payload, f.a.secret).await };
+    let outcome = |r: &Reply| r.body["outcome"].as_str().unwrap_or("").to_owned();
+    let one = "1".repeat(64);
+    let two = "2".repeat(64);
+
+    // The first held call opens an approval; the same call again names it.
+    let r = hold(&one).await;
+    assert_eq!(
+        (r.status, outcome(&r)),
+        (StatusCode::OK, "waiting".into()),
+        "{}",
+        r.raw
+    );
+    let first = r.body["approval_id"].as_str().unwrap().to_owned();
+    assert!(first.starts_with("apv_") || first.len() == 36, "{first}");
+    assert_eq!(hold(&one).await.body["approval_id"], first.as_str());
+
+    // People see it, with the method, host and path only.
+    let list = call(
+        &f.app,
+        "GET",
+        "/v1/agent-approvals?state=open",
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    let items = list.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", list.raw);
+    assert_eq!(items[0]["preview"]["path"], "/v1/refunds");
+    assert_eq!(items[0]["agent_name"], "careful");
+
+    // Let that exact call through once.
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{first}/approve"),
+        Some(f.a.org),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        (r.body["state"].as_str(), r.body["approve_scope"].as_str()),
+        (Some("approved"), Some("call"))
+    );
+    // The same call with another key is another approval (review of V6).
+    let other_key: Uuid = {
+        let r = call(
+            &f.app,
+            "POST",
+            f.a.secret_uri.rsplit_once('/').unwrap().0,
+            Some(f.a.org),
+            Some(json!({"name": "OTHER_KEY"})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_str().unwrap().parse().unwrap()
+    };
+    let r = hold_with(&one, other_key).await;
+    assert_eq!(outcome(&r), "waiting", "{}", r.raw);
+    assert_ne!(r.body["approval_id"], first.as_str());
+    let r = hold(&one).await;
+    assert_eq!(
+        (outcome(&r), r.body["approval_id"].as_str()),
+        ("pass".into(), Some(first.as_str()))
+    );
+    // A pass the gateway didn't use (the call failed before it was sent) comes back, once.
+    let release = json!({"agent_id": agent, "approval_id": first});
+    let r = post(
+        "/internal/v1/gateway/relay-approvals/release",
+        release.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    assert_eq!(outcome(&hold(&one).await), "pass");
+    // Used up: the next one asks again.
+    let r = hold(&one).await;
+    assert_eq!(outcome(&r), "waiting");
+    let second = r.body["approval_id"].as_str().unwrap().to_owned();
+    assert_ne!(second, first);
+    // Deciding twice is a conflict.
+    let again = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{first}/deny"),
+        Some(f.a.org),
+        Some(json!({})),
+    )
+    .await;
+    assert_problem(&again, StatusCode::CONFLICT, "conflict");
+
+    // Refused: the same call is refused for a while without a new approval.
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{second}/deny"),
+        Some(f.a.org),
+        Some(json!({"note": "not today"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = hold(&one).await;
+    assert_eq!(
+        (outcome(&r), r.body["approval_id"].as_str()),
+        ("denied".into(), Some(second.as_str()))
+    );
+
+    // Approving the rule lets every call it holds through, for its hours.
+    let third = hold(&two).await.body["approval_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for bad in [
+        json!({"scope": "rule", "hours": 25}),
+        json!({"scope": "call", "hours": 2}),
+    ] {
+        assert_problem(
+            &call(
+                &f.app,
+                "POST",
+                &format!("/v1/agent-approvals/{third}/approve"),
+                Some(f.a.org),
+                Some(bad),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "validation",
+        );
+    }
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{third}/approve"),
+        Some(f.a.org),
+        Some(json!({"scope": "rule", "hours": 2})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(outcome(&hold(&two).await), "pass");
+    assert_eq!(outcome(&hold(&"3".repeat(64)).await), "pass");
+
+    let mut c = f.pg.admin().await;
+    let kinds: Vec<String> = sql::query_scalar(
+        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind LIKE 'agent.approval%' ORDER BY seq",
+    )
+    .bind(f.a.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(
+        kinds,
+        [
+            "agent.approval_requested",
+            "agent.approval_decided",
+            // The same call with the other key.
+            "agent.approval_requested",
+            "agent.approval_requested",
+            "agent.approval_decided",
+            "agent.approval_requested",
+            "agent.approval_decided",
+        ]
+    );
+}
+
 /// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
 /// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
 /// outside it and survives rotation.

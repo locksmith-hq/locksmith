@@ -131,6 +131,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     let clients = Arc::new(ClientsCache::new(control_plane.clone(), MAX_CACHE_TTL));
     let pinner: Arc<dyn crate::pin::BindingPinner> = control_plane.clone();
     let kms: Arc<dyn crate::kms::KmsSource> = control_plane.clone();
+    let approvals: Arc<dyn crate::approvals::ApprovalSource> = control_plane.clone();
     // An org's MCP servers (with a `server_id`) are decided by their access rules in the control
     // plane; a config-file upstream by its own table.
     let tool_policy: Arc<dyn ls_mcp_server::upstream::ToolPolicy> =
@@ -157,6 +158,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_revoked_agents(clients)
     .with_aws(shared.aws.clone())
     .with_kms(kms)
+    .with_approvals(approvals)
     .with_internal_hosts(shared.internal_hosts.clone())
     // Short-lived credentials live in the shared store when one is configured; otherwise in this
     // process's memory, and on AWS Lambda (where another instance would refuse them) minting is

@@ -23,7 +23,7 @@ const tabs = (product: string, page: string, over?: Partial<NavInput>) => {
 
 test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent platforms, the rest are one-section pages", () => {
   expect(tabs("access", "Sessions")).toEqual(["#/access/sessions", "#/access/activity"]);
-  expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms"]);
+  expect(tabs("access", "Agents")).toEqual(["#/access/agents", "#/access/platforms", "#/access/approvals"]);
   expect(where("access/platforms")).toEqual(["Agent Gateway", "Agents", "Agent platforms"]);
   for (const p of ["Grants", "Bindings", "Policies"]) expect(tabs("access", p)).toHaveLength(1);
   expect(where("access/mcp-servers/s1/rules")).toEqual(["Agent Gateway", "Smith MCP", "MCP servers"]);

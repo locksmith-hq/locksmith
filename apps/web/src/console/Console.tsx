@@ -158,6 +158,7 @@ import {
   type BlockEnd,
 } from "./AgentBlock";
 import { AgentLimits } from "./AgentLimits";
+import { Approvals } from "./Approvals";
 import { KebabButton } from "@locksmith-hq/ui/kebab-button";
 import {
   DropdownMenu,
@@ -1498,6 +1499,8 @@ export function Console() {
                         <Agents key={route[2] ?? ""} db={db} />
                       ) : tab === "platforms" ? (
                         <AgentPlatforms say={say} />
+                      ) : tab === "approvals" ? (
+                        <Approvals say={say} />
                       ) : tab === "activity" ? (
                         <Activity
                           session={route[2] === "session" ? route[3] : undefined}

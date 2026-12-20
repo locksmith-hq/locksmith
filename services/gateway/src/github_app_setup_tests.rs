@@ -409,3 +409,44 @@ fn an_unreadable_app_file_stops_the_start() {
     assert!(Setup::new(Some(path), false).load(&apps).is_err());
     assert!(apps.github().is_none());
 }
+
+#[tokio::test]
+async fn two_setups_that_come_back_together_save_one_app() {
+    let Some(key) = rsa_key() else { return };
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/app-manifests/c0de42/conversions"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(serde_json::json!({
+                    "id": 4711,
+                    "slug": "locksmith-acme",
+                    "client_id": "Iv23liAcme",
+                    "client_secret": "test-only-client-secret",
+                    "pem": key,
+                    "html_url": "https://github.com/apps/locksmith-acme",
+                })),
+        )
+        .mount(&github)
+        .await;
+    let w = world(&github, true, false);
+    let mut claimed = Vec::new();
+    for _ in 0..2 {
+        let state = json(start_setup(&w, None).await).await["state"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let c = cookie(&claim_with(&w, PUBLIC, &state, BINDING).await);
+        claimed.push((state, c));
+    }
+    let (a, b) = tokio::join!(
+        back_from_github(&w, &claimed[0].0, "c0de42", Some(&claimed[0].1)),
+        back_from_github(&w, &claimed[1].0, "c0de42", Some(&claimed[1].1)),
+    );
+    let mut statuses = [a.status(), b.status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::BAD_REQUEST]);
+    // Only one conversion ran: the second found the app in use.
+    assert_eq!(github.received_requests().await.unwrap().len(), 1);
+}

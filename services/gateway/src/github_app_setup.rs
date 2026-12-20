@@ -91,6 +91,9 @@ pub struct Setup {
     source: Mutex<Option<Source>>,
     made: Mutex<Option<Made>>,
     pending: Mutex<HashMap<String, Pending>>,
+    /// Held while one setup converts, saves and switches to its app, so two setups that come back together never
+    /// both save one.
+    finishing: tokio::sync::Mutex<()>,
     /// `https://github.com` and `https://api.github.com` (tests: a local fake GitHub).
     web: Url,
     api: Url,
@@ -104,6 +107,7 @@ impl Setup {
             source: Mutex::new(env_app.then_some(Source::Environment)),
             made: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
+            finishing: tokio::sync::Mutex::new(()),
             web: Url::parse("https://github.com").expect("static URL"),
             api: Url::parse("https://api.github.com").expect("static URL"),
         }
@@ -658,6 +662,8 @@ async fn finish(
         .as_deref()
         .filter(|c| (1..=128).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric()))
         .ok_or("denied")?;
+    // One setup at a time from here: the check, the conversion, the file and the switch.
+    let _finishing = state.setup.finishing.lock().await;
     if state.apps.github().is_some() {
         return Err("exists");
     }

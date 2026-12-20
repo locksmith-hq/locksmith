@@ -7062,9 +7062,8 @@ export interface components {
             id: string;
             name: string;
             /**
-             * @description The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
-             *     console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
-             *     every workspace made since.
+             * @description Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older
+             *     clients that read it keep working.
              */
             personal: boolean;
             /** @description The caller's role in it. */
@@ -7263,9 +7262,8 @@ export interface components {
                 id: string;
                 name: string;
                 /**
-                 * @description The caller's personal workspace from before decision WA-2 (one kind of workspace): an ordinary workspace, which a
-                 *     console may keep out of sight for a user who signed in through another workspace's single sign-on. False for
-                 *     every workspace made since.
+                 * @description Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older
+                 *     clients that read it keep working.
                  */
                 personal: boolean;
                 /** @description The caller's role in it. */

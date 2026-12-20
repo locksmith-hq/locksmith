@@ -94,9 +94,6 @@ const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...row
 export interface OrgChoice {
   id: string;
   name: string;
-  /** A personal workspace from before every workspace was one kind: shown as any other, but kept out of sight for a
-   * user who signed in through another workspace's single sign-on. */
-  personal: boolean;
   role: string;
 }
 const ORG_KEY = "locksmith.org";
@@ -141,27 +138,16 @@ export function chooseOrg(list: OrgChoice[], fallback: string | null = null): Or
   return list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list[0];
 }
 /**
- * The organizations the console offers. With `workspacesOnly` (a self-hosted install with one workspace, or a person
- * who signed in through a workspace's single sign-on) the personal organization stays out of sight: only workspaces
- * show, once the person is in one.
- */
-export function visibleOrgs(list: OrgChoice[], workspacesOnly: boolean): OrgChoice[] {
-  if (!workspacesOnly) return list;
-  const shared = list.filter((o) => !o.personal);
-  return shared.length > 0 ? shared : list;
-}
-/**
- * The organizations the console offers, and the workspace to open when nothing was chosen. A person who signed in
- * through a workspace's own single sign-on (`GET /v1/me` names it) works in that workspace: their personal one stays
- * out of sight (owner, 2026-12-19). The API's word counts only for a workspace the person is in.
+ * The organizations the console offers, and the workspace to open when nothing was chosen. Every workspace is one kind
+ * (decision WA-2), so all of them show. A person who signed in through a workspace's own single sign-on (`GET /v1/me`
+ * names it) opens that workspace first. The API's word counts only for a workspace the person is in.
  */
 export function openableOrgs(
   list: OrgChoice[],
   singleSignOnWorkspace: string | null,
-  singleWorkspace: boolean,
 ): { orgs: OrgChoice[]; ssoWorkspace: string | null } {
-  const sso = list.some((o) => !o.personal && o.id === singleSignOnWorkspace) ? singleSignOnWorkspace : null;
-  return { orgs: visibleOrgs(list, singleWorkspace || sso !== null), ssoWorkspace: sso };
+  const sso = list.some((o) => o.id === singleSignOnWorkspace) ? singleSignOnWorkspace : null;
+  return { orgs: list, ssoWorkspace: sso };
 }
 /** Opens the console again on fresh data: everything is read once per page load. */
 function reopen() {

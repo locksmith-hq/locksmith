@@ -328,9 +328,9 @@ async fn install_an_invite_to_a_personal_org_admits_nobody() {
     let link = "L".repeat(43);
     w.row(
         "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at) \
-         SELECT personal_org_id, 'outsider@acme.test', 'owner', sha256(convert_to($1, 'UTF8')), id, \
+         SELECT o.id, 'outsider@acme.test', 'owner', sha256(convert_to($1, 'UTF8')), u.id, \
                 now() + interval '1 day' \
-         FROM users WHERE subject = 'mia' RETURNING id",
+         FROM users u JOIN orgs o ON o.legacy_personal WHERE u.subject = 'mia' RETURNING id",
         &link,
     )
     .await;
@@ -361,8 +361,10 @@ async fn install_someone_let_in_through_a_personal_org_is_refused_everywhere() {
     // Carol got a user and a membership in Mia's personal org through an older release's hole.
     w.as_("ada").get("/v1/orgs").await.expect(StatusCode::OK);
     w.exec(
-        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
-         SELECT issuer, 'carol', 'carol@acme.test', true, personal_org_id FROM users WHERE subject = 'mia'",
+        "WITH c AS (INSERT INTO users (issuer, subject, email, email_verified, last_org_id) \
+                    SELECT u.issuer, 'carol', 'carol@acme.test', true, o.id \
+                    FROM users u JOIN orgs o ON o.legacy_personal WHERE u.subject = 'mia' RETURNING id, last_org_id) \
+         INSERT INTO memberships (org_id, user_id, role) SELECT last_org_id, id, 'member' FROM c",
         &[],
     )
     .await;
@@ -520,17 +522,17 @@ async fn install_says_when_the_release_list_could_not_be_read() {
 }
 
 /// A hidden personal workspace of `subject`'s, as an install signed up before decision WA-2 left one: an org they own,
-/// named by `users.personal_org_id`. Installs no longer make these.
+/// marked `orgs.legacy_personal` (migration 0124). Installs no longer make these.
 async fn legacy_personal(w: &World, subject: &str) -> uuid::Uuid {
     let org: uuid::Uuid = w
         .row(
-            "WITH o AS (INSERT INTO orgs (name) VALUES ('Personal') RETURNING id), \
+            "WITH o AS (INSERT INTO orgs (name, legacy_personal) VALUES ('Personal', true) RETURNING id), \
                   m AS (INSERT INTO memberships (org_id, user_id, role) \
                         SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = $1 RETURNING org_id) \
-             UPDATE users SET personal_org_id = (SELECT org_id FROM m) WHERE subject = $1 RETURNING personal_org_id",
+             SELECT org_id FROM m",
             subject,
         )
         .await
-        .get("personal_org_id");
+        .get("org_id");
     org
 }

@@ -74,16 +74,13 @@ async fn users_first_login_creates_the_user_and_a_first_workspace_once() {
     assert_eq!(name, "Ada's workspace");
     // The first workspace is where the user lands, and it counts as one they created.
     let mut c = pg.admin().await;
-    let (last, personal, created_by): (Option<Uuid>, Option<Uuid>, Option<Uuid>) = sql::query_as(
-        "SELECT u.last_org_id, u.personal_org_id, o.created_by FROM users u JOIN orgs o ON o.id = u.last_org_id",
+    let (last, created_by): (Option<Uuid>, Option<Uuid>) = sql::query_as(
+        "SELECT u.last_org_id, o.created_by FROM users u JOIN orgs o ON o.id = u.last_org_id",
     )
     .fetch_one(&mut c)
     .await
     .unwrap();
-    assert_eq!(
-        (last, personal, created_by),
-        (first.org_id, None, Some(first.user_id))
-    );
+    assert_eq!((last, created_by), (first.org_id, Some(first.user_id)));
 
     // A different person gets a different org.
     let other = users::resolve(&db, &identity("sub-2", Some("bob@example.com"), true))

@@ -104,7 +104,7 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
         title="Approvals"
         tools={
           <>
-            <InputGroup className="max-w-[320px]">
+            <InputGroup className="w-[320px]">
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>

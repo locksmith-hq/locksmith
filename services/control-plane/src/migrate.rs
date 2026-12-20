@@ -622,6 +622,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "drop_personal_org_id",
         include_str!("../migrations/0124_drop_personal_org_id.sql"),
     ),
+    (
+        125,
+        "install_workspace_mark",
+        include_str!("../migrations/0125_install_workspace_mark.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

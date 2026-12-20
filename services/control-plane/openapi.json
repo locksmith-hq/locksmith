@@ -8722,10 +8722,6 @@
           "name": {
             "type": "string"
           },
-          "personal": {
-            "description": "Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older\nclients that read it keep working.",
-            "type": "boolean"
-          },
           "role": {
             "$ref": "#/components/schemas/OrgRole",
             "description": "The caller's role in it."
@@ -8734,7 +8730,6 @@
         "required": [
           "id",
           "name",
-          "personal",
           "role"
         ],
         "type": "object"
@@ -9358,10 +9353,6 @@
                 "name": {
                   "type": "string"
                 },
-                "personal": {
-                  "description": "Always false: every workspace is one kind (decision WA-2), and there are no personal workspaces. Kept so older\nclients that read it keep working.",
-                  "type": "boolean"
-                },
                 "role": {
                   "$ref": "#/components/schemas/OrgRole",
                   "description": "The caller's role in it."
@@ -9370,7 +9361,6 @@
               "required": [
                 "id",
                 "name",
-                "personal",
                 "role"
               ],
               "type": "object"
@@ -11855,8 +11845,7 @@
         "enum": [
           "workspace",
           "member",
-          "viewer",
-          "personal"
+          "viewer"
         ],
         "type": "string"
       },

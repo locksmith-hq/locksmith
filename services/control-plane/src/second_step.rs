@@ -8,7 +8,7 @@
 //! a token refresh keeps and a new sign-in changes.
 //!
 //! The code is kept only as an Argon2id hash and is never logged, traced or returned. Both tables
-//! belong to the user's personal org.
+//! belong to the user's account (migration 0122).
 //!
 //! With a shared session store (cookie sign-in, [`crate::console_sessions::RedisSessions`]), codes
 //! and the sends that the resend wait and the hourly cap count live there instead of in

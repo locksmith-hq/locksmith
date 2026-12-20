@@ -105,7 +105,6 @@ export function useOnboardingSteps(i: {
   agents: Agent[];
   sessions: number;
   members: Member[];
-  org: boolean;
 }) {
   const [clients] = useClients();
   const noSso = useLocked("sso");
@@ -136,7 +135,6 @@ export function useOnboardingSteps(i: {
     connections: seed.connections.length,
     members: i.members,
     scopeGrants: seed.agentScopeGrants.length,
-    org: i.org,
     requireCode: seed.signInRules.require_email_code,
     canSend: seed.signInRules.canSend,
     sso: !noSso,

@@ -29,7 +29,10 @@ async fn sign_up_makes_a_first_workspace_named_for_the_user() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["name"], json!("Ada's workspace"));
     assert_eq!(items[0]["role"], json!("owner"));
-    assert_eq!(items[0]["personal"], json!(false));
+    assert!(
+        items[0].get("personal").is_none(),
+        "no workspace kind: {items:?}"
+    );
     // It counts as one Ada created, toward the workspace limit.
     let created: Option<Uuid> = w
         .row(

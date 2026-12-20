@@ -100,15 +100,15 @@ async fn the_track_follows_the_role_in_the_workspace() {
     );
 
     // Alice's own workspace keeps its own progress.
-    let personal = w
+    let own = w
         .as_("alice")
         .org(alice.org)
         .get("/v1/me/setup")
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(personal["track"], json!("workspace"));
-    assert_eq!(personal["chapter"], json!(0));
+    assert_eq!(own["track"], json!("workspace"));
+    assert_eq!(own["chapter"], json!(0));
 }
 
 #[tokio::test]

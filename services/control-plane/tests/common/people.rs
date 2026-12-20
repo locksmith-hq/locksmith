@@ -42,7 +42,7 @@ pub struct World {
     _issuer: MockServer,
 }
 
-/// A person's user id and personal org.
+/// A person's user id and the workspace they last opened.
 #[derive(Debug, Clone, Copy)]
 pub struct Person {
     pub id: Uuid,

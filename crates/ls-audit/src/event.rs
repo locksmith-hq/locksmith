@@ -117,7 +117,7 @@ pub mod kind {
     /// An external workload token was exchanged for an agent token, or refused (D4 task 3.2).
     pub const WORKLOAD_IDENTITY_EXCHANGED: Code = Code::new("workload_identity.exchanged");
     pub const WORKLOAD_IDENTITY_DENIED: Code = Code::new("workload_identity.denied");
-    /// A human signed in (T1 task 5.1). Actor `user:<id>`, target the personal org.
+    /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
     /// A verified identity was refused (e.g. unverified email); `reason` says why.
@@ -142,8 +142,6 @@ pub mod kind {
     /// A new way to sign in was added to an existing user, by its verified email (`method`: `password`, `google`,
     /// `github` or `other`). The user is told by email.
     pub const AUTH_IDENTITY_LINKED: Code = Code::new("auth.identity_linked");
-    /// A first sign-in created the user's personal org.
-    pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
     /// A signed-in user created a team org and became its owner (T6).
     pub const ORG_CREATED: Code = Code::new("org.created");
     /// An owner or admin renamed the org (T6). The name itself is not recorded.
@@ -475,7 +473,6 @@ pub mod kind {
         AUTH_PASSWORD_RESET_EMAILED,
         AUTH_PASSWORD_RESET_DONE,
         AUTH_IDENTITY_LINKED,
-        ORG_PERSONAL_CREATED,
         ORG_CREATED,
         ORG_RENAMED,
         ORG_DELETED,

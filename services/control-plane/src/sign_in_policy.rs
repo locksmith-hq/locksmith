@@ -1,12 +1,11 @@
 //! Paid sign-in rules: the seam a private build uses for single sign-on (design `sso-scim-audit-streaming.md`, E0).
 //!
 //! The open build has one answer ([`OpenSignIn`]): a workspace's own rules (`sign_in_gate` in [`crate::auth`]) decide
-//! alone, and a new identity joins the personal workspace of an existing user with the same verified email, as it
-//! always has. A paid build installs its own [`SignInPolicy`] with
+//! alone, and a new identity joins the account of an existing user with the same verified email, as it always has. A paid build installs its own [`SignInPolicy`] with
 //! [`AppState::with_sign_in_policy`](crate::app::AppState::with_sign_in_policy); nothing in this repository depends on
 //! it. It can:
 //! - refuse linking by email for an identity a workspace's connection vouched for, so a connection never opens
-//!   someone else's personal workspace ([`SignInPolicy::links_by_email`]);
+//!   someone else's account ([`SignInPolicy::links_by_email`]);
 //! - add or link the user as a member of the workspace whose connection they signed in through
 //!   ([`SignInPolicy::signed_in`]);
 //! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
@@ -76,7 +75,7 @@ pub struct Admit {
 
 /// Where paid sign-in rules come from.
 pub trait SignInPolicy: Send + Sync {
-    /// Whether a **new** identity may join the personal workspace of an existing user with the same verified email.
+    /// Whether a **new** identity may join the account of an existing user with the same verified email.
     /// Asked on every signed-in request (it only matters the first time an identity is seen), so answer from the
     /// token where possible: an identity no connection vouched for keeps the open answer, `true`.
     fn links_by_email<'a>(
@@ -112,8 +111,7 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// The policy's say over this sign-in to `org_id`, asked before the workspace's open rules. `org_id` may be the
-    /// user's own personal workspace (`user.org_id`), which no connection governs.
+    /// The policy's say over this sign-in to `org_id`, asked before the workspace's open rules.
     fn verdict<'a>(
         &'a self,
         _db: &'a Database,

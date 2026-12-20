@@ -126,7 +126,6 @@ const fresh: SetupInput = {
   connections: 0,
   members: [member("Owner", now)],
   scopeGrants: 0,
-  org: true,
   requireCode: false,
   canSend: true,
   sso: false,
@@ -183,19 +182,6 @@ test("setup: a decoy is not a first secret, and a secret with no grant is not ac
     connect: false,
     access: false,
   });
-});
-
-test("setup: a personal workspace has no invite or sign-in step", () => {
-  expect(ids({ ...fresh, org: false })).toEqual([
-    "project",
-    "environments",
-    "secret",
-    "connect",
-    "access",
-    "call",
-    "sync",
-    "audit",
-  ]);
 });
 
 test("setup: without email the sign-in step is single sign-on only, or left out when the plan has none", () => {

@@ -47,7 +47,7 @@ async fn cast() -> Cast {
     }
 }
 
-/// Bob's personal org is the org under test: he is the caller, in whatever role the superuser
+/// Bob's first workspace is the org under test: he is the caller, in whatever role the superuser
 /// gives him; alice is a second owner and carol a member. Dave belongs to his own org only.
 async fn bobs_org() -> Cast {
     let c = cast().await;
@@ -114,9 +114,7 @@ impl Cast {
     async fn events(&self, org: Uuid) -> Vec<(String, String, Option<String>, Value)> {
         parsed(self.w.ledger(org).await)
             .into_iter()
-            .filter(|e| {
-                !e.0.starts_with("auth.") && e.0 != "org.created" && e.0 != "org.personal_created"
-            })
+            .filter(|e| !e.0.starts_with("auth.") && e.0 != "org.created")
             .collect()
     }
 
@@ -590,7 +588,7 @@ async fn a_stranger_changes_removes_and_reads_nothing_of_another_org() {
     assert!(c.events(c.bob.org).await.is_empty());
 }
 
-// From here alice's personal org is the org under test: she is its owner and the caller who invites.
+// From here alice's first workspace is the org under test: she is its owner and the caller who invites.
 
 #[tokio::test]
 async fn an_invite_token_is_returned_once_and_stored_only_as_its_sha256() {

@@ -554,7 +554,6 @@ export const extras: Product[] = [
  */
 export interface Workspace {
   name: string;
-  org: boolean;
   sub: string;
   /** An image as a data URL, once one is uploaded. */
   icon?: string;
@@ -562,8 +561,8 @@ export interface Workspace {
   region?: string;
 }
 export const workspaces: Workspace[] = [
-  { name: "Tomer's workspace", org: true, sub: "Owner" },
-  { name: "Acme", org: true, sub: "5 members · 2 teams" },
+  { name: "Tomer's workspace", sub: "Owner" },
+  { name: "Acme", sub: "5 members · 2 teams" },
 ];
 export interface Member {
   name: string;

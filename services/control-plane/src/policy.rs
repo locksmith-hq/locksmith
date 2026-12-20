@@ -439,7 +439,7 @@ pub async fn agent_person(
 }
 
 /// A person as a caller in the bound workspace: their membership role. `None` when they are no longer in it (every
-/// workspace, a personal one from before decision WA-2 included, has its owner as a member).
+/// workspace has its owner as a member).
 pub async fn person_caller(
     c: &mut PgConnection,
     org_id: Uuid,

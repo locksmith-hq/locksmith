@@ -43,7 +43,6 @@ test("members see no workspace settings, and a self-hosted install no planned pr
   const member = searchEntries(nav({ isAdmin: false }), { planned: true });
   expect(member.filter((e) => e.group === "Settings")).toEqual([]);
   expect(find("kms", undefined, false)).toEqual([]);
-  expect(find("pause", { holds: false })).toEqual([]);
 });
 
 test("letters scattered through a word do not match", () => {

@@ -235,10 +235,6 @@ test("Administration > Settings: one tab each for General, Authentication (with 
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
   expect(where("settings/sign-in")).toEqual(["Administration", "Settings", "Authentication"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
-  // A personal workspace has no holds of its own.
-  expect(tabs("workspace", "Settings", { holds: false })).not.toContain("#/settings/holds");
-  // Its Holds address then opens General, which the console draws.
-  expect(where("settings/holds", { holds: false })).toEqual(["Administration", "Settings", "General"]);
 });
 
 test("Projects and Integrations are their own sidebar items under Notifications, at the same address", () => {

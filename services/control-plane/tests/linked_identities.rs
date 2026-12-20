@@ -64,7 +64,7 @@ async fn a_second_provider_with_the_same_verified_email_is_the_same_person() {
     assert_eq!(second.body["user_id"], first.body["user_id"]);
     assert_eq!(second.body["login"]["kind"], json!("github"));
 
-    // One user and one personal workspace; two identities, each with how it signed in.
+    // One user and one first workspace; two identities, each with how it signed in.
     let mut c = w.pg.admin().await;
     let users: i64 = ls_control_plane::db::sql::query_scalar("SELECT count(*) FROM users")
         .fetch_one(&mut c)

@@ -173,14 +173,14 @@ async function open(): Promise<boolean> {
   // Signed in by the session cookie: a 401 means it ended, and the person goes back to the sign-in page.
   const cookie = auth.cookie ? { onUnauthorized: () => auth.ended?.() } : undefined;
   const client = (orgId: string) => createClient(orgId, base, token, cookie);
-  const personal = client("");
+  const account = client("");
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
     // A new member starts on Home, not on User Management (self-host trial 8).
     history.replaceState(null, "", `${location.pathname}#/home`);
     try {
-      rememberOrg((await personal.acceptInvite(invite)).org_id); // open the organization just joined
+      rememberOrg((await account.acceptInvite(invite)).org_id); // open the organization just joined
     } catch (e) {
       // The API answers every refused invite the same way (404, or not-invited for a user it has not met). Anything
       // else (network, expired session, server error) is not about the account, so it keeps the general message.
@@ -202,15 +202,15 @@ async function open(): Promise<boolean> {
   if (setup) {
     history.replaceState(null, "", `${location.pathname}#/home`);
     try {
-      rememberOrg((await personal.send<{ org_id: string }>("POST", "/v1/setup", { token: setup })).org_id);
+      rememberOrg((await account.send<{ org_id: string }>("POST", "/v1/setup", { token: setup })).org_id);
     } catch {
       throw new Error("This setup link does not work any more. Restart Locksmith and use the new link in its logs.");
     }
   }
   // Back from a setup or invite link, the sign-in is recorded now that the link has let this user in.
-  if (invite || setup) await personal.send("POST", "/v1/auth/sign-in").catch(() => undefined);
+  if (invite || setup) await account.send("POST", "/v1/auth/sign-in").catch(() => undefined);
   // A code by email, when the user's own setting or the workspace asks for one: the page, then the call again.
-  const codes = codeApi((method, path, body) => personal.send(method, path, body));
+  const codes = codeApi((method, path, body) => account.send(method, path, body));
   const askCode = async () => {
     await new Promise<void>((done) =>
       root.render(<EmailCodePage api={codes} done={done} signOut={() => void auth.signOut()} />),
@@ -225,7 +225,7 @@ async function open(): Promise<boolean> {
     // The user's own 2FA setting gates every workspace, the one the list is read through included.
     for (;;) {
       try {
-        listed = await personal.listOrgs();
+        listed = await account.listOrgs();
         break;
       } catch (e) {
         if (problemType(e) !== SECOND_STEP) throw e;
@@ -245,7 +245,7 @@ async function open(): Promise<boolean> {
     throw e;
   }
   // The signed-in user, read once: the workspace whose single sign-on they came through, and the terms below.
-  const me = await personal.getMe().catch(() => null);
+  const me = await account.getMe().catch(() => null);
   // In no workspace yet (decision WA-2: invited and single sign-on users get none of their own, and anyone can delete
   // their last one): create one before the console, which always shows a workspace.
   if (listed.length === 0 && setting("VITE_SINGLE_WORKSPACE") !== "1") {
@@ -256,7 +256,7 @@ async function open(): Promise<boolean> {
       <FirstWorkspacePage
         suggested={suggestedWorkspaceName(me?.email ?? email)}
         create={async (name) => {
-          const made = await personal.send<{ id: string }>("POST", "/v1/orgs", { name });
+          const made = await account.send<{ id: string }>("POST", "/v1/orgs", { name });
           rememberOrg(made.id);
           location.reload();
         }}
@@ -276,7 +276,7 @@ async function open(): Promise<boolean> {
   const chosen = chooseOrg(mine, ssoWorkspace);
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
-  const gate = chosen ? client(chosen.id) : personal;
+  const gate = chosen ? client(chosen.id) : account;
   for (;;) {
     try {
       await gate.send("GET", "/v1/orgs/current");
@@ -312,7 +312,7 @@ async function open(): Promise<boolean> {
       root.render(
         <TermsPage
           terms={terms}
-          accept={(version) => personal.send("POST", "/v1/me/terms", { version })}
+          accept={(version) => account.send("POST", "/v1/me/terms", { version })}
           done={done}
           signOut={() => void auth.signOut()}
         />,
@@ -346,7 +346,7 @@ async function open(): Promise<boolean> {
     return false;
   }
   // The chosen workspace is named on every request.
-  const api = chosen ? client(chosen.id) : personal;
+  const api = chosen ? client(chosen.id) : account;
   try {
     await load(
       api,

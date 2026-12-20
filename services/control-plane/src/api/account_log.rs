@@ -1,4 +1,4 @@
-//! `GET /v1/me/activity`: the signed-in user's own account log (decision WA-2, migration 0121).
+//! `GET /v1/me/activity`: the signed-in user's own account log (decision WA-2, migration 0122).
 //!
 //! A user's sign-ins and sign-outs, email codes, sign-in methods added and the server's changes to their account are
 //! written to a chain of their own, outside every workspace: no workspace admin reads them, and the user reads them

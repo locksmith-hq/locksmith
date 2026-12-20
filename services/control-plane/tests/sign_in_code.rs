@@ -263,7 +263,7 @@ async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool
     );
 
     // Stored as a hash (in the shared store: sealed, and nothing in Postgres), recorded without the code.
-    // In the user's own account (migration 0121): the codes name no workspace.
+    // In the user's own account (migration 0122): the codes name no workspace.
     let mut c = w.pg.admin().await;
     let stored: i64 = ls_control_plane::db::sql::query_scalar(
         "SELECT count(*) FROM email_codes WHERE user_id = $1 AND org_id IS NULL \

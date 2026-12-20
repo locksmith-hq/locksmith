@@ -21,7 +21,7 @@ pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
 /// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
 pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
-/// Append `event` to `user`'s own account log (migration 0121, decision WA-2) inside the caller's transaction, which
+/// Append `event` to `user`'s own account log (migration 0122, decision WA-2) inside the caller's transaction, which
 /// must have the account bound ([`crate::db::Database::with_account`] or [`crate::db::bind_account`]). Holds the
 /// account's head row lock until that transaction ends.
 pub async fn append_account(

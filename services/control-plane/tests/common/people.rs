@@ -265,7 +265,7 @@ impl World {
     }
 
     /// The ledger of `org` as `(kind, actor, target, attrs)`, oldest first.
-    /// `user`'s own account log (migration 0121), oldest first: `(kind, actor, target, attrs)`.
+    /// `user`'s own account log (migration 0122), oldest first: `(kind, actor, target, attrs)`.
     pub async fn account_log(&self, user: Uuid) -> Vec<(String, String, Option<String>, String)> {
         let mut c = self.pg.admin().await;
         sql::query_as(

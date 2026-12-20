@@ -224,7 +224,7 @@ impl Database {
         self.run(None, Some(login), None, f).instrument(span).await
     }
 
-    /// Run `f` in one transaction for a verified user's own account (decision WA-2, migration 0121): no workspace is
+    /// Run `f` in one transaction for a verified user's own account (decision WA-2, migration 0122): no workspace is
     /// bound, and `app.account_user` opens exactly that user's account rows (their `users` row and identities, email
     /// codes, proven sign-ins and account log). Call it only with the user of a verified sign-in.
     pub async fn with_account<T, E, F>(&self, user_id: Uuid, f: F) -> Result<T, E>
@@ -445,7 +445,7 @@ pub async fn bind_org(conn: &mut PgConnection, org_id: Uuid) -> sql::Result<()> 
         .map(|_| ())
 }
 
-/// Open `user_id`'s own account rows for the rest of the transaction (`app.account_user`, migration 0121), beside
+/// Open `user_id`'s own account rows for the rest of the transaction (`app.account_user`, migration 0122), beside
 /// any workspace it is bound to. Only for the user of a verified sign-in.
 pub async fn bind_account(conn: &mut PgConnection, user_id: Uuid) -> sql::Result<()> {
     sql::query("SELECT set_config('app.account_user', $1, true)")

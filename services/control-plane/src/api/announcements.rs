@@ -119,7 +119,7 @@ pub async fn seen(
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                // The user's own row, in their account (migration 0121), whichever workspace the request is in.
+                // The user's own row, in their account (migration 0122), whichever workspace the request is in.
                 let at: OffsetDateTime = sql::query_scalar(
                     "UPDATE users SET announcements_seen_at = now() WHERE id = $1 \
                      RETURNING announcements_seen_at",

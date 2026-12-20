@@ -336,7 +336,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                // The user's own account (migration 0121): their row and identities, in no workspace.
+                // The user's own account (migration 0122): their row and identities, in no workspace.
                 match change {
                     Change::None => {}
                     Change::Profile {

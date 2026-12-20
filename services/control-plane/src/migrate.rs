@@ -608,9 +608,9 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0121_org_created_by.sql"),
     ),
     (
-        121,
+        122,
         "account_log",
-        include_str!("../migrations/0121_account_log.sql"),
+        include_str!("../migrations/0122_account_log.sql"),
     ),
 ];
 

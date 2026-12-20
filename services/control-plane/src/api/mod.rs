@@ -366,7 +366,7 @@ pub(crate) async fn audit_append(
         .await
 }
 
-/// Append `event` to `user`'s own account log in its own transaction (decision WA-2, migration 0121).
+/// Append `event` to `user`'s own account log in its own transaction (decision WA-2, migration 0122).
 pub(crate) async fn account_append(
     state: &AppState,
     user: Uuid,

@@ -522,7 +522,7 @@ async fn link(
     let Some((user_id, org_id, email_code_on)) = target else {
         return Ok(None);
     };
-    // The identity becomes the user's: it belongs to their account (migration 0121), not to any workspace.
+    // The identity becomes the user's: it belongs to their account (migration 0122), not to any workspace.
     bind_account(c, user_id).await?;
     sql::query(
         "INSERT INTO user_identities (user_id, issuer, subject, provider, email, email_verified) \

@@ -11071,6 +11071,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "opened_secret_id": {
+            "description": "The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that\nsource: a gateway that does not send it cannot copy, and its value is refused rather than stored.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "wrapped_dek": {
             "contentEncoding": "base64",
             "description": "A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64.",
@@ -12701,6 +12709,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "from_secret_id": {
+            "description": "The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into\na new project, migration 0120).",
+            "format": "uuid",
+            "type": "string"
+          },
           "from_version": {
             "description": "The version whose value comes back.",
             "format": "int32",
@@ -12712,6 +12725,7 @@
             "type": "string"
           },
           "secret_id": {
+            "description": "The secret the new version is written to.",
             "format": "uuid",
             "type": "string"
           },
@@ -12725,6 +12739,7 @@
         "required": [
           "restore_id",
           "secret_id",
+          "from_secret_id",
           "environment_id",
           "from_version",
           "to_version"
@@ -16753,7 +16768,7 @@
                 }
               }
             },
-            "description": "The secret has a newer version, or the key is not the environment's active X-Wing key"
+            "description": "The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source"
           },
           "413": {
             "content": {

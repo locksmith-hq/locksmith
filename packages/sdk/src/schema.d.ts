@@ -7788,6 +7788,12 @@ export interface components {
              * @description The environment's active X-Wing seal key the data key was sealed to.
              */
             key_id: string;
+            /**
+             * Format: uuid
+             * @description The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that
+             *     source: a gateway that does not send it cannot copy, and its value is refused rather than stored.
+             */
+            opened_secret_id?: string | null;
             /** @description A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64. */
             wrapped_dek: string;
         };
@@ -8407,13 +8413,22 @@ export interface components {
              */
             environment_id: string;
             /**
+             * Format: uuid
+             * @description The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+             *     a new project, migration 0120).
+             */
+            from_secret_id: string;
+            /**
              * Format: int32
              * @description The version whose value comes back.
              */
             from_version: number;
             /** Format: uuid */
             restore_id: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The secret the new version is written to.
+             */
             secret_id: string;
             /**
              * Format: int32
@@ -11372,7 +11387,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The secret has a newer version, or the key is not the environment's active X-Wing key */
+            /** @description The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source */
             409: {
                 headers: {
                     [name: string]: unknown;

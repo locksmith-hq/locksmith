@@ -401,6 +401,26 @@ pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from
     )
 }
 
+/// `secret.version_created` by a copy: version `from` of `source` brought into `secret_id` as `version` (restore
+/// into a new project). Ids and numbers only.
+pub fn secret_version_copied(
+    actor: Actor,
+    secret_id: Uuid,
+    version: u32,
+    source: Uuid,
+    from: u32,
+) -> Event {
+    admin(
+        kind::SECRET_VERSION_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .int(attr::VERSION, i64::from(version))
+            .id(attr::COPIED_FROM, source)
+            .int(attr::RESTORED_FROM, i64::from(from)),
+    )
+}
+
 /// `secret.deleted`: who deleted which secret, and where it was. Ids only.
 pub fn secret_deleted(
     actor: Actor,

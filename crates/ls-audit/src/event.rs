@@ -631,6 +631,8 @@ pub mod attr {
     pub const VERSION: Code = Code::new("version");
     /// The older version whose value a restore brought back as `version` (point-in-time recovery).
     pub const RESTORED_FROM: Code = Code::new("restored_from");
+    /// The secret whose version a copy brought into this one (restore into a new project).
+    pub const COPIED_FROM: Code = Code::new("copied_from");
     /// The moment a project restore goes back to, in Unix seconds.
     pub const RESTORE_AT: Code = Code::new("restore_at");
     /// The restore a change belongs to, so Activity groups its events.
@@ -882,6 +884,7 @@ pub mod attr {
         RULE_ID,
         REQUEST_ID,
         RESTORED_FROM,
+        COPIED_FROM,
         RESTORE_AT,
         RESTORE_ID,
         CHANGES,

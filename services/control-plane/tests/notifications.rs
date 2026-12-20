@@ -845,3 +845,68 @@ async fn a_project_restore_tells_the_owners_with_the_project_and_the_changes() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
+
+#[tokio::test]
+async fn a_failing_sync_tells_the_owners_and_admins_with_the_connection_and_the_fix() {
+    let Setup { w, bob, .. } = setup().await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    let project = Uuid::now_v7();
+    let connection = Uuid::now_v7();
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'shop')",
+        &[bob.org, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO integration_connections (org_id, id, project_id, name, provider, auth_method) \
+         VALUES ($1, $2, $3, 'Render production', 'render', 'api-key')",
+        &[bob.org, connection, project],
+    )
+    .await;
+    let facts = audit::IntegrationFacts {
+        org_id: bob.org,
+        project_id: project,
+        connection_id: connection,
+        provider: "render".into(),
+        sync: Some((Uuid::now_v7(), Uuid::now_v7())),
+    };
+    ledger(
+        &w,
+        bob.org,
+        audit::integration_sync_failing(
+            Actor::Service(ls_audit::service::CONTROL_PLANE),
+            &facts,
+            ls_audit::Code::new("auth"),
+        ),
+    )
+    .await;
+    let inbox_in = async |who: &str| {
+        w.as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    for who in ["bob", "carol"] {
+        let page = inbox_in(who).await;
+        let item = items(&page)
+            .iter()
+            .find(|i| i["kind"] == "integration.sync_failing")
+            .unwrap_or_else(|| panic!("{who} is told"));
+        assert_eq!(item["title"], "A sync to Render production is failing");
+        assert!(
+            item["body"].as_str().unwrap().contains("Sign in again"),
+            "{item}"
+        );
+        assert_eq!(item["payload"]["link"], format!("/secrets/{project}/syncs"));
+    }
+    // A member is not: only owners and admins can fix a connection.
+    assert!(!has_kind(
+        &inbox_in("dave").await,
+        "integration.sync_failing"
+    ));
+}

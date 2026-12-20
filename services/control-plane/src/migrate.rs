@@ -657,6 +657,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "sync_import",
         include_str!("../migrations/0131_sync_import.sql"),
     ),
+    (
+        132,
+        "sync_failure_alerts",
+        include_str!("../migrations/0132_sync_failure_alerts.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

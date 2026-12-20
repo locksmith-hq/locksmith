@@ -3054,6 +3054,7 @@ pub(crate) async fn finish_run(
                 &audit::integration_sync_ran(actor, &facts, counts, failure, host.as_ref()),
             )
             .await?;
+            alert_on_failure(c, org_id, sync_id, actor, &facts, failure, retry).await?;
             // And each secret whose value left Locksmith, by id and version (security review 2026-12-11, M2). Only
             // secrets of the sync's environment count: the gateway's word is checked, never taken.
             if let (Ok(r), Some((environment_id, _))) = (&outcome, facts.sync) {
@@ -3071,6 +3072,53 @@ pub(crate) async fn finish_run(
         })
     })
     .await
+}
+
+/// Tells the workspace's owners and admins when a sync failed for good (the ledger's `integration.sync_failing`): a
+/// failure that will not pass by itself, or an automatic sync whose retries ran out. Once until a run works again:
+/// retries and later failed runs stay quiet. A failure that may pass on a sync that only runs when a person asks is
+/// not told, nor a failed removal: the person who ran it sees it at once. Runs after the run's own update.
+/// `may_pass`: whether the failure is one a later try may get past.
+async fn alert_on_failure(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    sync_id: Uuid,
+    actor: Actor,
+    facts: &IntegrationFacts,
+    failure: Option<ls_audit::Code>,
+    may_pass: bool,
+) -> Result<(), ApiError> {
+    let (retry_pending, auto_sync, removing, alerted): (bool, bool, bool, bool) = sql::query_as(
+        "SELECT retry_at IS NOT NULL, auto_sync, removing, failure_alerted FROM integration_syncs WHERE id = $1",
+    )
+    .bind(sync_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let for_good = !retry_pending && (!may_pass || auto_sync);
+    let tell = match failure {
+        Some(reason) if for_good && !removing && !alerted => Some(reason),
+        _ => None,
+    };
+    let now_alerted = match failure {
+        None => false,
+        Some(_) => alerted || tell.is_some(),
+    };
+    if now_alerted != alerted {
+        sql::query("UPDATE integration_syncs SET failure_alerted = $2 WHERE id = $1")
+            .bind(sync_id)
+            .bind(now_alerted)
+            .execute(&mut *c)
+            .await?;
+    }
+    if let Some(reason) = tell {
+        audit::append(
+            c,
+            org_id,
+            &audit::integration_sync_failing(actor, facts, reason),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// The secrets of `written` that are the environment's own (decoys never), once each, in the gateway's order.

@@ -1652,6 +1652,18 @@ pub fn integration_sync_imported(
     }
 }
 
+/// `integration.sync_failing`: a sync failed and no automatic try is left (outcome `error`, a static `reason`). Its
+/// owners and admins are told; written once until a run works again.
+pub fn integration_sync_failing(actor: Actor, f: &IntegrationFacts, reason: Code) -> Event {
+    Event {
+        kind: kind::INTEGRATION_SYNC_FAILING,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: outcome::ERROR,
+        attrs: integration_attrs(f).code(attr::REASON, reason),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::issuer_host;

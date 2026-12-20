@@ -238,6 +238,8 @@ export function SyncModal({
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
   const [keep, setKeep] = useState(false);
+  // Keys the other system already has that this sync did not write: left alone unless the user says otherwise.
+  const [existing, setExisting] = useState<"skip" | "take-over" | "fail">("skip");
   const [auto, setAuto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -256,7 +258,7 @@ export function SyncModal({
         options: {
           prefix: String(form.get("prefix") ?? "").trim(),
           suffix: "",
-          existing: "skip",
+          existing,
           deletion: keep ? "keep" : "delete-managed",
         },
         auto_sync: auto,
@@ -337,11 +339,29 @@ export function SyncModal({
               Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
             </FieldDescription>
           </Field>
+          <Field>
+            <FieldLabel>Keys already there</FieldLabel>
+            <Dropdown
+              value={existing}
+              onChange={(v) => setExisting(v as typeof existing)}
+              aria-label="Keys already there"
+            >
+              <Option value="skip">Leave them as they are</Option>
+              <Option value="take-over">Overwrite them with this environment's values</Option>
+              <Option value="fail">Stop the sync and list them</Option>
+            </Dropdown>
+            <FieldDescription>
+              {existing === "take-over"
+                ? "A key with the same name is replaced, and this sync manages it from now on."
+                : existing === "fail"
+                  ? "Nothing is written while a key with the same name is there; the run names them."
+                  : "A key with the same name that this sync did not write is skipped and named in the run."}
+            </FieldDescription>
+          </Field>
           <Field orientation="horizontal">
             <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
             <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
           </Field>
-          <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
           <Field orientation="horizontal">
             <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
             <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
@@ -381,6 +401,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   const [justMade, setJustMade] = useState<string>();
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
+  // Removing a sync can take the keys it wrote with it, where the other system lets them be deleted.
+  const [wipe, setWipe] = useState(false);
 
   const load = useCallback(() => {
     Promise.all([
@@ -404,6 +426,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   useEffect(load, [load]);
 
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  // A sync that wrote keys to a system that lets them be deleted.
+  const wipeable = (y: LiveSync) => y.managed > 0 && !!providers.find((x) => x.id === y.provider)?.capabilities.delete;
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
   const place = (y: LiveSync) => Object.values(y.scope).join(" / ");
 
@@ -732,20 +756,25 @@ export function LiveSyncs({ project, say }: PageProps) {
         <ConfirmDialog
           danger
           open
-          onClose={() => setRemoving(undefined)}
+          onClose={() => {
+            setRemoving(undefined);
+            setWipe(false);
+          }}
           title={removing.kind === "sync" ? `Remove ${removing.y.name}?` : `Remove ${removing.c.name}?`}
           confirmLabel="Remove"
           onConfirm={() => {
             const r = removing;
+            const keys = wipe && r.kind === "sync" && wipeable(r.y);
             setRemoving(undefined);
+            setWipe(false);
             if (r.kind === "sync")
-              send((x) => x.deleteSync(r.y.id)).then(
+              send((x) => x.deleteSync(r.y.id, keys)).then(
                 () => {
                   setSyncs((all) => all.filter((y) => y.id !== r.y.id));
                   setConnections((all) =>
                     all.map((c) => (c.id === r.y.connection_id ? { ...c, syncs: Math.max(0, c.syncs - 1) } : c)),
                   );
-                  say("Removed the sync");
+                  say(keys ? "Removed the sync and the keys it wrote" : "Removed the sync");
                 },
                 (e: Error) => say(e.message),
               );
@@ -760,9 +789,26 @@ export function LiveSyncs({ project, say }: PageProps) {
               );
           }}
         >
-          {removing.kind === "sync"
-            ? "Locksmith stops copying this environment. What it already wrote stays there; nothing is deleted."
-            : `Its ${plural(removing.c.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`}
+          {removing.kind === "sync" && wipeable(removing.y) ? (
+            <div className="grid gap-3">
+              <p className="m-0">Locksmith stops copying this environment.</p>
+              <Field orientation="horizontal">
+                <Switch id="sync-wipe" checked={wipe} onCheckedChange={setWipe} />
+                <FieldLabel htmlFor="sync-wipe">
+                  Also delete the {plural(removing.y.managed, "key")} it wrote in {providerName(removing.y.provider)}
+                </FieldLabel>
+              </Field>
+              <FieldDescription>
+                {wipe
+                  ? "Only keys this sync wrote are deleted. If any can't be, the sync is kept."
+                  : "Off: what it wrote stays there."}
+              </FieldDescription>
+            </div>
+          ) : removing.kind === "sync" ? (
+            "Locksmith stops copying this environment. What it already wrote stays there; nothing is deleted."
+          ) : (
+            `Its ${plural(removing.c.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`
+          )}
         </ConfirmDialog>
       )}
     </section>

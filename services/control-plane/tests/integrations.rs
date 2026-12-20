@@ -2579,3 +2579,123 @@ async fn a_github_app_install_is_used_only_by_a_github_app_connection_to_github_
         .await
         .expect(StatusCode::CREATED);
 }
+
+#[tokio::test]
+async fn removing_a_sync_with_its_keys_deletes_them_first_and_keeps_the_sync_when_that_fails() {
+    let s = setup("int-sync-removal").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let mut c = s.w.pg.admin().await;
+    sql::query("UPDATE integration_syncs SET managed = '[\"DATABASE_URL\"]' WHERE id = $1")
+        .bind(sync)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    // While a removal runs, the gateway is given nothing to write and deletes every key the sync wrote, even when the
+    // sync itself keeps removed keys.
+    let removal = spec_while_running(&s, sync, true).await;
+    assert_eq!(removal["entries"], json!([]));
+    assert_eq!(removal["options"]["deletion"], "delete-managed");
+    assert_eq!(removal["managed"], json!(["DATABASE_URL"]));
+    let ordinary = spec_while_running(&s, sync, false).await;
+    assert_eq!(ordinary["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(ordinary["options"]["deletion"], "keep");
+
+    // An ordinary run clears a removal that never finished, so it cannot empty the other system.
+    sql::query(
+        "UPDATE integration_syncs SET state = 'ok', removing = true, last_run_at = now() - interval '1 hour' WHERE id = $1",
+    )
+    .bind(sync)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    *s.gw.next.lock().unwrap() = Some(Ok(RunReport::default()));
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let removing: bool = sql::query_scalar("SELECT removing FROM integration_syncs WHERE id = $1")
+        .bind(sync)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert!(!removing);
+
+    // A key the other system would not delete: the sync stays, with the failure on it.
+    *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
+        failed: vec![FailedKey {
+            name: "DATABASE_URL".into(),
+            reason: "auth".into(),
+        }],
+        ..RunReport::default()
+    }));
+    let refused =
+        s.w.anonymous()
+            .dev(s.org)
+            .delete(&format!("/v1/syncs/{sync}?remove_keys=true"))
+            .await
+            .expect(StatusCode::CONFLICT)
+            .body;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("some_keys_failed"),
+        "{refused}"
+    );
+    let (state, removing): (String, bool) =
+        sql::query_as("SELECT state, removing FROM integration_syncs WHERE id = $1")
+            .bind(sync)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), removing), ("failed", false));
+
+    // Every key deleted: then the sync goes, and the ledger has the run and the removal.
+    *s.gw.next.lock().unwrap() = Some(Ok(RunReport {
+        deleted: 1,
+        ..RunReport::default()
+    }));
+    s.w.anonymous()
+        .dev(s.org)
+        .delete(&format!("/v1/syncs/{sync}?remove_keys=true"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let left: i64 = sql::query_scalar("SELECT count(*) FROM integration_syncs WHERE id = $1")
+        .bind(sync)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    let ran = kinds
+        .iter()
+        .rposition(|k| k == "integration.sync_ran")
+        .unwrap();
+    let gone = kinds
+        .iter()
+        .rposition(|k| k == "integration.sync_deleted")
+        .unwrap();
+    assert!(ran < gone, "{kinds:?}");
+}
+
+/// The spec the gateway reads while `sync` runs, as an ordinary run or a removal.
+async fn spec_while_running(s: &Setup, sync: Uuid, removing: bool) -> Value {
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "UPDATE integration_syncs SET state = 'running', last_run_at = now(), removing = $2 WHERE id = $1",
+    )
+    .bind(sync)
+    .bind(removing)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    s.w.anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header("x-locksmith-org", &s.org.to_string())
+        .get(&format!("/internal/v1/syncs/{sync}/spec"))
+        .await
+        .expect(StatusCode::OK)
+        .body
+}

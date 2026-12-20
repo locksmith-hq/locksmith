@@ -40,6 +40,12 @@ export function HoldsCard({
   // Placing or changing the hold is a form, so it opens in a centred modal.
   const [editing, setEditing] = useState(false);
   const ready = stops.length > 0 && reason.trim().length > 0 && !busy;
+  // Every opening starts from the hold in force, so edits from a cancelled form never come back.
+  const open = () => {
+    setStops(mine?.stops ?? ["changes"]);
+    setReason(mine?.reason ?? "");
+    setEditing(true);
+  };
 
   const run = (call: (r: typeof remote) => Promise<WorkspaceHold[]>, local: () => WorkspaceHold[], note: string) => {
     setBusy(true);
@@ -115,7 +121,7 @@ export function HoldsCard({
           title={mine ? "Change your hold" : "Place a hold"}
           about="Stop changes, agents or relayed requests until it is lifted. Everyone in the workspace sees the reason."
         >
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setEditing(true)}>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={open}>
             {mine ? "Change hold" : "Place a hold"}
           </Button>
         </SettingRow>

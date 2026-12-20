@@ -2936,4 +2936,28 @@ async fn a_sync_that_fails_for_good_is_told_once_until_a_run_works_again() {
     run(worked()).await;
     run(refused()).await;
     assert_eq!(failing().await.len(), 2);
+
+    // Retries running out: every try but the last is quiet, the last is told once.
+    run(worked()).await;
+    for _ in 0..MAX_AUTO_ATTEMPTS - 1 {
+        let y = run(transient()).await;
+        assert!(y["next_run_at"].is_string(), "{y}");
+    }
+    assert_eq!(failing().await.len(), 2);
+    let y = run(transient()).await;
+    assert!(y["next_run_at"].is_null(), "{y}");
+    assert_eq!(failing().await.len(), 3);
+
+    // A sync that runs only when a person asks: a failure that may pass is theirs to see, one that will not is told.
+    run(worked()).await;
+    s.w.anonymous()
+        .dev(s.org)
+        .patch(&format!("/v1/syncs/{sync}"), json!({ "auto_sync": false }))
+        .await
+        .expect(StatusCode::OK);
+    run(transient()).await;
+    run(Err(RunError::Unavailable)).await;
+    assert_eq!(failing().await.len(), 3);
+    run(refused()).await;
+    assert_eq!(failing().await.len(), 4);
 }

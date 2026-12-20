@@ -23,13 +23,17 @@ const LABEL: Record<string, string> = {
   "auth.email_code.passed": "2FA code entered",
   "auth.email_code.failed": "2FA code used up by wrong tries",
   "auth.email_code.switched": "2FA turned on or off",
+  // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
+  "security.alert": "Repeated wrong codes: you were emailed",
 };
+/** An event that is a warning, whatever its outcome: shown as a refusal is. */
+const warns = (e: AccountEventView) => e.outcome !== "ok" || e.kind === "security.alert";
 /** The filter's choices: which kinds each one keeps. */
 const FILTERS: Record<string, { label: string; keep: (kind: string, outcome: string) => boolean }> = {
   all: { label: "All events", keep: () => true },
   sessions: { label: "Sign-ins and sign-outs", keep: (k) => k === "auth.sign_in" || k === "auth.sign_out" },
   twofa: { label: "Two-factor authentication", keep: (k) => k.startsWith("auth.email_code.") },
-  refused: { label: "Refused", keep: (_, o) => o !== "ok" },
+  refused: { label: "Refused and alerts", keep: (k, o) => o !== "ok" || k === "security.alert" },
 };
 
 /** Sample data, for the console without a control plane. */
@@ -38,16 +42,17 @@ const SAMPLE: AccountEventView[] = [
   ["auth.email_code.passed", "ok", 0.12],
   ["auth.email_code.sent", "ok", 0.13],
   ["auth.sign_out", "ok", 26],
+  ["security.alert", "ok", 47],
   ["auth.verify_failed", "denied", 49],
   ["auth.sign_in", "ok", 73],
   ["auth.identity_linked", "ok", 74],
 ].map(([kind, outcome, hours], i) => ({
-  seq: 7 - i,
+  seq: 8 - i,
   at: new Date(Date.now() - (hours as number) * 3600_000).toISOString(),
   kind: kind as string,
   outcome: outcome as string,
-  actor: "user:usr_sample",
-  attrs: { issuer: { host: "accounts.google.com" } },
+  actor: kind === "security.alert" ? "service:security" : "user:usr_sample",
+  attrs: kind === "security.alert" ? { count: { int: 2 } } : { issuer: { host: "accounts.google.com" } },
   digest: "",
 }));
 
@@ -55,6 +60,7 @@ const SAMPLE: AccountEventView[] = [
 function detail(e: AccountEventView): string {
   const host = (e.attrs.issuer as { host?: string } | undefined)?.host;
   const method = (e.attrs.method as { code?: string } | undefined)?.code;
+  if (e.actor === "service:security") return "Security watch";
   if (e.actor.startsWith("service:")) return "By whoever runs this Locksmith";
   if (method) return method === "github" ? "GitHub" : method[0]!.toUpperCase() + method.slice(1);
   return host ?? "";
@@ -90,7 +96,7 @@ export function AccountActivity() {
     .filter((e) => keep(e.kind, e.outcome))
     .map((e) => ({
       id: String(e.seq),
-      bad: e.outcome !== "ok",
+      bad: warns(e),
       when: (
         <time dateTime={e.at} title={isoUtc(new Date(e.at))}>
           {localDateTime(new Date(e.at))}
@@ -98,7 +104,14 @@ export function AccountActivity() {
       ),
       event: LABEL[e.kind] ?? e.kind,
       via: detail(e),
-      result: e.outcome === "ok" ? <Pill>OK</Pill> : <Pill tone="danger">Refused</Pill>,
+      result:
+        e.kind === "security.alert" ? (
+          <Pill tone="danger">Alert</Pill>
+        ) : e.outcome === "ok" ? (
+          <Pill>OK</Pill>
+        ) : (
+          <Pill tone="danger">Refused</Pill>
+        ),
     }));
   return (
     <Card variant="panel" className="panel block mb-4" role="region" aria-labelledby="account-activity">

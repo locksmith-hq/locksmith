@@ -157,7 +157,7 @@ async fn one_agent_on_every_server_for_its_people_its_projects_and_admins_only()
             ),
         ]
     );
-    // The service agent works in the shop project: repo's list_repos, never delete_repo; no mail.
+    // The agent identity works in the shop project: repo's list_repos, never delete_repo; no mail.
     let got = as_in(&w, "olga", x.id)
         .get(&uri(ci))
         .await

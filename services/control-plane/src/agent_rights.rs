@@ -73,7 +73,7 @@ pub(crate) use agent_person_left;
 
 /// Whether the agent is a person's agent and that person is no longer a member of the bound
 /// workspace. Their agents end with their membership: no token is minted for them, and the gateway
-/// refuses them. A service agent (no person) never counts.
+/// refuses them. An agent identity (no person) never counts.
 pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, sql::Error> {
     sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents a \
@@ -92,7 +92,7 @@ pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, s
 /// and by a directory deactivating them (SCIM, in a paid build). Everything that hangs off an
 /// agent (sessions, grants, profile, OAuth codes, tokens' sessions) goes with it by
 /// `ON DELETE CASCADE`, and the delete triggers keep a copy of each row in `deleted_rows` until
-/// the purge. Each agent gets an `agent.deleted` event that names the member. Service agents the
+/// the purge. Each agent gets an `agent.deleted` event that names the member. Agent identities the
 /// person registered belong to the workspace and stay. Returns how many agents were deleted.
 pub async fn delete_person_agents(
     c: &mut PgConnection,
@@ -167,7 +167,7 @@ pub async fn require_own_agent(
     }
 }
 
-/// `403` unless the caller manages the workspace: only owners and admins enroll a service agent
+/// `403` unless the caller manages the workspace: only owners and admins enroll an agent identity
 /// (the Roles page: "Enroll and remove agents", members no).
 pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
     if org.manages_workspace() {
@@ -180,13 +180,13 @@ pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
 fn not_an_enroller() -> ApiError {
     ApiError::new(
         crate::problem::Kind::Forbidden,
-        "Only workspace owners and admins enroll and remove service agents.",
+        "Only workspace owners and admins enroll and remove agent identities.",
     )
 }
 
 /// `404` for an unknown agent, `403` unless the caller manages the workspace or the agent is the
 /// one the caller connected from their own client. Removing an agent and resetting its enrollment
-/// secret are enrolling: a member who registered a service agent before this rule does not keep
+/// secret are enrolling: a member who registered an agent identity before this rule does not keep
 /// them. Returns the agent's people.
 pub async fn require_agent_remover(
     c: &mut PgConnection,
@@ -205,7 +205,7 @@ pub async fn require_agent_remover(
 }
 
 /// A grant may go to this agent: a workspace manager gives to any agent; anyone else to their
-/// own agent or to a service agent (one no person connected). A person's agent never gets
+/// own agent or to an agent identity (one no person connected). A person's agent never gets
 /// another person's access.
 pub fn may_grant_to(org: &OrgBinding, people: &AgentPeople) -> Result<(), ApiError> {
     if org.manages_workspace() || owns(org, people) || people.person.is_none() {
@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn a_member_grants_to_their_own_agent_or_a_service_agent_only() {
+    fn a_member_grants_to_their_own_agent_or_a_agent_identity_only() {
         let member = org(true, Some(OrgRole::Member));
         let me = member.user.unwrap();
         let someone = Uuid::now_v7();

@@ -296,7 +296,7 @@ async fn members_do_not_write_production_until_given_access_and_only_managers_gi
     let items = all.body["items"].as_array().unwrap();
     assert_eq!(items[0]["policy"], "protect_production");
     assert_eq!(items[0]["enabled"], false);
-    assert_eq!(items[1]["policy"], "service_grants_expire");
+    assert_eq!(items[1]["policy"], "agent_identity_grants_expire");
     assert_eq!(items[1]["enabled"], true);
 
     let kinds: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.0).collect();
@@ -463,7 +463,7 @@ async fn a_following_agents_own_grants_decide_their_keys() {
 }
 
 #[tokio::test]
-async fn service_grants_need_the_givers_reach_and_expire_after_six_months() {
+async fn agent_identity_grants_need_the_givers_reach_and_expire_after_six_months() {
     let t = Team::new().await;
     let agent = id(&t
         .w
@@ -494,13 +494,13 @@ async fn service_grants_need_the_givers_reach_and_expire_after_six_months() {
     assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
 
     // The owner gives production. With the expiry policy off, a grant naming none has none.
-    t.set_policy("olga", "service_grants_expire", false)
+    t.set_policy("olga", "agent_identity_grants_expire", false)
         .await
         .expect(StatusCode::OK);
     let r = grant("olga", t.prod_key).await.expect(StatusCode::CREATED);
     assert!(r.body["expires_at"].is_null());
 
-    // A service agent keeps its explicit grants: the policy sync leaves it alone.
+    // An agent identity keeps its explicit grants: the policy sync leaves it alone.
     assert_eq!(t.grants(agent).await, sorted(vec![t.dev_key, t.prod_key]));
 }
 

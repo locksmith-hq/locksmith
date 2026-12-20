@@ -346,13 +346,13 @@ async fn connecting_a_client_makes_one_agent_grants_the_persons_secrets_and_give
     .unwrap();
     drop(c);
     // A console sign-in makes it the approving user's agent; the dev org header has no user, so there it is a
-    // service agent.
+    // agent identity.
     assert_eq!(
         kind,
         if approver.is_some() {
             "user"
         } else {
-            "service"
+            "agent_identity"
         }
     );
     assert_eq!(owner, approver);

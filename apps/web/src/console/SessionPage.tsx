@@ -224,7 +224,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
 
   const agent = db.agents.find((a) => a.name === s.agent);
   const p = agent?.profile;
-  const type = p?.type ?? (agent?.icon === "s_claude" ? "person" : "service");
+  const type = p?.type ?? (agent?.icon === "s_claude" ? "person" : "agent_identity");
   const isLiveSession = s.state === "active";
   const secretNames = s.secrets.filter((n) => n !== "Agent MCP");
   const uses = s.project ? `${secretNames.join(", ")} in ${s.project} / ${s.env}` : secretNames.join(", ");
@@ -233,7 +233,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   const add = (label: string, value: ReactNode) => {
     if (value !== null && value !== undefined && value !== "") facts.push({ label, value });
   };
-  add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Service agent");
+  add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Agent identity");
   add(
     "Use",
     kinds.length ? (

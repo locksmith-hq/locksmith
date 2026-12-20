@@ -719,7 +719,7 @@ async fn require_manages_member(
 /// the Connect page refuses to make a new agent for them. Their live sessions end within 10
 /// seconds; their agents keep their sign-in and work again when the block ends. The person keeps
 /// their console access. Only owners and admins block, and an admin never blocks an owner.
-/// Blocking again replaces the end of the block. Service agents the person registered are not
+/// Blocking again replaces the end of the block. Agent identities the person registered are not
 /// theirs and are not blocked (block each one on its own).
 #[utoipa::path(
     put,

@@ -3,7 +3,7 @@
 //! A tool whose rule waits for a person is listed to the agent, but each call is refused at once and asked here: the
 //! first call opens a request in the agent's person's name and tells who may decide it (owners, admins and the
 //! server's stewards, never the person who asked); the same call again joins it. Once a person approves it, the
-//! agent's next try passes: once for that exact call, or for a while for the tool. A service agent has nobody to ask
+//! agent's next try passes: once for that exact call, or for a while for the tool. An agent identity has nobody to ask
 //! for it. An owner's or admin's own agents need no approval at all.
 
 mod common;
@@ -238,7 +238,7 @@ async fn an_ask_nobody_answered_ends_on_its_own_and_its_person_hears() {
 }
 
 #[tokio::test]
-async fn a_service_agent_has_nobody_to_ask_for_it() {
+async fn a_agent_identity_has_nobody_to_ask_for_it() {
     let w = world().await;
     let x = workspace(&w, "service").await;
     let ci = agent(&w, x.id, "ci", None).await;

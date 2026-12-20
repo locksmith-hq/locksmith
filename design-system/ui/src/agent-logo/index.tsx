@@ -27,10 +27,10 @@ export interface AgentLogoProps extends Omit<ComponentProps<"span">, "children">
    */
   name?: string | null | undefined;
   /**
-   * What the agent is, for the plain icon when there is no logo: a user's agent (a bot) or a service (a server).
+   * What the agent is, for the plain icon when there is no logo: a user's agent (a bot) or an agent identity (a server).
    * @default "person"
    */
-  type?: "person" | "service";
+  type?: "person" | "agent_identity";
   /**
    * Width and height of the tile in pixels; the mark is drawn a little smaller inside it.
    * @default 32
@@ -44,7 +44,7 @@ export function AgentLogo({ logo, name, type = "person", size = 32, className, s
   const id = isAgentLogo(logo) ? logo : agentLogoFor(logo, name);
   const known = isAgentLogo(id) ? AGENT_LOGOS[id] : null;
   const inner = Math.round(size * 0.6);
-  const Plain = type === "service" ? Server : Bot;
+  const Plain = type === "agent_identity" ? Server : Bot;
   return (
     <span
       aria-hidden

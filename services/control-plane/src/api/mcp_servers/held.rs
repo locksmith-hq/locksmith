@@ -9,7 +9,7 @@
 //! * `waiting`: a request is open for a person to decide. The first held call opens it (the agent's person asks), and
 //!   the same call again while it is open joins it. The people who may decide are told (`mcp.request_opened`).
 //! * `denied`: a person denied this call in the last hour.
-//! * `no_approver`: the agent is a service agent, with no person to ask for it.
+//! * `no_approver`: the agent is an agent identity, with no person to ask for it.
 //! * `hidden`: the tool is not the agent's to call any more.
 //! * `busy`: the agent has too many requests open already.
 //!
@@ -205,7 +205,7 @@ pub async fn held_call(
                     }
                     return Ok(answer(HeldOutcome::Pass, None));
                 }
-                // A service agent has nobody to ask for it.
+                // An agent identity has nobody to ask for it.
                 let Some(person) = caller.person else {
                     return Ok(answer(HeldOutcome::NoApprover, None));
                 };

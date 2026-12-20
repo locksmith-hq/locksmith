@@ -102,7 +102,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     id: p.name,
     platform: (
       <span className="flex min-w-0 items-center gap-2.5">
-        <AgentLogo logo={platformLogo(p.issuer)} type="service" size={28} />
+        <AgentLogo logo={platformLogo(p.issuer)} type="agent_identity" size={28} />
         <span className="grid min-w-0 gap-0.5">
           <span className="strong truncate">{p.name}</span>
           <span className="small mono truncate text-muted-foreground" title={p.issuer}>

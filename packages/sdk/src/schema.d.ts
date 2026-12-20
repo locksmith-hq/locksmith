@@ -1062,7 +1062,7 @@ export interface paths {
         /** List agents */
         get: operations["list_agents"];
         put?: never;
-        /** Register a service agent; returns its enrollment secret once. Workspace owners and admins. */
+        /** Register an agent identity; returns its enrollment secret once. Workspace owners and admins. */
         post: operations["create_agent"];
         delete?: never;
         options?: never;
@@ -2774,8 +2774,8 @@ export interface paths {
         /** How long an MCP client's agent sign-in lasts */
         get: operations["get_agent_sign_in"];
         /**
-         * Set how long an MCP client's agent sign-in lasts, its idle sign-out and the service secret length
-         * @description Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `service_credential_days` applies to secrets made or rotated from now on.
+         * Set how long an MCP client's agent sign-in lasts, its idle sign-out and the agent identity secret length
+         * @description Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `agent_identity_credential_days` applies to secrets made or rotated from now on.
          */
         put: operations["set_agent_sign_in"];
         post?: never;
@@ -2947,7 +2947,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a member, or leave
-         * @description Also deletes the agents the person connected in this workspace, with their sessions and grants. Service agents they registered stay with the workspace.
+         * @description Also deletes the agents the person connected in this workspace, with their sessions and grants. Agent identities they registered stay with the workspace.
          */
         delete: operations["remove_member"];
         options?: never;
@@ -4122,7 +4122,7 @@ export interface components {
              */
             pass_until?: string | null;
             preview: components["schemas"]["CallPreview"];
-            /** @description The person of a user's agent, who is told the answer; none for a service agent. */
+            /** @description The person of a user's agent, who is told the answer; none for an agent identity. */
             requested_by?: string | null;
             /** @description The key the call would use. */
             secret_id?: string | null;
@@ -4186,7 +4186,7 @@ export interface components {
          * @description Whose agent it is (agent data model v2, DM-1).
          * @enum {string}
          */
-        AgentKind: "user" | "service" | "platform";
+        AgentKind: "user" | "agent_identity" | "platform";
         /** @description A limits document. */
         AgentLimits: {
             rules: components["schemas"]["LimitRule"][];
@@ -4328,6 +4328,13 @@ export interface components {
         AgentSignIn: {
             /**
              * Format: int32
+             * @description Days an agent identity's enrollment secret lasts from when it was made; rotating it renews it.
+             */
+            agent_identity_credential_days: number;
+            /** @description The lengths a workspace may pick: 90, 180, 365 or 730. */
+            agent_identity_credential_presets: number[];
+            /**
+             * Format: int32
              * @description Days an MCP client's agent sign-in lasts, counted from the sign-in.
              */
             days: number;
@@ -4347,13 +4354,6 @@ export interface components {
              * @description Days before the end that the agent's person is told.
              */
             remind_days: number;
-            /**
-             * Format: int32
-             * @description Days a service agent's enrollment secret lasts from when it was made; rotating it renews it.
-             */
-            service_credential_days: number;
-            /** @description The lengths a workspace may pick: 90, 180, 365 or 730. */
-            service_credential_presets: number[];
         };
         /**
          * @description A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer
@@ -4391,7 +4391,7 @@ export interface components {
             items: components["schemas"]["AgentToolSetting"][];
         };
         /** @enum {string} */
-        AgentType: "person" | "service";
+        AgentType: "person" | "agent_identity";
         /** @description One announcement, as a user sees it. */
         Announcement: {
             /** @description Plain text; a blank line starts a new paragraph. */
@@ -5830,12 +5830,12 @@ export interface components {
             revoked_at?: string | null;
         };
         /**
-         * @description A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+         * @description A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`
          *     hides everything: no access until an admin opens it.
          */
         McpDefaultAccess: {
             /** @description Agents that run for the workspace with no person behind them. */
-            service_agents: components["schemas"]["McpTierDefaults"];
+            agent_identities: components["schemas"]["McpTierDefaults"];
             /** @description Agents a person connected (Claude Code, Cursor and the like). */
             user_agents: components["schemas"]["McpTierDefaults"];
         };
@@ -5875,7 +5875,7 @@ export interface components {
         McpMapAgent: {
             agent_id: string;
             name: string;
-            /** @description The person who connected it; `null` for a service agent. */
+            /** @description The person who connected it; `null` for an agent identity. */
             person_id: string | null;
         };
         /** @description What one agent gets on one server, counted by tool. */
@@ -6336,7 +6336,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months
-             *     for a service agent while the workspace's `service_grants_expire` policy is on (GP-7).
+             *     for an agent identity while the workspace's `agent_identity_grants_expire` policy is on (GP-7).
              */
             expires_at?: string | null;
             /** @description Defaults to `relay`. */
@@ -6395,6 +6395,11 @@ export interface components {
         NewAgentSignIn: {
             /**
              * Format: int32
+             * @description 90, 180, 365 or 730.
+             */
+            agent_identity_credential_days?: number | null;
+            /**
+             * Format: int32
              * @description 30, 60, 90, 180 or 365.
              */
             days?: number | null;
@@ -6403,11 +6408,6 @@ export interface components {
              * @description 14, 30, 60 or 90; 0 turns idle sign-out off.
              */
             idle_days?: number | null;
-            /**
-             * Format: int32
-             * @description 90, 180, 365 or 730.
-             */
-            service_credential_days?: number | null;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
@@ -6513,8 +6513,8 @@ export interface components {
             can_write?: boolean;
             /**
              * Format: date-time
-             * @description Optional end (RFC 3339, in the future). Omit to keep it until removed; a service agent's grant then lasts
-             *     six months while `service_grants_expire` is on.
+             * @description Optional end (RFC 3339, in the future). Omit to keep it until removed; an agent identity's grant then lasts
+             *     six months while `agent_identity_grants_expire` is on.
              */
             expires_at?: string | null;
             /** @description Why, for the record (at most 256 characters). */
@@ -7201,7 +7201,7 @@ export interface components {
                  */
                 pass_until?: string | null;
                 preview: components["schemas"]["CallPreview"];
-                /** @description The person of a user's agent, who is told the answer; none for a service agent. */
+                /** @description The person of a user's agent, who is told the answer; none for an agent identity. */
                 requested_by?: string | null;
                 /** @description The key the call would use. */
                 secret_id?: string | null;
@@ -7594,7 +7594,7 @@ export interface components {
          * @description A built-in policy.
          * @enum {string}
          */
-        PolicyKey: "protect_production" | "service_grants_expire";
+        PolicyKey: "protect_production" | "agent_identity_grants_expire";
         /** @description The JSON body of an error response. */
         Problem: {
             detail?: string | null;
@@ -8368,7 +8368,7 @@ export interface components {
             version: number;
         };
         /** @enum {string} */
-        SubjectKind: "everyone" | "user_agents" | "service_agents" | "user" | "group" | "project" | "agent";
+        SubjectKind: "everyone" | "user_agents" | "agent_identities" | "user" | "group" | "project" | "agent";
         Sync: {
             /**
              * Format: int32

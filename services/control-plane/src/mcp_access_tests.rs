@@ -28,7 +28,7 @@ fn user_agent() -> Caller {
     }
 }
 
-fn service_agent() -> Caller {
+fn agent_identity() -> Caller {
     Caller {
         agent: id(AGENT),
         person: None,
@@ -94,7 +94,7 @@ fn server_off_hides_everything() {
 fn everyone_allow_allows() {
     let r = [rule(1, Subject::Everyone, Tools::All, Effect::Allow)];
     assert_eq!(
-        d(&service_agent(), &r, &tool("x", Risk::Unreviewed)),
+        d(&agent_identity(), &r, &tool("x", Risk::Unreviewed)),
         Decision::Allow {
             rule: Some(id(101))
         }
@@ -113,7 +113,7 @@ fn deny_wins_over_a_more_specific_allow() {
         rule(2, Subject::Everyone, named(&["drop"]), Effect::Deny),
     ];
     assert_eq!(
-        d(&service_agent(), &r, &tool("drop", Risk::Destructive)),
+        d(&agent_identity(), &r, &tool("drop", Risk::Destructive)),
         Decision::Hide {
             reason: HideReason::Denied,
             rule: Some(id(102))
@@ -152,7 +152,7 @@ fn within_a_level_named_beats_risk_beats_all() {
         rule(2, Subject::Everyone, named(&["read_issue"]), Effect::Allow),
     ];
     assert_eq!(
-        d(&service_agent(), &r, &tool("read_issue", Risk::Read)),
+        d(&agent_identity(), &r, &tool("read_issue", Risk::Read)),
         Decision::Allow {
             rule: Some(id(102))
         }
@@ -162,13 +162,13 @@ fn within_a_level_named_beats_risk_beats_all() {
         rule(2, Subject::Everyone, Tools::UpTo(Risk::Read), Effect::Allow),
     ];
     assert_eq!(
-        d(&service_agent(), &r, &tool("get", Risk::Read)),
+        d(&agent_identity(), &r, &tool("get", Risk::Read)),
         Decision::Allow {
             rule: Some(id(102))
         }
     );
     assert_eq!(
-        d(&service_agent(), &r, &tool("put", Risk::Write)),
+        d(&agent_identity(), &r, &tool("put", Risk::Write)),
         Decision::Approve {
             rule: Some(id(101))
         }
@@ -203,14 +203,14 @@ fn risk_rules_never_cover_unreviewed_tools() {
         Effect::Allow,
     )];
     assert_eq!(
-        d(&service_agent(), &r, &tool("new", Risk::Unreviewed)),
+        d(&agent_identity(), &r, &tool("new", Risk::Unreviewed)),
         Decision::Hide {
             reason: HideReason::NoRule,
             rule: None
         }
     );
     assert_eq!(
-        d(&service_agent(), &r, &tool("old", Risk::Destructive)),
+        d(&agent_identity(), &r, &tool("old", Risk::Destructive)),
         Decision::Allow {
             rule: Some(id(101))
         }
@@ -222,12 +222,12 @@ fn expired_rules_do_not_count() {
     let mut r = rule(1, Subject::Everyone, Tools::All, Effect::Allow);
     r.expires_at = Some(now() - Duration::seconds(1));
     assert!(matches!(
-        d(&service_agent(), &[r.clone()], &tool("x", Risk::Read)),
+        d(&agent_identity(), &[r.clone()], &tool("x", Risk::Read)),
         Decision::Hide { .. }
     ));
     r.expires_at = Some(now() + Duration::seconds(1));
     assert!(matches!(
-        d(&service_agent(), &[r], &tool("x", Risk::Read)),
+        d(&agent_identity(), &[r], &tool("x", Risk::Read)),
         Decision::Allow { .. }
     ));
 }
@@ -242,7 +242,7 @@ fn subjects_match_only_their_agents() {
         manager: false,
     };
     for s in [
-        Subject::ServiceAgents,
+        Subject::AgentIdentities,
         Subject::User(id(PERSON)),
         Subject::Group(id(GROUP)),
         Subject::Project(id(PROJECT)),
@@ -260,7 +260,7 @@ fn subjects_match_only_their_agents() {
         Decision::Allow { .. }
     ));
     assert!(matches!(
-        d(&service_agent(), &r, &tool("x", Risk::Read)),
+        d(&agent_identity(), &r, &tool("x", Risk::Read)),
         Decision::Hide { .. }
     ));
 }
@@ -304,13 +304,13 @@ fn a_user_agents_own_rule_narrows_but_never_widens() {
 }
 
 #[test]
-fn a_service_agents_own_rule_is_the_most_specific() {
+fn a_agent_identities_own_rule_is_the_most_specific() {
     let r = [
         rule(1, Subject::Everyone, Tools::All, Effect::Approve),
         rule(2, Subject::Agent(id(AGENT)), Tools::All, Effect::Allow),
     ];
     assert_eq!(
-        d(&service_agent(), &r, &tool("x", Risk::Read)),
+        d(&agent_identity(), &r, &tool("x", Risk::Read)),
         Decision::Allow {
             rule: Some(id(102))
         }
@@ -320,10 +320,10 @@ fn a_service_agents_own_rule_is_the_most_specific() {
 #[test]
 fn reachable_needs_an_allow_or_approve_for_this_agent() {
     let deny = [rule(1, Subject::Everyone, Tools::All, Effect::Deny)];
-    assert!(!reachable(&service_agent(), true, &deny, now()));
+    assert!(!reachable(&agent_identity(), true, &deny, now()));
     let allow = [rule(1, Subject::Everyone, named(&["a"]), Effect::Approve)];
-    assert!(reachable(&service_agent(), true, &allow, now()));
-    assert!(!reachable(&service_agent(), false, &allow, now()));
+    assert!(reachable(&agent_identity(), true, &allow, now()));
+    assert!(!reachable(&agent_identity(), false, &allow, now()));
 }
 
 #[test]
@@ -392,9 +392,9 @@ fn an_owner_or_admin_agent_skips_approval_only_with_approvals_on() {
         for_caller(approve, &manager, false),
         Decision::Hide { .. }
     ));
-    // A member's agent and a service agent still wait.
+    // A member's agent and an agent identity still wait.
     assert_eq!(for_caller(approve, &user_agent(), true), approve);
-    let mut service = service_agent();
+    let mut service = agent_identity();
     service.manager = true;
     assert_eq!(for_caller(approve, &service, true), approve);
 }
@@ -410,14 +410,14 @@ fn open_reads() -> Defaults {
             write: DefaultEffect::Approve,
             destructive: DefaultEffect::Hide,
         },
-        service_agents: TierDefaults::default(),
+        agent_identities: TierDefaults::default(),
     }
 }
 
 #[test]
 fn defaults_decide_by_caller_kind_and_risk() {
     let defaults = open_reads();
-    let (u, s) = (user_agent(), service_agent());
+    let (u, s) = (user_agent(), agent_identity());
     let (read, write, wipe) = (
         tool("read", Risk::Read),
         tool("send", Risk::Write),
@@ -438,7 +438,7 @@ fn defaults_decide_by_caller_kind_and_risk() {
             rule: None
         }
     );
-    // Service agents have their own defaults: here nothing is open for them.
+    // Agent identities have their own defaults: here nothing is open for them.
     assert!(matches!(
         dw(&s, &defaults, &[], &read),
         Decision::Hide { .. }
@@ -453,7 +453,7 @@ fn defaults_never_open_an_unreviewed_tool() {
             write: DefaultEffect::Allow,
             destructive: DefaultEffect::Allow,
         },
-        service_agents: TierDefaults::default(),
+        agent_identities: TierDefaults::default(),
     };
     let new = tool("new", Risk::Unreviewed);
     assert!(matches!(
@@ -495,7 +495,7 @@ fn changing_the_defaults_never_changes_what_an_exception_says() {
             write: DefaultEffect::Hide,
             destructive: DefaultEffect::Hide,
         },
-        service_agents: TierDefaults::default(),
+        agent_identities: TierDefaults::default(),
     };
     for defaults in [shut, open_reads(), open] {
         assert_eq!(
@@ -575,7 +575,7 @@ fn open_defaults_make_the_server_reachable() {
     assert!(!reachable_with(&u, true, &Defaults::default(), &[], now()));
     assert!(reachable_with(&u, true, &open_reads(), &[], now()));
     assert!(!reachable_with(
-        &service_agent(),
+        &agent_identity(),
         true,
         &open_reads(),
         &[],

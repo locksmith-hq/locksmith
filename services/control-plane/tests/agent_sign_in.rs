@@ -57,7 +57,7 @@ async fn owners_and_admins_pick_a_standard_period_and_nothing_else() {
         json!({
             "days": 90, "presets": [30, 60, 90, 180, 365], "default_days": 90, "remind_days": 7,
             "idle_days": 30, "idle_presets": [14, 30, 60, 90],
-            "service_credential_days": 365, "service_credential_presets": [90, 180, 365, 730],
+            "agent_identity_credential_days": 365, "agent_identity_credential_presets": [90, 180, 365, 730],
         })
     );
 
@@ -102,16 +102,16 @@ async fn owners_and_admins_pick_a_standard_period_and_nothing_else() {
 /// Agent data model v2, slice V2b: idle sign-out (14, 30, 60, 90 or off) and the service secret length (90, 180, 365
 /// or 730), each set on its own, audited, and the other fields kept.
 #[tokio::test]
-async fn idle_sign_out_and_service_secret_length_take_standard_values() {
+async fn idle_sign_out_and_agent_identity_secret_length_take_standard_values() {
     let w = world().await;
     let x = workspace(&w, "limits").await;
     member(&w, x.id, "adam", "admin").await;
     for body in [
         json!({ "idle_days": 7 }),
         json!({ "idle_days": 365 }),
-        json!({ "service_credential_days": 30 }),
-        json!({ "service_credential_days": 0 }),
-        json!({ "service_credential_days": 1000 }),
+        json!({ "agent_identity_credential_days": 30 }),
+        json!({ "agent_identity_credential_days": 0 }),
+        json!({ "agent_identity_credential_days": 1000 }),
     ] {
         let r = as_in(&w, "adam", x.id).put(SETTING, body.clone()).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}: {:?}", r.body);
@@ -128,13 +128,13 @@ async fn idle_sign_out_and_service_secret_length_take_standard_values() {
     let r = as_in(&w, "adam", x.id)
         .put(
             SETTING,
-            json!({ "idle_days": 14, "service_credential_days": 90 }),
+            json!({ "idle_days": 14, "agent_identity_credential_days": 90 }),
         )
         .await
         .expect(StatusCode::OK)
         .body;
     assert_eq!(r["idle_days"], 14);
-    assert_eq!(r["service_credential_days"], 90);
+    assert_eq!(r["agent_identity_credential_days"], 90);
     let ledger = w.ledger(x.id).await;
     let count = |k: &str| ledger.iter().filter(|e| e.0 == k).count();
     assert_eq!(count("org.agent_idle_changed"), 2);

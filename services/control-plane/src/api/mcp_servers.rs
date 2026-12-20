@@ -365,7 +365,7 @@ macro_rules! server_columns {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
          disconnected_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
-         default_service_read, default_service_write, default_service_destructive, input_forms, input_links, \
+         default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive, input_forms, input_links, \
          input_link_domains, dynamic_skills"
     };
 }
@@ -430,10 +430,10 @@ fn defaults_from_row(r: &PgRow) -> Result<Defaults, ApiError> {
             write: one("default_user_write")?,
             destructive: one("default_user_destructive")?,
         },
-        service_agents: TierDefaults {
-            read: one("default_service_read")?,
-            write: one("default_service_write")?,
-            destructive: one("default_service_destructive")?,
+        agent_identities: TierDefaults {
+            read: one("default_agent_identity_read")?,
+            write: one("default_agent_identity_write")?,
+            destructive: one("default_agent_identity_destructive")?,
         },
     })
 }
@@ -444,9 +444,9 @@ fn default_columns(d: &Defaults) -> [&'static str; 6] {
         d.user_agents.read.as_str(),
         d.user_agents.write.as_str(),
         d.user_agents.destructive.as_str(),
-        d.service_agents.read.as_str(),
-        d.service_agents.write.as_str(),
-        d.service_agents.destructive.as_str(),
+        d.agent_identities.read.as_str(),
+        d.agent_identities.write.as_str(),
+        d.agent_identities.destructive.as_str(),
     ]
 }
 
@@ -984,7 +984,7 @@ pub async fn create(
                     "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
                      secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by, \
                      check_outcome, checked_at, default_user_read, default_user_write, default_user_destructive, \
-                     default_service_read, default_service_write, default_service_destructive) \
+                     default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ok', now(), \
                      $16, $17, $18, $19, $20, $21) \
                      ON CONFLICT DO NOTHING RETURNING ",
@@ -1405,9 +1405,9 @@ pub async fn update(
                      default_user_read = coalesce($12, default_user_read), \
                      default_user_write = coalesce($13, default_user_write), \
                      default_user_destructive = coalesce($14, default_user_destructive), \
-                     default_service_read = coalesce($15, default_service_read), \
-                     default_service_write = coalesce($16, default_service_write), \
-                     default_service_destructive = coalesce($17, default_service_destructive), \
+                     default_agent_identity_read = coalesce($15, default_agent_identity_read), \
+                     default_agent_identity_write = coalesce($16, default_agent_identity_write), \
+                     default_agent_identity_destructive = coalesce($17, default_agent_identity_destructive), \
                      input_forms = coalesce($18, input_forms), \
                      input_links = coalesce($19, input_links), \
                      input_link_domains = coalesce($20, input_link_domains), \
@@ -1817,7 +1817,7 @@ pub enum SubjectKind {
     /// Every agent a person connected.
     UserAgents,
     /// Every agent no person connected.
-    ServiceAgents,
+    AgentIdentities,
     /// The agents one person connected.
     User,
     /// The agents of a group's members (Team plan).
@@ -1833,7 +1833,7 @@ impl SubjectKind {
         match self {
             Self::Everyone => "everyone",
             Self::UserAgents => "user_agents",
-            Self::ServiceAgents => "service_agents",
+            Self::AgentIdentities => "agent_identities",
             Self::User => "user",
             Self::Group => "group",
             Self::Project => "project",
@@ -1845,7 +1845,7 @@ impl SubjectKind {
         [
             Self::Everyone,
             Self::UserAgents,
-            Self::ServiceAgents,
+            Self::AgentIdentities,
             Self::User,
             Self::Group,
             Self::Project,
@@ -2104,7 +2104,7 @@ fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiErr
     let subject = match rule.subject_kind {
         SubjectKind::Everyone => Subject::Everyone,
         SubjectKind::UserAgents => Subject::UserAgents,
-        SubjectKind::ServiceAgents => Subject::ServiceAgents,
+        SubjectKind::AgentIdentities => Subject::AgentIdentities,
         SubjectKind::User => Subject::User(id()?),
         SubjectKind::Group => Subject::Group(id()?),
         SubjectKind::Project => Subject::Project(id()?),
@@ -3995,7 +3995,7 @@ pub struct MapQuery {
 pub struct McpMapAgent {
     pub agent_id: Uuid,
     pub name: String,
-    /// The person who connected it; `null` for a service agent.
+    /// The person who connected it; `null` for an agent identity.
     #[schema(required = true)]
     pub person_id: Option<Uuid>,
 }

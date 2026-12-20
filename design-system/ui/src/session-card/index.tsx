@@ -7,10 +7,10 @@ export interface SessionCardProps extends Omit<ComponentProps<"button">, "title"
   /** The agent's product mark (`AgentLogo`'s `logo`): `claude`, `cursor`, `openai`... */
   logo?: string | null | undefined;
   /**
-   * A user's agent or a service, for the plain icon when there is no logo.
+   * A user's agent or an agent identity, for the plain icon when there is no logo.
    * @default "person"
    */
-  agentType?: "person" | "service";
+  agentType?: "person" | "agent_identity";
   /** The agent's name. */
   name: ReactNode;
   /** A short id or note after the name, in mono: the session's token id. */

@@ -4086,7 +4086,7 @@ function AgentProfileFacts({ p, part }: { p: AgentProfile; part: "about" | "acti
       "Type",
       p.type === "person"
         ? `A user's agent: it acts with ${p.person?.email ?? "their"} access`
-        : "Service agent: it has only the grants given to it",
+        : "Agent identity: it has only the grants given to it",
     ],
     [
       "Signs in with",
@@ -4460,7 +4460,7 @@ export function Agents({ db }: { db: Db }) {
   const shown = db.agents.filter((a) => {
     const pick = (k: string, v: string) => !filters[k]?.length || filters[k]!.includes(v);
     if (!pick("person", personOf(a))) return false;
-    if (!pick("type", a.profile?.type === "person" ? AGENT_TYPE.person : "Service")) return false;
+    if (!pick("type", a.profile?.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity)) return false;
     if (!pick("client", a.profile?.product || "Unknown")) return false;
     if (!pick("status", statusOf(a))) return false;
     if (!q) return true;
@@ -4484,7 +4484,7 @@ export function Agents({ db }: { db: Db }) {
               onChange={setFilters}
               filters={[
                 { key: "person", label: "User", options: options(personOf) },
-                { key: "type", label: "Agent", options: [AGENT_TYPE.person, "Service"] },
+                { key: "type", label: "Agent", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
                 { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
                 { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
               ]}
@@ -4564,7 +4564,7 @@ export function Agents({ db }: { db: Db }) {
                     aria-haspopup="dialog"
                     onClick={() => setOpen(a.name)}
                   >
-                    <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} />
+                    <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "agent_identity"} />
                     <span className="grid min-w-0 gap-0.5">
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <AgentName
@@ -4575,7 +4575,7 @@ export function Agents({ db }: { db: Db }) {
                         {isLiveAgent(a.name) && <LiveDot label="Has a live session" className="shrink-0" />}
                         {a.profile && (
                           <Badge variant="secondary" className="shrink-0">
-                            {a.profile.type === "person" ? AGENT_TYPE.person : "Service"}
+                            {a.profile.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity}
                           </Badge>
                         )}
                         {b && (
@@ -4616,13 +4616,15 @@ export function Agents({ db }: { db: Db }) {
             <>
               <SheetHeader className="border-b border-border">
                 <div className="flex min-w-0 items-center gap-3">
-                  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "service"} size={40} />
+                  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "agent_identity"} size={40} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SheetTitle className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <AgentName name={a.name} agent={a} />
                       {isLiveAgent(a.name) && <LiveDot label="Has a live session" className="shrink-0" />}
                       {a.profile && (
-                        <Badge variant="secondary">{a.profile.type === "person" ? AGENT_TYPE.person : "Service"}</Badge>
+                        <Badge variant="secondary">
+                          {a.profile.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity}
+                        </Badge>
                       )}
                       {blockOf(a) && <Badge variant="destructive">Blocked</Badge>}
                     </SheetTitle>

@@ -213,7 +213,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
 ///   server its stewards, but none of the people who asked.
 /// * `mcp.request_decided`: the people who asked (the requester and everyone who joined).
 /// * `agent.sign_in_ending`: the person who connected the agent.
-/// * `agent.approval_requested`: a user's agent's person; for a service agent, owners and admins.
+/// * `agent.approval_requested`: a user's agent's person; for an agent identity, owners and admins.
 /// * `agent.approval_decided`: a user's agent's person.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -277,7 +277,7 @@ async fn scoped_audience(
             };
             match (kind, person) {
                 (_, Some(person)) => vec![person],
-                // A service agent's ask goes to the people who manage the workspace.
+                // An agent identity's ask goes to the people who manage the workspace.
                 (Kind::AgentApprovalRequested, None) => owners_and_admins.to_vec(),
                 _ => Vec::new(),
             }

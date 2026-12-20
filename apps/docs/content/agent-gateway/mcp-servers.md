@@ -96,7 +96,7 @@ parts.
 
 | Part | Choices |
 |---|---|
-| Who | Every agent; agents people connected; service agents; one person's agents; a group's agents (Team plan); a project's agents; one agent |
+| Who | Every agent; agents people connected; agent identities; one person's agents; a group's agents (Team plan); a project's agents; one agent |
 | Which tools | All tools, including ones the server adds later; every reviewed tool up to a risk; named tools |
 | Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (Enterprise plan; on other plans a held call is refused); **Deny**: the tool is hidden |
 
@@ -110,7 +110,7 @@ For one agent and one tool:
 2. A tool that no live rule covers for the agent is hidden.
 3. Any deny that covers it hides it, whatever else matches.
 4. Otherwise the most specific level with a covering rule decides: the agent itself, then its person, then a group or
-   project, then agents people connected or service agents, then every agent.
+   project, then agents people connected or agent identities, then every agent.
 5. Within that level, a rule that names the tool beats a risk rule, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
 
@@ -141,7 +141,7 @@ The agent's person is told the answer. The agent tries the call again, and the g
 approved. An agent can have at most 20 requests open at once.
 
 Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
-runs for them. A service agent has no person to ask for it, so its held call is refused.
+runs for them. An agent identity has no person to ask for it, so its held call is refused.
 
 When the agent's client can open links (MCP 2026-07-28 or later), the held call shows its user a link to the request
 instead, once. Coming back while the request still waits gets the plain answer above.

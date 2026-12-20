@@ -3,14 +3,14 @@
 //!
 //! A policy is a built-in rule with a stable key. Every policy ships on; a workspace owner can
 //! turn one off for the workspace (`policy_settings`). The answers here are the one place the API
-//! decides them, for people, their agents and service agents alike:
+//! decides them, for people, their agents and agent identities alike:
 //!
 //! * `protect_production`: people and their agents do not use or write secrets in
 //!   production-tagged environments. The workspace's owners and admins and the project's admins
 //!   are exempt; anyone else needs production access on the project (`production_access`), given
 //!   by one of them, to them or to one of their groups. A person's access applies to all of that
 //!   person's agents.
-//! * `service_grants_expire`: a grant to a service agent that names no expiry expires after six
+//! * `agent_identity_grants_expire`: a grant to an agent identity that names no expiry expires after six
 //!   months.
 //!
 //! Locked rules are not policies and cannot be turned off: agents never receive values, an agent
@@ -36,7 +36,7 @@ use crate::project_access::{
 /// Who the ledger names for a grant the policies added or removed.
 pub const POLICY_ACTOR: Actor = Actor::Service(Code::new("policy"));
 
-/// How long a service agent's grant lasts when it names no expiry (GP-7).
+/// How long an agent identity's grant lasts when it names no expiry (GP-7).
 pub const SERVICE_GRANT_LIFETIME: &str = "6 months";
 
 /// A built-in policy.
@@ -44,16 +44,19 @@ pub const SERVICE_GRANT_LIFETIME: &str = "6 months";
 #[serde(rename_all = "snake_case")]
 pub enum PolicyKey {
     ProtectProduction,
-    ServiceGrantsExpire,
+    AgentIdentityGrantsExpire,
 }
 
 impl PolicyKey {
-    pub const ALL: [PolicyKey; 2] = [PolicyKey::ProtectProduction, PolicyKey::ServiceGrantsExpire];
+    pub const ALL: [PolicyKey; 2] = [
+        PolicyKey::ProtectProduction,
+        PolicyKey::AgentIdentityGrantsExpire,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             PolicyKey::ProtectProduction => "protect_production",
-            PolicyKey::ServiceGrantsExpire => "service_grants_expire",
+            PolicyKey::AgentIdentityGrantsExpire => "agent_identity_grants_expire",
         }
     }
 
@@ -65,7 +68,7 @@ impl PolicyKey {
     pub fn code(self) -> Code {
         match self {
             PolicyKey::ProtectProduction => Code::new("protect_production"),
-            PolicyKey::ServiceGrantsExpire => Code::new("service_grants_expire"),
+            PolicyKey::AgentIdentityGrantsExpire => Code::new("agent_identity_grants_expire"),
         }
     }
 }
@@ -422,7 +425,7 @@ pub async fn usable_secrets(c: &mut PgConnection, access: &Access) -> Result<Vec
 }
 
 /// The person behind an agent and whether the agent follows that person's access: `None` for a
-/// service agent (enrolled, not connected by a person).
+/// agent identity (enrolled, not connected by a person).
 pub async fn agent_person(
     c: &mut PgConnection,
     agent_id: Uuid,
@@ -459,7 +462,7 @@ pub async fn person_caller(
     Ok(None)
 }
 
-/// What a user's agent may reach now (GP-2, agent data model v2 DM-3): `None` for a service agent, whose own grants
+/// What a user's agent may reach now (GP-2, agent data model v2 DM-3): `None` for an agent identity, whose own grants
 /// decide. For a user's agent, the secrets its user may use now (none once the user has left) and whether it follows
 /// its user: an agent that follows gets relay use of every one of them, computed when it is read and never copied; an
 /// agent narrowed to some keys keeps only its own grants, and those too only while its user may use them.
@@ -537,7 +540,7 @@ pub async fn narrow_to_own_grants(
 }
 
 /// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
-/// Someone who does not manage a project may give a service agent keys, or a whole environment, that are not in
+/// Someone who does not manage a project may give an agent identity keys, or a whole environment, that are not in
 /// production; once the environment is tagged production, or `protect_production` is switched on, those grants would
 /// keep relaying production values. Runs when either happens: `environment` names the newly tagged environment, or
 /// `None` covers every production environment. Only while `protect_production` is on; a grant whose giver is unknown

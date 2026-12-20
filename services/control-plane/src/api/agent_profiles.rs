@@ -27,11 +27,12 @@ use crate::problem::ApiError;
 const MAX_LISTED: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum AgentType {
     /// A person connected it from an MCP client and it acts with their access.
     Person,
-    Service,
+    /// An agent identity: its own credential, no user behind it.
+    AgentIdentity,
 }
 
 /// How an agent signs in.
@@ -229,7 +230,7 @@ fn profile(
         r#type: if person.is_some() {
             AgentType::Person
         } else {
-            AgentType::Service
+            AgentType::AgentIdentity
         },
         credential,
         person: person.map(|user_id| {

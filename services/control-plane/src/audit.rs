@@ -747,7 +747,7 @@ pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     )
 }
 
-/// `org.credential_days_changed`: how many days a service agent's enrollment secret lasts.
+/// `org.credential_days_changed`: how many days an agent identity's enrollment secret lasts.
 pub fn org_credential_days_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     admin(
         kind::ORG_CREDENTIAL_DAYS_CHANGED,

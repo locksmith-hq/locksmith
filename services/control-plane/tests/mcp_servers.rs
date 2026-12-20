@@ -1451,7 +1451,7 @@ async fn a_tool_that_changed_waits_for_a_person_under_a_named_or_all_tools_allow
         &w,
         x.id,
         server,
-        json!({ "subject_kind": "service_agents", "tools": "named", "tool_names": ["send_email"],
+        json!({ "subject_kind": "agent_identities", "tools": "named", "tool_names": ["send_email"],
                 "effect": "allow" }),
     )
     .await;
@@ -1691,12 +1691,12 @@ async fn defaults_decide_what_no_exception_covers_and_a_preview_shows_a_change_b
     assert_eq!(
         shut["default_access"],
         json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
-                "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } })
+                "agent_identities": { "read": "hide", "write": "hide", "destructive": "hide" } })
     );
 
     // Before saving, the preview shows what opening reads for people's agents would do: bobs gains read_x.
     let open = json!({ "user_agents": { "read": "allow", "write": "hide", "destructive": "hide" },
-                       "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } });
+                       "agent_identities": { "read": "hide", "write": "hide", "destructive": "hide" } });
     let preview = as_in(&w, "olga", x.id)
         .post(
             &format!("{path}/access-preview"),
@@ -1740,7 +1740,7 @@ async fn defaults_decide_what_no_exception_covers_and_a_preview_shows_a_change_b
             ("new_z".to_owned(), hidden("no_rule")),
         ])
     );
-    // Service agents follow their own defaults.
+    // Agent identities follow their own defaults.
     let svc = decisions(&w, x.id, server, ci, tools.clone()).await;
     assert_eq!(svc["reachable"], false);
 
@@ -1762,7 +1762,7 @@ async fn defaults_decide_what_no_exception_covers_and_a_preview_shows_a_change_b
     for defaults in [
         open.clone(),
         json!({ "user_agents": { "read": "hide", "write": "hide", "destructive": "hide" },
-                                            "service_agents": { "read": "hide", "write": "hide", "destructive": "hide" } }),
+                                            "agent_identities": { "read": "hide", "write": "hide", "destructive": "hide" } }),
     ] {
         as_in(&w, "olga", x.id)
             .patch(&path, json!({ "default_access": defaults }))

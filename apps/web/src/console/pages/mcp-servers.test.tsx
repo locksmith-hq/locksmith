@@ -28,7 +28,7 @@ const server: McpServer = {
   user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   default_access: {
     user_agents: { read: "hide", write: "hide", destructive: "hide" },
-    service_agents: { read: "hide", write: "hide", destructive: "hide" },
+    agent_identities: { read: "hide", write: "hide", destructive: "hide" },
   },
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",

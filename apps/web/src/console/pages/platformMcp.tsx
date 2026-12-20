@@ -28,6 +28,7 @@ import {
   type Tool,
 } from "./platform-store";
 import { isLive, write } from "../live";
+import { ChangeAccess } from "./ChangeAccess";
 import "../settings.css";
 import "./platform.css";
 
@@ -580,6 +581,8 @@ export function AgentTable() {
 function Clients({ say }: { say: PageProps["say"] }) {
   const [clients, setClients] = useClients();
   const [note, setNote] = useState("");
+  const [changing, setChanging] = useState<string>();
+  const editing = clients.find((c) => c.id === changing);
   const drop = (id: string) => {
     const c = clients.find((x) => x.id === id);
     if (!c) return;
@@ -640,6 +643,17 @@ function Clients({ say }: { say: PageProps["say"] }) {
                   <TableCell>{c.as}</TableCell>
                   <TableCell>{ago(c.last)}</TableCell>
                   <TableCell className="num">
+                    {c.access && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`Change access for ${clientLabel(c)}`}
+                        onClick={() => setChanging(c.id)}
+                      >
+                        Change access
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -656,6 +670,40 @@ function Clients({ say }: { say: PageProps["say"] }) {
             </TableBody>
           </Table>
         </div>
+      )}
+      {editing?.access && (
+        <ChangeAccess
+          label={clientLabel(editing)}
+          access={editing.access}
+          onClose={() => setChanging(undefined)}
+          onSave={(levels, places) =>
+            new Promise<void>((resolve, reject) =>
+              write(
+                (r) => r.changeClientAccess(editing.access!.connection, levels, places),
+                () => {
+                  const keep = new Set(places.map((p) => p.environment));
+                  setClients((cs) =>
+                    cs.map((x) =>
+                      x.id === editing.id && x.access
+                        ? {
+                            ...x,
+                            access: {
+                              ...x.access,
+                              levels,
+                              places: x.access.places.filter((p) => keep.has(p.environment)),
+                            },
+                          }
+                        : x,
+                    ),
+                  );
+                  say(`Changed access for ${clientLabel(editing)}`);
+                  resolve();
+                },
+                (message) => reject(new Error(message)),
+              ),
+            )
+          }
+        />
       )}
     </>
   );

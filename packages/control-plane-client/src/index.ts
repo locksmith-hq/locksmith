@@ -222,6 +222,8 @@ export type WorkloadCondition = components["schemas"]["ConditionView"];
 export type McpLayer = components["schemas"]["McpLayer"];
 export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
+export type HubConnection = components["schemas"]["HubConnectionView"];
+export type HubConnectionPatch = components["schemas"]["HubConnectionPatch"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
 export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
@@ -654,6 +656,10 @@ export interface Client {
   deleteGatewayBinding(bindingId: string): Promise<void>;
   /** Revoke a client by its row `id` (not the OAuth `client_id`). Idempotent. */
   revokeMcpClient(id: string): Promise<McpClient>;
+  /** The apps people authorized on the hub MCP: your own, or everyone's for an owner or admin. */
+  listHubConnections(): Promise<HubConnection[]>;
+  /** Narrow (or, for your own, change) what an authorized app may do. */
+  updateHubConnection(id: string, body: HubConnectionPatch): Promise<HubConnection>;
   /** The org's live agent sessions (T8), most recently seen first. */
   listAgentSessions(): Promise<AgentSession[]>;
   /** One session at any age (the session page); a member reads only their own agents' sessions. */
@@ -1468,6 +1474,14 @@ export function createClient(
       run(
         c.POST("/v1/mcp/clients/{client_row_id}/revoke", {
           params: { path: { client_row_id } },
+        }),
+      ),
+    listHubConnections: async () => (await run(c.GET("/v1/mcp/connections"))).items,
+    updateHubConnection: (connection_id, body) =>
+      run(
+        c.PATCH("/v1/mcp/connections/{connection_id}", {
+          params: { path: { connection_id } },
+          body,
         }),
       ),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,

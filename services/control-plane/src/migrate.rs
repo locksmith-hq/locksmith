@@ -602,6 +602,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "org_created_by",
         include_str!("../migrations/0120_org_created_by.sql"),
     ),
+    (
+        121,
+        "account_log",
+        include_str!("../migrations/0121_account_log.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

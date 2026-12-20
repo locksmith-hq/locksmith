@@ -132,6 +132,8 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
         names,
         [
             "access_grants",
+            "account_events",
+            "account_heads",
             "agent_approvals",
             "agent_budget_usage",
             "agent_credentials",
@@ -228,7 +230,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 81);
+    assert_eq!(policies, 83);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns

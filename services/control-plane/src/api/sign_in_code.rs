@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::audit_append;
+use super::account_append;
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
@@ -79,14 +79,7 @@ pub async fn get(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(
-        state.db(),
-        state.code_store(),
-        s.org_id,
-        s.user_id,
-        s.sign_in,
-    )
-    .await?;
+    let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
     Ok(Json(view(&state, &s, code, s.email_code_on)))
 }
 
@@ -153,7 +146,6 @@ async fn send_code(
     match second_step::issue(
         state.db(),
         state.code_store(),
-        s.org_id,
         s.user_id,
         to,
         s.sign_in,
@@ -180,13 +172,9 @@ async fn send_code(
                     "The code could not be sent. Try again in a minute.",
                 ));
             }
-            let event = audit::auth_email_code(
-                ls_audit::kind::AUTH_EMAIL_CODE_SENT,
-                s.user_id,
-                s.org_id,
-                &s.issuer,
-            );
-            audit_append(state, s.org_id, event).await?;
+            let event =
+                audit::auth_email_code(ls_audit::kind::AUTH_EMAIL_CODE_SENT, s.user_id, &s.issuer);
+            account_append(state, s.user_id, event).await?;
             Ok(Json(view(state, s, code, s.email_code_on)))
         }
     }
@@ -222,32 +210,16 @@ pub async fn verify(
         return Err(ApiError::validation("Enter the 6 digits from the email."));
     };
     drop(body);
-    match second_step::check(
-        state.db(),
-        state.code_store(),
-        s.org_id,
-        s.user_id,
-        s.sign_in,
-        code,
-    )
-    .await?
-    {
+    match second_step::check(state.db(), state.code_store(), s.user_id, s.sign_in, code).await? {
         Checked::Proven => {
             let event = audit::auth_email_code(
                 ls_audit::kind::AUTH_EMAIL_CODE_PASSED,
                 s.user_id,
-                s.org_id,
                 &s.issuer,
             );
-            audit_append(&state, s.org_id, event).await?;
-            let code = second_step::state(
-                state.db(),
-                state.code_store(),
-                s.org_id,
-                s.user_id,
-                s.sign_in,
-            )
-            .await?;
+            account_append(&state, s.user_id, event).await?;
+            let code =
+                second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
             Ok(Json(view(&state, &s, code, s.email_code_on)))
         }
         Checked::Wrong { tries_left } => Err(ApiError::validation(format!(
@@ -258,10 +230,9 @@ pub async fn verify(
             let event = audit::auth_email_code(
                 ls_audit::kind::AUTH_EMAIL_CODE_FAILED,
                 s.user_id,
-                s.org_id,
                 &s.issuer,
             );
-            audit_append(&state, s.org_id, event).await?;
+            account_append(&state, s.user_id, event).await?;
             Err(ApiError::validation(
                 "That code is not right, and it no longer works. Send a new one.",
             ))
@@ -296,22 +267,15 @@ pub async fn set(
     s: HumanSession,
     ApiJson(body): ApiJson<AskEverySignIn>,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(
-        state.db(),
-        state.code_store(),
-        s.org_id,
-        s.user_id,
-        s.sign_in,
-    )
-    .await?;
+    let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
     if !code.proven {
         return Err(ApiError::second_step_required());
     }
     let on = body.ask_every_sign_in;
     if on != s.email_code_on {
         crate::users::set_email_code_on(state.db(), &s, on).await?;
-        let event = audit::auth_email_code_switched(s.user_id, s.org_id, on);
-        audit_append(&state, s.org_id, event).await?;
+        let event = audit::auth_email_code_switched(s.user_id, on);
+        account_append(&state, s.user_id, event).await?;
     }
     Ok(Json(view(&state, &s, code, on)))
 }
@@ -442,7 +406,7 @@ pub async fn set_rules(
                 "This Locksmith cannot send email, so it cannot require a code. Set up email first.",
             ));
         }
-        if !second_step::is_proven(state.db(), s.org_id, s.user_id, s.sign_in).await? {
+        if !second_step::is_proven(state.db(), s.user_id, s.sign_in).await? {
             return Err(ApiError::second_step_required());
         }
     }

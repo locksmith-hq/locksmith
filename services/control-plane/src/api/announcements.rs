@@ -17,7 +17,6 @@ use super::responses::{ReadErrors, WriteErrors};
 use crate::announcements::{self, Announcement};
 use crate::app::AppState;
 use crate::auth::{HumanSession, OrgBinding};
-use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection};
 use crate::plans;
 use crate::problem::ApiError;
@@ -115,25 +114,12 @@ pub async fn seen(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<AnnouncementsSeen>, ApiError> {
-    let HumanSession {
-        user_id,
-        issuer,
-        subject,
-        ..
-    } = s;
+    let HumanSession { user_id, .. } = s;
     let seen_at = state
         .db()
-        .with_login(&issuer, &subject, None, move |c| {
+        .with_account(user_id, move |c| {
             Box::pin(async move {
-                // The `users` policy checks a write against the user's own personal workspace,
-                // whichever workspace the request is in.
-                let personal: Uuid =
-                    sql::query_scalar("SELECT personal_org_id FROM users WHERE id = $1")
-                        .bind(user_id)
-                        .fetch_optional(&mut *c)
-                        .await?
-                        .ok_or_else(ApiError::unauthenticated)?;
-                bind_org(c, personal).await?;
+                // The user's own row, in their account (migration 0121), whichever workspace the request is in.
                 let at: OffsetDateTime = sql::query_scalar(
                     "UPDATE users SET announcements_seen_at = now() WHERE id = $1 \
                      RETURNING announcements_seen_at",

@@ -582,8 +582,20 @@ fn kinds(rows: &[(String, String, Option<String>, String, String)]) -> Vec<&str>
     rows.iter().map(|r| r.0.as_str()).collect()
 }
 
+/// Every account-log row as `(kind, actor, target, outcome, attrs)`, oldest first per user.
+async fn account_log(pg: &common::Pg) -> Vec<(String, String, Option<String>, String, String)> {
+    let mut c = pg.admin().await;
+    ls_control_plane::db::sql::query_as(
+        "SELECT kind, actor, target, outcome, attrs::text FROM account_events ORDER BY at, seq",
+    )
+    .fetch_all(&mut c)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
-async fn auth_events_sign_in_sign_out_and_personal_org_are_ledgered_without_tokens() {
+async fn sign_in_and_sign_out_go_to_the_account_log_and_the_workspace_ledger_gets_its_creation_without_tokens()
+ {
     let key = TestKey::new("k1", 1);
     let issuer = Issuer::start_db(&[&key]).await;
     let app = issuer.app(false);
@@ -598,24 +610,84 @@ async fn auth_events_sign_in_sign_out_and_personal_org_are_ledgered_without_toke
         StatusCode::NO_CONTENT
     );
 
-    let rows = ledger(issuer.pg.as_ref().unwrap()).await;
-    assert_eq!(
-        kinds(&rows),
-        ["org.personal_created", "auth.sign_in", "auth.sign_out"]
-    );
-    for (_, actor, target, outcome, attrs) in &rows {
+    // The workspace's ledger holds its creation only; the account's own events are the user's.
+    let pg = issuer.pg.as_ref().unwrap();
+    let rows = ledger(pg).await;
+    assert_eq!(kinds(&rows), ["org.personal_created"]);
+    assert_eq!(rows[0].2.as_deref(), Some(format!("org:{org}").as_str()));
+    let account = account_log(pg).await;
+    assert_eq!(kinds(&account), ["auth.sign_in", "auth.sign_out"]);
+    for (_, actor, target, outcome, attrs) in rows.iter().chain(&account) {
         assert!(actor.starts_with("user:"), "{actor}");
-        assert_eq!(target.as_deref(), Some(format!("org:{org}").as_str()));
         assert_eq!(outcome, "ok");
         assert!(attrs.contains("idp.test"), "issuer host recorded: {attrs}");
+        let _ = target;
     }
+    for (_, _, target, _, _) in &account {
+        assert_eq!(target, &None, "an account event names no workspace");
+    }
+    // The user reads their own account log, newest first.
+    let (status, body) = send(&app, "/v1/me/activity", Some(&token), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let listed: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["auth.sign_out", "auth.sign_in"]);
+    assert!(
+        page["items"][0]["actor"]
+            .as_str()
+            .unwrap()
+            .starts_with("user:usr_")
+    );
+    // Someone else sees none of it.
+    let other = key.mint(&claims("user-other"));
+    let (status, body) = send(&app, "/v1/me/activity", Some(&other), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["items"], serde_json::json!([]));
     // Nothing credential-like or identity-claim-like reached any column.
-    let dump = format!("{rows:?}");
+    let dump = format!("{rows:?}{account:?}");
     let parts: Vec<&str> = token.split('.').collect();
     assert!(!dump.contains(&token) && parts.iter().all(|p| !dump.contains(p)));
     for claim in ["user-audit", "example.com", "Bearer", "authorization"] {
         assert!(!dump.contains(claim), "{claim} leaked into the ledger");
     }
+}
+
+#[tokio::test]
+async fn the_account_log_is_one_unbroken_chain_per_user() {
+    let key = TestKey::new("k1", 1);
+    let issuer = Issuer::start_db(&[&key]).await;
+    let app = issuer.app(false);
+    let token = key.mint(&claims("user-chain"));
+    call(&app, Some(&token), None).await;
+    for _ in 0..3 {
+        assert_eq!(
+            post(&app, "/v1/auth/sign-in", Some(&token), None).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let mut c = issuer.pg.as_ref().unwrap().admin().await;
+    let user: uuid::Uuid = ls_control_plane::db::sql::query_scalar(
+        "SELECT id FROM users WHERE subject = 'user-chain'",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    ls_control_plane::db::bind_account(&mut c, user)
+        .await
+        .unwrap();
+    let records = ls_audit::pg::account_records_in_tx(&mut c, user)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 3);
+    let report =
+        ls_audit::verifier::verify_org(user, &records, &[], &ls_audit::verifier::KeyRing::new());
+    assert!(report.ok(), "{report:?}");
 }
 
 #[tokio::test]
@@ -650,6 +722,7 @@ async fn auth_verify_failed_is_ledgered_for_a_known_user_only() {
     let (status, _) = call(&app, Some(&key.mint(&stranger)), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(ledger(issuer.pg.as_ref().unwrap()).await.is_empty());
+    assert!(account_log(issuer.pg.as_ref().unwrap()).await.is_empty());
 
     // A known user whose token now says "unverified" is refused and the refusal is recorded.
     let (status, _) = call(&app, Some(&key.mint(&claims("known"))), None).await;
@@ -660,9 +733,14 @@ async fn auth_verify_failed_is_ledgered_for_a_known_user_only() {
     let (status, _) = call(&app, Some(&token), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let rows = ledger(issuer.pg.as_ref().unwrap()).await;
-    assert_eq!(kinds(&rows), ["org.personal_created", "auth.verify_failed"]);
-    let (_, actor, _, outcome, attrs) = &rows[1];
+    // In the user's own account log, not in a workspace's ledger.
+    assert_eq!(
+        kinds(&ledger(issuer.pg.as_ref().unwrap()).await),
+        ["org.personal_created"]
+    );
+    let rows = account_log(issuer.pg.as_ref().unwrap()).await;
+    assert_eq!(kinds(&rows), ["auth.verify_failed"]);
+    let (_, actor, _, outcome, attrs) = &rows[0];
     assert!(actor.starts_with("user:"));
     assert_eq!(outcome, "denied");
     assert!(attrs.contains("email_unverified"), "{attrs}");
@@ -681,12 +759,10 @@ async fn auth_linked_identity_does_not_create_a_second_personal_org_event() {
     b["email"] = json!("ada@example.com");
     call(&app, Some(&key.mint(&a)), None).await;
     call(&app, Some(&key.mint(&b)), None).await;
-    // The second identity joins the same account: no second personal org, and the link is recorded.
-    let rows = ledger(issuer.pg.as_ref().unwrap()).await;
-    assert_eq!(
-        kinds(&rows),
-        ["org.personal_created", "auth.identity_linked"]
-    );
+    // The second identity joins the same account: no second personal org, and the link is recorded in the account.
+    let pg = issuer.pg.as_ref().unwrap();
+    assert_eq!(kinds(&ledger(pg).await), ["org.personal_created"]);
+    assert_eq!(kinds(&account_log(pg).await), ["auth.identity_linked"]);
 }
 
 // T6 task 4.1: `X-Locksmith-Org` chooses the org of a signed-in person's request, after a

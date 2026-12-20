@@ -599,8 +599,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         120,
+        "version_copies",
+        include_str!("../migrations/0120_version_copies.sql"),
+    ),
+    (
+        121,
         "org_created_by",
-        include_str!("../migrations/0120_org_created_by.sql"),
+        include_str!("../migrations/0121_org_created_by.sql"),
     ),
     (
         121,

@@ -280,6 +280,10 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
     });
     // Signing in to another system with OAuth: the popup's start and callback, and refresh on use in syncs and checks.
     let oauth_apps = Arc::new(std::mem::take(&mut config.oauth_apps));
+    let github_setup = Arc::new(std::mem::replace(
+        &mut config.github_setup,
+        crate::github_app_setup::Setup::new(None, false),
+    ));
     if !oauth_apps.is_empty() {
         tracing::info!(providers = %oauth_apps.ids().join(","), "oauth apps for connections are set");
     }
@@ -302,7 +306,16 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
         console_url: config.console_url.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
         manifests: Arc::new(ls_providers::registry::find),
-        http: oauth_http,
+        http: oauth_http.clone(),
+    });
+    // Making a self-hosted install's own GitHub App (the manifest flow).
+    let github_app_setup = crate::github_app_setup::router(crate::github_app_setup::SetupState {
+        control_plane: control_plane.clone(),
+        apps: oauth_apps.clone(),
+        setup: github_setup,
+        public_url: config.public_url.clone(),
+        console_url: config.console_url.clone(),
+        http: oauth_http.clone(),
     });
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
     let syncs = crate::sync_run::router(
@@ -379,7 +392,8 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
                 .merge(syncs)
                 .merge(deliveries)
                 .merge(mcp_checks)
-                .merge(oauth),
+                .merge(oauth)
+                .merge(github_app_setup),
             rate_limits,
         ),
         pg_task,

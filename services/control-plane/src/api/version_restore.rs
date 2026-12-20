@@ -198,7 +198,11 @@ pub async fn restore(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VersionRestoreTarget {
     pub restore_id: Uuid,
+    /// The secret the new version is written to.
     pub secret_id: Uuid,
+    /// The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+    /// a new project, migration 0120).
+    pub from_secret_id: Uuid,
     /// Whose active X-Wing key the new data key is sealed to.
     pub environment_id: Uuid,
     /// The version whose value comes back.
@@ -234,7 +238,8 @@ pub async fn target(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, environment_id, from_version, to_version FROM version_restores \
+                    "SELECT secret_id, COALESCE(from_secret_id, secret_id) AS from_secret_id, environment_id, \
+                            from_version, to_version FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3)",
                 )
@@ -250,6 +255,7 @@ pub async fn target(
                 Ok::<_, ApiError>(VersionRestoreTarget {
                     restore_id,
                     secret_id: row.try_get("secret_id")?,
+                    from_secret_id: row.try_get("from_secret_id")?,
                     environment_id: row.try_get("environment_id")?,
                     from_version: number("from_version")?,
                     to_version: number("to_version")?,
@@ -265,6 +271,10 @@ pub async fn target(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RestoredVersion {
+    /// The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that
+    /// source: a gateway that does not send it cannot copy, and its value is refused rather than stored.
+    #[serde(default)]
+    pub opened_secret_id: Option<Uuid>,
     /// The environment's active X-Wing seal key the data key was sealed to.
     pub key_id: Uuid,
     /// A0-7 `secret-payload` blob bound to the new version, base64.
@@ -303,7 +313,7 @@ fn payload(ciphertext: &str) -> Result<Vec<u8>, ApiError> {
     responses(
         (status = 204, description = "Stored"),
         (status = 404, description = "No such restore waiting in the org", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The secret has a newer version, or the key is not the environment's active X-Wing key", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source", body = Problem, content_type = "application/problem+json"),
         InternalWriteErrors,
     ),
     security(("service_token" = []))
@@ -316,6 +326,7 @@ pub async fn store(
 ) -> Result<StatusCode, ApiError> {
     let ciphertext = payload(&input.ciphertext)?;
     let key_id = input.key_id;
+    let opened = input.opened_secret_id;
     let wrapped_dek = check_wrapped(&ResealedDek {
         key_id,
         wrapped_dek: input.wrapped_dek,
@@ -326,7 +337,7 @@ pub async fn store(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, environment_id, from_version, to_version, requested_by \
+                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by \
                      FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
@@ -343,6 +354,12 @@ pub async fn store(
                 let from_version: i32 = row.try_get("from_version")?;
                 let to_version: i32 = row.try_get("to_version")?;
                 let requested_by: Option<Uuid> = row.try_get("requested_by")?;
+                let copied_from: Option<Uuid> = row.try_get("from_secret_id")?;
+                if copied_from.is_some_and(|from| opened != Some(from)) {
+                    return Err(ApiError::conflict(
+                        "the gateway did not open the source secret of this copy",
+                    ));
+                }
                 // The lock gives concurrent writes to one secret consecutive versions.
                 let next: i32 = sql::query_scalar(
                     "SELECT COALESCE((SELECT max(v.version) FROM secret_versions v \
@@ -382,12 +399,21 @@ pub async fn store(
                 // Who restored which version, in this transaction: a value is never saved unrecorded.
                 let actor = requested_by.map_or(audit::DEV_AUTH_ACTOR, ls_audit::Actor::User);
                 let number = |v: i32| u32::try_from(v).map_err(|_| ApiError::bare(Kind::Internal));
-                let event = audit::secret_version_restored(
-                    actor,
-                    secret_id,
-                    number(to_version)?,
-                    number(from_version)?,
-                );
+                let event = match copied_from {
+                    Some(source) => audit::secret_version_copied(
+                        actor,
+                        secret_id,
+                        number(to_version)?,
+                        source,
+                        number(from_version)?,
+                    ),
+                    None => audit::secret_version_restored(
+                        actor,
+                        secret_id,
+                        number(to_version)?,
+                        number(from_version)?,
+                    ),
+                };
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>((secret_id, to_version))
             })

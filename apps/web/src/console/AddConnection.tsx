@@ -27,12 +27,15 @@ import { Dropdown, Option } from "../Dropdown";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
 import { send } from "./live";
+import { selfHosted } from "./runtimeSettings";
 import { OAuthSignIn, TokenField, signInOf } from "./TokenField";
 
 type ProviderField = IntegrationProvider["config"][number];
 
 /** The sign-in method a manifest gives an OAuth sign-in. */
-const OAUTH = "oauth2";
+/** Sign-ins made through the gateway (an OAuth consent, a GitHub App install): the form gets only their ref. */
+const BROKERED = new Set(["oauth2", "github-app"]);
+const brokered = (method: string) => BROKERED.has(method);
 
 /** What the dialog sends: the project the connection belongs to and the API's body for it. */
 export type ConnectionDraft = {
@@ -247,8 +250,8 @@ function ConnectDialog({
   const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
-  const offersOAuth = !!p?.auth.some((a) => a.method === OAUTH);
-  const [method, setMethodNow] = useState(p?.auth.find((a) => a.method !== OAUTH)?.method ?? "");
+  const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
+  const [method, setMethodNow] = useState(p?.auth.find((a) => !brokered(a.method))?.method ?? "");
   // A method the user picked, or a form they started filling in, stays as it is when the OAuth apps answer late.
   const touched = useRef(false);
   const setMethod = (m: string) => {
@@ -262,16 +265,16 @@ function ConnectDialog({
       .then((apps) => {
         if (!live || !apps?.includes(p.id)) return;
         setOAuthApp(true);
-        if (!touched.current) setMethodNow(OAUTH);
+        if (!touched.current) setMethodNow(p.auth.find((a) => brokered(a.method))!.method);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [p, offersOAuth]);
-  const methods = p?.auth.filter((a) => a.method !== OAUTH || oauthApp) ?? [];
+  const methods = p?.auth.filter((a) => !brokered(a.method) || oauthApp) ?? [];
   const auth = methods.find((a) => a.method === method) ?? methods[0];
-  const tokenMethod = methods.find((a) => a.method !== OAUTH);
+  const tokenMethod = methods.find((a) => !brokered(a.method));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const id = `conn-${entry.id}`;
@@ -282,8 +285,10 @@ function ConnectDialog({
     e.preventDefault();
     if (!p || !auth) return;
     const form = new FormData(e.currentTarget);
-    if (auth.method === OAUTH && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
-      setError(`Sign in with ${entry.name} first.`);
+    if (brokered(auth.method) && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
+      setError(
+        auth.method === "github-app" ? `Install the ${entry.name} App first.` : `Sign in with ${entry.name} first.`,
+      );
       return;
     }
     setBusy(true);
@@ -365,10 +370,22 @@ function ConnectDialog({
                   </Dropdown>
                 </Field>
               )}
+              {!oauthApp && selfHosted() && p?.auth.some((a) => a.method === "github-app") && (
+                <FieldDescription>
+                  To connect without a token, an owner or admin can create this install's GitHub App in{" "}
+                  <a href="#/settings/github-app">Settings, GitHub App</a>.
+                </FieldDescription>
+              )}
               {auth.fields.map((f) =>
-                auth.method === OAUTH && f.sealed ? (
+                brokered(auth.method) && f.sealed ? (
                   <div key={`${project}.${method}.${f.name}`} className="grid gap-2">
-                    <OAuthSignIn f={f} project={project} provider={p.id} name={entry.name} />
+                    <OAuthSignIn
+                      f={f}
+                      project={project}
+                      provider={p.id}
+                      name={entry.name}
+                      install={auth.method === "github-app"}
+                    />
                     {tokenMethod && (
                       <Button
                         type="button"

@@ -386,6 +386,9 @@ main select[aria-hidden="true"] { min-width: 0; }
   .menu-btn { display: grid; }
   .crumbbar { flex: 1 1 0; flex-wrap: nowrap; }
   .crumbbar > :is(i, span) { display: none; }
+  /* A detail page deep in a trail keeps one way back: the nearest list, not every step of the trail. */
+  .crumbbar > a.crumb-link:not(:last-of-type) { display: none; }
+  .crumbbar > a.crumb-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .crumbbar .org > span:not(.av) { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
   .top-notes:empty { display: none; }
   .top-tools .ws .org > span:not(.av) { display: none; }

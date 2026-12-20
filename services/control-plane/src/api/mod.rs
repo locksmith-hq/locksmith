@@ -28,6 +28,7 @@ pub(crate) mod environments;
 pub mod extract;
 mod flags;
 mod gateway_bindings;
+pub(crate) mod github_app;
 pub(crate) mod grant_batch;
 mod holds;
 mod install_update;
@@ -300,6 +301,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::share_connection))
         .routes(routes!(integrations::create_integration_credential))
         .routes(routes!(integration_oauth::oauth_apps))
+        .routes(routes!(github_app::github_app))
+        .routes(routes!(github_app::start_setup))
         .routes(routes!(integration_oauth::start_flow))
         .routes(routes!(integration_oauth::get_flow))
         .routes(routes!(integration_oauth::internal_start))

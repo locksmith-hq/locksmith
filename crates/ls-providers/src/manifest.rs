@@ -119,6 +119,14 @@ pub enum AuthMode {
     VaultJwt,
 }
 
+impl AuthMode {
+    /// A sign-in made through the gateway's broker (an OAuth consent or a GitHub App install): what it keeps is sealed
+    /// by the gateway and named by a `credential_ref`, never typed in or picked from the project's secrets.
+    pub fn is_brokered(self) -> bool {
+        matches!(self, Self::Oauth2 | Self::GithubApp)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthMethod {

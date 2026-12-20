@@ -23,6 +23,8 @@ import {
   type IntegrationProvider,
   type OAuthFlow,
   type OAuthFlowStarted,
+  type GithubAppStatus,
+  type GithubAppSetupStarted,
   type ConnectionChoice,
   type KmsGrant,
   type KmsKey,
@@ -1007,6 +1009,14 @@ export const remote = {
   /** How an OAuth sign-in this user started went. */
   oauthSignIn(flowId: string): Promise<OAuthFlow> {
     return api!.getOAuthFlow(flowId);
+  },
+  /** The install's GitHub App (owners and admins). */
+  githubApp(): Promise<GithubAppStatus> {
+    return api!.getGithubApp();
+  },
+  /** Start making the install's own GitHub App. */
+  startGithubAppSetup(organization?: string): Promise<GithubAppSetupStarted> {
+    return api!.startGithubAppSetup(organization);
   },
   /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {

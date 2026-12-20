@@ -315,6 +315,9 @@ pub mod kind {
     pub const INTEGRATION_CONNECTION_UNSHARED: Code = Code::new("integration.connection_unshared");
     /// A sync of an environment to another system was added, changed or removed: `project_id`, `environment_id`,
     /// `connection_id`, `sync_id` and `provider`.
+    /// An owner or admin started making the install's own GitHub App (GitHub's manifest flow). Targets the org and
+    /// records nothing else; never the app's key or secrets, which the API never sees.
+    pub const GITHUB_APP_SETUP: Code = Code::new("integration.github_app_setup_started");
     pub const INTEGRATION_SYNC_CREATED: Code = Code::new("integration.sync_created");
     pub const INTEGRATION_SYNC_CHANGED: Code = Code::new("integration.sync_changed");
     pub const INTEGRATION_SYNC_DELETED: Code = Code::new("integration.sync_deleted");
@@ -542,6 +545,7 @@ pub mod kind {
         INTEGRATION_CONNECTION_DELETED,
         INTEGRATION_CONNECTION_SHARED,
         INTEGRATION_CONNECTION_UNSHARED,
+        GITHUB_APP_SETUP,
         INTEGRATION_SYNC_CREATED,
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
@@ -627,6 +631,8 @@ pub mod attr {
     pub const VERSION: Code = Code::new("version");
     /// The older version whose value a restore brought back as `version` (point-in-time recovery).
     pub const RESTORED_FROM: Code = Code::new("restored_from");
+    /// The secret whose version a copy brought into this one (restore into a new project).
+    pub const COPIED_FROM: Code = Code::new("copied_from");
     /// The moment a project restore goes back to, in Unix seconds.
     pub const RESTORE_AT: Code = Code::new("restore_at");
     /// The restore a change belongs to, so Activity groups its events.
@@ -878,6 +884,7 @@ pub mod attr {
         RULE_ID,
         REQUEST_ID,
         RESTORED_FROM,
+        COPIED_FROM,
         RESTORE_AT,
         RESTORE_ID,
         CHANGES,

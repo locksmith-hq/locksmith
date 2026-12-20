@@ -19,6 +19,7 @@ import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
+import { GithubAppCard } from "./GithubAppCard";
 import { AgentSignInCard } from "./AgentSignInCard";
 import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
@@ -271,6 +272,16 @@ export function Settings({
                 <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
               </SettingRow>
             )}
+            {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
+            {canManage && (
+              <SettingRow
+                title="Deleted projects"
+                about="Bring back a project deleted inside your plan's restore window, with its environments, secrets and values."
+                badge={<GateBadge feature="recovery" />}
+              >
+                <Paid feature="recovery" action="View" />
+              </SettingRow>
+            )}
           </Card>
           {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
           {!selfHosted() && (
@@ -425,6 +436,13 @@ export function Settings({
               <Paid feature="streaming" action="Set up" />
             </SettingRow>
           </Card>
+        </>
+      )}
+
+      {tab === "github-app" && (
+        <>
+          <Head title="GitHub App" />
+          <GithubAppCard say={say} />
         </>
       )}
 

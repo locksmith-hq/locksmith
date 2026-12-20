@@ -75,6 +75,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
+import { GroupPage } from "./GroupPage";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
@@ -1584,6 +1585,8 @@ export function Console() {
                         canManage={isAdmin}
                         viewerEmail={viewer.email}
                       />
+                    ) : page === "members" && route[1] === "groups" && route[2] ? (
+                      <GroupPage key={route[2]} id={decodePart(route[2])} />
                     ) : page === "members" ? (
                       <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                     ) : page === "account" ? (

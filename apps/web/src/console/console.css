@@ -523,3 +523,6 @@ button.onb-pill svg[data-slot="progress-ring"] { width: 22px; height: 22px; }
 .onb-go { height: 24px; padding-inline: 8px; font-size: 12px; }
 .onb-step[data-next] .onb-mark { animation-name: onb-pulse-sm; }
 @keyframes onb-pulse-sm { 50% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--onb) 18%, transparent); } }
+/* A page that belongs to a menu outside the sidebar's links (User settings, Create a workspace) marks that menu's
+   button like the current sidebar link: every page sits in one tree. */
+.ws .org[aria-current="page"] { background: var(--sidebar-accent); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-xs); }

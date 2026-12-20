@@ -77,7 +77,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
-import { current, movedSetting, navModel, pageRedirect, scopeHref } from "./nav";
+import { current, menuOf, movedSetting, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
   DetailTrail,
@@ -353,10 +353,13 @@ function Selector({
   className,
   title,
   summary,
+  current,
   children,
 }: {
   className?: string;
   title: string;
+  /** The open page belongs to this menu (User settings to the user menu): it is marked like a sidebar link. */
+  current?: boolean;
   summary: React.ReactNode;
   children: (shut: () => void) => React.ReactNode;
 }) {
@@ -365,7 +368,7 @@ function Selector({
     <div className={className ? `ws ${className}` : "ws"}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" className="org" title={title}>
+          <Button variant="ghost" className="org" title={title} aria-current={current ? "page" : undefined}>
             {summary}
           </Button>
         </PopoverTrigger>
@@ -674,11 +677,12 @@ function WorkspaceLimit({ cap }: { cap: number }) {
   );
 }
 
-function Workspace({ at, limit }: { at: number; limit: number | null }) {
+function Workspace({ at, limit, current }: { at: number; limit: number | null; current?: boolean }) {
   const w = seed.workspaces[at]!;
   return (
     <Selector
       title="Switch workspace"
+      current={current}
       summary={
         <>
           <WorkspaceIcon w={w} />
@@ -1177,14 +1181,7 @@ export function Console() {
             <SidebarMenuItem key={t.id}>
               {/* Folded, the label comes back as a tooltip on hover and keyboard focus. */}
               <SidebarMenuButton asChild tooltip={t.label}>
-                <a
-                  href={t.href}
-                  aria-current={
-                    here?.section === t || (t.id === "projects" && here?.page === nav.projectSettings)
-                      ? "page"
-                      : undefined
-                  }
-                >
+                <a href={t.href} aria-current={topIsCurrent(nav, here, t) ? "page" : undefined}>
                   <Icon name={t.icon} />
                   <span className="min-w-0 flex-1 truncate">{t.label}</span>
                   {count(t.id === "notifications" ? unread || undefined : undefined)}
@@ -1261,6 +1258,7 @@ export function Console() {
       <div className="side-foot mt-auto flex flex-col gap-3">
         <Selector
           className="user"
+          current={menuOf(route) === "user"}
           title={`${viewerRow().name}, your account`}
           summary={
             <>
@@ -1418,7 +1416,7 @@ export function Console() {
                 <PageSearch entries={searchEntries(nav, { planned: !selfHosted() })} />
                 <AnnouncementMenu />
                 <NoticeMenu />
-                <Workspace at={at} limit={wsLimit} />
+                <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />
               </div>
             </header>
             <TabBusy value={loaded.where !== where}>

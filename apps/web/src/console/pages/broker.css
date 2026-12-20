@@ -13,7 +13,7 @@
 .br-strike .btn { visibility: hidden; }
 .br-live { display: inline-flex; align-items: center; gap: 6px; color: var(--live-text); font-weight: 600; }
 .br-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
-.br-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; align-items: start; }
+.br-split { display: grid; grid-template-columns: minmax(260px, 0.85fr) minmax(0, 1.6fr); gap: 16px; align-items: start; }
 .br-tx { margin: 0; padding: 0; list-style: none; }
 .br-tx li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--border); }
 .br-tx li:first-child { border-top: 0; }
@@ -51,3 +51,23 @@
 .br-tx time { white-space: nowrap; }
 @media (max-width: 520px) { .br-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .br-addrow input { flex: 0 1 320px; min-width: 0; }
+
+/* Polish: modal fields span the form, the recordings split, the passwords note, flagged lines. */
+.br-form .field input,
+.br-form .field select { width: 100%; }
+.br-pane { display: grid; align-self: stretch; place-items: center; min-height: 320px; }
+.br-list b { font-weight: 600; }
+.br-list .row p { margin: 2px 0 0; }
+.br-flagged { display: inline-flex; align-items: center; gap: 4px; line-height: 1; vertical-align: -1px; color: var(--warning-text); font-weight: 600; }
+.br-flagged svg { width: 13px; height: 13px; }
+.br-tx .flag { display: flex; align-items: center; gap: 6px; }
+.br-tx .flag svg { flex: none; width: 13px; height: 13px; }
+.br-txhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 6px; }
+.br-txhead input { width: 260px; max-width: 100%; }
+.br-note { display: flex; align-items: flex-start; gap: 8px; }
+.br-note svg { flex: none; width: 14px; height: 14px; margin-top: 3px; }
+.br-detail { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.br-detail-side { display: grid; gap: 16px; min-width: 0; }
+.br-detail .panel { margin: 0; }
+.br-detail .br-facts > div { grid-template-columns: minmax(96px, 120px) minmax(0, 1fr); }
+@media (max-width: 1100px) { .br-detail { grid-template-columns: minmax(0, 1fr); } }

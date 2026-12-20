@@ -483,7 +483,7 @@ function Keys({ say, sub }: PageProps) {
   };
   const f = useListFilter();
   const all = [...kms.keys].sort((x, y) => x.name.localeCompare(y.name)).map(viewOf);
-  const shown = filterKeys(all, f.q, f.picks);
+  const shown = filterKeys(all, f.q, f.picks, NOW);
   const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks]), "key");
   if (sub) return <KeyDetail name={decodeURIComponent(sub)} say={say} />;
   const create = (ev: React.FormEvent<HTMLFormElement>) => {
@@ -601,7 +601,7 @@ function Keys({ say, sub }: PageProps) {
           </form>
         </Modal>
       )}
-      <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name or type" />
+      <ListFilters state={f} filters={keyFilters(all, NOW)} label="Search keys" placeholder="Key name or type" />
       {kms.keys.length === 0 ? (
         <Empty icon="lock">No keys yet. Create one, then allow a client to use it.</Empty>
       ) : shown.length === 0 ? (
@@ -721,7 +721,19 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
               <Card variant="panel" className="panel block">
                 <h2>Rotation</h2>
                 <Facts
+                  className="kms-rot"
                   items={[
+                    {
+                      label: "Schedule",
+                      value: (
+                        <Sel
+                          label="Rotation schedule"
+                          value={String(k.every ?? 0)}
+                          onChange={(x) => kms.setEvery(k, Number(x) || null)}
+                          options={ROTATIONS.map(([n, t]) => [String(n), t])}
+                        />
+                      ),
+                    },
                     { label: "Last rotated", value: ago(cur.created) },
                     {
                       label: "Next rotation",
@@ -736,17 +748,9 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <SettingRow
-                  title="Schedule"
-                  about="Rotating adds a new version. Older versions still open data they protected."
-                >
-                  <Sel
-                    label="Rotation schedule"
-                    value={String(k.every ?? 0)}
-                    onChange={(x) => kms.setEvery(k, Number(x) || null)}
-                    options={ROTATIONS.map(([n, t]) => [String(n), t])}
-                  />
-                </SettingRow>
+                <p className="kms-sub m-0">
+                  Rotating adds a new version. Older versions still open data they protected.
+                </p>
               </Card>
               <HazardPanel title="Turn off or delete">
                 <SettingRow
@@ -923,8 +927,9 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
         <Crumbs trail={[["Clients", back], [c.name]]} />
         <Head title={c.name} />
       </div>
-      <Card variant="panel" className="panel block">
+      <Card variant="panel" className="panel block kms-about">
         <h2>About</h2>
+        {c.about && <p className="kms-about-text">{c.about}</p>}
         <Facts
           items={[
             { label: "Kind", value: <Badge variant="secondary">{c.kind}</Badge> },

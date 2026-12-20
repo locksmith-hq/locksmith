@@ -181,7 +181,7 @@ function LimitsModal({
                     <Trash2 />
                   </Button>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-[160px_minmax(0,1fr)]">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="grid gap-1.5">
                     <Label htmlFor={`limit-effect-${i}`}>Then</Label>
                     <Select value={row.effect} onValueChange={(v) => set(i, { effect: v as Effect })}>
@@ -286,11 +286,12 @@ function LimitsModal({
             Remove all limits
           </Button>
         )}
-        <Button variant="outline" type="button" onClick={onClose}>
-          Cancel
-        </Button>
+        {/* The same order as the gateway's other forms: the action, then Cancel. */}
         <Button type="submit" form="agent-limits-form" disabled={saving || !!problem}>
           Save limits
+        </Button>
+        <Button variant="outline" type="button" onClick={onClose}>
+          Cancel
         </Button>
       </ModalFooter>
     </Modal>

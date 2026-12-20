@@ -159,7 +159,7 @@ function Overview({ say }: PageProps) {
                 <Icon name={a.kind === "unused" ? "search" : a.kind === "stale" ? "clock" : "alert"} />
               </span>
               <div>
-                <a href={`#/secrets/${a.s.project}`} className="strong mono">
+                <a href={`#/secrets/${a.s.project}`} className="font-medium mono">
                   {a.s.name}
                 </a>{" "}
                 <span className="text-muted-foreground small">
@@ -228,7 +228,7 @@ function Overview({ say }: PageProps) {
             {rows.map(({ p, n, agents, last }) => (
               <TableRow key={p.id}>
                 <TableCell>
-                  <a href={`#/secrets/${p.id}`} className="strong">
+                  <a href={`#/secrets/${p.id}`} className="font-medium">
                     {p.id}
                   </a>
                 </TableCell>

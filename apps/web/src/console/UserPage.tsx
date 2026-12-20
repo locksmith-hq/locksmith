@@ -210,6 +210,9 @@ function Panel({ title, sub, label, children }: { title?: string; sub?: string; 
   );
 }
 
+/** A short list reads at a glance: the search box shows once a list is long enough to need one. */
+const SEARCH_FROM = 7;
+
 function SearchBox({
   label,
   placeholder,
@@ -260,7 +263,9 @@ function Projects({ projects }: { projects: UserProject[] | null }) {
   const shown = projects.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <SearchBox label="Search projects" placeholder="Search by project name" value={q} set={setQ} />
+      {projects.length >= SEARCH_FROM && (
+        <SearchBox label="Search projects" placeholder="Search by project name" value={q} set={setQ} />
+      )}
       {projects.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="No projects">
           This user cannot open any project yet. Add them on a project's Members page, or give them keys on Grants.
@@ -313,7 +318,9 @@ function Groups({ groups }: { groups: string[] }) {
   const shown = groups.filter((g) => g.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <SearchBox label="Search groups" placeholder="Search groups" value={q} set={setQ} />
+      {groups.length >= SEARCH_FROM && (
+        <SearchBox label="Search groups" placeholder="Search groups" value={q} set={setQ} />
+      )}
       {groups.length === 0 ? (
         <EmptyState kind="first-use" size="compact" title="This user is in no group">
           {locked ? (

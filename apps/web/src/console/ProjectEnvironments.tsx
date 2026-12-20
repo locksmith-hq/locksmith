@@ -95,7 +95,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
             Each environment holds its own set of secrets. Tag the ones that are production: they are marked everywhere,
             and members and their agents reach them only with production access.
           </p>
-          <ul className="plain my-4 flex flex-col gap-2.5 [&>li]:flex [&>li]:items-center [&>li]:gap-2.5">
+          <ul className="plain my-4 overflow-hidden rounded-lg border border-border bg-card [&>li]:flex [&>li]:min-h-11 [&>li]:items-center [&>li]:gap-2.5 [&>li]:px-4 [&>li]:py-1.5 [&>li+li]:border-t [&>li+li]:border-border">
             {p.envs.map((e) => {
               const prod = p.prod.includes(e);
               return (

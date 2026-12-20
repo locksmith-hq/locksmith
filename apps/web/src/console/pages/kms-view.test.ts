@@ -71,6 +71,15 @@ test("keys match on every word of the search and every filter", () => {
   expect(names("", { type: ["AES-256-GCM", "HMAC-SHA-256"], project: ["shop"] })).toEqual(["orders", "tokens"]);
 });
 
+test("with the time given, keys filter on a late or near rotation, the stat strip's counts", () => {
+  const f = keyFilters(keys, NOW);
+  expect(f.find((x) => x.key === "rotation")!.options).toEqual(["Overdue", "Due within 14 days"]);
+  expect(keyFilters([keys[2]!], NOW).map((x) => x.key)).not.toContain("rotation");
+  const names = (picks: Record<string, string[]>) => filterKeys(keys, "", picks, NOW).map((x) => x.name);
+  expect(names({ rotation: ["Overdue"] })).toEqual(["orders"]);
+  expect(names({ rotation: ["Overdue", "Due within 14 days"] })).toEqual(["orders", "releases"]);
+});
+
 test("the summary counts enabled keys and those whose rotation is late or near", () => {
   expect(rotationOf(keys[0]!, NOW)).toBe("overdue");
   expect(rotationOf(keys[1]!, NOW)).toBe("soon");

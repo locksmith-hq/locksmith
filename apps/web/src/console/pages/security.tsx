@@ -8,12 +8,14 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
 import { Empty, Head, Icon, Switch, ago, plural, type Pages, type PageProps } from "../kit";
-import { FindingView } from "./securityDetail";
+import { FindingView, Path } from "./securityDetail";
 import {
   href,
   ignored,
@@ -29,28 +31,36 @@ import {
   type Settings,
   type Status,
 } from "./securityStore";
+import { isoUtc, timeTitle } from "../time";
 import "../settings.css";
 import "./security.css";
 
 /* ---------- Findings ---------- */
 const STATUSES: (Status | "All")[] = ["All", "Open", "Resolved", "Not a secret"];
 
+const SEVS = ["Critical", "High", "Low"];
+const SRCS = ["Repository", "CI log", "Agent transcript"];
+
 // What was found, where, and what to do about it. Open a finding to rotate, resolve or dismiss it.
 function FindingList() {
   const [w] = useWorld();
   const [status, setStatus] = useState<Status | "All">("All");
   const [q, setQ] = useState("");
+  const [picks, setPicks] = useState<FilterValue>({});
   const rows = w.findings;
   const open = rows.filter((f) => f.status === "Open");
   const crit = open.filter((f) => f.sev === "Critical").length;
   const needle = q.trim().toLowerCase();
   const shown = rows
     .filter((f) => status === "All" || f.status === status)
+    .filter((f) => !picks.sev?.length || picks.sev.includes(f.sev))
+    .filter((f) => !picks.src?.length || picks.src.includes(f.src))
     .filter(
       (f) =>
         !needle ||
         (f.secret ?? "").toLowerCase().includes(needle) ||
         f.spot.toLowerCase().includes(needle) ||
+        f.srcName.toLowerCase().includes(needle) ||
         f.kind.toLowerCase().includes(needle),
     )
     .sort(
@@ -66,19 +76,30 @@ function FindingList() {
       <p className="sec-status" role="status">
         {open.length === 0 ? "No open findings." : `${plural(open.length, "open finding")}, ${crit} critical.`}
       </p>
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full sc-search">
-          Search
-          <Input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Secret name or path"
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </Label>
-        <ToggleGroup type="single" value={String(status)} aria-label="Status">
+      <div className="sc-filters">
+        <FilterBar
+          filters={[
+            { key: "sev", label: "Severity", options: SEVS },
+            { key: "src", label: "Source", options: SRCS },
+          ]}
+          onChange={setPicks}
+        >
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Icon name="search" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search findings"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Secret, file or source"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </InputGroup>
+        </FilterBar>
+        <ToggleGroup type="single" value={String(status)} aria-label="Status" className="sc-status">
           {STATUSES.map((s) => (
             <ToggleGroupItem key={s} size="sm" value={String(s)} onClick={() => setStatus(s)}>
               {s}
@@ -88,10 +109,14 @@ function FindingList() {
         </ToggleGroup>
       </div>
       {shown.length === 0 ? (
-        <Empty icon="shield">
-          <b>{rows.length === 0 ? "Nothing found." : "No findings match."}</b>{" "}
-          {rows.length === 0 ? "Add a source and scan it." : "Change the search or the status to see the rest."}
-        </Empty>
+        <Card variant="panel" className="panel block">
+          <Empty icon={rows.length === 0 ? "shield" : "search"}>
+            <b>{rows.length === 0 ? "Nothing found." : "No findings match."}</b>{" "}
+            {rows.length === 0
+              ? "Add a source and scan it."
+              : "Change the search, the filters or the status to see the rest."}
+          </Empty>
+        </Card>
       ) : (
         <div className="table-wrap">
           <Table className="fnd">
@@ -113,15 +138,24 @@ function FindingList() {
                     </a>
                     {f.secret && (
                       <div className="text-muted-foreground small">
-                        Matches <span className="mono">{f.secret}</span>
+                        Matches{" "}
+                        <span className="mono">
+                          <Path p={f.secret} />
+                        </span>
                       </div>
                     )}
                   </TableCell>
                   <TableCell>
                     {where(f)}
-                    <div className="mono text-muted-foreground">{f.spot}</div>
+                    <div className="mono small text-muted-foreground">
+                      <Path p={f.spot} />
+                    </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{ago(f.first)}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <time dateTime={isoUtc(f.first)} title={timeTitle(f.first)}>
+                      {ago(f.first)}
+                    </time>
+                  </TableCell>
                   <TableCell>
                     <span className="sev" data-sev={f.sev.toLowerCase()}>
                       {sevLabel(f)}

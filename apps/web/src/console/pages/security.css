@@ -27,7 +27,6 @@
 .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr) auto; }
 .sc-pathform { margin-bottom: 10px; }
 .sc-pathform input { width: 320px; max-width: 100%; }
-.sc-search input { width: 240px; max-width: 100%; }
 .sc-cols { align-items: start; }
 .sc-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .sc-stack .panel h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
@@ -40,6 +39,15 @@
   .list .sc-prow { grid-template-columns: 32px minmax(0, 1fr); }
   .sc-prow .sec-meta { grid-column: 1 / -1; justify-content: flex-start; }
   .sc-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .sc-search, .sc-search input { width: 100%; }
+
   .sc-pathform input { flex: 1 1 200px; width: auto; }
 }
+
+/* Polish: the findings filter row, paths that wrap at slashes, modal fields that span the form. */
+.sc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 16px; }
+.sc-filters [data-slot="filter-bar"] { flex: 1 1 420px; margin: 0; }
+.fnd .mono { overflow-wrap: break-word; word-break: normal; }
+.sc-form .field input,
+.sc-form .field select { width: 100%; }
+.sc-status { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
+.sc-status > * { flex: none; }

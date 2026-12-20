@@ -157,15 +157,15 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
       <SessionCard
         logo={r.logo}
         agentType={r.type}
-        name={<AgentName name={r.s.agent} agent={r.agent} />}
-        badge={[r.product, r.agent?.profile?.mcp?.version].filter(Boolean).join(" ")}
-        detail={r.uses}
+        // The list is narrow: the name alone on the first line, whose agent and where it works on the second. The
+        // client and its version are in the panel beside it.
+        name={<span title={agentTitle(r.s.agent, r.agent)}>{agentLabel(r.s.agent).name}</span>}
+        detail={[r.agent?.profile?.person?.email, r.uses].filter(Boolean).join(" · ")}
         tags={r.s.kinds?.length ? r.s.kinds : r.s.kind ? [r.s.kind] : r.s.secrets.slice(0, 3)}
         state={r.live ? "live" : r.s.state === "revoked" ? "revoked" : "expired"}
         aside={
           r.live ? (
-            <span className="inline-flex items-center gap-1.5">
-              expires in
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground" title="Token expires in">
               <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
             </span>
           ) : (
@@ -289,7 +289,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             : "Connect a coding tool or chat app. It opens a session when it signs in or asks for a secret it has access to."}
         </EmptyState>
       ) : (
-        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(340px,440px)_minmax(0,1fr)]">
+        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(340px,460px)_minmax(0,1fr)]">
           <div className="min-w-0">
             <SectionHead inset>
               <h2>Sessions</h2>

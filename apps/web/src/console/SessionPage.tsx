@@ -19,7 +19,9 @@ import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentName, agentTitle } from "./agentName";
+import type { AuditFilter } from "@locksmith/control-plane-client";
 import type { Agent, Session } from "./data";
+import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
 import { isLive, refName, remote } from "./live";
 import {
@@ -27,8 +29,10 @@ import {
   ACTION_TYPES,
   actionFilterOf,
   extraOf,
+  filterSample,
   foldAttempts,
   resultOf,
+  sampleActions,
   titleOf,
   toneOf,
   type Action,
@@ -43,6 +47,12 @@ export interface SessionPageDb {
 
 /** The time of an action: hours, minutes and seconds today, with the date before that, in the zone the viewer chose. */
 const when = (ts: number) => shortWhen(ts, { seconds: true });
+
+/** The ledger reference of a sample session's secret, found by its name in the session's project and environment. */
+const secretRef = (s: Session) => (name: string) => {
+  const found = seed.secrets.find((x) => x.name === name && x.project === s.project && x.env === s.env);
+  return found ? `secret:${found.id}` : undefined;
+};
 
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
@@ -99,8 +109,11 @@ function item(a: Action, session: string) {
   };
 }
 
+/** One page of a session's actions for a filter, from the API or, on sample data, made up from the session. */
+type LoadActions = (filter: AuditFilter, cursor: string | null) => Promise<{ actions: Action[]; next: string | null }>;
+
 /** The actions, filtered by type and result on the server, newest first, page by page. */
-function Actions({ id }: { id: string }) {
+function Actions({ id, load }: { id: string; load: LoadActions }) {
   const [f, setF] = useState<FilterValue>({});
   const filter = actionFilterOf(f["type"] ?? [], f["result"] ?? []);
   const key = JSON.stringify(filter);
@@ -110,8 +123,7 @@ function Actions({ id }: { id: string }) {
   useEffect(() => {
     const n = ++asked.current;
     setBusy(true);
-    remote
-      .sessionActions(id, filter, null)
+    load(filter, null)
       .then(
         (page) => n === asked.current && setRows({ key, ...page }),
         (e: unknown) => warn(e instanceof Error ? e.message : String(e)),
@@ -124,8 +136,7 @@ function Actions({ id }: { id: string }) {
     if (!rows?.next) return;
     const at = rows;
     setBusy(true);
-    remote
-      .sessionActions(id, filter, at.next)
+    load(filter, at.next)
       .then(
         (page) =>
           setRows((r) => (r === at ? { key: at.key, actions: [...at.actions, ...page.actions], next: page.next } : r)),
@@ -312,11 +323,17 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
             <h2>Actions</h2>
           </SectionHead>
           {live ? (
-            <Actions id={s.id} />
+            <Actions id={s.id} load={(f, cursor) => remote.sessionActions(s.id, f, cursor)} />
           ) : (
-            <EmptyState kind="first-use" size="compact" title="Sample session">
-              Connected to a workspace, every call the agent makes in a session is listed here.
-            </EmptyState>
+            <>
+              <Actions
+                id={s.id}
+                load={(f) => Promise.resolve({ actions: filterSample(sampleActions(s, secretRef(s)), f), next: null })}
+              />
+              <p className="m-0 mt-3 text-xs text-muted-foreground">
+                Sample calls. Connected to a workspace, every call the agent makes in a session is listed here.
+              </p>
+            </>
           )}
         </div>
       </div>

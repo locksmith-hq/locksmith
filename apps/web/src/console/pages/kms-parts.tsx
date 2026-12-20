@@ -364,13 +364,28 @@ export function UsageChart({
     label: localDay(d.day),
   }));
   const total = data.reduce((a, d) => a + d.ok + d.refused, 0);
+  const refused = data.reduce((a, d) => a + d.refused, 0);
   return (
     <figure className="kms-chart m-0">
       <figcaption>
-        <b>Operations per day</b>
-        <span className="kms-sub">
-          Last {span} days · {total.toLocaleString()} in all
+        <span className="kms-chart-title">
+          <b>Operations per day</b>
+          <span className="kms-sub">
+            Last {span} days · {total.toLocaleString()} in all
+          </span>
         </span>
+        {total > 0 && (
+          <span className="kms-legend">
+            <span>
+              <i data-k="ok" aria-hidden="true" />
+              Succeeded
+            </span>
+            <span>
+              <i data-k="refused" aria-hidden="true" />
+              Refused {refused > 0 && <span className="mono">{refused.toLocaleString()}</span>}
+            </span>
+          </span>
+        )}
       </figcaption>
       {total === 0 ? (
         <p className="kms-sub py-6 text-center">No operations in the last {span} days.</p>
@@ -513,10 +528,10 @@ export interface GridRow {
   label: ReactNode;
   /** The words the grid's search looks in. */
   search: string;
-  /** The operations this row can have; the others read "n/a". */
+  /** The operations this row can have; the others show a dash ("Does not apply" to a screen reader). */
   supports: readonly string[];
   granted: readonly string[];
-  /** Why an operation does not apply, as the "n/a" cell's title. */
+  /** Why an operation does not apply, as the dash's title. */
   naTitle?: string;
   busy?: boolean;
   /** The checkbox's name for one operation: "ci may encrypt with orders". */
@@ -595,7 +610,8 @@ export function AccessGrid({
                         />
                       ) : (
                         <span className="na" title={r.naTitle}>
-                          n/a
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">Does not apply</span>
                         </span>
                       )}
                     </TableCell>

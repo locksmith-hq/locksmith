@@ -537,7 +537,7 @@ function CredentialFields({
   const chosen = secrets.find((s) => s.id === f.secretId);
   return (
     <FieldSet>
-      <FieldLegend variant="label">How the gateway signs in</FieldLegend>
+      <FieldLegend>How the gateway signs in</FieldLegend>
       {!fixedAuth && (
         <ToggleGroup
           type="single"
@@ -1134,11 +1134,21 @@ function ToolsTab({
   return (
     <>
       <Head title="Tools" />
-      {notices.map((n) => (
-        <Alert key={n} className="mb-4">
-          <AlertDescription>{n}</AlertDescription>
+      {/* One notice for everything waiting on a review, its reasons as lines, rather than a stack of boxes. */}
+      {notices.length > 0 && (
+        <Alert className="mb-4">
+          <AlertTitle>
+            {plural(tools.filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length, "tool")} to review
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="m-0 grid list-disc gap-1 pl-4">
+              {notices.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          </AlertDescription>
         </Alert>
-      ))}
+      )}
       {tools.length === 0 ? (
         <Empty icon="s_terminal">
           No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.
@@ -1229,7 +1239,7 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   // An unknown old text (recorded before the console kept it) is not an empty one.
   const line = (label: string, text: string | null, none: string) => (
     <span className="grid gap-0.5">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
       {text == null ? (
         <span className="text-xs text-muted-foreground">{none}</span>
       ) : (
@@ -1365,7 +1375,12 @@ function RuleModal({
               ))}
             </Dropdown>
             {f.subjectKind === "agent" && (
-              <Dropdown aria-label="Agent" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
+              <Dropdown
+                aria-label="Agent"
+                placeholder="Pick an agent"
+                value={f.subjectId}
+                onChange={(subjectId) => set({ subjectId })}
+              >
                 {agents.map((a) => (
                   <Option key={a.name} value={a.name}>
                     {a.name}
@@ -1374,7 +1389,12 @@ function RuleModal({
               </Dropdown>
             )}
             {f.subjectKind === "user" && (
-              <Dropdown aria-label="User" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
+              <Dropdown
+                aria-label="User"
+                placeholder="Pick a user"
+                value={f.subjectId}
+                onChange={(subjectId) => set({ subjectId })}
+              >
                 {members
                   .filter((m) => m.email)
                   .map((m) => (
@@ -1385,7 +1405,12 @@ function RuleModal({
               </Dropdown>
             )}
             {f.subjectKind === "project" && (
-              <Dropdown aria-label="Project" value={f.subjectId} onChange={(subjectId) => set({ subjectId })}>
+              <Dropdown
+                aria-label="Project"
+                placeholder="Pick a project"
+                value={f.subjectId}
+                onChange={(subjectId) => set({ subjectId })}
+              >
                 {projects.map((p) => (
                   <Option key={p.id} value={p.id}>
                     {p.id}
@@ -1971,15 +1996,20 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
   const [result, setResult] = useState<McpAccessCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  const check = () => {
+  // A read with nothing to confirm: the answer comes as soon as an agent is picked, the first one on arrival.
+  useEffect(() => {
+    if (!agent) return;
+    let on = true;
     setBusy(true);
     setFailed("");
     call((r) => r.checkMcpAccess(server.id, subjectId("agent", agent))).then(
       (c) => {
+        if (!on) return;
         setBusy(false);
         setResult(c);
       },
       (e: Error & { status?: number }) => {
+        if (!on) return;
         setBusy(false);
         setResult(null);
         setFailed(
@@ -1989,7 +2019,10 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
         );
       },
     );
-  };
+    return () => {
+      on = false;
+    };
+  }, [server.id, agent, rules]);
   const decidedBy = (ruleId: string | null, reason: string | null) => {
     const r = ruleId ? rules.find((x) => x.id === ruleId) : undefined;
     if (r) return `${ruleLabel(r)}, for ${subjectInText(r, subjectName)}`;
@@ -2001,27 +2034,27 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
       {agents.length === 0 ? (
         <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
       ) : (
-        <div className="mb-5 flex flex-wrap items-end gap-3">
-          <Field className="w-72">
-            <FieldLabel htmlFor="check-agent">Agent</FieldLabel>
-            <Dropdown
-              id="check-agent"
-              value={agent}
-              onChange={(v) => {
-                setAgent(v);
-                setResult(null);
-              }}
-            >
-              {agents.map((a) => (
-                <Option key={a.name} value={a.name}>
-                  {a.name}
-                </Option>
-              ))}
-            </Dropdown>
-          </Field>
-          <Button type="button" onClick={check} disabled={busy || !agent}>
-            Check
-          </Button>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <label htmlFor="check-agent" className="text-[13px] text-muted-foreground">
+            What does
+          </label>
+          <Dropdown
+            id="check-agent"
+            className="w-60"
+            value={agent}
+            onChange={(v) => {
+              setAgent(v);
+              setResult(null);
+            }}
+          >
+            {agents.map((a) => (
+              <Option key={a.name} value={a.name}>
+                {a.name}
+              </Option>
+            ))}
+          </Dropdown>
+          <span className="text-[13px] text-muted-foreground">get on {server.display_name}?</span>
+          {busy && <Spinner />}
         </div>
       )}
       <Problem message={failed} />

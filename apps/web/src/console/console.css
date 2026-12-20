@@ -394,28 +394,8 @@ main select[aria-hidden="true"] { min-width: 0; }
 
 /* Home's dashboard: banners, eight counts four by two, then the charts two by two (one column on a phone). */
 .dash { display: grid; gap: 16px; }
-/* The banners stack: one in front, up to two edges peeking out under it (the same tone, fainter). */
-/* Home alerts: one card in front, the next ones peek out under it, each a little lower and narrower. */
-.dash-banners { display: grid; isolation: isolate; }
-.dash-stack-card {
-  --d: 0; grid-area: 1 / 1; border-radius: var(--radius-lg, 10px); background: var(--card);
-  transform: translateY(calc(var(--d) * 12px)) scale(calc(1 - var(--d) * 0.04)); transform-origin: 50% 100%;
-  z-index: calc(3 - var(--d)); transition: transform 0.22s var(--ease-out, ease-out), opacity 0.22s;
-}
-.dash-stack-card[data-depth="0"] { box-shadow: 0 4px 12px rgb(0 0 0 / 0.2); animation: dash-stack-in 0.24s var(--ease-out, ease-out) both; }
-.dash-stack-card[data-depth="1"] { --d: 1; opacity: 0.9; box-shadow: 0 6px 14px rgb(0 0 0 / 0.25); }
-.dash-stack-card[data-depth="2"] { --d: 2; opacity: 0.7; }
-/* Behind the front card only the edge shows, so its words stay out of the way. */
-.dash-stack-card:not([data-depth="0"]) [data-slot="alert"] > * { visibility: hidden; }
-.dash-stack-card [data-slot="alert"] { align-items: center; padding: 10px 12px; height: 100%; }
-.dash-banners[data-behind="1"] { margin-bottom: 12px; }
-.dash-banners[data-behind="2"] { margin-bottom: 24px; }
-.dash-banners[data-behind]:hover .dash-stack-card[data-depth="1"] { transform: translateY(15px) scale(0.96); }
-.dash-banners[data-behind]:hover .dash-stack-card[data-depth="2"] { transform: translateY(30px) scale(0.92); }
-@keyframes dash-stack-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) {
-  .dash-stack-card { transition: none; animation: none !important; }
-}
+/* Home alerts: one at a time, with arrows to step through them. */
+.dash-banners { display: grid; }
 .dash-banner-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dash-banner-nav { display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; }
 .dash-banner-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -358,7 +358,7 @@ test("a group subject shows the Team plan notice instead of the rest of the form
 
 test("check access shows each tool's decision and the rule that decided", async () => {
   render(<McpServers sub="s1/check" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  // The first agent is checked on arrival, with no button to press.
   const table = await screen.findByRole("table", { name: /What .* gets/ });
   expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
   const rows = within(table).getAllByRole("row").slice(1);
@@ -371,7 +371,6 @@ test("check access shows each tool's decision and the rule that decided", async 
 test("checking an agent the caller may not see says who can check it", async () => {
   fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
   render(<McpServers sub="s1/check" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
   expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
 });
 

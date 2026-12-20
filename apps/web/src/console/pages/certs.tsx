@@ -38,7 +38,7 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
 import { Crumbs, Head, Icon, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
 import {
@@ -80,6 +80,8 @@ import "./certs.css";
 
 type Say = PageProps["say"];
 const PAGE = 20;
+/** How many of the certificates that end soon the overview lists by name. */
+const NEED = 5;
 const href = (tab: string, id?: string) => `#/app/certs/${tab}${id ? `/${encodeURIComponent(id)}` : ""}`;
 const day = (iso: string | null | undefined) => (iso ? localDate(iso) : "—");
 /** Date and time in the zone the viewer chose (their browser's by default), labelled with the zone. */
@@ -207,8 +209,8 @@ const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
 
 function HBars({ rows, label, empty }: { rows: { name: string; count: number }[]; label: string; empty: string }) {
   if (rows.length === 0) return <p className="text-muted-foreground small m-0">{empty}</p>;
-  // shortcut: ~7.5px a character at the 12px tick size; measure the text if the chart font changes.
-  const labelWidth = Math.min(220, 16 + 7.5 * Math.max(...rows.map((r) => r.name.length)));
+  // shortcut: ~8px a character at the 12px mono tick size; measure the text if the chart font changes.
+  const labelWidth = Math.min(240, 20 + 8 * Math.max(...rows.map((r) => r.name.length)));
   return (
     <ChartContainer config={one(label)} className="w-full" style={{ height: Math.max(120, rows.length * 34 + 24) }}>
       <BarChart data={rows} layout="vertical" margin={{ left: 0, right: 12 }}>
@@ -232,6 +234,7 @@ function Overview({ say }: PageProps) {
     .filter((c) => certStatus(c) === "Ends soon")
     .sort((a, b) => Date.parse(a.not_after) - Date.parse(b.not_after));
   const pending = pki.authorities.filter((a) => a.status === "pending");
+  const nameOf = (id: string) => pki.authorities.find((a) => a.id === id)?.name ?? id;
   const busy = pki.state === "loading";
   return (
     <section>
@@ -272,61 +275,97 @@ function Overview({ say }: PageProps) {
         </EmptyState>
       ) : (
         <div className="ct-grid">
-          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-need">
-            <h2 id="ov-need" className="ct-card-h">
-              Needs attention
-            </h2>
+          <Card variant="panel" className="panel block ct-need-card" role="region" aria-labelledby="ov-need">
+            <div className="ct-card-head">
+              <h2 id="ov-need" className="ct-card-h">
+                Needs attention
+              </h2>
+              {soon.length > 0 && (
+                <a className="ct-link ct-more small" href={href("certificates")}>
+                  All certificates
+                </a>
+              )}
+            </div>
             {soon.length + pending.length === 0 ? (
               <p className="text-muted-foreground small m-0">
                 Nothing ends within 30 days, and no authority is waiting.
               </p>
             ) : (
-              <ul className="ct-need">
-                {soon.slice(0, 5).map((c) => (
-                  <li key={c.id}>
-                    <Status s="Ends soon" />
-                    <span>
-                      <a className="ct-link mono" href={href("certificates", c.id)}>
-                        {mainName(c)}
-                      </a>{" "}
-                      <span className="text-muted-foreground small">ends {until(c.not_after)}</span>
-                    </span>
-                  </li>
-                ))}
-                {soon.length > 5 && (
-                  <li>
-                    <a className="ct-link ct-more small" href={href("certificates")}>
-                      {plural(soon.length - 5, "more certificate")} end within 30 days
-                    </a>
-                  </li>
+              <>
+                {soon.length > 0 && (
+                  <p className="text-muted-foreground small ct-card-sub">
+                    {plural(soon.length, "certificate")} {soon.length === 1 ? "ends" : "end"} within 30 days. Issue new
+                    ones before they do.
+                  </p>
                 )}
-                {pending.map((a) => (
-                  <li key={a.id}>
-                    <Status s="Waiting for certificate" />
-                    <span>
-                      <a className="ct-link" href={href("authorities", a.id)}>
-                        {a.name}
-                      </a>{" "}
-                      <span className="text-muted-foreground small">needs its certificate from the outside root</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                <ul className="ct-need">
+                  {pending.map((a) => (
+                    <li key={a.id}>
+                      <span className="ct-need-name">
+                        <a className="ct-link" href={href("authorities", a.id)}>
+                          {a.name}
+                        </a>
+                        <span className="text-muted-foreground small">Needs its certificate from the outside root</span>
+                      </span>
+                      <Status s="Waiting for certificate" />
+                    </li>
+                  ))}
+                  {soon.slice(0, NEED).map((c) => (
+                    <li key={c.id}>
+                      <span className="ct-need-name">
+                        <a className="ct-link mono" href={href("certificates", c.id)}>
+                          {mainName(c)}
+                        </a>
+                        <span className="text-muted-foreground small">{nameOf(c.ca_id)}</span>
+                      </span>
+                      <span className="ct-need-when">
+                        <span className="small">{day(c.not_after)}</span>
+                        <span className="ct-left" data-near={(daysLeft(c.not_after) ?? 0) <= 7 || undefined}>
+                          {until(c.not_after)}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {soon.length > NEED && (
+                  <a className="ct-link ct-more small ct-gap inline-block" href={href("certificates")}>
+                    {plural(soon.length - NEED, "more certificate")} {soon.length - NEED === 1 ? "ends" : "end"} within
+                    30 days
+                  </a>
+                )}
+              </>
             )}
           </Card>
-          <Card variant="panel" className="panel block ct-wide" role="region" aria-labelledby="ov-weeks">
-            <h2 id="ov-weeks" className="ct-card-h">
-              Ending in the next 13 weeks
-            </h2>
+          <Card variant="panel" className="panel block ct-chart-card" role="region" aria-labelledby="ov-weeks">
+            <div className="ct-card-head">
+              <h2 id="ov-weeks" className="ct-card-h">
+                Ending in the next 13 weeks
+              </h2>
+              <span className="ct-legend" aria-hidden="true">
+                <span>
+                  <i data-k="soon" />
+                  Within 30 days
+                </span>
+                <span>
+                  <i />
+                  Later
+                </span>
+              </span>
+            </div>
             <p className="text-muted-foreground small ct-card-sub">Certificates in use, by the week they end.</p>
-            <ChartContainer config={one("Certificates")} className="h-52 w-full">
+            <ChartContainer config={one("Certificates")} className="ct-chart w-full">
               <BarChart data={s.weeks} margin={{ left: 0, right: 8, top: 8 }}>
                 <CartesianGrid vertical={false} />
                 {/* On a narrow screen not every week fits: recharts keeps the first and last and skips what would touch. */}
                 <XAxis dataKey="week" {...axis} interval="preserveStartEnd" minTickGap={12} />
                 <YAxis allowDecimals={false} width={28} {...axis} />
                 <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-                <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40}>
+                  {/* A week that starts within 30 days is the one to act on now: the same amber as the count above. */}
+                  {s.weeks.map((w, i) => (
+                    <Cell key={w.week} fill={i * 7 < 30 ? "var(--warning)" : "var(--color-count)"} />
+                  ))}
+                </Bar>
               </BarChart>
             </ChartContainer>
           </Card>
@@ -384,7 +423,9 @@ function CertList({ say }: { say: Say }) {
     const more = allNames(c).length - 1;
     return {
       id: c.id,
-      bad: st === "Ends soon" || st === "Expired",
+      // Tinted only where someone must act now: ended, or ending within a week (as on Expiry alerts), not every one
+      // of the many that end within 30 days.
+      bad: st === "Expired" || (st === "Ends soon" && (daysLeft(c.not_after) ?? 0) <= 7),
       name: (
         <span className="ct-name">
           <a className="ct-link mono" href={href("certificates", c.id)}>
@@ -636,6 +677,17 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
             </h2>
             <Facts
               items={[
+                {
+                  label: "Status",
+                  value: (
+                    <span className="ct-status">
+                      <Status s={st} />
+                      <span className="text-muted-foreground small">
+                        {st === "Revoked" ? `revoked ${day(c.revoked_at)}` : until(c.not_after)}
+                      </span>
+                    </span>
+                  ),
+                },
                 { label: "Use", value: profileName(c.profile) },
                 { label: "Issued", value: when(c.created_at) },
                 { label: "Key", value: <Algo id={c.key_type} /> },
@@ -1305,6 +1357,17 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
             </h2>
             <Facts
               items={[
+                {
+                  label: "Status",
+                  value: (
+                    <span className="ct-status">
+                      <Status s={st} />
+                      {a.not_after && st === "Active" && (
+                        <span className="text-muted-foreground small">ends {until(a.not_after)}</span>
+                      )}
+                    </span>
+                  ),
+                },
                 { label: "Kind", value: kindName(a) },
                 { label: "Made", value: when(a.created_at) },
                 { label: "Signs with", value: <Algo id={a.algorithm} /> },
@@ -1383,21 +1446,22 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
                   <span className="text-muted-foreground small">
                     {plural(children.length, "intermediate")} below · {plural(inUse, "certificate")} in use
                   </span>
+                  {children.length > 0 && (
+                    <ul className="ct-below" aria-label={`Intermediates below ${a.name}`}>
+                      {children.map((x) => (
+                        <li key={x.id}>
+                          <span className="elbow" aria-hidden="true" />
+                          <a className="ct-link" href={href("authorities", x.id)}>
+                            {x.name}
+                          </a>
+                          <Status s={authorityStatus(x)} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               }
             />
-            {children.length > 0 && (
-              <ul className="ct-names ct-gap">
-                {children.map((x) => (
-                  <li key={x.id}>
-                    <a className="ct-link" href={href("authorities", x.id)}>
-                      {x.name}
-                    </a>
-                    <Status s={authorityStatus(x)} />
-                  </li>
-                ))}
-              </ul>
-            )}
             {a.certificate_pem && (
               <Button
                 variant="outline"

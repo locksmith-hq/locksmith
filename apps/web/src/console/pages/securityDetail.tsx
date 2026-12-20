@@ -5,9 +5,26 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
 import { Label } from "@locksmith-hq/ui/label";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { useState } from "react";
-import { Crumbs, Empty, Head, Icon } from "../kit";
+import { Fragment, useState } from "react";
+import { Crumbs, Empty, Head, Icon, ago } from "../kit";
+import { isoUtc, localDateTime, timeTitle } from "../time";
 import { dismiss, href, mask, reopen, resolve, sevLabel, useWorld } from "./securityStore";
+
+/** A path that may wrap after each slash, never inside a file name or a line number. */
+export const Path = ({ p }: { p: string }) => (
+  <>
+    {p.split("/").map((part, i, all) => (
+      <Fragment key={i}>
+        {part}
+        {i < all.length - 1 && (
+          <>
+            /<wbr />
+          </>
+        )}
+      </Fragment>
+    ))}
+  </>
+);
 
 export function FindingView({ id, say }: { id: string; say: (note: string) => void }) {
   const [w, setW] = useWorld();
@@ -68,10 +85,18 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                     "Where",
                     <>
                       {f.srcName}
-                      <div className="mono text-muted-foreground">{f.spot}</div>
+                      <div className="mono text-muted-foreground">
+                        <Path p={f.spot} />
+                      </div>
                     </>,
                   ],
                   ["Added by", f.who],
+                  [
+                    "First seen",
+                    <time key="f" dateTime={isoUtc(f.first)} title={timeTitle(f.first)}>
+                      {localDateTime(f.first)} <span className="text-muted-foreground">· {ago(f.first)}</span>
+                    </time>,
+                  ],
                   [
                     "Severity",
                     <span key="s" className="sev" data-sev={f.sev.toLowerCase()}>
@@ -178,7 +203,7 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                 The finding moves to Not a secret with your reason. You can reopen it later.
               </ModalDescription>
             </ModalHeader>
-            <ModalBody>
+            <ModalBody className="sc-form">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
                 Reason
                 <Input

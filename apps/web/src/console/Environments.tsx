@@ -22,14 +22,13 @@ import { Input } from "@locksmith-hq/ui/input";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
-import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import * as seed from "./data";
 import { write } from "./live";
 import { Crumbs, Head, Icon, Switch, warn } from "./kit";
-import { ago, plural } from "./time";
+import { ago, plural, timeTitle } from "./time";
 import { PictureTile } from "./WorkspaceIcon";
 
 type SetSecrets = (f: (ss: seed.Secret[]) => seed.Secret[]) => void;
@@ -515,18 +514,16 @@ const latest = (rows: seed.Secret[]) => (rows.length ? Math.max(...rows.map((s) 
 function EnvironmentProjects({ env, u }: { env: string; u: ReturnType<typeof usage> }) {
   return (
     <>
-      <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
-        <Stat label="Projects" value={u.projects.length} note="Associated with this environment" />
-        <Stat label="Secrets" value={u.secrets.length} note="In this environment, across projects" />
-        <Stat
-          label="Last change"
-          value={(() => {
+      {/* The totals in one line: the tab already counts the projects, and each row its own secrets. */}
+      {u.projects.length > 0 && (
+        <p className="m-0 mb-3 text-[13px] text-muted-foreground">
+          {plural(u.secrets.length, "secret")} across {plural(u.projects.length, "project")}.{" "}
+          {(() => {
             const t = latest(u.secrets);
-            return t ? ago(t) : "Never";
+            return t ? <span title={timeTitle(t)}>Last changed {ago(t)}.</span> : "Nothing changed here yet.";
           })()}
-          note="Newest secret change here"
-        />
-      </div>
+        </p>
+      )}
       {u.projects.length === 0 ? (
         <EmptyState size="compact" title="No project has this environment yet">
           Projects made from now on start with it.

@@ -8,11 +8,13 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Input } from "@locksmith-hq/ui/input";
+import { Label } from "@locksmith-hq/ui/label";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { useState } from "react";
 import { ADMIN_PAUSE, STOPS, adminHold } from "./holds";
 import { localDateTime, warn } from "./kit";
 import { send, type remote } from "./live";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 /** The key of the hold an admin places from this card. The agent pause (`admin.agents`) has the header's button. */
 const CONSOLE_HOLD = "admin.hold";
@@ -35,6 +37,8 @@ export function HoldsCard({
   const [stops, setStops] = useState<string[]>(mine?.stops ?? ["changes"]);
   const [reason, setReason] = useState(mine?.reason ?? "");
   const [busy, setBusy] = useState(false);
+  // Placing or changing the hold is a form, so it opens in a centred modal.
+  const [editing, setEditing] = useState(false);
   const ready = stops.length > 0 && reason.trim().length > 0 && !busy;
 
   const run = (call: (r: typeof remote) => Promise<WorkspaceHold[]>, local: () => WorkspaceHold[], note: string) => {
@@ -42,6 +46,7 @@ export function HoldsCard({
     send(call).then(
       (now) => {
         setBusy(false);
+        setEditing(false);
         setHolds(now ?? local());
         say(note);
       },
@@ -106,39 +111,70 @@ export function HoldsCard({
         ))
       )}
       {canManage && (
-        <>
-          <SettingRow
-            title={mine ? "Change your hold" : "Place a hold"}
-            about="Choose what it stops. Everyone in the workspace sees the reason."
+        <SettingRow
+          title={mine ? "Change your hold" : "Place a hold"}
+          about="Stop changes, agents or relayed requests until it is lifted. Everyone in the workspace sees the reason."
+        >
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setEditing(true)}>
+            {mine ? "Change hold" : "Place a hold"}
+          </Button>
+        </SettingRow>
+      )}
+      {editing && (
+        <Modal onClose={() => setEditing(false)} label={mine ? "Change your hold" : "Place a hold"}>
+          <form
+            className="contents"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (ready) place();
+            }}
           >
-            <span className="flex flex-col gap-2">
-              {STOPS.map((s) => (
-                <label key={s.id} className="inline-flex items-center gap-2 text-sm" title={s.about}>
-                  <Checkbox
-                    checked={stops.includes(s.id)}
-                    onCheckedChange={(on) =>
-                      setStops((xs) => (on === true ? [...xs, s.id] : xs.filter((x) => x !== s.id)))
-                    }
-                  />
-                  {s.label}
-                </label>
-              ))}
-            </span>
-          </SettingRow>
-          <div className="set-form flex flex-wrap items-center gap-2">
-            <Input
-              aria-label="Reason"
-              placeholder="Reason for the hold"
-              value={reason}
-              maxLength={REASON_MAX}
-              onChange={(e) => setReason(e.target.value)}
-              autoComplete="off"
-            />
-            <Button type="button" variant="outline" disabled={!ready} onClick={place}>
-              {mine ? "Change hold" : "Place hold"}
-            </Button>
-          </div>
-        </>
+            <ModalHeader>
+              <ModalTitle>{mine ? "Change your hold" : "Place a hold"}</ModalTitle>
+              <ModalDescription>
+                Choose what it stops. Everyone in the workspace sees the reason. Signing in, reading, export and unlock
+                keep working.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-5">
+              <fieldset className="m-0 grid gap-3 border-0 p-0">
+                <legend className="mb-2 p-0 text-sm font-medium">What it stops</legend>
+                {STOPS.map((s) => (
+                  <label key={s.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-0.5">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={stops.includes(s.id)}
+                      onCheckedChange={(on) =>
+                        setStops((xs) => (on === true ? [...xs, s.id] : xs.filter((x) => x !== s.id)))
+                      }
+                    />
+                    <span className="text-sm font-medium">{s.label}</span>
+                    <span className="col-start-2 text-[13px] text-muted-foreground">{s.about}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <Label className="grid gap-1.5">
+                Reason
+                <Input
+                  placeholder="Reason for the hold"
+                  value={reason}
+                  maxLength={REASON_MAX}
+                  onChange={(e) => setReason(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </Label>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!ready}>
+                {mine ? "Change hold" : "Place hold"}
+              </Button>
+            </ModalFooter>
+          </form>
+        </Modal>
       )}
     </Card>
   );

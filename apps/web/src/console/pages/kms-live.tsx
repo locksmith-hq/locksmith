@@ -290,7 +290,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   const uses = useUses();
   const f = useListFilter();
   const all = keys.map(viewOf);
-  const shown = filterKeys(all, f.q, f.picks);
+  const shown = filterKeys(all, f.q, f.picks, NOW);
   const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks, scope]), "key");
 
   useEffect(() => {
@@ -463,7 +463,12 @@ export function LiveKeys({ say, sub }: PageProps) {
         </Modal>
       )}
       {loaded && keys.length > 0 && (
-        <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name, type or project" />
+        <ListFilters
+          state={f}
+          filters={keyFilters(all, NOW)}
+          label="Search keys"
+          placeholder="Key name, type or project"
+        />
       )}
       {!loaded ? null : keys.length === 0 ? (
         <Empty icon="lock">No keys yet. Create one, then give an agent access to it.</Empty>
@@ -724,7 +729,26 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
               <Card variant="panel" className="panel block">
                 <h2>Rotation</h2>
                 <Facts
+                  className="kms-rot"
                   items={[
+                    {
+                      label: "Schedule",
+                      value: (
+                        <Sel
+                          label="Rotation schedule"
+                          value={String(k.rotation_days ?? 0)}
+                          disabled={pending || !!busy}
+                          onChange={(x) =>
+                            change(
+                              "rotation",
+                              (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
+                              (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
+                            )
+                          }
+                          options={rotations.map(([n, t]) => [String(n), t])}
+                        />
+                      ),
+                    },
                     { label: "Last rotated", value: primary ? ago(secs(primary.created_at)) : "—" },
                     {
                       label: "Next rotation",
@@ -732,24 +756,9 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <SettingRow
-                  title="Schedule"
-                  about="Rotating adds a new version. Older versions still open what they protected."
-                >
-                  <Sel
-                    label="Rotation schedule"
-                    value={String(k.rotation_days ?? 0)}
-                    disabled={pending || !!busy}
-                    onChange={(x) =>
-                      change(
-                        "rotation",
-                        (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
-                        (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
-                      )
-                    }
-                    options={rotations.map(([n, t]) => [String(n), t])}
-                  />
-                </SettingRow>
+                <p className="kms-sub m-0">
+                  Rotating adds a new version. Older versions still open what they protected.
+                </p>
               </Card>
               <HazardPanel title="Turn off or delete">
                 <SettingRow
@@ -1149,7 +1158,7 @@ function LiveClientDetail({
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
         <Head title={name} />
       </div>
-      <Card variant="panel" className="panel block">
+      <Card variant="panel" className="panel block kms-about">
         <h2>About</h2>
         <Facts
           items={[

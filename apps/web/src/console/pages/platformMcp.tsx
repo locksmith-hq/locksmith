@@ -131,43 +131,64 @@ function Overview() {
       {clients.length === 0 ? (
         <p className="pf-lead">Nothing is connected yet. Pick a tool above.</p>
       ) : (
-        <Card variant="panel" className="panel mc-list">
-          <ul>
+        // One row per client: the tool and its machine, the layer it uses, who it signed in as, and its last call. The
+        // layer tells apart the same tool on the same machine reaching two layers.
+        <Card variant="panel" className="overflow-hidden p-0">
+          <ul className="m-0 list-none p-0" aria-label="Connected tools">
             {clients.slice(0, 5).map((c) => (
-              <li key={c.id}>
+              <li
+                key={c.id}
+                className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-3 px-5 py-2.5 text-[14px] [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[24px_minmax(0,1fr)_120px_minmax(0,180px)_88px]"
+              >
                 <Logo id={integrationFor(c.app)} size={24} />
-                <span className="mc-who">
-                  <b>{c.name ?? c.app}</b>
+                <span className="min-w-0 truncate">
+                  <b className="font-semibold">{c.name ?? c.app}</b>
                   {c.host ? <span className="text-muted-foreground"> on {c.host}</span> : null}
                 </span>
-                <span className="text-muted-foreground">{c.as}</span>
-                <span className="text-muted-foreground">{ago(c.last)}</span>
+                <span className="hidden text-[13px] text-muted-foreground min-[761px]:block">{NAME[c.layer]}</span>
+                <span className="hidden truncate text-[13px] min-[761px]:block">{c.as}</span>
+                <span className="text-right text-[13px] whitespace-nowrap text-muted-foreground">{ago(c.last)}</span>
               </li>
             ))}
           </ul>
-          <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          <div className="border-t border-border px-5 py-2.5 text-[13px]">
+            <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          </div>
         </Card>
       )}
 
       <h2 className="pf-h">Where tools connect</h2>
-      <ul className="mc-layers">
-        {LAYERS.map((l) => (
-          <li key={l}>
-            <Card variant="panel" className="panel mc-layer">
-              <div className="mc-layer-top">
-                <h3>{PLAIN[l]}</h3>
-                <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+      {/* Three layers of one kind: rows of one list, each with its state, its numbers and the way in. */}
+      <Card variant="panel" className="overflow-hidden p-0">
+        <ul className="m-0 list-none p-0" aria-label="Where tools connect">
+          {LAYERS.map((l) => (
+            <li
+              key={l}
+              // mc-layer sizes the name and the line under it (platform.css).
+              className="mc-layer grid items-center gap-x-6 gap-y-2 px-5 py-3.5 [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[minmax(0,1fr)_auto]"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3>{PLAIN[l]}</h3>
+                  <span className="text-[13px] text-muted-foreground">{NAME[l]}</span>
+                  <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+                </div>
+                <p className="mb-0 max-w-[72ch] text-muted-foreground">{WHAT[l]}</p>
               </div>
-              <p>{WHAT[l]}</p>
-              <p className="pf-when">
-                {NAME[l]} · {plural(onCount(l), "tool")} on ·{" "}
-                {plural(clients.filter((c) => c.layer === l).length, "client")}
-              </p>
-              <a href={`#/mcp/${l}`}>Manage {NAME[l]}</a>
-            </Card>
-          </li>
-        ))}
-      </ul>
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+                  {plural(onCount(l), "tool")} on · {plural(clients.filter((c) => c.layer === l).length, "client")}
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <a href={`#/mcp/${l}`} aria-label={`Manage ${NAME[l]}`}>
+                    Manage
+                  </a>
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <Card variant="panel" className="panel pf-rule block">
         <h2>
@@ -220,7 +241,8 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
     );
   return (
     <>
-      <Head title={NAME[layer]} />
+      {/* One title for the page; the tab under it says which layer this is. */}
+      <Head title="Connect AI tools" />
       <Tabs at={layer} />
 
       <Card variant="panel" className="panel pf-block block">
@@ -465,7 +487,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
   };
   return (
     <>
-      <Head title="MCP clients" />
+      <Head title="Connect AI tools" />
       <Tabs at="clients" />
       {note && (
         <p className="pf-note" role="status">

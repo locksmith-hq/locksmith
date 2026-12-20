@@ -360,8 +360,8 @@ function Detail({ id }: { id: string }) {
             <TableBody>
               {meta.sent.map((s) => (
                 <TableRow key={s.channel}>
-                  <TableCell className="strong">{CHANNEL_NAME[s.channel]}</TableCell>
-                  <TableCell className="wrap">{s.to}</TableCell>
+                  <TableCell className="font-medium">{CHANNEL_NAME[s.channel]}</TableCell>
+                  <TableCell className="[overflow-wrap:anywhere]">{s.to}</TableCell>
                   <TableCell>
                     <span className="pf-res" data-ok={s.ok}>
                       {s.ok ? "Delivered" : `Failed: ${s.note}`}
@@ -472,7 +472,7 @@ function RuleRows({
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>
@@ -743,7 +743,7 @@ function LiveRuleRow(props: {
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>

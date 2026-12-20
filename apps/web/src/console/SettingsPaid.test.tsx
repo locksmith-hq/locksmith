@@ -36,3 +36,31 @@ test("the save bar says why Save is off, whichever tab holds the field", async (
   expect(screen.getByText("The workspace needs a name.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("General lists deleted projects for those who manage the workspace, and the paid build opens them", async () => {
+  const { Settings } = await import("./Settings");
+  const ws = { name: "Acme", org: true } as unknown as Parameters<typeof Settings>[0]["ws"];
+  paid.pages["settings/recovery"] = ({ action }: { action: string }) => createElement("button", null, action);
+  try {
+    render(
+      createElement(
+        PlanContext.Provider,
+        { value: "Team" },
+        createElement(Settings, { tab: "general", ws, say: () => {} }),
+      ),
+    );
+    expect(screen.getByText("Deleted projects")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View" })).toBeTruthy();
+    cleanup();
+    render(
+      createElement(
+        PlanContext.Provider,
+        { value: "Team" },
+        createElement(Settings, { tab: "general", ws, say: () => {}, canManage: false }),
+      ),
+    );
+    expect(screen.queryByText("Deleted projects")).toBeNull();
+  } finally {
+    delete paid.pages["settings/recovery"];
+  }
+});

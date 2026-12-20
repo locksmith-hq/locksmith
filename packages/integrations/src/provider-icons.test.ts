@@ -3,18 +3,24 @@ import { describe, expect, it } from "vitest";
 import { PROVIDER_ICONS, SYNC_CATALOG, providerIcon } from "./index";
 
 // The built-in secrets-sync providers: the ids in `BUILTIN` in crates/ls-providers/src/registry.rs.
-// A new provider there needs its mark here (and in provider-icons.ts).
+// A new provider there needs its mark here (and in provider-icons.ts), or a place in NO_MARK.
 const BUILTIN_PROVIDERS = [
+  "aws-parameter-store",
+  "aws-secrets-manager",
   "bitbucket",
   "circleci",
   "cloudflare-workers",
   "databricks",
+  "github",
   "gitlab",
   "render",
   "supabase",
   "terraform-cloud",
   "vercel",
 ];
+
+// Built-in providers whose brand Simple Icons does not carry: the console shows their initials.
+const NO_MARK = new Set(["aws-parameter-store", "aws-secrets-manager"]);
 
 const ELEMENTS = new Set(["svg", "path"]);
 const ATTRIBUTES = new Set(["d", "fill", "fill-rule", "clip-rule", "height", "width", "viewBox", "xmlns"]);
@@ -41,7 +47,7 @@ describe("provider icons", () => {
     const registry = readFileSync(new URL("../../../crates/ls-providers/src/registry.rs", import.meta.url), "utf8");
     const ids = [...registry.matchAll(/\(\s*"([a-z0-9-]+)",\s*include_str!/g)].map((m) => m[1]);
     expect(ids).toEqual(BUILTIN_PROVIDERS);
-    for (const id of BUILTIN_PROVIDERS) expect(PROVIDER_ICONS[id], id).toBeDefined();
+    for (const id of BUILTIN_PROVIDERS) if (!NO_MARK.has(id)) expect(PROVIDER_ICONS[id], id).toBeDefined();
   });
 
   it("lists every built-in provider in the sync catalog, and marks only catalog entries", () => {

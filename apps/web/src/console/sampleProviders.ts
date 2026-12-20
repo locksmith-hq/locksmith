@@ -4,6 +4,92 @@ import type { IntegrationProvider } from "@locksmith/control-plane-client";
 
 export const sampleProviders: IntegrationProvider[] = [
   {
+    id: "aws-parameter-store",
+    name: "AWS Parameter Store",
+    category: "cloud",
+    docs: "https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-parameter-store.html",
+    capabilities: {
+      import: true,
+      sync_out: true,
+      delete: true,
+      write_only: false,
+      granularity: ["per-key"],
+    },
+    auth: [
+      {
+        method: "api-key",
+        label: "Access key",
+        fields: [
+          {
+            name: "access_key_id",
+            label: "Access key ID",
+            sealed: false,
+            required: true,
+            example: "AKIAIOSFODNN7EXAMPLE",
+          },
+          {
+            name: "secret_access_key",
+            label: "Secret access key",
+            sealed: true,
+            required: true,
+            help: "An IAM user's access key with ssm:GetParametersByPath, GetParameters, PutParameter and DeleteParameters on the path.",
+          },
+        ],
+      },
+    ],
+    config: [
+      { name: "region", label: "Region", sealed: false, required: true, example: "us-east-1" },
+      { name: "endpoint", label: "Endpoint URL", sealed: false, required: false },
+    ],
+    scope: [{ name: "path", label: "Path", sealed: false, required: true, example: "/acme/production" }],
+    check_scope: ["path"],
+    options: [],
+    available: true,
+  },
+  {
+    id: "aws-secrets-manager",
+    name: "AWS Secrets Manager",
+    category: "cloud",
+    docs: "https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html",
+    capabilities: {
+      import: true,
+      sync_out: true,
+      delete: true,
+      write_only: false,
+      granularity: ["per-key", "json-blob"],
+    },
+    auth: [
+      {
+        method: "api-key",
+        label: "Access key",
+        fields: [
+          {
+            name: "access_key_id",
+            label: "Access key ID",
+            sealed: false,
+            required: true,
+            example: "AKIAIOSFODNN7EXAMPLE",
+          },
+          {
+            name: "secret_access_key",
+            label: "Secret access key",
+            sealed: true,
+            required: true,
+            help: "An IAM user's access key with secretsmanager:ListSecrets, GetSecretValue, CreateSecret, PutSecretValue, RestoreSecret and DeleteSecret.",
+          },
+        ],
+      },
+    ],
+    config: [
+      { name: "region", label: "Region", sealed: false, required: true, example: "us-east-1" },
+      { name: "endpoint", label: "Endpoint URL", sealed: false, required: false },
+    ],
+    scope: [{ name: "prefix", label: "Name prefix", sealed: false, required: true, example: "acme/production/" }],
+    check_scope: [],
+    options: [],
+    available: true,
+  },
+  {
     id: "bitbucket",
     name: "Bitbucket Pipelines",
     category: "ci",

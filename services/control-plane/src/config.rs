@@ -38,7 +38,7 @@ pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
 /// `0` turns off the MCP Registry mirror ([`crate::mcp_registry`]): once a day the API reads the official MCP
 /// Registry's public list of servers for Smith MCP's directory. It sends nothing about the install. Default `1`.
 pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
-/// The most workspaces one person may own, their Personal one included (`POST /v1/orgs` refuses one more). Unset: no
+/// The most workspaces one user may create and still own, the first one included (`POST /v1/orgs` refuses one more). Unset: no
 /// limit.
 pub const ENV_MAX_OWNED_WORKSPACES: &str = "LOCKSMITH_MAX_OWNED_WORKSPACES";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";

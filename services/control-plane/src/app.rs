@@ -201,7 +201,7 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
-    /// The most workspaces one person may own, their Personal one included; `None` is no limit.
+    /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
     max_owned_workspaces: Option<u32>,
     update_check: Option<crate::update_check::UpdateCheck>,
     diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,

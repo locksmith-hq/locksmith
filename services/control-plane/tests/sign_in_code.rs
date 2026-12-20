@@ -990,3 +990,117 @@ async fn a_flushed_shared_store_never_proves_a_sign_in() {
         .await
         .expect(StatusCode::OK);
 }
+
+/// A change behind a step-up (the paid restore route, say), for the test: `204` once this sign-in entered a code in
+/// the last 10 minutes.
+async fn guarded(
+    axum::extract::State(state): axum::extract::State<ls_control_plane::app::AppState>,
+    s: ls_control_plane::auth::HumanSession,
+) -> Result<StatusCode, ls_control_plane::problem::ApiError> {
+    ls_control_plane::second_step::require_step_up(&state, &s).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[tokio::test]
+async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let kept = Arc::new(Mutex::new(None));
+    let keep = kept.clone();
+    let mut w = World::start_with(move |s| {
+        let s = s.with_mailer(mailer);
+        *keep.lock().unwrap() = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.lock().unwrap().take().unwrap();
+    w.app = w.app.clone().merge(
+        axum::Router::new()
+            .route("/v1/test/guarded", axum::routing::post(guarded))
+            .with_state(state),
+    );
+    w.person("alice").await;
+
+    // Never proven: asked.
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:step-up-required")
+    );
+
+    // Proven just now: let through.
+    prove(&w, &outbox, "alice", 1).await;
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    // Proven longer ago than 10 minutes: asked again, though the sign-in stays proven.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE proven_sign_ins SET proven_at = proven_at - interval '11 minutes'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // The plain route sends nothing to a proven sign-in; the step-up route does, and says it is not proven yet.
+    let before = outbox.sent().len();
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(true));
+    assert_eq!(outbox.sent().len(), before);
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/step-up", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(false));
+    assert_eq!(outbox.sent().len(), before + 1);
+    let code = outbox.last_code();
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::OK);
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    // Another sign-in of the same user is not stepped up by it.
+    w.as_with("alice", sid(2))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn without_email_a_step_up_is_not_asked() {
+    let kept = Arc::new(Mutex::new(None));
+    let keep = kept.clone();
+    let mut w = World::start_with(move |s| {
+        *keep.lock().unwrap() = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.lock().unwrap().take().unwrap();
+    w.app = w.app.clone().merge(
+        axum::Router::new()
+            .route("/v1/test/guarded", axum::routing::post(guarded))
+            .with_state(state),
+    );
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}

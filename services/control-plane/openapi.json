@@ -26894,6 +26894,113 @@
         ]
       }
     },
+    "/v1/me/sign-in-code/step-up": {
+      "post": {
+        "description": "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).",
+        "operationId": "send_step_up_code",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInCode"
+                }
+              }
+            },
+            "description": "Sent"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too soon after the last code"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Email a code to confirm a sensitive change",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/sign-in-code/verify": {
       "post": {
         "description": "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.",

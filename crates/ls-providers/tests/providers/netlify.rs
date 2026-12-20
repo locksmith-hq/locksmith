@@ -3,10 +3,11 @@
 //! site's variables as `[{key, scopes, values: [{id, value, context}], is_secret}]`; `POST` of
 //! `[{key, values: [{value, context}]}]` creates keys and refuses one that exists; `PATCH
 //! /accounts/{account_id}/env/{key}?site_id=` with `{context, value}` sets that context's value of an existing key and
-//! leaves the others (`all`, `production`, `deploy-preview`, `branch-deploy`, `dev`). The token goes in
-//! `Authorization: Bearer`.
+//! leaves the others (`all`, `production`, `deploy-preview`, `branch-deploy`, `dev`). A key created with
+//! `is_secret: true` is a secret, which may not have the `post-processing` scope (Netlify's secrets controller). The
+//! token goes in `Authorization: Bearer`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use ls_providers::testing::conformance;
@@ -34,19 +35,26 @@ type Values = BTreeMap<String, String>;
 pub struct Netlify {
     pub vars: Arc<Mutex<BTreeMap<(String, String), Values>>>,
     pub sites: Arc<Mutex<Vec<String>>>,
+    /// The (site, key)s created as secrets.
+    pub secrets: Arc<Mutex<BTreeSet<(String, String)>>>,
 }
 
 fn error(status: u16, message: &str) -> ResponseTemplate {
     ResponseTemplate::new(status).set_body_json(json!({ "code": status, "message": message }))
 }
 
-fn shape(key: &str, values: &BTreeMap<String, String>) -> Value {
+fn shape(key: &str, values: &BTreeMap<String, String>, secret: bool) -> Value {
     let values: Vec<Value> = values
         .iter()
         .enumerate()
         .map(|(i, (context, value))| json!({ "id": format!("v{i}"), "value": value, "context": context }))
         .collect();
-    json!({ "key": key, "scopes": ["builds", "functions", "runtime", "post-processing"], "values": values, "is_secret": false })
+    let scopes: &[&str] = if secret {
+        &["builds", "functions", "runtime"]
+    } else {
+        &["builds", "functions", "runtime", "post-processing"]
+    };
+    json!({ "key": key, "scopes": scopes, "values": values, "is_secret": secret })
 }
 
 impl Netlify {
@@ -75,6 +83,14 @@ impl Netlify {
             .cloned()
             .unwrap_or_default()
     }
+
+    /// Whether the key was created as a secret.
+    pub fn is_secret(&self, site: &str, key: &str) -> bool {
+        self.secrets
+            .lock()
+            .unwrap()
+            .contains(&(site.to_owned(), key.to_owned()))
+    }
 }
 
 impl Respond for Netlify {
@@ -100,12 +116,13 @@ impl Respond for Netlify {
             return error(404, "Site not found");
         }
         let mut vars = self.vars.lock().unwrap();
+        let mut secrets = self.secrets.lock().unwrap();
         match (req.method.as_str(), key) {
             ("GET", None) => {
                 let all: Vec<Value> = vars
                     .iter()
                     .filter(|((s, _), _)| *s == site)
-                    .map(|((_, k), v)| shape(k, v))
+                    .map(|((s, k), v)| shape(k, v, secrets.contains(&(s.clone(), k.clone()))))
                     .collect();
                 ResponseTemplate::new(200).set_body_json(all)
             }
@@ -123,6 +140,18 @@ impl Respond for Netlify {
                     if vars.contains_key(&(site.clone(), k.to_owned())) {
                         return error(400, "Environment variable already exists");
                     }
+                    let secret = item.get("is_secret") == Some(&Value::Bool(true));
+                    // Without scopes a key gets all of them, post-processing included, which a secret may not have.
+                    let post_processing = item
+                        .get("scopes")
+                        .and_then(Value::as_array)
+                        .is_none_or(|s| s.iter().any(|s| s == "post-processing"));
+                    if secret && post_processing {
+                        return error(
+                            422,
+                            "Secret environment variables cannot have the post-processing scope",
+                        );
+                    }
                     let mut by_context = BTreeMap::new();
                     for v in values {
                         match (text(v, "value"), text(v, "context")) {
@@ -132,8 +161,11 @@ impl Respond for Netlify {
                             _ => return error(422, "values need a value and a known context"),
                         }
                     }
-                    made.push(shape(k, &by_context));
+                    made.push(shape(k, &by_context, secret));
                     vars.insert((site.clone(), k.to_owned()), by_context);
+                    if secret {
+                        secrets.insert((site.clone(), k.to_owned()));
+                    }
                 }
                 ResponseTemplate::new(201).set_body_json(made)
             }
@@ -147,10 +179,11 @@ impl Respond for Netlify {
                 if !CONTEXTS.contains(&c) {
                     return error(422, "Unknown context");
                 }
+                let secret = secrets.contains(&(site.clone(), k.clone()));
                 match vars.get_mut(&(site, k.clone())) {
                     Some(v) => {
                         v.insert(c.to_owned(), value.to_owned());
-                        ResponseTemplate::new(201).set_body_json(shape(&k, v))
+                        ResponseTemplate::new(201).set_body_json(shape(&k, v, secret))
                     }
                     None => error(404, "Environment variable not found"),
                 }
@@ -179,7 +212,7 @@ fn item(key: &str, value: &[u8]) -> Item {
 #[tokio::test]
 async fn passes_conformance() {
     let server = serve(Netlify::with_site(SITE)).await;
-    conformance(&p(), &scope_in(&server, SITE, "all")).await;
+    conformance(&p(), &scope_in(&server, SITE, "production")).await;
 }
 
 #[tokio::test]
@@ -193,6 +226,9 @@ async fn creates_a_key_then_sets_only_its_own_context() {
         fake.get(SITE, "NEW_KEY"),
         BTreeMap::from([("production".into(), "one".into())])
     );
+    // Created as a secret, so Netlify never shows its value again.
+    assert!(fake.is_secret(SITE, "NEW_KEY"));
+    assert!(!fake.is_secret(SITE, "API_KEY"));
     // A key that exists is updated by key, in this context only.
     let listed = p().list(&prod).await.unwrap();
     let key = listed.into_iter().find(|k| k.name == "API_KEY").unwrap();
@@ -222,7 +258,7 @@ async fn leaves_other_sites_alone() {
     fake.sites.lock().unwrap().push("site-docs".into());
     fake.seed("site-docs", "API_KEY", "all", "theirs");
     let server = serve(fake.clone()).await;
-    let s = scope_in(&server, SITE, "all");
+    let s = scope_in(&server, SITE, "production");
     assert!(p().list(&s).await.unwrap().is_empty());
     p().put(&s, vec![item("API_KEY", b"ours")]).await.unwrap();
     assert_eq!(
@@ -231,7 +267,7 @@ async fn leaves_other_sites_alone() {
     );
     assert_eq!(
         fake.get(SITE, "API_KEY"),
-        BTreeMap::from([("all".into(), "ours".into())])
+        BTreeMap::from([("production".into(), "ours".into())])
     );
 }
 
@@ -240,11 +276,13 @@ async fn a_refused_token_is_an_auth_error_and_a_missing_site_not_found() {
     let server = serve(Netlify::with_site(SITE)).await;
     let bad = provider_with("netlify", "token", "wrong");
     assert_eq!(
-        bad.list(&scope_in(&server, SITE, "all")).await.unwrap_err(),
+        bad.list(&scope_in(&server, SITE, "production"))
+            .await
+            .unwrap_err(),
         ProviderError::Auth
     );
     assert_eq!(
-        p().list(&scope_in(&server, "gone", "all"))
+        p().list(&scope_in(&server, "gone", "production"))
             .await
             .unwrap_err(),
         ProviderError::NotFound

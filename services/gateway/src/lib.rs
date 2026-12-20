@@ -13,6 +13,7 @@ pub mod audit;
 pub mod auth;
 pub mod aws;
 pub mod aws_policy;
+pub mod aws_role;
 pub mod aws_sign;
 pub mod bindings_publish;
 pub mod client_meta;

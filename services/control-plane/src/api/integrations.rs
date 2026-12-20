@@ -906,6 +906,9 @@ fn check_refused(provider: &str, reason: &str) -> String {
         }
         "expired" => "the check took too long to start: try again".to_owned(),
         "unsupported" => format!("{provider} connections cannot be checked by this gateway yet"),
+        "not_configured" => format!(
+            "this gateway is not set up for this sign-in to {provider}: an administrator gives it the app or cloud identity it signs in with"
+        ),
         _ => format!("the gateway could not sign in to {provider}"),
     }
 }
@@ -2642,6 +2645,7 @@ fn static_code(s: &str) -> ls_audit::Code {
         "gateway_setup",
         "gateway_unavailable",
         "gateway_malformed",
+        "not_configured",
     ];
     KNOWN
         .iter()

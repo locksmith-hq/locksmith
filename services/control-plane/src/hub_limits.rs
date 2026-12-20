@@ -135,6 +135,56 @@ pub async fn is_production(c: &mut PgConnection, environment_id: Uuid) -> Result
     )
 }
 
+/// Whether hub tool `tool` called with `args` acts in production in the bound workspace: it names a production
+/// environment, makes or marks one (`production: true`, or a new project whose default environments include one), or
+/// revokes a grant in one (an environment grant in a production environment, or a project-wide grant on a project that
+/// has a production environment). The step-up check and the call itself both use this, so the step-up never asks for
+/// a level the production limit then refuses.
+pub async fn production_of(
+    c: &mut PgConnection,
+    tool: &str,
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<bool, ApiError> {
+    let empty = serde_json::Map::new();
+    let args = args.unwrap_or(&empty);
+    if args.get("production").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Ok(true);
+    }
+    let id = |name: &str| {
+        args.get(name)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| Uuid::try_parse(s).ok())
+    };
+    match tool {
+        "create_project" => {
+            // The list a new project gets (the built-in one, with production, when none is set).
+            return Ok(crate::api::default_environments::current(c)
+                .await?
+                .iter()
+                .any(|e| e.production));
+        }
+        "revoke_grant" => {
+            let Some(grant) = id("grant_id") else {
+                return Ok(false);
+            };
+            return Ok(sql::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM agent_grants g JOIN environments e \
+                   ON (g.environment_id IS NOT NULL AND e.id = g.environment_id) \
+                   OR (g.environment_id IS NULL AND e.project_id = g.project_id) \
+                 WHERE g.id = $1 AND e.production)",
+            )
+            .bind(grant)
+            .fetch_one(&mut *c)
+            .await?);
+        }
+        _ => {}
+    }
+    match id("environment_id") {
+        Some(env) => is_production(c, env).await,
+        None => Ok(false),
+    }
+}
+
 /// The refusal of a call the workspace's limits forbid. Authorizing again does not help, so it names who can.
 pub fn over_limit(production: bool) -> ApiError {
     ApiError::new(

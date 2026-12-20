@@ -348,7 +348,9 @@ impl ServerHandler for HubMcp {
             // names a production environment, or makes one).
             if allowed && let Some((area, need)) = access {
                 let production =
-                    match production_of(&self.state, conn, request.arguments.as_ref()).await {
+                    match production_of(&self.state, conn, def.name, request.arguments.as_ref())
+                        .await
+                    {
                         Ok(p) => p,
                         Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
                     };
@@ -421,27 +423,18 @@ pub(crate) fn unauthorized(endpoint: Option<&McpEndpoint>, token_presented: bool
     response
 }
 
-/// Whether a hub call acts in production: it names a production environment, or makes or marks one.
+/// Whether a hub call acts in production (see `hub_limits::production_of`).
 async fn production_of(
     state: &AppState,
     conn: &HubConnection,
+    tool: &'static str,
     args: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<bool, crate::problem::ApiError> {
-    let Some(args) = args else { return Ok(false) };
-    if args.get("production").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Ok(true);
-    }
-    let Some(env) = args
-        .get("environment_id")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|s| uuid::Uuid::try_parse(s).ok())
-    else {
-        return Ok(false);
-    };
+    let args = args.cloned();
     state
         .db()
         .with_org(conn.org_id, move |c| {
-            Box::pin(async move { crate::hub_limits::is_production(c, env).await })
+            Box::pin(async move { crate::hub_limits::production_of(c, tool, args.as_ref()).await })
         })
         .await
 }

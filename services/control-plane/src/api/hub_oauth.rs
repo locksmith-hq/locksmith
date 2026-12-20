@@ -890,7 +890,13 @@ pub async fn update_connection(
                     return Err(ApiError::validation("an app keeps at least one area; remove it instead"));
                 }
                 let limits = crate::hub_limits::load(c).await?;
-                if levels.iter().any(|(a, l)| !l.within(limits.cap(*a, false))) {
+                // Only a raise is held to the limit: an app authorized before an owner lowered it keeps what it had
+                // here (every call is checked against the limit anyway), so narrowing its places or levels still
+                // works.
+                if levels
+                    .iter()
+                    .any(|(a, l)| !l.within(limits.cap(*a, false)) && !l.within(conn.level(*a)))
+                {
                     return Err(ApiError::validation(
                         "`levels` asks for more than this workspace lets apps have",
                     ));

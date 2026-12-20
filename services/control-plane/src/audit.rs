@@ -548,6 +548,17 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
+/// An authorized hub app (`mcp.connection_authorized`, `mcp.connection_changed`, `mcp.connection_removed`): the
+/// org and the connection's id. Never a token, code or the app's redirect.
+pub fn mcp_connection(kind: Code, actor: Actor, org_id: Uuid, connection_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::CONNECTION_ID, connection_id),
+    )
+}
+
 /// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
 pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
     mcp_server_needs_attention(actor, org_id, server_id, "disconnected")

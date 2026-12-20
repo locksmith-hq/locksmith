@@ -44,6 +44,7 @@ use crate::auth::OrgBinding;
 use crate::caller::{self, Caller};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::enrollment::{EnrollmentInput, EnrollmentSecret};
+use crate::hub_connections;
 use crate::oauth_clients::{self as clients, OAuthClient};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind, Problem};
@@ -832,6 +833,39 @@ pub async fn token(
     let oauth = configured(&state)?.clone();
     let f = fields(&headers, &body);
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
+    // Codes and refresh tokens of apps authorized on the hub MCP (`lshc_`, `lshr_`) go to the hub's grant.
+    let hub = match grant.as_deref() {
+        Some("authorization_code")
+            if f.get("code")
+                .is_some_and(|c| c.expose_secret().starts_with(hub_connections::CODE_PREFIX)) =>
+        {
+            Some(super::hub_oauth::exchange(&state, &f).await)
+        }
+        Some("refresh_token")
+            if f.get("refresh_token").is_some_and(|t| {
+                t.expose_secret()
+                    .starts_with(hub_connections::REFRESH_PREFIX)
+                    && t.expose_secret().len() <= MAX_REFRESH_TOKEN
+            }) =>
+        {
+            let token = f
+                .get("refresh_token")
+                .map(|t| t.expose_secret().to_owned())
+                .unwrap_or_default();
+            Some(super::hub_oauth::refresh(&state, &token).await)
+        }
+        _ => None,
+    };
+    if let Some(outcome) = hub {
+        return match outcome {
+            Ok(response) => Ok(response),
+            Err(super::hub_oauth::Refused::Grant(d)) => Ok(oauth_error("invalid_grant", d)),
+            Err(super::hub_oauth::Refused::Api(e)) if e.kind == Kind::NotFound => {
+                Ok(oauth_error("invalid_grant", BAD_CODE))
+            }
+            Err(super::hub_oauth::Refused::Api(e)) => Err(e),
+        };
+    }
     let outcome = match grant.as_deref() {
         Some("authorization_code") => exchange(&state, &f).await,
         Some("refresh_token") => refresh(&state, f, from.ip).await,

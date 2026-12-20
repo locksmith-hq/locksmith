@@ -331,14 +331,23 @@ pub async fn revoke_client(
                      WHERE id = $1 RETURNING {CLIENT_COLS}"
                 )))
                 .bind(row_id)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
-                one(row, client_from_row)
+                let client = one(row, client_from_row)?;
+                // An app authorized on the Authorize page ends with its client: its tokens stop working.
+                if let Some(id) = client
+                    .principal
+                    .strip_prefix("connection|")
+                    .and_then(|id| Uuid::try_parse(id).ok())
+                {
+                    super::hub_oauth::remove(c, org.org_id, org.actor(), id).await?;
+                }
+                Ok::<_, ApiError>(client)
             })
         })
         .await?;
     tracing::info!(mcp.client.row = %row_id, "mcp client revoked");
-    if client.layer == McpLayer::Hub {
+    if client.layer == McpLayer::Hub && !client.principal.starts_with("connection|") {
         revoke_consent_at_issuer(&state, org, &client).await;
     }
     Ok(Json(client))
@@ -359,7 +368,18 @@ async fn require_own_client(
             .fetch_optional(&mut *c)
             .await?
             .ok_or_else(ApiError::not_found)?;
-    let own = if layer == McpLayer::Hub.as_str() {
+    let own = if let Some(id) = principal
+        .strip_prefix("connection|")
+        .and_then(|id| Uuid::try_parse(id).ok())
+    {
+        // An app the person authorized on the Authorize page: theirs when they authorized it.
+        let owner: Option<Uuid> =
+            sql::query_scalar("SELECT user_id FROM hub_connections WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *c)
+                .await?;
+        owner == Some(me)
+    } else if layer == McpLayer::Hub.as_str() {
         let who: Option<String> =
             sql::query_scalar("SELECT issuer || '|' || subject FROM users WHERE id = $1")
                 .bind(me)

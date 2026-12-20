@@ -371,7 +371,7 @@ const t = (layer: Layer, name: string, about: string, kind: Kind, on = true, ris
 
 export const useTools = createStore<Tool[]>([
   t("hub", "list_projects", "List the projects the signed-in user can open.", "read"),
-  t("hub", "list_secret_names", "List the names of secrets in a project. Never their values.", "read"),
+  t("hub", "list_secrets", "List the secrets of an environment: names and versions. Never their values.", "read"),
   t("hub", "read_activity", "Read recent activity: who used or changed what.", "read"),
   t("hub", "list_findings", "List exposed-secret findings and their status.", "read"),
   t("hub", "list_approvals", "List requests waiting for a yes.", "read"),

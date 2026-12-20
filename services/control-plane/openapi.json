@@ -2807,6 +2807,158 @@
         },
         "type": "object"
       },
+      "Consent": {
+        "description": "What the Authorize page shows.",
+        "properties": {
+          "areas": {
+            "description": "Only the areas the role can authorize something in.",
+            "items": {
+              "$ref": "#/components/schemas/ConsentArea"
+            },
+            "type": "array"
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConsentCurrent",
+                "description": "What the person already authorized this app to do; absent the first time."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projects": {
+            "description": "The projects the person can open, with their environments.",
+            "items": {
+              "$ref": "#/components/schemas/ConsentProject"
+            },
+            "type": "array"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/Requested",
+            "description": "What the app asked for."
+          },
+          "role": {
+            "description": "`owner`, `admin` or `member`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "areas",
+          "projects",
+          "requested"
+        ],
+        "type": "object"
+      },
+      "ConsentArea": {
+        "properties": {
+          "area": {
+            "description": "`projects`, `secrets`, `agent_access` or `audit_log`.",
+            "type": "string"
+          },
+          "levels": {
+            "description": "The levels the person's role can authorize, `none` first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sensitive": {
+            "description": "Whether the area deserves a second look (shown with a caution).",
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "area",
+          "title",
+          "summary",
+          "sensitive",
+          "levels"
+        ],
+        "type": "object"
+      },
+      "ConsentCurrent": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_id",
+          "levels",
+          "places",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ConsentEnvironment": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "production": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "production"
+        ],
+        "type": "object"
+      },
+      "ConsentProject": {
+        "properties": {
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentEnvironment"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "environments"
+        ],
+        "type": "object"
+      },
       "CredentialRef": {
         "additionalProperties": false,
         "description": "One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain\nvalue for a field that is not secret.",
@@ -3820,6 +3972,189 @@
           "reason",
           "placed_at",
           "placed_by"
+        ],
+        "type": "object"
+      },
+      "HubAuthorizeRequest": {
+        "additionalProperties": false,
+        "description": "The person's Authorize on the Authorize page.",
+        "properties": {
+          "client_id": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "code_challenge": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "description": "Only `S256`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Area to level (`none`, `view`, `change_only` or `change`), each within what the person's role can authorize.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "places": {
+            "description": "The environments the app may work in.",
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array"
+          },
+          "redirect_uri": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The hub MCP's URL, as the app sent it (RFC 8707).",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 1024,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "redirect_uri",
+          "resource",
+          "code_challenge",
+          "levels",
+          "places"
+        ],
+        "type": "object"
+      },
+      "HubAuthorizeResult": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "redirect_to": {
+            "description": "Where to send the person: the app's redirect URI with the code, the state and the issuer (RFC 9207).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_to",
+          "connection_id"
+        ],
+        "type": "object"
+      },
+      "HubConnectionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HubConnectionView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "HubConnectionPatch": {
+        "additionalProperties": false,
+        "description": "A change to what an authorized app may do. Unset fields stay as they are.",
+        "properties": {
+          "levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "HubConnectionView": {
+        "description": "An app a person authorized on the hub MCP. Never carries a token.",
+        "properties": {
+          "authorized_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "client_name": {
+            "description": "As the app registered itself; may be empty.",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array"
+          },
+          "user_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "description": "The person it acts for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "client_name",
+          "levels",
+          "places",
+          "authorized_at",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -10087,6 +10422,22 @@
         ],
         "type": "object"
       },
+      "Place": {
+        "description": "One environment a connection may work in.",
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "environment_id"
+        ],
+        "type": "object"
+      },
       "Plan": {
         "description": "A plan of the catalog.",
         "properties": {
@@ -11195,6 +11546,39 @@
           "token_jti",
           "kind",
           "slug"
+        ],
+        "type": "object"
+      },
+      "Requested": {
+        "description": "What an app asked for in its `scope`: `<area>:<level>`, `environment:<id>` and `project:<id>` (a whole project:\nevery environment of it). Unknown words are ignored, as OAuth allows.",
+        "properties": {
+          "environment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "levels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Area to level, as asked.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "project_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "levels",
+          "environment_ids",
+          "project_ids"
         ],
         "type": "object"
       },
@@ -26592,6 +26976,278 @@
         ]
       }
     },
+    "/v1/mcp/connections": {
+      "get": {
+        "operationId": "list_hub_connections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubConnectionList"
+                }
+              }
+            },
+            "description": "Active connections"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List the apps people authorized on the hub MCP",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/connections/{connection_id}": {
+      "patch": {
+        "operationId": "update_hub_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubConnectionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubConnectionView"
+                }
+              }
+            },
+            "description": "The connection"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Change what an authorized app may do on the hub MCP",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/connections/{connection_id}/revoke": {
+      "post": {
+        "operationId": "revoke_hub_connection",
+        "parameters": [
+          {
+            "description": "Connection id",
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remove an app authorized on the hub MCP",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp/tools": {
       "get": {
         "operationId": "list_mcp_tool_settings",
@@ -28933,6 +29589,211 @@
           }
         ],
         "summary": "Approve an MCP client: makes its agent and a one-time code",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/v1/oauth/consent": {
+      "get": {
+        "operationId": "get_hub_consent",
+        "parameters": [
+          {
+            "description": "The app's client id (from registration).",
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's `resource` (RFC 8707): the hub MCP's URL. Another resource is a `404`.",
+            "in": "query",
+            "name": "resource",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's `scope`, as it sent it.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Consent"
+                }
+              }
+            },
+            "description": "The page's data"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What the Authorize page shows for an app signing in to the hub MCP",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/v1/oauth/hub/authorize": {
+      "post": {
+        "operationId": "authorize_hub_connection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubAuthorizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HubAuthorizeResult"
+                }
+              }
+            },
+            "description": "Authorized",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No role in the workspace"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not configured, or a place the person cannot open"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Authorize an app on the hub MCP: makes or updates its connection and a one-time code",
         "tags": [
           "oauth"
         ]

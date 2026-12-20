@@ -47,7 +47,7 @@ test("an older version is restored as a new version through the gateway, and not
   await page.getByRole("button", { name: "Restore v1" }).click();
   const restored = page.waitForResponse((r) => r.request().method() === "POST" && /\/restore/.test(r.url()));
   await page.getByRole("button", { name: "Restore as v3" }).click();
-  expect((await restored).status()).toBeLessThan(300);
+  expect((await restored).status()).toBe(201);
   await expect(page.getByText(`${name} is now v3, with the value of v1`)).toBeVisible();
 
   await reload(page);
@@ -57,4 +57,6 @@ test("an older version is restored as a new version through the gateway, and not
   ).toBeVisible();
   // The value never left the browser in the clear, and the restore sent none.
   expect(sent.filter((b) => b.includes(value))).toEqual([]);
+  // No call read a value back.
+  expect(calls.filter((c) => /^\d+ POST .*\/versions$/.test(c))).toEqual([]);
 });

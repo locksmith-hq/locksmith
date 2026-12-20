@@ -271,6 +271,10 @@ pub async fn target(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RestoredVersion {
+    /// The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that
+    /// source: a gateway that does not send it cannot copy, and its value is refused rather than stored.
+    #[serde(default)]
+    pub opened_secret_id: Option<Uuid>,
     /// The environment's active X-Wing seal key the data key was sealed to.
     pub key_id: Uuid,
     /// A0-7 `secret-payload` blob bound to the new version, base64.
@@ -309,7 +313,7 @@ fn payload(ciphertext: &str) -> Result<Vec<u8>, ApiError> {
     responses(
         (status = 204, description = "Stored"),
         (status = 404, description = "No such restore waiting in the org", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The secret has a newer version, or the key is not the environment's active X-Wing key", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source", body = Problem, content_type = "application/problem+json"),
         InternalWriteErrors,
     ),
     security(("service_token" = []))
@@ -322,6 +326,7 @@ pub async fn store(
 ) -> Result<StatusCode, ApiError> {
     let ciphertext = payload(&input.ciphertext)?;
     let key_id = input.key_id;
+    let opened = input.opened_secret_id;
     let wrapped_dek = check_wrapped(&ResealedDek {
         key_id,
         wrapped_dek: input.wrapped_dek,
@@ -350,6 +355,11 @@ pub async fn store(
                 let to_version: i32 = row.try_get("to_version")?;
                 let requested_by: Option<Uuid> = row.try_get("requested_by")?;
                 let copied_from: Option<Uuid> = row.try_get("from_secret_id")?;
+                if copied_from.is_some_and(|from| opened != Some(from)) {
+                    return Err(ApiError::conflict(
+                        "the gateway did not open the source secret of this copy",
+                    ));
+                }
                 // The lock gives concurrent writes to one secret consecutive versions.
                 let next: i32 = sql::query_scalar(
                     "SELECT COALESCE((SELECT max(v.version) FROM secret_versions v \

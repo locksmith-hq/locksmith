@@ -10987,6 +10987,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "opened_secret_id": {
+            "description": "The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that\nsource: a gateway that does not send it cannot copy, and its value is refused rather than stored.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "wrapped_dek": {
             "contentEncoding": "base64",
             "description": "A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64.",
@@ -16676,7 +16684,7 @@
                 }
               }
             },
-            "description": "The secret has a newer version, or the key is not the environment's active X-Wing key"
+            "description": "The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source"
           },
           "413": {
             "content": {

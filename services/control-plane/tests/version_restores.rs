@@ -46,6 +46,8 @@ const WORKS: u8 = 0;
 const DOWN: u8 = 1;
 /// Stores with a key that is not the environment's: the API answers 409.
 const WRONG_KEY: u8 = 2;
+/// A gateway from before copies: it names no secret it opened.
+const OLD: u8 = 3;
 
 /// Does what the gateway does, through the API's own internal routes.
 #[derive(Default)]
@@ -121,11 +123,14 @@ impl VersionReseal for FakeGateway {
             } else {
                 k["key_id"].as_str().unwrap().parse().unwrap()
             };
-            let body = json!({
+            let mut body = json!({
                 "key_id": key,
                 "ciphertext": blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
                 "wrapped_dek": blob(4, &key.to_string(), 1188),
             });
+            if self.mode.load(Ordering::SeqCst) != OLD {
+                body["opened_secret_id"] = target["from_secret_id"].clone();
+            }
             match self.call(org_id, Method::PUT, &uri, Some(body)).await.0 {
                 StatusCode::NO_CONTENT => Ok(()),
                 StatusCode::CONFLICT => Err(ResealError::Conflict),
@@ -458,6 +463,13 @@ async fn a_copy_into_another_secret_is_served_with_its_source_and_stored_as_its_
     .await;
     assert!(same.is_err());
 
+    // A gateway that does not say it opened the source cannot copy: its value is refused, not stored.
+    s.gw.mode.store(OLD, Ordering::SeqCst);
+    assert!(matches!(
+        s.gw.reseal(s.org, restore).await,
+        Err(ResealError::Conflict)
+    ));
+    s.gw.mode.store(WORKS, Ordering::SeqCst);
     s.gw.reseal(s.org, restore).await.unwrap();
     let target = s.gw.targets.lock().unwrap()[0].clone();
     assert_eq!(target["secret_id"], copy.to_string());

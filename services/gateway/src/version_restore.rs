@@ -70,6 +70,9 @@ pub struct Target {
 
 #[derive(Serialize)]
 struct Restored {
+    /// The secret whose version was opened: the control plane refuses a copy that names no source or another one, so
+    /// a gateway that cannot copy fails instead of storing the target's own value.
+    opened_secret_id: Uuid,
     key_id: Uuid,
     ciphertext: String,
     wrapped_dek: String,
@@ -184,7 +187,7 @@ async fn restore<C: MaterialSource + ResealStore + Restores>(
 
     // 5. Stored as the new version.
     match cp
-        .store_restored(restore_id, seal_key.key_id, ciphertext, wrapped)
+        .store_restored(restore_id, source, seal_key.key_id, ciphertext, wrapped)
         .await
     {
         Ok(204) => Ok(()),
@@ -203,6 +206,7 @@ pub trait Restores {
     fn store_restored(
         &self,
         restore_id: Uuid,
+        opened_secret_id: Uuid,
         key_id: Uuid,
         ciphertext: Vec<u8>,
         wrapped_dek: Vec<u8>,
@@ -228,12 +232,14 @@ impl Restores for ControlPlane {
     fn store_restored(
         &self,
         restore_id: Uuid,
+        opened_secret_id: Uuid,
         key_id: Uuid,
         ciphertext: Vec<u8>,
         wrapped_dek: Vec<u8>,
     ) -> crate::decrypt::BoxFuture<'_, Result<u16, Internal>> {
         Box::pin(async move {
             let body = serde_json::to_vec(&Restored {
+                opened_secret_id,
                 key_id,
                 ciphertext: B64.encode(ciphertext),
                 wrapped_dek: B64.encode(wrapped_dek),
@@ -381,6 +387,7 @@ mod tests {
         assert!(!text.contains("canary-restored-value"));
         let body: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(body["key_id"], SEAL_KEY.to_string());
+        assert_eq!(body["opened_secret_id"], SECRET.to_string());
         let wrapped = B64.decode(body["wrapped_dek"].as_str().unwrap()).unwrap();
         let ciphertext = B64.decode(body["ciphertext"].as_str().unwrap()).unwrap();
         assert_eq!((wrapped.len(), wrapped[3]), (1188, 4));
@@ -425,6 +432,7 @@ mod tests {
             .find(|r| r.method.as_str() == "PUT")
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+        assert_eq!(body["opened_secret_id"], SECRET.to_string());
         let wrapped = B64.decode(body["wrapped_dek"].as_str().unwrap()).unwrap();
         let ciphertext = B64.decode(body["ciphertext"].as_str().unwrap()).unwrap();
         let private = SealPrivateKey::from_secret(

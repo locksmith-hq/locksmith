@@ -168,6 +168,7 @@ const CHANGE: Record<string, string> = {
   "kms.key_rotated": "Rotated the key",
   "kms.key_deletion_scheduled": "Scheduled deletion",
   "kms.key_deletion_cancelled": "Cancelled deletion",
+  "kms.defaults_changed": "Changed the defaults for new keys",
   "kms.grant_given": "Gave access",
   "kms.grant_changed": "Changed access",
   "kms.grant_removed": "Removed access",

@@ -29,6 +29,7 @@ import {
   type KmsGrant,
   type KmsKey,
   type KmsKeyUpdate,
+  type KmsDefaults,
   type KmsKeyVersion,
   type AgentApproval,
   type Limits,
@@ -1126,6 +1127,14 @@ export const remote = {
   },
   rotateKmsKey(keyId: string): Promise<KmsKey> {
     return api!.rotateKmsKey(keyId);
+  },
+  /** What a new key and a deletion start with (`rotation_days` null: manual only). */
+  kmsDefaults(): Promise<KmsDefaults> {
+    return api!.getKmsDefaults();
+  },
+  /** Owners and admins: `rotation_days` 0 makes new keys manual only. */
+  setKmsDefaults(body: { rotation_days?: number; deletion_days?: number }): Promise<KmsDefaults> {
+    return api!.setKmsDefaults(body);
   },
   scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey> {
     return api!.scheduleKmsKeyDeletion(keyId, waitingDays);

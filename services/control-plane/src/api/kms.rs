@@ -16,6 +16,8 @@
 //!   the gateway reads it, so no job has to run. Old versions keep decrypting and verifying down to `min_version`.
 //! - Deletion: never at once. `POST .../deletion` makes the key unusable and sets a date 7 to 30 days out; until
 //!   then `DELETE .../deletion` takes it back. After it the key stays unusable for good (rows are never deleted).
+//! - Defaults: `GET|PUT /v1/kms/defaults`, the rotation a new key starts with and the wait of a deletion, when a
+//!   request leaves them out. Workspace owners and admins change them; each key keeps its own afterwards.
 //!
 //! Nothing here returns, logs or audits a seed, a plaintext or a ciphertext.
 
@@ -111,7 +113,8 @@ pub struct NewKmsKey {
     /// One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`.
     #[serde(default)]
     pub spec: Option<String>,
-    /// Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.
+    /// Rotate automatically every this many days (1 to 3650); `0` for manual rotation only. Leave out for the
+    /// workspace's default (`GET /v1/kms/defaults`).
     #[serde(default)]
     pub rotation_days: Option<u32>,
 }
@@ -136,9 +139,30 @@ pub struct KmsKeyUpdate {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KmsKeyDeletion {
-    /// Days until the key is gone for good, 7 to 30. Defaults to 30.
+    /// Days until the key is gone for good, 7 to 30. Leave out for the workspace's default (30 unless changed).
     #[serde(default)]
     pub waiting_days: Option<u32>,
+}
+
+/// What a new key and a deletion start with when the request leaves them out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct KmsDefaults {
+    /// Days between a new key's automatic rotations. `null`: new keys rotate by hand only.
+    pub rotation_days: Option<u32>,
+    /// Days a scheduled deletion waits, 7 to 30.
+    pub deletion_days: u32,
+}
+
+/// Each field is optional; a field left out keeps its value.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KmsDefaultsUpdate {
+    /// 1 to 3650 days; `0`: new keys rotate by hand only.
+    #[serde(default)]
+    pub rotation_days: Option<u32>,
+    /// 7 to 30 days.
+    #[serde(default)]
+    pub deletion_days: Option<u32>,
 }
 
 /// One version of a key. Never the version's material.
@@ -565,7 +589,7 @@ fn wrapper(state: &AppState) -> Result<std::sync::Arc<dyn DekWrapper>, ApiError>
     operation_id = "create_kms_key",
     tag = "kms",
     summary = "Create a key in a project (those who manage the project)",
-    description = "Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.",
+    description = "Makes version 1 at once. Without `rotation_days` the key takes the workspace's default rotation. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.",
     request_body = NewKmsKey,
     responses(
         (status = 201, description = "Created", body = KmsKey),
@@ -584,7 +608,7 @@ pub async fn create_key(
         Some(s) => spec_of(s)?,
         None => KeySpec::Aes256Gcm,
     };
-    if let Some(d) = input.rotation_days {
+    if let Some(d) = input.rotation_days.filter(|d| *d != 0) {
         check_rotation(d)?;
     }
     let kms = wrapper(&state)?;
@@ -598,7 +622,11 @@ pub async fn create_key(
             Box::pin(async move {
                 require_manager(c, &access, input.project_id).await?;
                 plans::room(c, org_id, Counted::KmsKeys).await?;
-                let rotation = input.rotation_days.map(|d| d as i32);
+                let rotation = match input.rotation_days {
+                    Some(0) => None,
+                    Some(d) => Some(d as i32),
+                    None => defaults(c, org_id).await?.rotation_days.map(|d| d as i32),
+                };
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO kms_keys (org_id, project_id, name, description, spec, rotation_days, \
                        next_rotation_at, created_by) \
@@ -630,6 +658,132 @@ pub async fn create_key(
         .await?;
     tracing::info!(kms.key = %key.id, kms.spec = %key.spec, "kms key created");
     Ok(created(format!("/v1/kms/keys/{}", key.id), key))
+}
+
+// ---- defaults ----
+
+/// The bound workspace's KMS defaults.
+async fn defaults(c: &mut PgConnection, org_id: Uuid) -> Result<KmsDefaults, sql::Error> {
+    read_defaults(c, org_id, false).await
+}
+
+/// The defaults, with the workspace's row locked when `lock`: a change reads and writes both fields, so two
+/// changes at once must not each write back the other's old value.
+async fn read_defaults(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    lock: bool,
+) -> Result<KmsDefaults, sql::Error> {
+    let q = if lock {
+        "SELECT kms_rotation_days, kms_deletion_days FROM orgs WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT kms_rotation_days, kms_deletion_days FROM orgs WHERE id = $1"
+    };
+    let row: Option<(Option<i32>, i32)> = sql::query_as(q).bind(org_id).fetch_optional(c).await?;
+    let (rotation, deletion) = row.unwrap_or((Some(90), MAX_DELETION_DAYS as i32));
+    Ok(KmsDefaults {
+        rotation_days: rotation.and_then(|d| u32::try_from(d).ok()),
+        deletion_days: u32::try_from(deletion).unwrap_or(MAX_DELETION_DAYS),
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/kms/defaults",
+    operation_id = "get_kms_defaults",
+    tag = "kms",
+    summary = "The rotation a new key starts with and how long a deletion waits",
+    responses(
+        (status = 200, description = "OK", body = KmsDefaults),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn get_defaults(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<KmsDefaults>, ApiError> {
+    let org_id = org.org_id;
+    let d = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { defaults(c, org_id).await })
+        })
+        .await?;
+    Ok(Json(d))
+}
+
+#[utoipa::path(
+    put,
+    path = "/v1/kms/defaults",
+    operation_id = "set_kms_defaults",
+    tag = "kms",
+    summary = "Set the rotation a new key starts with and how long a deletion waits (workspace owners and admins)",
+    description = "Each field is optional. The defaults apply to keys made and deletions scheduled from now on, when the request leaves them out; existing keys keep their schedules.",
+    request_body = KmsDefaultsUpdate,
+    responses(
+        (status = 200, description = "OK", body = KmsDefaults),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn set_defaults(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<KmsDefaultsUpdate>,
+) -> Result<Json<KmsDefaults>, ApiError> {
+    org.require_owner_or_admin()?;
+    if let Some(d) = input.rotation_days.filter(|d| *d != 0) {
+        check_rotation(d)?;
+    }
+    if input
+        .deletion_days
+        .is_some_and(|d| !(MIN_DELETION_DAYS..=MAX_DELETION_DAYS).contains(&d))
+    {
+        return Err(ApiError::validation("`deletion_days` must be 7 to 30"));
+    }
+    let org_id = org.org_id;
+    let actor = org.actor();
+    let d = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let before = read_defaults(c, org_id, true).await?;
+                let after = KmsDefaults {
+                    rotation_days: input
+                        .rotation_days
+                        .map_or(before.rotation_days, |d| (d != 0).then_some(d)),
+                    deletion_days: input.deletion_days.unwrap_or(before.deletion_days),
+                };
+                if before == after {
+                    return Ok::<_, ApiError>(after);
+                }
+                sql::query(
+                    "UPDATE orgs SET kms_rotation_days = $2, kms_deletion_days = $3 WHERE id = $1",
+                )
+                .bind(org_id)
+                .bind(after.rotation_days.map(|d| d as i32))
+                .bind(after.deletion_days as i32)
+                .execute(&mut *c)
+                .await?;
+                let event = Event {
+                    kind: kind::KMS_DEFAULTS_CHANGED,
+                    actor,
+                    target: Some(Target::Org(org_id)),
+                    outcome: outcome::OK,
+                    attrs: Attrs::new()
+                        .int(
+                            attr::ROTATION_DAYS,
+                            i64::from(after.rotation_days.unwrap_or(0)),
+                        )
+                        .int(attr::DAYS, i64::from(after.deletion_days)),
+                };
+                crate::audit::append(c, org_id, &event).await?;
+                Ok(after)
+            })
+        })
+        .await?;
+    Ok(Json(d))
 }
 
 fn name_conflict(e: sql::Error) -> ApiError {
@@ -870,7 +1024,7 @@ pub async fn rotate_key(
     operation_id = "schedule_kms_key_deletion",
     tag = "kms",
     summary = "Schedule a key's deletion (those who manage the project)",
-    description = "The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.",
+    description = "The key stops working at once. Until the date (7 to 30 days out; the workspace's default wait when left out) the deletion can be cancelled; after it, nothing the key encrypted can be read again.",
     params(("key_id" = Uuid, Path, description = "Key id")),
     request_body = KmsKeyDeletion,
     responses(
@@ -885,8 +1039,10 @@ pub async fn schedule_deletion(
     ApiPath(key_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<KmsKeyDeletion>,
 ) -> Result<Json<KmsKey>, ApiError> {
-    let days = input.waiting_days.unwrap_or(MAX_DELETION_DAYS);
-    if !(MIN_DELETION_DAYS..=MAX_DELETION_DAYS).contains(&days) {
+    if input
+        .waiting_days
+        .is_some_and(|d| !(MIN_DELETION_DAYS..=MAX_DELETION_DAYS).contains(&d))
+    {
         return Err(ApiError::validation("`waiting_days` must be 7 to 30"));
     }
     let org_id = org.org_id;
@@ -901,6 +1057,10 @@ pub async fn schedule_deletion(
                 if before.state == "pending_deletion" {
                     return Err(ApiError::conflict("the key is already pending deletion"));
                 }
+                let days = match input.waiting_days {
+                    Some(d) => d,
+                    None => defaults(c, org_id).await?.deletion_days,
+                };
                 sql::query(
                     "UPDATE kms_keys SET state = 'pending_deletion', \
                        deletion_at = now() + make_interval(days => $2), updated_at = now() \

@@ -634,8 +634,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         127,
+        "kms_defaults",
+        include_str!("../migrations/0127_kms_defaults.sql"),
+    ),
+    (
+        128,
         "agent_identity_names",
-        include_str!("../migrations/0127_agent_identity_names.sql"),
+        include_str!("../migrations/0128_agent_identity_names.sql"),
     ),
 ];
 

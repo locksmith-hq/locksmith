@@ -387,8 +387,26 @@ describe("console client", () => {
     expect(body(3)).toEqual({ rotation_days: 0 });
     expect(body(5)).toEqual({ waiting_days: 7 });
     expect(body(9)).toEqual({ agent_id: "a1", operations: ["encrypt"] });
-    // No waiting time given: an empty body, so the API's 30-day default applies.
+    // No waiting time given: an empty body, so the workspace's default wait applies.
     expect(body(12)).toEqual({});
+  });
+
+  it("reads and changes the workspace's KMS defaults", async () => {
+    const f = stub(json({ rotation_days: 90, deletion_days: 30 }), json({ rotation_days: null, deletion_days: 7 }));
+    const c = createClient("org");
+    expect(await c.getKmsDefaults()).toEqual({ rotation_days: 90, deletion_days: 30 });
+    expect(await c.setKmsDefaults({ rotation_days: 0, deletion_days: 7 })).toEqual({
+      rotation_days: null,
+      deletion_days: 7,
+    });
+    expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
+      "GET /v1/kms/defaults",
+      "PUT /v1/kms/defaults",
+    ]);
+    expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({
+      rotation_days: 0,
+      deletion_days: 7,
+    });
   });
 
   it("surfaces a plan limit on a new key as an ApiError with its detail", async () => {

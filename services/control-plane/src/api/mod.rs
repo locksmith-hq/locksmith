@@ -321,6 +321,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::sync_spec))
         .routes(routes!(integrations::integration_check_spec))
         .routes(routes!(kms::create_key))
+        .routes(routes!(kms::get_defaults, kms::set_defaults))
         .routes(routes!(kms::list_keys))
         .routes(routes!(kms::get_key, kms::update_key))
         .routes(routes!(kms::rotate_key))

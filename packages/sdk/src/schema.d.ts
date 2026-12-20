@@ -1735,6 +1735,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/kms/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rotation a new key starts with and how long a deletion waits */
+        get: operations["get_kms_defaults"];
+        /**
+         * Set the rotation a new key starts with and how long a deletion waits (workspace owners and admins)
+         * @description Each field is optional. The defaults apply to keys made and deletions scheduled from now on, when the request leaves them out; existing keys keep their schedules.
+         */
+        put: operations["set_kms_defaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/kms/keys": {
         parameters: {
             query?: never;
@@ -1746,7 +1767,7 @@ export interface paths {
         put?: never;
         /**
          * Create a key in a project (those who manage the project)
-         * @description Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.
+         * @description Makes version 1 at once. Without `rotation_days` the key takes the workspace's default rotation. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.
          */
         post: operations["create_kms_key"];
         delete?: never;
@@ -1784,7 +1805,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a key's deletion (those who manage the project)
-         * @description The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
+         * @description The key stops working at once. Until the date (7 to 30 days out; the workspace's default wait when left out) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
          */
         post: operations["schedule_kms_key_deletion"];
         /**
@@ -5397,6 +5418,32 @@ export interface components {
          * @enum {string}
          */
         Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "project.restored" | "notification.test";
+        /** @description What a new key and a deletion start with when the request leaves them out. */
+        KmsDefaults: {
+            /**
+             * Format: int32
+             * @description Days a scheduled deletion waits, 7 to 30.
+             */
+            deletion_days: number;
+            /**
+             * Format: int32
+             * @description Days between a new key's automatic rotations. `null`: new keys rotate by hand only.
+             */
+            rotation_days?: number | null;
+        };
+        /** @description Each field is optional; a field left out keeps its value. */
+        KmsDefaultsUpdate: {
+            /**
+             * Format: int32
+             * @description 7 to 30 days.
+             */
+            deletion_days?: number | null;
+            /**
+             * Format: int32
+             * @description 1 to 3650 days; `0`: new keys rotate by hand only.
+             */
+            rotation_days?: number | null;
+        };
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -5468,7 +5515,7 @@ export interface components {
         KmsKeyDeletion: {
             /**
              * Format: int32
-             * @description Days until the key is gone for good, 7 to 30. Defaults to 30.
+             * @description Days until the key is gone for good, 7 to 30. Leave out for the workspace's default (30 unless changed).
              */
             waiting_days?: number | null;
         };
@@ -6494,7 +6541,8 @@ export interface components {
             project_id: string;
             /**
              * Format: int32
-             * @description Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.
+             * @description Rotate automatically every this many days (1 to 3650); `0` for manual rotation only. Leave out for the
+             *     workspace's default (`GET /v1/kms/defaults`).
              */
             rotation_days?: number | null;
             /** @description One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`. */
@@ -15868,6 +15916,149 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsDefaults"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_kms_defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsDefaultsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsDefaults"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

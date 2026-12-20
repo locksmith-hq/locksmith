@@ -4192,6 +4192,55 @@
         ],
         "type": "string"
       },
+      "KmsDefaults": {
+        "description": "What a new key and a deletion start with when the request leaves them out.",
+        "properties": {
+          "deletion_days": {
+            "description": "Days a scheduled deletion waits, 7 to 30.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rotation_days": {
+            "description": "Days between a new key's automatic rotations. `null`: new keys rotate by hand only.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deletion_days"
+        ],
+        "type": "object"
+      },
+      "KmsDefaultsUpdate": {
+        "additionalProperties": false,
+        "description": "Each field is optional; a field left out keeps its value.",
+        "properties": {
+          "deletion_days": {
+            "description": "7 to 30 days.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rotation_days": {
+            "description": "1 to 3650 days; `0`: new keys rotate by hand only.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "KmsGrant": {
         "description": "An agent's right to use a key.",
         "properties": {
@@ -4371,7 +4420,7 @@
         "additionalProperties": false,
         "properties": {
           "waiting_days": {
-            "description": "Days until the key is gone for good, 7 to 30. Defaults to 30.",
+            "description": "Days until the key is gone for good, 7 to 30. Leave out for the workspace's default (30 unless changed).",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -7234,7 +7283,7 @@
             "type": "string"
           },
           "rotation_days": {
-            "description": "Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.",
+            "description": "Rotate automatically every this many days (1 to 3650); `0` for manual rotation only. Leave out for the\nworkspace's default (`GET /v1/kms/defaults`).",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -22757,9 +22806,186 @@
         ]
       }
     },
+    "/v1/kms/defaults": {
+      "get": {
+        "operationId": "get_kms_defaults",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsDefaults"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The rotation a new key starts with and how long a deletion waits",
+        "tags": [
+          "kms"
+        ]
+      },
+      "put": {
+        "description": "Each field is optional. The defaults apply to keys made and deletions scheduled from now on, when the request leaves them out; existing keys keep their schedules.",
+        "operationId": "set_kms_defaults",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KmsDefaultsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsDefaults"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Set the rotation a new key starts with and how long a deletion waits (workspace owners and admins)",
+        "tags": [
+          "kms"
+        ]
+      }
+    },
     "/v1/kms/keys": {
       "post": {
-        "description": "Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.",
+        "description": "Makes version 1 at once. Without `rotation_days` the key takes the workspace's default rotation. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.",
         "operationId": "create_kms_key",
         "requestBody": {
           "content": {
@@ -23166,7 +23392,7 @@
         ]
       },
       "post": {
-        "description": "The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.",
+        "description": "The key stops working at once. Until the date (7 to 30 days out; the workspace's default wait when left out) the deletion can be cancelled; after it, nothing the key encrypted can be read again.",
         "operationId": "schedule_kms_key_deletion",
         "parameters": [
           {

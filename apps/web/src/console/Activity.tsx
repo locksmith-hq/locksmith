@@ -123,6 +123,7 @@ const KIND_LABEL: Record<string, string> = {
   "kms.key_rotated": "Key rotated",
   "kms.key_deletion_scheduled": "Key deletion scheduled",
   "kms.key_deletion_cancelled": "Key deletion cancelled",
+  "kms.defaults_changed": "KMS defaults changed",
   "kms.grant_given": "Key given to an agent",
   "kms.grant_changed": "Agent's key access changed",
   "kms.grant_removed": "Agent's key access removed",

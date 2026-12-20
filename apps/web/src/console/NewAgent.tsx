@@ -1,4 +1,4 @@
-// Agents > New agent: a service agent made in steps. Details (name and purpose), the projects it works in, its access
+// Agents > New agent: an agent identity made in steps. Details (name and purpose), the projects it works in, its access
 // inside them, its sign-in rules (an end and an IP allow-list), a review, then its access key, shown once. Everything
 // after the details can be skipped: an agent with no projects is workspace-wide, and access can be given later.
 import { useState } from "react";
@@ -350,7 +350,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
         <ModalHeader>
           <ModalTitle>New agent</ModalTitle>
           <ModalDescription>
-            A service agent, such as a CI job. It signs in with an access key and uses only the secrets it is given.
+            An agent identity, such as a CI job. It signs in with an access key and uses only the secrets it is given.
           </ModalDescription>
           <Stepper steps={[...STEPS]} current={step} label="New agent steps" className="mt-3" />
         </ModalHeader>
@@ -499,8 +499,8 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                   </ToggleGroup>
                   {lastsSecs === null && (
                     <FieldDescription>
-                      A service agent's grant with no end lasts 6 months while the workspace policy for service grants
-                      is on, then is renewed in one click.
+                      An agent identity's grant with no end lasts 6 months while the workspace policy for agent identity
+                      grants is on, then is renewed in one click.
                     </FieldDescription>
                   )}
                 </Field>

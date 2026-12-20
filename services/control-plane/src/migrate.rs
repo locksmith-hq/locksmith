@@ -639,8 +639,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         128,
+        "agent_identity_names",
+        include_str!("../migrations/0128_agent_identity_names.sql"),
+    ),
+    (
+        129,
         "workspace_connections",
-        include_str!("../migrations/0128_workspace_connections.sql"),
+        include_str!("../migrations/0129_workspace_connections.sql"),
     ),
 ];
 

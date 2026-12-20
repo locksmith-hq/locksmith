@@ -392,7 +392,7 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
 /// carry an absolute end (`expires_at`, in the future), and past that end it gets no token and the gateway's
 /// agent-access answer lists it as blocked. Use stamps `last_used_at`.
 #[tokio::test]
-async fn service_agents_have_a_kind_and_an_absolute_end() {
+async fn agent_identities_have_a_kind_and_an_absolute_end() {
     let f = Fixture::start().await;
     let r = call(
         &f.app,
@@ -403,7 +403,7 @@ async fn service_agents_have_a_kind_and_an_absolute_end() {
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
-    assert_eq!(r.body["agent"]["kind"], "service");
+    assert_eq!(r.body["agent"]["kind"], "agent_identity");
     assert_eq!(r.body["agent"]["owner_user_id"], Value::Null);
     assert_eq!(r.body["agent"]["expires_at"], Value::Null);
     assert_eq!(r.body["agent"]["last_used_at"], Value::Null);
@@ -1067,11 +1067,11 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     );
 }
 
-/// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
+/// Agent data model v2, slice V2b: an agent identity's enrollment secret ends after the workspace's service secret
 /// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
 /// outside it and survives rotation.
 #[tokio::test]
-async fn service_secrets_end_and_may_be_limited_to_addresses() {
+async fn agent_identity_secrets_end_and_may_be_limited_to_addresses() {
     let f = Fixture::start().await;
     let (agent, secret) = f.agent(f.a.org, "ci").await;
     let days_left = async || -> f64 {

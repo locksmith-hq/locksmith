@@ -449,16 +449,16 @@ pub async fn authorize(
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Connected from {} on the console", a.client.name))
-                // The person who allowed it owns it; the dev org header has no person, so its agent is a
-                // service agent.
-                .bind(if org.user.is_some() { "user" } else { "service" })
+                // The person who allowed it owns it; the dev org header has no person, so its agent is an
+                // agent identity.
+                .bind(if org.user.is_some() { "user" } else { "agent_identity" })
                 .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 agents::new_secret(c, agent_id, &enrollment_hash, None).await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
                 // A person's agent that follows the person gets its keys from the person's access when it uses
-                // them (agent data model v2, DM-3): no copies. One narrowed to some keys, and a service agent (no
+                // them (agent data model v2, DM-3): no copies. One narrowed to some keys, and an agent identity (no
                 // person), get grants of their own.
                 let own_grants = if follows_person && org.user.is_some() {
                     &[][..]

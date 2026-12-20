@@ -12,14 +12,14 @@ export const holds: { items: WorkspaceHold[] } = { items: [] };
 
 /** A built-in policy the workspace enforces (owner decisions GP-1 to GP-7). Every policy ships on. */
 export interface PolicyState {
-  policy: "protect_production" | "service_grants_expire";
+  policy: "protect_production" | "agent_identity_grants_expire";
   enabled: boolean;
 }
 /** The workspace's policies: read from the API when connected; sample data shows the defaults. */
 export const policies: { items: PolicyState[] } = {
   items: [
     { policy: "protect_production", enabled: true },
-    { policy: "service_grants_expire", enabled: true },
+    { policy: "agent_identity_grants_expire", enabled: true },
   ],
 };
 
@@ -266,7 +266,7 @@ export const agents: Agent[] = [
     machine: "gha-runner",
     enrolled: NOW - 64 * d,
     lastSeen: NOW - 3 * m,
-    profile: profile("ci-deploy", { type: "service", credential: "workload_identity" }, 3 * m),
+    profile: profile("ci-deploy", { type: "agent_identity", credential: "workload_identity" }, 3 * m),
   },
   {
     name: "codex-billing",
@@ -295,7 +295,7 @@ export const agents: Agent[] = [
     machine: "review-vm-2",
     enrolled: NOW - 2 * d,
     lastSeen: NOW - 5 * h,
-    profile: profile("review-bot", { type: "service", credential: "enrollment_secret" }, 5 * h),
+    profile: profile("review-bot", { type: "agent_identity", credential: "enrollment_secret" }, 5 * h),
   },
 ];
 

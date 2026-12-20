@@ -715,7 +715,7 @@ function SessionCardDemo() {
         onClick={() => setOn("b")}
       />
       <SessionCard
-        agentType="service"
+        agentType="agent_identity"
         name="ci-deploy"
         badge="ses_77ab9d10"
         detail="Workload identity · acme-api / production"
@@ -2148,7 +2148,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       <AgentLogo logo="gemini" />
       <AgentLogo logo="copilot" />
       <AgentLogo />
-      <AgentLogo type="service" />
+      <AgentLogo type="agent_identity" />
     </Row>,
   ],
   "session-card": [

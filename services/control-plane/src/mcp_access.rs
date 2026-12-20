@@ -10,11 +10,11 @@
 //! 2. A covering guardrail (a `deny` marked `guardrail`) hides it, whatever else matches. Guardrails are the
 //!    workspace's hard limits, like a forbid in other policy engines.
 //! 3. Otherwise the rules are exceptions, and the most specific subject level with a covering exception decides:
-//!    the agent, then its person, then a group or project, then all user or all service agents, then everyone.
+//!    the agent, then its person, then a group or project, then all user or all agent identities, then everyone.
 //!    Within that level a rule that names the tool beats a risk rule, which beats an all-tools rule; with the same
 //!    selector `deny` beats `approve`, which beats `allow`. So an ordinary deny for a group can be lifted for one
 //!    person, which a guardrail cannot.
-//! 4. A tool no exception covers takes the server's default for the agent's kind (user or service agent) and the
+//! 4. A tool no exception covers takes the server's default for the agent's kind (user or agent identity) and the
 //!    tool's reviewed risk. A tool nobody reviewed is hidden by default. Defaults are a layer of their own, never
 //!    rules: changing a default never changes what an exception decides, only the tools and agents no exception
 //!    covers.
@@ -121,7 +121,7 @@ impl Tools {
 pub enum Subject {
     Everyone,
     UserAgents,
-    ServiceAgents,
+    AgentIdentities,
     User(Uuid),
     Group(Uuid),
     Project(Uuid),
@@ -135,7 +135,7 @@ impl Subject {
             Self::Agent(_) => 0,
             Self::User(_) => 1,
             Self::Group(_) | Self::Project(_) => 2,
-            Self::UserAgents | Self::ServiceAgents => 3,
+            Self::UserAgents | Self::AgentIdentities => 3,
             Self::Everyone => 4,
         }
     }
@@ -144,7 +144,7 @@ impl Subject {
         match self {
             Self::Everyone => true,
             Self::UserAgents => c.person.is_some(),
-            Self::ServiceAgents => c.person.is_none(),
+            Self::AgentIdentities => c.person.is_none(),
             Self::User(u) => c.person == Some(u),
             Self::Group(g) => c.groups.contains(&g),
             Self::Project(p) => c.projects.contains(&p),
@@ -204,7 +204,7 @@ impl Rule {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Caller {
     pub agent: Uuid,
-    /// The person who connected the agent; `None` for a service agent.
+    /// The person who connected the agent; `None` for an agent identity.
     pub person: Option<Uuid>,
     /// The person's groups.
     pub groups: BTreeSet<Uuid>,
@@ -300,7 +300,7 @@ impl TierDefaults {
     }
 }
 
-/// A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+/// A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`
 /// hides everything: no access until an admin opens it.
 #[derive(
     Debug,
@@ -319,7 +319,7 @@ pub struct Defaults {
     /// Agents a person connected (Claude Code, Cursor and the like).
     pub user_agents: TierDefaults,
     /// Agents that run for the workspace with no person behind them.
-    pub service_agents: TierDefaults,
+    pub agent_identities: TierDefaults,
 }
 
 impl Defaults {
@@ -327,7 +327,7 @@ impl Defaults {
         if caller.person.is_some() {
             self.user_agents
         } else {
-            self.service_agents
+            self.agent_identities
         }
     }
 }
@@ -453,7 +453,7 @@ pub fn without_approvals(d: Decision, approvals: bool) -> Decision {
 
 /// [`without_approvals`] for one caller. With approvals on, a tool that waits for a person is allowed for the agent of
 /// an owner or admin: they may change the rule themselves, so asking them to approve their own agent's call adds
-/// nothing (owner, 2026-12-15). A service agent has no person and always waits.
+/// nothing (owner, 2026-12-15). An agent identity has no person and always waits.
 pub fn for_caller(d: Decision, caller: &Caller, approvals: bool) -> Decision {
     match d {
         Decision::Approve { rule } if approvals && caller.manager && caller.person.is_some() => {

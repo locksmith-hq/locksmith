@@ -347,7 +347,7 @@ export function SectionHead({
 
 /**
  * The logo an agent shows: its profile's logo or client, else Claude's mark for an agent from before profiles. An
- * agent with a profile and no known client (a service agent, say) gets the neutral icon of its type.
+ * agent with a profile and no known client (an agent identity, say) gets the neutral icon of its type.
  */
 export const agentLogoOf = (a?: {
   icon?: string;

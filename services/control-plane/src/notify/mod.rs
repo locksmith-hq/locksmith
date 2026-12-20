@@ -96,7 +96,7 @@ pub enum Kind {
     #[serde(rename = "agent.sign_in_ending")]
     AgentSignInEnding,
     /// An agent's call waits for a person's yes (the ledger's `agent.approval_requested`, agent data model v2, V6).
-    /// A user's agent asks its person; a service agent's ask goes to owners and admins. The payload names the agent
+    /// A user's agent asks its person; an agent identity's ask goes to owners and admins. The payload names the agent
     /// (`object_name`) and the key (`secret_name`).
     #[serde(rename = "agent.approval_requested")]
     AgentApprovalRequested,

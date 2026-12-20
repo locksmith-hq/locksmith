@@ -347,3 +347,61 @@ fn floci_assume_role() {
         "expiry {exp} vs now {now}"
     );
 }
+
+fn identity_xml(account: &str) -> String {
+    format!(
+        "<GetCallerIdentityResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><GetCallerIdentityResult>\
+<Arn>arn:aws:sts::123456789012:assumed-role/gw/s</Arn><UserId>AROAFAKE:s</UserId><Account>{account}</Account>\
+</GetCallerIdentityResult></GetCallerIdentityResponse>"
+    )
+}
+
+#[test]
+fn caller_account_is_read_signed_and_checked() {
+    let (url, rx) = mock(200, identity_xml("123456789012"));
+    let b = base(true);
+    assert_eq!(
+        sts::caller_account(&b, "eu-west-1", Some(&url)).unwrap(),
+        "123456789012"
+    );
+    let c = rx.recv().unwrap();
+    assert_eq!(param(&c, "Action").as_deref(), Some("GetCallerIdentity"));
+    assert_signed(&c, b.secret_access_key.as_str(), "sts", "eu-west-1");
+
+    // A missing, short, long, escaped or non-digit account is refused, never taken as an account.
+    for bad in [
+        "<GetCallerIdentityResponse><GetCallerIdentityResult></GetCallerIdentityResult></GetCallerIdentityResponse>"
+            .to_string(),
+        identity_xml("12345678901"),
+        identity_xml("1234567890123"),
+        identity_xml("12345678901&amp;"),
+        identity_xml("12345678901x"),
+    ] {
+        let (url, rx) = mock(200, bad);
+        assert!(sts::caller_account(&b, "eu-west-1", Some(&url)).is_err());
+        rx.recv().unwrap();
+    }
+}
+
+#[test]
+fn caller_account_error_carries_the_code_without_secrets() {
+    let xml = "<ErrorResponse><Error><Code>InvalidClientTokenId</Code>\
+<Message>The security token included in the request is invalid</Message></Error></ErrorResponse>";
+    let (url, rx) = mock(403, xml.into());
+    let b = base(true);
+    let e = sts::caller_account(&b, "us-east-1", Some(&url))
+        .err()
+        .unwrap();
+    assert!(
+        e.starts_with("GetCallerIdentity failed: HTTP 403 InvalidClientTokenId"),
+        "{e}"
+    );
+    for s in [
+        b.secret_access_key.as_str(),
+        b.session_token.as_ref().unwrap().as_str(),
+        &b.access_key_id,
+    ] {
+        assert!(!e.contains(s), "{e}");
+    }
+    rx.recv().unwrap();
+}

@@ -76,12 +76,13 @@ pub struct Agent {
 
 /// Whose agent it is (agent data model v2, DM-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     /// A user's agent, connected from the console; acts for `owner_user_id`.
     User,
-    /// The workspace's own agent: an enrollment secret or a CI or cluster workload.
-    Service,
+    /// An agent identity: the workspace's own agent, with its own credential (an enrollment secret or a CI or
+    /// cluster workload) and no user behind it.
+    AgentIdentity,
     /// One agent of a trusted agent platform (workload authorization grant).
     Platform,
 }
@@ -90,7 +91,7 @@ impl AgentKind {
     fn from_db(v: &str) -> Option<Self> {
         match v {
             "user" => Some(Self::User),
-            "service" => Some(Self::Service),
+            "agent_identity" => Some(Self::AgentIdentity),
             "platform" => Some(Self::Platform),
             _ => None,
         }
@@ -253,7 +254,7 @@ pub struct NewAgentGrant {
     #[serde(default)]
     pub scope: Option<GrantScope>,
     /// Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months
-    /// for a service agent while the workspace's `service_grants_expire` policy is on (GP-7).
+    /// for an agent identity while the workspace's `agent_identity_grants_expire` policy is on (GP-7).
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -421,7 +422,7 @@ pub(super) async fn new_enrollment(
     path = "/v1/agents",
     operation_id = "create_agent",
     tag = "agents",
-    summary = "Register a service agent; returns its enrollment secret once. Workspace owners and admins.",
+    summary = "Register an agent identity; returns its enrollment secret once. Workspace owners and admins.",
     request_body = NewAgent,
     responses(
         (status = 201, description = "Created. `enrollment_secret` is shown only here.", body = AgentEnrollment,
@@ -456,7 +457,7 @@ pub async fn create(
                 plans::room(c, org.org_id, Counted::Agents).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO agents (id, org_id, name, description, created_by, kind, expires_at) \
-                     VALUES ($1, $2, $3, $4, $5, 'service', $6) RETURNING ",
+                     VALUES ($1, $2, $3, $4, $5, 'agent_identity', $6) RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
@@ -742,7 +743,7 @@ pub async fn create_grant(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                // Only to your own agent or a service agent, unless you manage the workspace: a
+                // Only to your own agent or an agent identity, unless you manage the workspace: a
                 // person's agent never gets another person's access.
                 let people = agent_rights::agent_people(c, agent_id)
                     .await?
@@ -751,7 +752,7 @@ pub async fn create_grant(
                 let reach = access.reach(c).await?;
                 check_give_secret(c, &reach, &access.caller(), input.secret_id).await?;
                 let default_expiry =
-                    input.expires_at.is_none() && service_expiry_applies(c, agent_id).await?;
+                    input.expires_at.is_none() && agent_identity_expiry_applies(c, agent_id).await?;
                 let row = sql::query(concat!(
                     "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
                        scope, expires_at, created_by) \
@@ -852,14 +853,14 @@ pub(crate) async fn check_give_secret(
     Ok(())
 }
 
-/// Whether a grant to this agent that names no expiry ends after six months: a service agent while
-/// `service_grants_expire` is on (GP-7).
-pub(crate) async fn service_expiry_applies(
+/// Whether a grant to this agent that names no expiry ends after six months: an agent identity while
+/// `agent_identity_grants_expire` is on (GP-7).
+pub(crate) async fn agent_identity_expiry_applies(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<bool, ApiError> {
     Ok(policy::agent_person(c, agent_id).await?.is_none()
-        && policy::enabled(c, PolicyKey::ServiceGrantsExpire).await?)
+        && policy::enabled(c, PolicyKey::AgentIdentityGrantsExpire).await?)
 }
 
 /// A duplicate grant is a `409` that says so (the generic message speaks of names).

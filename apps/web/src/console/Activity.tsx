@@ -57,7 +57,7 @@ const KIND_LABEL: Record<string, string> = {
   "agent.sign_in_ending": "Agent sign-in ends soon",
   "org.agent_sign_in_changed": "Agent sign-in length changed",
   "org.agent_idle_changed": "Agent idle sign-out changed",
-  "org.credential_days_changed": "Service agent credential length changed",
+  "org.credential_days_changed": "Agent identity credential length changed",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
   "secret.created": "Secret created",
   "secret.version_created": "Secret value saved",
@@ -281,7 +281,7 @@ export interface Picks {
   area?: AuditCategory;
 }
 
-const typeOf = (a: Agent) => a.profile?.type ?? (a.icon === "s_claude" ? "person" : "service");
+const typeOf = (a: Agent) => a.profile?.type ?? (a.icon === "s_claude" ? "person" : "agent_identity");
 const clientOf = (a: Agent) => a.profile?.product || "Unknown";
 const pick = (f: FilterValue, k: string) => f[k] ?? [];
 const intersect = (a: Set<string> | null, b: Set<string>) => (a ? new Set([...a].filter((x) => b.has(x))) : b);
@@ -643,7 +643,7 @@ export function ActivityLog({
     ...(agents
       ? [
           { key: "agent", label: "Agent", options: uniq(l.agents.map((a) => a.name)) },
-          { key: "agentType", label: "Agent type", options: [AGENT_TYPES.person, AGENT_TYPES.service] },
+          { key: "agentType", label: "Agent type", options: [AGENT_TYPES.person, AGENT_TYPES.agent_identity] },
           { key: "client", label: "Client", options: uniq(l.agents.map(clientOf)) },
         ]
       : []),

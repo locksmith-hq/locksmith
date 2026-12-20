@@ -563,7 +563,7 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
     assert_eq!(before["usage"]["calls"], 0);
 
     let service = &named(&mine, "ci");
-    assert_eq!(service["type"], "service");
+    assert_eq!(service["type"], "agent_identity");
     assert_eq!(service["credential"], "enrollment_secret");
     assert_eq!(service["person"], Value::Null);
     assert_eq!(service["product"], Value::Null);
@@ -679,7 +679,7 @@ async fn agents_used(w: &World, org: Uuid) -> Value {
 
 /// Trial 7 (L2): once a member is removed, the agents they connected leave every list: the
 /// Agents page, the sessions (so the Home page's live counts) and the MCP clients, and they stop
-/// counting toward the plan's agent limit. A service agent
+/// counting toward the plan's agent limit. An agent identity
 /// and the agents of people still in the workspace stay. The session page still opens by id.
 #[tokio::test]
 async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
@@ -795,7 +795,7 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
     .await;
 
     // Removed: his agents, their live sessions and their clients leave the owner's and an
-    // admin's lists alike. The service agent and Mia's agent stay.
+    // admin's lists alike. The agent identity and Mia's agent stay.
     for who in ["bob", "mia"] {
         let (agents, live, clients) = lists(who).await;
         assert_eq!(agents, ["Mia's Claude", "ci"], "{who}");
@@ -895,7 +895,7 @@ async fn grant_one(w: &World, org: Uuid, agent: Uuid) {
 
 /// Owner decision 2026-12-14: removing a member deletes the agents they connected, with their
 /// sessions and grants (kept in `deleted_rows`), and writes an `agent.deleted` event per agent
-/// that names the member. Service agents and other people's agents stay. Adding the person again
+/// that names the member. Agent identities and other people's agents stay. Adding the person again
 /// does not bring them back. Leaving does the same.
 #[tokio::test]
 async fn removing_a_member_deletes_their_agents_and_sessions() {
@@ -1009,7 +1009,7 @@ async fn removing_a_member_deletes_their_agents_and_sessions() {
 }
 
 /// Migration 0096 deletes the agents of members removed before removal deleted them, and keeps
-/// service agents and the agents of people still in the workspace.
+/// agent identities and the agents of people still in the workspace.
 #[tokio::test]
 async fn the_upgrade_deletes_agents_left_by_removed_members() {
     let w = World::start().await;

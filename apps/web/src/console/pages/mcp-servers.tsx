@@ -1330,7 +1330,7 @@ function ModalForm({
 /** Whether the named agent works for a person (so an exception on it only narrows what the person gets). */
 const agentIsPersons = (name: string) => {
   const a = agents.find((x) => x.name === name);
-  return !!a?.profile && (a.profile.type !== "service" || !!a.profile.person);
+  return !!a?.profile && (a.profile.type !== "agent_identity" || !!a.profile.person);
 };
 
 /** The add-rule panel. Non-admins see the rules they may add: for a project, or narrowing an agent. */

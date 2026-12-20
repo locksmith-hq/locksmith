@@ -617,21 +617,6 @@ pub async fn remove(
                 if theirs == OrgRole::Owner && l.owners <= 1 {
                     return Err(last_owner());
                 }
-                // A request with no org selected acts in the person's personal org without a
-                // membership check, so that membership must not end while the org is still
-                // their default.
-                let personal: bool = sql::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND personal_org_id = $2)",
-                )
-                .bind(target)
-                .bind(org_id)
-                .fetch_one(&mut *c)
-                .await?;
-                if personal {
-                    return Err(ApiError::conflict(
-                        "a user cannot be removed from their personal organization",
-                    ));
-                }
                 sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
                     .bind(org_id)
                     .bind(target)
@@ -1135,22 +1120,32 @@ pub async fn accept(
 ) -> Result<Json<AcceptedInvite>, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
     let single_workspace = state.single_workspace().is_some();
-    let (org, identity) = match org {
-        // The identity, for a policy that vouches for an address its connection signed in (`SignInPolicy::admits`).
-        Ok(org) => {
-            let identity = match headers.get(axum::http::header::AUTHORIZATION) {
-                Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
-                None => None,
-            };
-            let identity = match identity {
-                Some(i) => Some(
-                    crate::sign_in_policy::vouched(&state, &i)
-                        .await?
-                        .into_owned(),
-                ),
-                None => None,
-            };
-            (org, identity)
+    // Who is accepting, and the identity a policy may vouch for. The acceptance runs in the user's own account
+    // (migration 0121), so someone in no workspace yet (an invited user, decision WA-2) can accept too.
+    let identity_of = async |headers: &axum::http::HeaderMap| -> Result<_, ApiError> {
+        let identity = match headers.get(axum::http::header::AUTHORIZATION) {
+            Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
+            None => None,
+        };
+        Ok(match identity {
+            Some(i) => Some(
+                crate::sign_in_policy::vouched(&state, &i)
+                    .await?
+                    .into_owned(),
+            ),
+            None => None,
+        })
+    };
+    let (me, identity) = match org {
+        Ok(org) => (
+            org.user.ok_or_else(ApiError::unauthenticated)?,
+            identity_of(&headers).await?,
+        ),
+        // A user in no workspace yet: the invite is what brings them into one.
+        Err(e) if e.kind == crate::problem::Kind::NoWorkspace && !single_workspace => {
+            let authorization = headers.get(axum::http::header::AUTHORIZATION).ok_or(e)?;
+            let (_, user) = crate::auth::human_login(&state, authorization.as_bytes()).await?;
+            (user.user_id, identity_of(&headers).await?)
         }
         // A self-hosted install: a person with no user yet (or whose issuer did not verify their
         // email) gets in through the link itself, which accepts the invite as they become a user.
@@ -1168,23 +1163,15 @@ pub async fn accept(
                 crate::users::Admission::InviteLink(token_hash),
             )
             .await?;
-            let org = OrgBinding {
-                org_id: user.org_id,
-                role: Some(OrgRole::Owner),
-                member: None,
-                user: Some(user.user_id),
-            };
-            (org, Some(identity))
+            (user.user_id, Some(identity))
         }
         Err(refused) => return Err(refused),
     };
-    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let policy = state.sign_in_policy();
     let source = state.project_access();
-    let bound = org.org_id;
     let accepted = state
         .db()
-        .with_org(org, move |c| {
+        .with_account(me, move |c| {
             Box::pin(async move {
                 let user = sql::query(
                     "SELECT email, email_verified, links_by_email FROM users WHERE id = $1",
@@ -1250,7 +1237,6 @@ pub async fn accept(
                         identity.as_ref(),
                         linkable,
                         accepted.try_get("org_id")?,
-                        bound,
                     )
                     .await?;
                     if !matches(&accepted.try_get::<String, _>("email")?, vouched)?
@@ -1264,13 +1250,13 @@ pub async fn accept(
                         .of(c, accepted.try_get("org_id")?)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
-                    return Ok(AcceptedInvite { org_id, role });
+                    return Ok((accepted.try_get("org_id")?, AcceptedInvite { org_id, role }));
                 };
                 let invited: String = invite.try_get("email")?;
                 let invite_id: Uuid = invite.try_get("id")?;
                 let invite_org: Uuid = invite.try_get("org_id")?;
                 let vouched =
-                    vouched_in(c, &policy, identity.as_ref(), linkable, invite_org, bound).await?;
+                    vouched_in(c, &policy, identity.as_ref(), linkable, invite_org).await?;
                 if !matches(&invited, vouched)? {
                     return Err(ApiError::not_found());
                 }
@@ -1284,7 +1270,6 @@ pub async fn accept(
                 if let Some(why) = policy.invite_refusal(c, invite_org, &invited).await? {
                     return Err(ApiError::conflict(why));
                 }
-                bind_org(c, bound).await?;
                 let role = role_col(&invite, "role")?;
                 // The membership goes in while the invite is still open: that is what its
                 // insert policy checks.
@@ -1319,24 +1304,26 @@ pub async fn accept(
                     .of(c, invite_org)
                     .await?
                     .ok_or_else(ApiError::not_found)?;
-                Ok(AcceptedInvite { org_id, role })
+                Ok((invite_org, AcceptedInvite { org_id, role }))
             })
         })
         .await?;
+    let (joined_org, accepted) = accepted;
+    // The workspace they just joined is where a request that names none acts next.
+    crate::users::remember_last_org(state.db(), me, joined_org).await;
     Ok(Json(accepted))
 }
 
 /// Whether the user accepting an invite in `org` is trusted with an invite to their address: a user who links by email
 /// always is, and one the sign-in policy kept from it (a workspace's connection vouched for it) only when the policy
 /// vouches for this sign-in in `org` ([`crate::sign_in_policy::SignInPolicy::admits`]). Leaves the transaction bound to
-/// `bound`.
+/// `org`.
 async fn vouched_in(
     c: &mut sql::PgConnection,
     policy: &std::sync::Arc<dyn crate::sign_in_policy::SignInPolicy>,
     identity: Option<&crate::auth::human::HumanIdentity>,
     linkable: bool,
     org: Uuid,
-    bound: Uuid,
 ) -> Result<bool, ApiError> {
     if linkable {
         return Ok(true);
@@ -1346,7 +1333,6 @@ async fn vouched_in(
     };
     bind_org(c, org).await?;
     let admit = policy.admits(c, identity, org).await?;
-    bind_org(c, bound).await?;
     Ok(admit.invite)
 }
 

@@ -612,6 +612,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "account_log",
         include_str!("../migrations/0122_account_log.sql"),
     ),
+    (
+        123,
+        "first_workspace",
+        include_str!("../migrations/0123_first_workspace.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

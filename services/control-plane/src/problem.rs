@@ -39,6 +39,8 @@ pub enum Kind {
     StepUpRequired,
     /// The workspace does not accept the way this user signed in (Google, GitHub, password).
     SignInMethodNotAllowed,
+    /// The request names no workspace and the user belongs to none (decision WA-2): they create one first.
+    NoWorkspace,
     NotFound,
     Conflict,
     PayloadTooLarge,
@@ -66,7 +68,7 @@ impl Kind {
             | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
-            Kind::Conflict => StatusCode::CONFLICT,
+            Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
             Kind::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Kind::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Kind::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -92,6 +94,7 @@ impl Kind {
             Kind::SecondStepRequired => "second-step-required",
             Kind::StepUpRequired => "step-up-required",
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
+            Kind::NoWorkspace => "no-workspace",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
@@ -118,6 +121,7 @@ impl Kind {
             Kind::SecondStepRequired => "Two-factor authentication required",
             Kind::StepUpRequired => "Recent two-factor authentication required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
+            Kind::NoWorkspace => "No workspace",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
@@ -205,6 +209,15 @@ impl ApiError {
         Self::new(
             Kind::NotInvited,
             "You are not a member of this workspace now. If you should have access, ask an admin to add you back or to send you a new invite.",
+        )
+    }
+
+    /// `409` no-workspace: the request names no workspace and the user is a member of none. They create one
+    /// (`POST /v1/orgs`) or accept an invite.
+    pub fn no_workspace() -> Self {
+        Self::new(
+            Kind::NoWorkspace,
+            "You are not in a workspace yet. Create one, or accept an invite to join one.",
         )
     }
 

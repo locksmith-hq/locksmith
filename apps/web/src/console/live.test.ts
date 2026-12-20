@@ -723,14 +723,14 @@ test("write calls the API with the API's ids and changes the page only when the 
 
 test("the console opens the organization this browser last chose, if the person is still in it", async () => {
   const orgs = [
-    { id: "o1", name: "Ada", personal: true, role: "owner" },
+    { id: "o1", name: "Ada's workspace", personal: false, role: "owner" },
     { id: "o2", name: "Acme", personal: false, role: "admin" },
   ];
   localStorage.clear();
-  expect(chooseOrg(orgs)?.id).toBe("o1"); // nothing chosen yet: the personal one
+  expect(chooseOrg(orgs)?.id).toBe("o1"); // nothing chosen yet: the first one
   rememberOrg("o2");
   expect(chooseOrg(orgs)?.id).toBe("o2");
-  expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the personal one
+  expect(chooseOrg([orgs[0]!])?.id).toBe("o1"); // removed from Acme since: back to the one left
   expect(chooseOrg([])).toBeUndefined();
   localStorage.removeItem("locksmith.org");
   expect(chooseOrg(orgs, "o2")?.id).toBe("o2"); // the single sign-on workspace when nothing was chosen
@@ -757,7 +757,7 @@ test("the console opens the organization this browser last chose, if the person 
   await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs, chosen: orgs[1]! });
   // The switcher offers every organization, and the console starts on the chosen one.
   expect(seed.workspaces).toEqual([
-    { name: "Ada", org: false, sub: "Personal" },
+    { name: "Ada's workspace", org: true, sub: "Owner" },
     { name: "Acme", org: true, sub: "Admin", region: "eu" },
   ]);
   expect(startWorkspace()).toBe(1);

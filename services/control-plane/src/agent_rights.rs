@@ -4,8 +4,7 @@
 //! The rule: you can only give what you can use yourself, and only the workspace's owners and
 //! admins act on the whole workspace.
 //!
-//! * Workspace managers: owners and admins, the owner of a personal workspace, and the dev org
-//!   header (no person). They act on every agent, grant and switch.
+//! * Workspace managers: owners and admins, and the dev org header (no person). They act on every agent, grant and switch.
 //! * An agent's own people: the person who connected it (a person's agent) and the person who
 //!   registered it (`agents.created_by`). They manage that agent: delete it, reset its enrollment
 //!   secret, block it, end its sessions, revoke its grants.
@@ -293,15 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn owners_admins_personal_owners_and_the_dev_header_manage_the_workspace() {
+    fn owners_admins_and_the_dev_header_manage_the_workspace() {
         assert!(org(false, None).manages_workspace());
-        assert!(org(true, None).manages_workspace());
+        // A signed-in user with no role (one kind of workspace, decision WA-2) manages nothing.
+        assert!(!org(true, None).manages_workspace());
         assert!(org(true, Some(OrgRole::Owner)).manages_workspace());
         assert!(org(true, Some(OrgRole::Admin)).manages_workspace());
         assert!(!org(true, Some(OrgRole::Member)).manages_workspace());
         assert!(org(true, Some(OrgRole::Member)).require_manager().is_err());
-        assert!(org(true, None).require_manager().is_ok());
-        // Owner-or-admin is narrower: a personal workspace's person is not one.
+        assert!(org(true, None).require_manager().is_err());
         assert!(org(false, None).is_owner_or_admin());
         assert!(org(true, Some(OrgRole::Admin)).is_owner_or_admin());
         assert!(!org(true, None).is_owner_or_admin());

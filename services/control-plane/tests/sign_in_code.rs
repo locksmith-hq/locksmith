@@ -387,6 +387,7 @@ async fn wrong_tries_use_a_code_up(w: &World, outbox: &Outbox) {
 async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
     let (w, outbox) = world().await;
     let (team, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
 
     // Requiring it needs the admin's own sign-in proven first.
     let rules = json!({
@@ -422,7 +423,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
             == 1
     );
 
-    // Bob is refused in the team until he enters a code; his personal workspace is not affected.
+    // Bob is refused in the team until he enters a code; his own workspace is not affected.
     let r = w
         .as_with("bob", sid(7))
         .org(org)
@@ -434,6 +435,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         json!("urn:locksmith:problem:second-step-required")
     );
     w.as_with("bob", sid(7))
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
@@ -450,7 +452,6 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         .await
         .expect(StatusCode::OK);
     assert_eq!(r.body["require_email_code"], json!(true));
-    assert_eq!(r.body["personal"], json!(false));
 
     // Signing out ends the proven sign-in.
     w.as_with("bob", sid(7))
@@ -469,6 +470,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
 async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
     let (w, _outbox) = world().await;
     let (_, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
     let google = json!({ "identity_provider": "google" });
     let only_google = json!({
         "allow_password": false, "allow_google": true, "allow_github": false, "require_email_code": false
@@ -518,18 +520,12 @@ async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    // A personal workspace has no rules of its own.
+    // Bob's own workspace keeps its own rules (decision WA-2): the team's do not reach it.
     w.as_("bob")
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    w.as_("bob")
-        .put(
-            "/v1/orgs/current/sign-in-rules",
-            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
-        )
-        .await
-        .expect(StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -656,11 +652,12 @@ async fn an_owner_can_let_a_member_in_without_a_code_for_a_day() {
             .unwrap()
             .contains("another owner or admin")
     );
-    // Not in a personal workspace.
+    // Not in a workspace bob is not a member of.
     w.as_with("alice", sid(1))
+        .org(alice.org)
         .post(&path(&bob_public), json!({}))
         .await
-        .expect(StatusCode::CONFLICT);
+        .expect(StatusCode::NOT_FOUND);
 
     let r = w
         .as_with("alice", sid(1))

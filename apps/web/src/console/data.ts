@@ -548,7 +548,10 @@ export const extras: Product[] = [
   },
 ];
 
-/** A workspace is an account: personal, or an organization's. Its icon (the company logo, say) is an uploaded image. */
+/**
+ * A workspace is the account (decision WA-1): it holds the plan, the members and the data. There is one kind (WA-2).
+ * Its icon (the company logo, say) is an uploaded image.
+ */
 export interface Workspace {
   name: string;
   org: boolean;
@@ -559,7 +562,7 @@ export interface Workspace {
   region?: string;
 }
 export const workspaces: Workspace[] = [
-  { name: "Tomer", org: false, sub: "Personal" },
+  { name: "Tomer's workspace", org: true, sub: "Owner" },
   { name: "Acme", org: true, sub: "5 members · 2 teams" },
 ];
 export interface Member {
@@ -617,7 +620,7 @@ export const account: {
 
 /**
  * How people sign in to the open workspace (`GET /v1/orgs/current/sign-in-rules`). `canSend`: this Locksmith can send
- * email, so a code can be required. `personal`: a personal workspace has no rules of its own.
+ * email, so a code can be required.
  */
 export const signInRules = {
   allow_password: true,
@@ -625,7 +628,6 @@ export const signInRules = {
   allow_github: true,
   require_email_code: false,
   canSend: true,
-  personal: false,
 };
 
 export const members: Member[] = [

@@ -255,6 +255,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(account_log::list))
         .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
+        .routes(routes!(me::set_default_workspace))
         .routes(routes!(me::accept_terms))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
         .routes(routes!(sign_in_code::step_up))

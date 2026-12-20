@@ -118,15 +118,12 @@ impl SignInPolicy for Connection {
         &'a self,
         _db: &'a Database,
         identity: &'a HumanIdentity,
-        user: &'a ResolvedUser,
+        _user: &'a ResolvedUser,
         org_id: Uuid,
     ) -> PolicyFuture<'a, SignInVerdict> {
         let own = *self.owner.lock().unwrap() == Some(org_id);
-        let personal = org_id == user.org_id;
         let required = *self.required.lock().unwrap();
         let verdict = match (own, through_connection(identity)) {
-            // A user's personal workspace keeps the open rules.
-            _ if personal => SignInVerdict::default(),
             // A workspace that requires its connection refuses every other way in.
             (true, false) if required => SignInVerdict {
                 method: Some(false),
@@ -234,7 +231,7 @@ async fn acme(w: &World) -> (String, Uuid) {
 }
 
 #[tokio::test]
-async fn a_connection_identity_never_joins_another_users_personal_workspace_by_email() {
+async fn a_connection_identity_never_joins_another_users_account_by_email() {
     let (w, policy) = world().await;
     let alice = w.person("alice").await;
 
@@ -252,20 +249,24 @@ async fn a_connection_identity_never_joins_another_users_personal_workspace_by_e
         .await;
     assert_eq!(row.get::<Uuid, _>("user_id"), alice.id);
 
-    // Through a connection the same email gets a personal workspace of its own, and the policy saw the sign-in.
+    // Through a connection the same email gets an account of its own, in no workspace until it is invited (decision
+    // WA-2), and the policy saw the sign-in.
     let sso = json!({ "email": "alice@acme.test", "identity_provider": CONNECTION });
-    w.as_with("alice-sso", sso)
+    let r = w
+        .as_with("alice-sso", sso)
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:no-workspace"));
     let row = w
         .row(
-            "SELECT id, personal_org_id FROM users WHERE subject = $1",
+            "SELECT id, last_org_id FROM users WHERE subject = $1",
             "alice-sso",
         )
         .await;
-    assert_ne!(row.get::<Uuid, _>("personal_org_id"), alice.org);
+    assert_eq!(row.get::<Option<Uuid>, _>("last_org_id"), None);
     let sso_user: Uuid = row.get("id");
+    assert_ne!(sso_user, alice.id);
     assert!(policy.signed_in.lock().unwrap().contains(&sso_user));
 }
 
@@ -275,10 +276,11 @@ async fn the_policy_decides_method_and_email_code_before_the_workspace_rules() {
     let (_, org) = acme(&w).await;
     *policy.owner.lock().unwrap() = Some(org);
     let sso = json!({ "identity_provider": CONNECTION, "sid": "s-1" });
+    // Arriving through a connection, bob is in no workspace until he is added to one.
     w.as_with("bob", sso.clone())
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
     let bob: Uuid = w
         .row("SELECT id FROM users WHERE subject = $1", "bob")
         .await
@@ -374,28 +376,22 @@ async fn a_connection_identity_seen_first_is_never_a_link_target_later() {
     w.as_with("vic-sso", sso)
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
     let planted: Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "vic-sso",
-        )
+        .row("SELECT id FROM users WHERE subject = $1", "vic-sso")
         .await
-        .get("personal_org_id");
+        .get("id");
 
-    // Vic signs in with Google: a personal workspace of their own, not the one the connection's identity owns.
+    // Vic signs in with Google: an account and first workspace of their own, not the connection identity's account.
     let google = json!({ "email": "vic@acme.test", "identity_provider": "google" });
     w.as_with("vic-google", google)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
     let vic: Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "vic-google",
-        )
+        .row("SELECT id FROM users WHERE subject = $1", "vic-google")
         .await
-        .get("personal_org_id");
+        .get("id");
     assert_ne!(vic, planted);
 }
 
@@ -637,6 +633,13 @@ async fn a_connection_on_a_proved_domain_links_and_a_required_connection_still_g
         .get("/v1/me")
         .await
         .expect(StatusCode::OK);
+    let dana_own: Uuid = w
+        .row(
+            "SELECT last_org_id FROM users WHERE subject = $1",
+            "dana-google",
+        )
+        .await
+        .get("last_org_id");
 
     // The workspace proved the domain, so its connection's identity is Dana's account, not a second one.
     let through_sso = w
@@ -671,8 +674,9 @@ async fn a_connection_on_a_proved_domain_links_and_a_required_connection_still_g
         r.body["type"],
         json!("urn:locksmith:problem:sign-in-method-not-allowed")
     );
-    // Her personal workspace still opens with Google.
+    // Her own workspace still opens with Google.
     w.as_with("dana-google", dana_google)
+        .org(dana_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);

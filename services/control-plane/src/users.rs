@@ -1,9 +1,13 @@
-//! Users and personal orgs (T1 design decision 6).
+//! Users and their first workspace (T1 design decision 6; workspaces and accounts, WA-2).
 //!
-//! [`resolve`] turns a verified [`HumanIdentity`] into the user's personal org. A first sign-in
-//! creates the org and the `users` row in one transaction; a repeat sign-in only reads. The
-//! transaction takes a per-identity advisory lock before creating, so concurrent first requests
-//! for the same `(issuer, subject)` produce exactly one user and one org.
+//! [`resolve`] turns a verified [`HumanIdentity`] into the user and the workspace a request that names none acts in.
+//! A first sign-in creates the `users` row, and the user's first workspace when they did not arrive by invite or by
+//! single sign-on, in one transaction; a repeat sign-in only reads. The transaction takes a per-identity advisory lock
+//! before creating, so concurrent first requests for the same `(issuer, subject)` produce exactly one user.
+//!
+//! There is one kind of workspace (decision WA-2): the first one is an ordinary workspace the user owns, named after
+//! them, and the user's own records live in their account, outside every workspace (migration 0121). Users from
+//! before that still name a personal workspace (`users.personal_org_id`), which is an ordinary workspace too.
 //!
 //! Identity linking (`apps/docs/content/sign-in/account-linking.md`): a user is a person, with one or more identities
 //! (`user_identities`, one per `(issuer, subject)`). A new identity whose email the issuer reports as verified is added
@@ -23,20 +27,44 @@ use crate::problem::ApiError;
 use crate::project_access::{InviteAccess, OpenAccess, ProjectAccessSource};
 use crate::sign_in_policy::{Admit, OpenSignIn, SignInPolicy};
 
-/// Name of an auto-created personal org. Renaming is a later change (T6).
-pub const PERSONAL_ORG_NAME: &str = "Personal";
+/// The name of a user's first workspace: "<first name>'s workspace", the first name taken from the email address
+/// (`tomer.levi@...` is Tomer), or "My workspace" without one. The user renames it in Settings.
+pub fn first_workspace_name(email: Option<&str>) -> String {
+    let first = email
+        .and_then(|e| e.split('@').next())
+        .and_then(|local| {
+            local
+                .split(|c: char| !c.is_alphabetic())
+                .find(|part| part.chars().count() >= 2)
+        })
+        .map(|part| {
+            let lower = part.to_lowercase();
+            let mut chars = lower.chars();
+            chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        })
+        .filter(|name| !name.is_empty() && name.chars().count() <= 40);
+    match first {
+        Some(name) => format!("{name}'s workspace"),
+        None => "My workspace".to_owned(),
+    }
+}
 
-/// Whose org a verified identity acts in.
+/// Who a verified identity is, and the workspace a request that names none acts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedUser {
     pub user_id: Uuid,
-    pub org_id: Uuid,
+    /// The workspace a request that names none acts in: the one the user last opened (`users.last_org_id`), else
+    /// their personal workspace from before decision WA-2. `None` for a user with neither; the request then acts in
+    /// a workspace they are a member of, or is refused with `409` no-workspace ([`crate::auth`]).
+    pub org_id: Option<Uuid>,
     /// The identity was seen for the first time by this call.
     pub created: bool,
     /// This call added the identity to an existing user by its verified email (a new way to sign in).
     pub linked: bool,
-    /// A new personal org was created by this call (false when the identity joined an existing
-    /// one by verified email).
+    /// The user's first workspace was created by this call.
     pub org_created: bool,
     /// The user asks for a code by email on every sign-in (`users.email_code_on`).
     pub email_code_on: bool,
@@ -66,7 +94,7 @@ impl Admission {
     }
 }
 
-/// Find or create the user for `identity` and return its personal org.
+/// Find or create the user for `identity`.
 ///
 /// `403` ([`ApiError::email_verification_required`]) when the identity's email is not verified,
 /// before the database is touched: an unverified address may be someone else's, so it gets no
@@ -203,7 +231,7 @@ pub async fn access_in(
             let row: Option<Row> = sql::query_as(
                 "SELECT m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code \
                  FROM memberships m JOIN orgs o ON o.id = m.org_id \
-                 WHERE m.org_id = $1 AND m.user_id = $2",
+                 WHERE m.org_id = $1 AND m.user_id = $2 AND o.deleted_at IS NULL",
             )
             .bind(org_id)
             .bind(user_id)
@@ -226,16 +254,14 @@ pub async fn access_in(
     .await
 }
 
-/// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` may act in it: their
-/// personal org, or an org they are a member of (migration 0024 shows those orgs to `app.login_user`). `None`
-/// otherwise, the same as an org that does not exist.
+/// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` is a member of it
+/// (migration 0024 shows those orgs to `app.login_user`). `None` otherwise, the same as an org that does not exist.
 pub async fn org_by_public_id(
     db: &Database,
     user_id: Uuid,
-    personal_org: Uuid,
     public_id: String,
 ) -> Result<Option<Uuid>, ApiError> {
-    db.with_org(personal_org, move |c| {
+    db.without_org(move |c| {
         Box::pin(async move {
             sql::query("SELECT set_config('app.login_user', $1, true)")
                 .bind(user_id.to_string())
@@ -251,6 +277,48 @@ pub async fn org_by_public_id(
         })
     })
     .await
+}
+
+/// A workspace `user_id` is a member of, for a request that names none when the one they last opened is gone: the
+/// oldest membership in a workspace that is not deleted. `None` when they are in none (decision WA-2).
+pub async fn any_workspace(db: &Database, user_id: Uuid) -> Result<Option<Uuid>, ApiError> {
+    db.without_org(move |c| {
+        Box::pin(async move {
+            sql::query("SELECT set_config('app.login_user', $1, true)")
+                .bind(user_id.to_string())
+                .execute(&mut *c)
+                .await?;
+            let id = sql::query_scalar(
+                "SELECT m.org_id FROM memberships m JOIN orgs o ON o.id = m.org_id \
+                 WHERE m.user_id = $1 AND o.deleted_at IS NULL ORDER BY m.created_at, m.id LIMIT 1",
+            )
+            .bind(user_id)
+            .fetch_optional(c)
+            .await?;
+            Ok(id)
+        })
+    })
+    .await
+}
+
+/// Remember `org_id` as the workspace `user_id` last opened (`users.last_org_id`): a request that names no workspace
+/// acts in it. Best effort: a failure only means the next such request picks another workspace of theirs.
+pub async fn remember_last_org(db: &Database, user_id: Uuid, org_id: Uuid) {
+    let result = db
+        .with_account(user_id, move |c| {
+            Box::pin(async move {
+                sql::query("UPDATE users SET last_org_id = $2 WHERE id = $1")
+                    .bind(user_id)
+                    .bind(org_id)
+                    .execute(c)
+                    .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await;
+    if result.is_err() {
+        tracing::warn!("could not remember the last workspace");
+    }
 }
 
 /// Ledger a refusal for an identity that already has a user, in that user's account log. An
@@ -284,7 +352,8 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
 /// The user an identity belongs to, and what is stored about the identity itself.
 struct Found {
     user_id: Uuid,
-    org_id: Uuid,
+    /// The workspace a request that names none acts in: the last one opened, else a personal workspace.
+    org_id: Option<Uuid>,
     /// The user's email (their first identity's).
     email: Option<String>,
     email_code_on: bool,
@@ -294,10 +363,10 @@ struct Found {
     provider: Option<String>,
 }
 
-/// A [`find`] row: user id, personal org, user email, email code on, first identity, identity email, provider.
+/// A [`find`] row: user id, default workspace, user email, email code on, first identity, identity email, provider.
 type FoundRow = (
     Uuid,
-    Uuid,
+    Option<Uuid>,
     Option<String>,
     bool,
     bool,
@@ -311,7 +380,8 @@ async fn find(
     subject: &str,
 ) -> sql::Result<Option<Found>> {
     let row: Option<FoundRow> = sql::query_as(
-        "SELECT u.id, u.personal_org_id, u.email, u.email_code_on, (u.issuer = i.issuer AND u.subject = i.subject), \
+        "SELECT u.id, COALESCE(u.last_org_id, u.personal_org_id), u.email, u.email_code_on, \
+                (u.issuer = i.issuer AND u.subject = i.subject), \
                 i.email, i.provider \
            FROM user_identities i JOIN users u ON u.id = i.user_id \
           WHERE i.issuer = $1 AND i.subject = $2",
@@ -420,15 +490,26 @@ async fn resolve_in_tx(
         return Ok(user);
     }
 
-    let org_id = Uuid::now_v7();
-    bind_org(c, org_id).await?;
-    sql::query("INSERT INTO orgs (id, name) VALUES ($1, $2)")
-        .bind(org_id)
-        .bind(PERSONAL_ORG_NAME)
-        .execute(&mut *c)
-        .await?;
+    // One kind of workspace (decision WA-2): a user who signs up on their own gets a first workspace, named after them;
+    // one who arrives by invite, or through a workspace's single sign-on, joins that workspace and gets none. A
+    // self-hosted install has one workspace, so nobody there gets one of their own.
+    let first_workspace = match (admission, email) {
+        (Admission::Open, _) if !link_by_email => false,
+        (Admission::Open, Some(email)) => !has_open_invite(c, email).await?,
+        (Admission::Open, None) => true,
+        _ => false,
+    };
+    let org_id = first_workspace.then(Uuid::now_v7);
+    if let Some(org_id) = org_id {
+        bind_org(c, org_id).await?;
+        sql::query("INSERT INTO orgs (id, name) VALUES ($1, $2)")
+            .bind(org_id)
+            .bind(first_workspace_name(email))
+            .execute(&mut *c)
+            .await?;
+    }
     let user_id: Uuid = sql::query_scalar(
-        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id, links_by_email) \
+        "INSERT INTO users (issuer, subject, email, email_verified, last_org_id, links_by_email) \
          VALUES ($1, $2, $3, true, $4, $5) RETURNING id",
     )
     .bind(issuer)
@@ -438,12 +519,6 @@ async fn resolve_in_tx(
     .bind(link_by_email)
     .fetch_one(&mut *c)
     .await?;
-    // The user created this workspace (migration 0120): it counts toward the workspaces they may create.
-    sql::query("UPDATE orgs SET created_by = $1 WHERE id = $2")
-        .bind(user_id)
-        .bind(org_id)
-        .execute(&mut *c)
-        .await?;
     // The `users_first_identity` trigger added the identity; say how it signed in.
     sql::query("UPDATE user_identities SET provider = $3 WHERE issuer = $1 AND subject = $2")
         .bind(issuer)
@@ -451,14 +526,20 @@ async fn resolve_in_tx(
         .bind(provider)
         .execute(&mut *c)
         .await?;
-    // As the 0023 backfill does for older users: every user is an owner of their personal org.
-    sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')")
-        .bind(org_id)
-        .bind(user_id)
-        .execute(&mut *c)
-        .await?;
-    let event = audit::org_personal_created(user_id, org_id, issuer);
-    audit::append(c, org_id, &event).await?;
+    if let Some(org_id) = org_id {
+        // The user created this workspace (migration 0120): it counts toward the workspaces they may create.
+        sql::query("UPDATE orgs SET created_by = $1 WHERE id = $2")
+            .bind(user_id)
+            .bind(org_id)
+            .execute(&mut *c)
+            .await?;
+        sql::query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'owner')")
+            .bind(org_id)
+            .bind(user_id)
+            .execute(&mut *c)
+            .await?;
+        audit::append(c, org_id, &audit::org_created(user_id, org_id)).await?;
+    }
     // Invite-only: the first sign-in accepts the open invite for this address, or nothing above
     // is kept (the error rolls the transaction back). A linked identity was added to an existing
     // user above, who was admitted already.
@@ -498,21 +579,30 @@ async fn resolve_in_tx(
         org_id,
         created: true,
         linked: false,
-        org_created: true,
+        org_created: first_workspace,
         email_code_on: false,
     })
 }
 
+/// Whether `email` has an open invite to any workspace (migration 0123), asked at sign-up only, with the verified
+/// email of the identity signing in.
+async fn has_open_invite(c: &mut sql::PgConnection, email: &str) -> sql::Result<bool> {
+    sql::query_scalar("SELECT has_open_invite($1)")
+        .bind(email)
+        .fetch_one(c)
+        .await
+}
+
 /// Add the new identity in `login` to the oldest user with the verified address `email` that links by email (one a
-/// workspace's own connection vouched for on a domain it has not proved does not: migration 0069), in that user's
-/// personal org, and ledger it there. `None` when there is no such user.
+/// workspace's own connection vouched for on a domain it has not proved does not: migration 0069), and record it in
+/// that user's account log. `None` when there is no such user.
 async fn link(
     c: &mut sql::PgConnection,
     login: Login<'_>,
     email: &str,
 ) -> Result<Option<ResolvedUser>, ApiError> {
-    let target: Option<(Uuid, Uuid, bool)> = sql::query_as(
-        "SELECT id, personal_org_id, email_code_on FROM users \
+    let target: Option<(Uuid, Option<Uuid>, bool)> = sql::query_as(
+        "SELECT id, COALESCE(last_org_id, personal_org_id), email_code_on FROM users \
          WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
          ORDER BY created_at, id LIMIT 1",
     )
@@ -709,7 +799,7 @@ async fn known(
     if new_email.is_none() && new_user_email.is_none() && !new_provider {
         return Ok(user);
     }
-    bind_org(c, found.org_id).await?;
+    bind_account(c, found.user_id).await?;
     if new_user_email.is_some() {
         sql::query("UPDATE users SET email = $1, email_verified = true WHERE id = $2")
             .bind(email)

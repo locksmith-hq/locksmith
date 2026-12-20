@@ -1,3 +1,4 @@
+import { AccountActivity } from "./AccountActivity";
 import { DocsLink } from "./docs";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { ImportSecrets } from "./ImportSecrets";
@@ -582,6 +583,7 @@ function Account({
           </SettingRow>
         </div>
       </Card>
+      <AccountActivity />
       <EmailCodeDialog
         api={signInCodes()}
         open={codeRetry !== null}
@@ -680,14 +682,7 @@ function Workspace({ at, limit }: { at: number; limit: number | null }) {
       summary={
         <>
           <WorkspaceIcon w={w} />
-          <span>
-            {w.name}
-            {/* The personal workspace is called "Personal" by the API: no need to say it twice. */}
-            {/* A self-hosted install has one workspace: what kind it is says nothing there. */}
-            {!selfHosted() && w.name !== (w.org ? "Organization" : "Personal") && (
-              <small>{w.org ? "Organization" : "Personal"}</small>
-            )}
-          </span>
+          <span>{w.name}</span>
           <Chevrons />
         </>
       }
@@ -962,8 +957,7 @@ export function Console() {
     billing: !selfHosted() || !!paid.billing,
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
-    // A personal workspace has no holds of its own.
-    holds: !(seed.live.on && seed.signInRules.personal),
+    holds: true,
   });
   const here = current(nav, route);
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
@@ -1626,9 +1620,7 @@ export function Console() {
                         <Welcome
                           create={(w) =>
                             write(
-                              // A person has one personal workspace; what they can add is an organization.
-                              (r) =>
-                                w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace"),
+                              (r) => r.createOrg(w.name),
                               () => {
                                 seed.workspaces.push(w);
                                 if (seed.account.workspaces) seed.account.workspaces.created += 1;
@@ -2474,44 +2466,35 @@ function SignInTo({ at, from, signIn }: { at: number; from: string; signIn: (i: 
   );
 }
 
-const WHO = ["Personal", "Organization"];
 function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => void }) {
   const [name, setName] = useState("");
-  const [who, setWho] = useState(0);
   return (
     <form
       className="welcome"
       onSubmit={(e) => {
         e.preventDefault();
-        create({ name: name.trim(), org: who === 1, sub: who === 1 ? "1 member · 0 teams" : "Personal" });
+        create({ name: name.trim(), org: true, sub: "Owner" });
         location.hash = "#/home";
       }}
     >
       <Head title="Create a workspace" />
-      <ToggleGroup type="single" value={String(who)} aria-label="Who is this workspace for">
-        {WHO.map((w, i) => (
-          <ToggleGroupItem key={w} size="sm" value={String(i)} onClick={() => setWho(i)}>
-            {w}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <div
-        className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4"
-        style={{ margin: "16px 0 20px", gridTemplateColumns: "auto 1fr" }}
-      >
-        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-          {who === 0 ? "Workspace name" : "Organization name"}
+      <div className="add grid items-end gap-4" style={{ margin: "16px 0 20px", gridTemplateColumns: "auto 1fr" }}>
+        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+          Workspace name
           <Input
             required
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={who === 0 ? "Tomer" : "Acme"}
+            placeholder="Acme"
+            maxLength={100}
             autoComplete="off"
           />
         </Label>
       </div>
-      <Button type="submit">Create workspace</Button>
+      <Button type="submit" disabled={!name.trim()}>
+        Create workspace
+      </Button>
     </form>
   );
 }

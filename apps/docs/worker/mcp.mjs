@@ -452,6 +452,8 @@ export async function handle(ctx, msg, headers) {
         const page = ctx.index.pages.find((p) => p.markdown_url === uri);
         if (!page) throw new RpcError(modern ? -32602 : -32002, `Resource not found: ${uri}`, modern ? 400 : 200);
         const text = await ctx.readResource(page);
+        // A copy that could not be read is an error, never an empty page the agent would take as the content.
+        if (text === null) throw new RpcError(-32603, `Could not read ${uri}; try again later`, modern ? 500 : 200);
         return reply({ contents: [{ uri, mimeType: "text/markdown", text }] }, modern);
       }
       default:

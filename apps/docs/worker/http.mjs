@@ -94,7 +94,7 @@ export async function serveMcp(request, env, ctx) {
   const { index, engine } = await loadIndex(env, url.origin);
   const readResource = async (page) => {
     const res = await env.ASSETS.fetch(new Request(page.markdown_url.replace(/^https?:\/\/[^/]+/, url.origin)));
-    return res.ok ? res.text() : "";
+    return res.ok ? res.text() : null;
   };
   const context = { index, engine, readResource };
 

@@ -200,6 +200,12 @@ test("each page's Markdown copy is a resource", async () => {
     legacy,
   );
   assert.equal(read.body.result.contents[0].text, "# Sessions\n");
+  const failed = await handle(
+    { ...ctx, readResource: async () => null },
+    { jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: `${SITE}/agent-gateway/sessions.md` } },
+    legacy,
+  );
+  assert.equal(failed.body.error.code, -32603);
 });
 
 // The HTTP layer, with the site's assets and the rate limit faked.

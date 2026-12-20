@@ -16,7 +16,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AuditEvent, KmsDefaults, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
@@ -342,14 +342,18 @@ export function LiveKeys({ say, sub }: PageProps) {
     const fd = new FormData(ev.currentTarget);
     const name = String(fd.get("name") ?? "").trim();
     const project = String(fd.get("project") ?? projectNames[0] ?? "");
-    // 0 is "Manual only": sent as is, since a key made without a rotation takes the workspace's default.
-    const rotation = Number(fd.get("rotation")) || 0;
+    // 0 is "Manual only": sent as is, since a key made without a rotation takes the workspace's default. Before the
+    // defaults are read the field is not shown, and the key takes the default.
+    const picked = fd.get("rotation");
+    const rotation = picked === null ? undefined : Number(picked) || 0;
     if (!NAME.test(name))
       return setErr("Use 1 to 100 letters, numbers, dots, dashes or underscores, starting with a letter or number.");
     if (!project) return setErr("Create a project first: every key belongs to one.");
     setBusy(true);
     setErr("");
-    send((r) => r.createKmsKey(project, { name, spec, rotation_days: rotation })).then(
+    send((r) =>
+      r.createKmsKey(project, { name, spec, ...(rotation === undefined ? {} : { rotation_days: rotation }) }),
+    ).then(
       (k) => {
         setBusy(false);
         if (!k) return;
@@ -457,18 +461,18 @@ export function LiveKeys({ say, sub }: PageProps) {
               </Field>
               <Field>
                 <FieldLabel>Rotation</FieldLabel>
-                <Dropdown
-                  key={String(defaults?.rotation_days ?? 0)}
-                  name="rotation"
-                  aria-label="Rotation"
-                  defaultValue={String((defaults ?? FALLBACK_DEFAULTS).rotation_days ?? 0)}
-                >
-                  {rotationsWith((defaults ?? FALLBACK_DEFAULTS).rotation_days).map(([n, t]) => (
-                    <Option key={n} value={String(n)}>
-                      {t}
-                    </Option>
-                  ))}
-                </Dropdown>
+                {/* Shown once the defaults are read, so a pick made early is never replaced by them. */}
+                {defaults ? (
+                  <Dropdown name="rotation" aria-label="Rotation" defaultValue={String(defaults.rotation_days ?? 0)}>
+                    {rotationsWith(defaults.rotation_days).map(([n, t]) => (
+                      <Option key={n} value={String(n)}>
+                        {t}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                ) : (
+                  <span className="set-fixed">The workspace&apos;s default</span>
+                )}
               </Field>
               {err && (
                 <p className="kms-warn" role="alert">
@@ -548,9 +552,10 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const [wait, setWait] = useState(String(FALLBACK_DEFAULTS.deletion_days));
   const [tab, setTab] = useState("overview");
   const defaults = useDefaults();
-  // The deletion wait starts at the workspace's default.
+  const waitPicked = useRef(false);
+  // The deletion wait starts at the workspace's default, unless one was picked before it was read.
   useEffect(() => {
-    if (defaults) setWait(String(defaults.deletion_days));
+    if (defaults && !waitPicked.current) setWait(String(defaults.deletion_days));
   }, [defaults]);
   const uses = useUses();
   const log = useKmsLog();
@@ -854,7 +859,10 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                   <Sel
                     label="Wait before deletion"
                     value={wait}
-                    onChange={setWait}
+                    onChange={(x) => {
+                      waitPicked.current = true;
+                      setWait(x);
+                    }}
                     options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
                   />
                 </span>

@@ -17,6 +17,7 @@
 /// The most entries a picker offers; past it the console still takes a typed value.
 pub const MAX_CHOICES: usize = 500;
 
+pub mod aws;
 pub mod error;
 pub mod github;
 pub mod http;
@@ -31,6 +32,7 @@ pub mod testing;
 
 use async_trait::async_trait;
 
+pub use aws::AwsProvider;
 pub use error::{ManifestError, ProviderError};
 pub use github::GithubProvider;
 pub use http::HttpProvider;
@@ -72,7 +74,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// The native adapters this build has, by manifest id.
-const NATIVE: &[&str] = &["github"];
+const NATIVE: &[&str] = &["aws-parameter-store", "aws-secrets-manager", "github"];
 
 /// Whether this build can run the provider: every HTTP manifest, and the native ones it has an adapter for.
 pub fn runs(m: &Manifest) -> bool {
@@ -93,6 +95,14 @@ pub fn build(
     match (manifest.adapter, manifest.id.as_str()) {
         (manifest::Adapter::Native, "github") => {
             let p = GithubProvider::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }
+        (manifest::Adapter::Native, "aws-secrets-manager" | "aws-parameter-store") => {
+            let p = AwsProvider::new(manifest, client, auth)?;
             Ok(Box::new(if allow_http {
                 p.allow_http_for_tests()
             } else {

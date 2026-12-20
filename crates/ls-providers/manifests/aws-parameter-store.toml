@@ -1,0 +1,55 @@
+# AWS Systems Manager Parameter Store (https://docs.aws.amazon.com/systems-manager/latest/APIReference/): one
+# SecureString parameter per key under a path. A native adapter (src/aws.rs): AWS takes only requests signed with
+# Signature Version 4.
+id = "aws-parameter-store"
+name = "AWS Parameter Store"
+category = "cloud"
+docs = "https://docs.aws.amazon.com/systems-manager/latest/userguide/systems-manager-parameter-store.html"
+# AWS's own hosts only (regional, FIPS and VPC endpoints are all under them): a connection's endpoint setting cannot
+# send values anywhere else.
+egress = ["*.amazonaws.com", "*.amazonaws.com.cn"]
+adapter = "native"
+
+[capabilities]
+import = true
+sync_out = true
+delete = true
+
+[naming]
+# A parameter name's last part (the path is added in front).
+allowed = "^[A-Za-z0-9_.-]+$"
+max_len = 256
+
+[[auth]]
+method = "api-key"
+label = "Access key"
+fields = [
+  { name = "access_key_id", label = "Access key ID", example = "AKIAIOSFODNN7EXAMPLE" },
+  { name = "secret_access_key", label = "Secret access key", secret = true, help = "An IAM user's access key with ssm:GetParametersByPath, GetParameters, PutParameter and DeleteParameters on the path (and kms:Decrypt and kms:Encrypt on its key)." },
+]
+
+[[config]]
+name = "region"
+label = "Region"
+example = "us-east-1"
+pattern = "[a-z]{2}(-[a-z]+)+-[0-9]+"
+
+[[config]]
+name = "endpoint"
+label = "Endpoint URL"
+required = false
+pattern = "https://[A-Za-z0-9.-]+(:[0-9]+)?/?"
+help = "Leave it empty, unless the account reaches Systems Manager through a VPC or FIPS endpoint (a host under amazonaws.com)."
+
+[scope]
+fields = [
+  { name = "path", label = "Path", example = "/acme/production", pattern = "/[A-Za-z0-9_./-]*", help = "Locksmith reads and writes only the parameters directly under it, as SecureString." },
+]
+
+[native]
+# The check lists one parameter under the path.
+check_scope = ["path"]
+
+[limits]
+# Parameter Store allows about 3 writes a second by default.
+rps = 3

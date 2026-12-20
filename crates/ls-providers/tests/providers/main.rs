@@ -3,6 +3,7 @@
 //! auth header, query and body fields) and refuses anything else the way the provider documents, so a passing test
 //! shows the manifest sends what the real API expects and reads what it answers. GitLab's fake is in `builtin.rs`.
 
+mod aws;
 mod bitbucket;
 mod check;
 mod circleci;

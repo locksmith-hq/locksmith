@@ -110,6 +110,18 @@ pub const MAX_PAGE_LIMIT: u32 = 100;
 
 /// The `/v1` routes (without layers or state), with their OpenAPI path items.
 pub fn router() -> OpenApiRouter<AppState> {
+    // Built in parts: one chain of every route makes a stack frame large enough, in a debug build, to overflow a
+    // test thread's 2 MiB stack.
+    let mut r = OpenApiRouter::new();
+    r = r.merge(router_part_1());
+    r = r.merge(router_part_2());
+    r = r.merge(router_part_3());
+    r = r.merge(router_part_4());
+    r
+}
+
+#[inline(never)]
+fn router_part_1() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(orgs::create, orgs::list))
         .routes(routes!(orgs::get_current))
@@ -178,6 +190,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::check))
         .routes(routes!(mcp_servers::preview))
         .routes(routes!(mcp_servers::agent_access))
+}
+
+#[inline(never)]
+fn router_part_2() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
@@ -240,6 +257,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(agents::set_grant_limits))
         .routes(routes!(agent_approvals::list))
         .routes(routes!(agent_approvals::approve))
+}
+
+#[inline(never)]
+fn router_part_3() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(agent_approvals::deny))
         .routes(routes!(agents::mint_token))
         .routes(routes!(agents::jwks))
@@ -300,6 +322,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::providers))
         .routes(routes!(integrations::list_connections))
         .routes(routes!(integrations::create_connection))
+}
+
+#[inline(never)]
+fn router_part_4() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(
             integrations::update_connection,
             integrations::delete_connection

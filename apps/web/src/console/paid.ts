@@ -19,8 +19,8 @@ export interface Paid {
   /** The plan catalog with its limits. Without it nothing is limited, as when self-hosted. */
   plans?: Plan[];
   /**
-   * Choosing who can open a new project, in the New project dialog (groups and project roles, Team). Without it the
-   * dialog says everyone in the workspace can open it, as the open build gives every member every project.
+   * Choosing who has access to a new project (the Access section of the New project dialog (groups and project roles, Team)). Without it the
+   * dialog says everyone in the workspace has access, as the open build gives every member every project.
    */
   projectAccess?: ProjectAccess;
   /**

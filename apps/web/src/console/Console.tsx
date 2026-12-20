@@ -3023,7 +3023,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           () => (made.avatar = avatar),
           (err: unknown) => warn(`Created ${id}, but its picture was not saved: ${(err as Error).message}`),
         );
-      // Then who can open it; a refusal leaves the project made, and its Members page can finish the job.
+      // Then its access; a refusal leaves the project made, and its Members page can finish the job.
       if (access && picks.length)
         await access
           .apply(id, picks)
@@ -3106,14 +3106,14 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             </Label>
             <div className="flex flex-col gap-1.5 text-[13px] leading-5">
               <span className="flex items-center gap-2 font-semibold text-foreground">
-                Who can open it <GateBadge feature="groups" />
+                Access <GateBadge feature="groups" />
               </span>
               {access ? (
                 <access.Picker value={picks} onChange={setPicks} disabled={busy} />
               ) : (
                 <span className="text-muted-foreground">
-                  Everyone in the workspace.
-                  {groupsLocked && " With groups and project roles, choose users and groups and the role each gets."}
+                  Everyone in the workspace has access.
+                  {groupsLocked && " Upgrade for groups and project roles to choose who has access and their role."}
                 </span>
               )}
             </div>

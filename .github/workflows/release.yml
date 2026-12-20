@@ -87,7 +87,7 @@ jobs:
 
       - name: Install SQLCipher build deps (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config
+        run: bash scripts/apt-install.sh libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # No build cache: a release builds from a clean state, so nothing a pull request's run cached can reach it.
@@ -253,7 +253,7 @@ jobs:
 
       - name: Install minisign and syft
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          bash scripts/apt-install.sh minisign
           curl -fsSL -o syft.tgz https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz
           echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  syft.tgz" | sha256sum -c -
           tar xzf syft.tgz syft && sudo install -m 755 syft /usr/local/bin/syft && rm syft syft.tgz
@@ -568,7 +568,7 @@ jobs:
           path: dist
 
       - name: Install minisign
-        run: sudo apt-get update -q && sudo apt-get install -y -q minisign
+        run: bash scripts/apt-install.sh minisign
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:

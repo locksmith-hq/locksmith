@@ -115,7 +115,6 @@ select {
 .ws-menu input { height: 32px; margin-bottom: 2px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); font: 13px var(--font-sans); color: var(--foreground); }
 .ws-menu .tick { margin-left: auto; color: var(--brand-text); }
 .ws-menu p { margin: 0; padding: 8px; }
-.ws-menu .ws-limit { width: 0; min-width: 100%; font-size: 12.5px; line-height: 1.45; color: var(--muted-foreground); }
 .ws-menu .all { margin-top: 2px; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; color: var(--muted-foreground); }
 /* Product selector sits above the project selector; its icon tile is the product's own. */
 .org .pic, .ws-menu .pic { grid-row: auto; flex: none; width: 26px; height: 26px; border-radius: 7px; }
@@ -322,8 +321,6 @@ main select[aria-hidden="true"] { min-width: 0; }
 .plan-action { margin-top: auto; padding-top: 12px; min-height: 48px; }
 @media (max-width: 700px) { .plans { grid-template-columns: minmax(0, 1fr); } }
 .plans [data-current] { border-color: var(--brand); }
-.ws-limit { padding: 8px 10px; font-size: 13px; }
-.ws-limit a { display: inline; height: auto; padding: 0; background: none; color: var(--brand-text); text-decoration: underline; }
 .plan-limit { margin-top: 8px; font-weight: 600; }
 .av { overflow: hidden; }
 .av img { width: 100%; height: 100%; object-fit: cover; }

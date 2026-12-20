@@ -1636,6 +1636,45 @@ pub fn integration_sync_ran(
     }
 }
 
+/// `integration.sync_imported`: outcome `ok`, or `error` with a static `reason`.
+pub fn integration_sync_imported(
+    actor: Actor,
+    f: &IntegrationFacts,
+    counts: RunCounts,
+    failure: Option<Code>,
+) -> Event {
+    let mut attrs = integration_attrs(f)
+        .int(attr::CREATED, counts.created)
+        .int(attr::UPDATED, counts.updated)
+        .int(attr::FAILED, counts.failed);
+    if let Some(r) = failure {
+        attrs = attrs.code(attr::REASON, r);
+    }
+    Event {
+        kind: kind::INTEGRATION_SYNC_IMPORTED,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: if failure.is_some() {
+            outcome::ERROR
+        } else {
+            outcome::OK
+        },
+        attrs,
+    }
+}
+
+/// `integration.sync_failing`: a sync failed and no automatic try is left (outcome `error`, a static `reason`). Its
+/// owners and admins are told; written once until a run works again.
+pub fn integration_sync_failing(actor: Actor, f: &IntegrationFacts, reason: Code) -> Event {
+    Event {
+        kind: kind::INTEGRATION_SYNC_FAILING,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: outcome::ERROR,
+        attrs: integration_attrs(f).code(attr::REASON, reason),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::issuer_host;

@@ -67,7 +67,7 @@ vi.mock("../live", () => ({
   pollingAllowed: () => polling.allowed,
 }));
 
-const { LiveSyncs, autoLine } = await import("./syncs");
+const { LiveSyncs, autoLine, importSummary } = await import("./syncs");
 
 test("a project's syncs show their state, and Run now reports a failure in words", async () => {
   const say = vi.fn();
@@ -217,4 +217,43 @@ test("with nothing connected yet, Add sync starts by connecting a system", async
   expect(add.hasAttribute("disabled")).toBe(false);
   fireEvent.click(add);
   expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
+});
+
+test("an import from the sync's row copies the other system's keys, keeping ours unless asked", async () => {
+  const importSync = vi.fn(async () => ({ created: 2, updated: 1, unchanged: 4, skipped: 0, error: null }));
+  Object.assign(fake, { importSync });
+  fake.listIntegrationProviders.mockResolvedValueOnce([
+    {
+      id: "render",
+      name: "Render",
+      category: "hosting",
+      capabilities: { import: true },
+      auth: [],
+      config: [],
+      scope: [],
+      available: true,
+    },
+  ] as never);
+  const say = vi.fn();
+  render(<LiveSyncs project="billing" say={say} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for staging to web" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Import from Render" }));
+  const form = await screen.findByRole("form", { name: "Import from Render" });
+  expect(within(form).getByText(/keeps its value/)).toBeTruthy();
+  fireEvent.click(within(form).getByRole("switch", { name: "Replace values staging already has" }));
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(say).toHaveBeenCalledWith("Imported from Render: 2 added, 1 replaced, 4 already the same"),
+  );
+  expect(importSync).toHaveBeenCalledWith("y1", true);
+});
+
+test("a system that gives no values back offers no import", async () => {
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for staging to web" }), { key: "Enter" });
+  expect(await screen.findByRole("menuitem", { name: "Remove" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /Import/ })).toBeNull();
+  expect(importSummary({ created: 0, updated: 0, unchanged: 0, skipped: 3 })).toBe("3 left as they were");
 });

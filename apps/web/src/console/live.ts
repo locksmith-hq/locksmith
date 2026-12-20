@@ -1101,6 +1101,10 @@ export const remote = {
   deleteSync(syncId: string, removeKeys?: boolean): Promise<void> {
     return api!.deleteSync(syncId, removeKeys);
   },
+  /** Copy the keys a sync's place in the other system holds into its environment. */
+  importSync(syncId: string, overwrite: boolean) {
+    return api!.importSync(syncId, overwrite);
+  },
   /**
    * KMS keys, each with its project's name: of one project, or of every project the console knows. A project the
    * viewer may not read (403) is left out; when every project refuses, the refusal is the answer.

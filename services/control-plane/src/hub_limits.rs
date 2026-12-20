@@ -1,4 +1,4 @@
-//! Workspace limits on authorized hub apps (change m2-hub-limits, migration 0132).
+//! Workspace limits on authorized hub apps (change m2-hub-limits, migration 0134).
 //!
 //! An owner or admin of a workspace with the paid `mcp_app_limits` feature (Team) sets the most each area of hub
 //! tools may reach, and a separate, usually lower, most for production environments. The open build reads the row

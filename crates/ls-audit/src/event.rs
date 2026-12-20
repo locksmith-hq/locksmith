@@ -322,6 +322,13 @@ pub mod kind {
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// A person imported a sync's keys from the other system into its environment (outcome `ok` or `error`): the ids
+    /// above, the counts (`created`, `updated`, `failed`) and, when it failed, `reason`. Each value stored also has
+    /// its own `secret.created` and `secret.version_created`. Never a key name or a value.
+    pub const INTEGRATION_SYNC_IMPORTED: Code = Code::new("integration.sync_imported");
+    /// A sync failed and Locksmith will not try it again on its own (outcome `error`): the ids above, the provider
+    /// and `reason`. Written once until a run works again, so the workspace's owners and admins are told once.
+    pub const INTEGRATION_SYNC_FAILING: Code = Code::new("integration.sync_failing");
     /// A sync wrote one secret's value to another system (security review 2026-12-11, M2). Targets the secret;
     /// records the version sent, `change` (`created` or `updated` there), the sync's ids, the provider and the `host`
     /// written to. Never the key's name or its value.
@@ -558,6 +565,8 @@ pub mod kind {
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        INTEGRATION_SYNC_IMPORTED,
+        INTEGRATION_SYNC_FAILING,
         SECRET_SYNCED,
         DECOY_CREATED,
         HONEY_TRIGGERED,

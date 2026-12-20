@@ -110,13 +110,18 @@ pub enum Kind {
     /// changes the restore made (`count`).
     #[serde(rename = "project.restored")]
     ProjectRestored,
+    /// A sync failed and Locksmith will not try it again on its own (the ledger's `integration.sync_failing`, written
+    /// once until a run works again). Owners and admins are told. The payload names the connection the sync writes through
+    /// (`object_name`) and why it failed (`reason`, a static code).
+    #[serde(rename = "integration.sync_failing")]
+    SyncFailing,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -141,6 +146,7 @@ impl Kind {
         Self::AgentApprovalRequested,
         Self::AgentApprovalDecided,
         Self::ProjectRestored,
+        Self::SyncFailing,
         Self::Test,
     ];
 
@@ -170,6 +176,7 @@ impl Kind {
             Self::AgentApprovalRequested => "agent.approval_requested",
             Self::AgentApprovalDecided => "agent.approval_decided",
             Self::ProjectRestored => "project.restored",
+            Self::SyncFailing => "integration.sync_failing",
             Self::Test => "notification.test",
         }
     }
@@ -203,6 +210,8 @@ impl Kind {
             Self::AgentApprovalRequested | Self::AgentApprovalDecided => "/access/approvals",
             // The project's History, where the restore is listed: the fan-out names the project in the link.
             Self::ProjectRestored => "/secrets",
+            // The project's Syncs page: the fan-out names the project in the link.
+            Self::SyncFailing => "/secrets",
             Self::Test => "/notifications",
         }
     }
@@ -552,6 +561,28 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Agent Gateway",
         ),
+        Kind::SyncFailing => {
+            let title = match p.object_name.as_deref() {
+                Some(c) => format!("A sync to {c} is failing"),
+                None => "A sync is failing".to_owned(),
+            };
+            let why = match p.reason.as_deref() {
+                Some("auth") => "The other system refused the connection's sign-in, so it probably expired or was revoked. Sign in again on the connection.",
+                Some("not_found") => "The place it writes to is gone or was renamed. Pick it again in the sync's settings.",
+                Some("egress_denied") => "The gateway is not allowed to reach that system's address.",
+                Some("some_keys_failed") => "Some keys were not written. The sync's last run lists which ones and why.",
+                Some("not_configured") => "This server is not set up to sign in to that system.",
+                _ => "Its last run lists what went wrong.",
+            };
+            words(
+                title,
+                format!(
+                    "{why} Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
         Kind::ProjectRestored => {
             let project = p.object_name.as_deref().unwrap_or("A project");
             let changes = match p.count {

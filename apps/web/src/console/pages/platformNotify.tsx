@@ -645,6 +645,13 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "Someone restored a project to an earlier moment (point-in-time recovery).",
   },
   {
+    kind: "integration.sync_failing",
+    product: "Secret Management",
+    label: "Sync failing",
+    about:
+      "A sync failed and Locksmith will not retry it on its own. Told once until a run works again; owners and admins are told.",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",

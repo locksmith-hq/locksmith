@@ -50,3 +50,10 @@ can.
 
 Every call the app makes is in the audit log, under your name, as `mcp.call`. Authorizing, changing and removing an
 app are recorded as `mcp.connection_authorized`, `mcp.connection_changed` and `mcp.connection_removed`.
+
+## Workspace limits (Team)
+
+On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the
+workspace, per area, with a separate limit for production environments, under **Connect AI tools › Limits**. The
+Authorize page then offers nothing above the limit, and every call an app makes is held to it, including what was
+authorized before the limit was set. In a production environment the lower of the two limits applies.

@@ -5308,6 +5308,24 @@
         ],
         "type": "object"
       },
+      "LimitsView": {
+        "description": "The limits as the API shows them.",
+        "properties": {
+          "levels": {
+            "description": "Area to the most it may reach; an area left out has no limit.",
+            "type": "object"
+          },
+          "production_levels": {
+            "description": "The same in production environments.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "levels",
+          "production_levels"
+        ],
+        "type": "object"
+      },
       "LinkFailure": {
         "description": "Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one\ntool's error, a refused credential or a status below 499.",
         "enum": [
@@ -27243,6 +27261,75 @@
           }
         ],
         "summary": "Remove an app authorized on the hub MCP",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/limits": {
+      "get": {
+        "operationId": "get_hub_access_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsView"
+                }
+              }
+            },
+            "description": "The limits; an area left out has none"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The workspace's limits on what apps authorized on the hub MCP may do",
         "tags": [
           "mcp"
         ]

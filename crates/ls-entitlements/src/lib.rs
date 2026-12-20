@@ -42,10 +42,13 @@ pub enum Feature {
     CertificateAlerts,
     /// A certificate authority whose certificate an outside root signs (Enterprise).
     ExternalCertificateAuthority,
+    /// Workspace limits on what apps authorized on the hub MCP may be given, with a separate limit for
+    /// production (Team).
+    McpAppLimits,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 20] = [
+    pub const ALL: [Feature; 21] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -66,6 +69,7 @@ impl Feature {
         Feature::McpApprovals,
         Feature::CertificateAlerts,
         Feature::ExternalCertificateAuthority,
+        Feature::McpAppLimits,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -91,6 +95,7 @@ impl Feature {
             Feature::McpApprovals => "mcp_approvals",
             Feature::CertificateAlerts => "certificate_alerts",
             Feature::ExternalCertificateAuthority => "external_certificate_authority",
+            Feature::McpAppLimits => "mcp_app_limits",
         }
     }
 

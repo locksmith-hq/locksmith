@@ -132,6 +132,12 @@ export const FEATURES = {
     about:
       "Get told before a certificate or an authority ends, on the days you choose. Issuing and revoking are in every plan.",
   },
+  appLimits: {
+    plan: "Team",
+    key: "mcp_app_limits",
+    title: "App access limits",
+    about: "Set the most any AI app may be authorized to do in this workspace, with a separate limit for production.",
+  },
   outsideRoot: {
     plan: "Enterprise",
     key: "external_certificate_authority",

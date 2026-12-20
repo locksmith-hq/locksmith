@@ -22,6 +22,7 @@ pub mod gateway_binding_spec;
 pub mod holds;
 pub mod http_guard;
 pub mod hub_connections;
+pub mod hub_limits;
 pub mod hub_step_up;
 pub mod install;
 pub mod integration_check;

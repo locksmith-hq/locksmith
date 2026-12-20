@@ -707,6 +707,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/syncs/{sync_id}/imported": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store the values an import read from the other system (gateway only)
+         * @description Accepted only while a person's import of this sync runs. All or nothing: a name that is not new and not the environment's, a version that is not the next one, a key that already exists when the import keeps ours, or a key other than the environment's active X-Wing key refuses the whole set with `409`.
+         */
+        put: operations["store_imported_values"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/syncs/{sync_id}/spec": {
         parameters: {
             query?: never;
@@ -3790,6 +3810,26 @@ export interface paths {
         patch: operations["update_sync"];
         trace?: never;
     };
+    "/v1/syncs/{sync_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy the keys a sync's place in the other system holds into its environment (those who manage the project and may change the environment)
+         * @description The gateway reads the values there, seals each one to the environment key and stores it, so the API never sees a value. Keys whose names start and end with the sync's prefix and suffix are imported, without them; with no prefix or suffix, every key is. A key the environment already has keeps its value unless `overwrite` is set.
+         */
+        post: operations["import_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/syncs/{sync_id}/run": {
         parameters: {
             query?: never;
@@ -5293,6 +5333,58 @@ export interface components {
             /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
         };
+        /** @description How an import went: counts, and a short code when it failed. */
+        ImportResult: {
+            /**
+             * Format: int32
+             * @description Keys that were not in the environment and are now.
+             */
+            created: number;
+            /** @description A short code when nothing was imported (`auth`, `unsupported`, `egress_denied`, ...). */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Keys left as they were: the environment already has them, or their name does not fit.
+             */
+            skipped: number;
+            /**
+             * Format: int32
+             * @description Keys whose value is the same in both places.
+             */
+            unchanged: number;
+            /**
+             * Format: int32
+             * @description Keys the environment had, given the other system's value as a new version.
+             */
+            updated: number;
+        };
+        /** @description One value the gateway imported: sealed to the environment's active X-Wing key, bound to `secret_id` and `version`. */
+        ImportedValue: {
+            /** @description Base64 of the AES-256-GCM payload. */
+            ciphertext: string;
+            /**
+             * Format: uuid
+             * @description The environment's active X-Wing seal key the data key is sealed to.
+             */
+            key_id: string;
+            /** @description The key's name in the environment. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description The environment's secret of that name, or a new id the gateway chose when it has none.
+             */
+            secret_id: string;
+            /**
+             * Format: int32
+             * @description The secret's next version (1 for a new one).
+             */
+            version: number;
+            /** @description Base64 of the data key sealed to `key_id`. */
+            wrapped_dek: string;
+        };
+        ImportedValues: {
+            entries: components["schemas"]["ImportedValue"][];
+        };
         /** @description The running version and the newest release after it. */
         InstallUpdate: {
             /**
@@ -6542,6 +6634,11 @@ export interface components {
             reason: string;
             /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
+        };
+        /** @description What to do with keys the environment already has when importing. */
+        NewImport: {
+            /** @description Replace a key the environment already has with the other system's value (a new version). Off: keep ours. */
+            overwrite?: boolean;
         };
         /**
          * @description A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project
@@ -8461,7 +8558,17 @@ export interface components {
             credentials: components["schemas"]["SpecCredential"][];
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
+            /**
+             * Format: uuid
+             * @description The environment an import stores into (its seal key seals the values).
+             */
+            environment_id: string;
             environment_name: string;
+            /**
+             * @description Set while a person imports: `skip` keeps the environment's values, `overwrite` replaces them. The gateway then
+             *     reads the other system instead of writing to it, and `entries` are the keys the environment has.
+             */
+            import?: string | null;
             /**
              * @description An owner or admin set where the connection points, so the gateway may reach a host on the
              *     install's internal list for it (as it does for a binding an owner or admin saved).
@@ -11403,6 +11510,115 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    store_imported_values: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportedValues"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No import of this sync is running in the org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused; nothing was stored */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -27241,6 +27457,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Sync"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    import_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewImport"];
+            };
+        };
+        responses: {
+            /** @description It ran; `error` says why when nothing was imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
                 };
             };
             /** @description Invalid request */

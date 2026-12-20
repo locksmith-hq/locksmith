@@ -126,4 +126,43 @@ CREATE POLICY tenant_isolation ON proven_sign_ins
         OR user_id = NULLIF(current_setting('app.account_user', true), '')::uuid
     );
 
+-- A deleted account row (an email code, a proven sign-in or an identity with no workspace) is kept like any other
+-- (0028): `deleted_rows` now files it under its user when it names no workspace. Only the trigger writes, as before.
+ALTER TABLE deleted_rows
+    ALTER COLUMN org_id DROP NOT NULL,
+    ADD COLUMN user_id uuid REFERENCES users (id),
+    ADD CONSTRAINT deleted_rows_owner CHECK (org_id IS NOT NULL OR user_id IS NOT NULL);
+CREATE INDEX deleted_rows_account_idx ON deleted_rows (user_id, table_name, deleted_at) WHERE user_id IS NOT NULL;
+DROP POLICY tenant_isolation ON deleted_rows;
+CREATE POLICY tenant_isolation ON deleted_rows
+    USING (
+        org_id = current_org_id()
+        OR user_id = NULLIF(current_setting('app.account_user', true), '')::uuid
+    )
+    WITH CHECK (
+        org_id = current_org_id()
+        OR user_id = NULLIF(current_setting('app.account_user', true), '')::uuid
+    );
+
+CREATE OR REPLACE FUNCTION keep_deleted_row() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = public, pg_temp
+    AS $$
+DECLARE
+    old_row jsonb := to_jsonb(OLD);
+    org uuid := (old_row->>'org_id')::uuid;
+BEGIN
+    INSERT INTO deleted_rows (org_id, user_id, project_id, table_name, row)
+    VALUES (
+        org,
+        CASE WHEN org IS NULL THEN (old_row->>'user_id')::uuid END,
+        kept_row_project(TG_TABLE_NAME, old_row),
+        TG_TABLE_NAME,
+        old_row
+    );
+    RETURN OLD;
+END
+$$;
+REVOKE ALL ON FUNCTION keep_deleted_row() FROM PUBLIC;
+
 RESET ROLE;

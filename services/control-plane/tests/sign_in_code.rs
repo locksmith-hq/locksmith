@@ -292,6 +292,43 @@ async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool
 }
 
 #[tokio::test]
+async fn a_deleted_account_row_is_kept_under_its_user() {
+    // Data rule: rows of a user's own account name no workspace, and a delete still keeps them in `deleted_rows`.
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    prove(&w, &outbox, "ada", 1).await;
+    let mut c = w.pg.admin().await;
+    for (table, delete) in [
+        (
+            "email_codes",
+            "DELETE FROM email_codes WHERE user_id = $1 AND org_id IS NULL",
+        ),
+        (
+            "proven_sign_ins",
+            "DELETE FROM proven_sign_ins WHERE user_id = $1 AND org_id IS NULL",
+        ),
+    ] {
+        let gone = ls_control_plane::db::sql::query(delete)
+            .bind(ada.id)
+            .execute(&mut c)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert!(gone > 0, "{table} had ada's rows");
+        let kept: (i64, i64) = ls_control_plane::db::sql::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE org_id IS NULL AND user_id = $2) \
+               FROM deleted_rows WHERE table_name = $1",
+        )
+        .bind(table)
+        .bind(ada.id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        assert_eq!((kept.0, kept.1), (gone as i64, gone as i64), "{table}");
+    }
+}
+
+#[tokio::test]
 async fn five_wrong_tries_use_a_code_up() {
     let (w, outbox) = world().await;
     wrong_tries_use_a_code_up(&w, &outbox).await;
@@ -737,6 +774,30 @@ async fn the_server_reset_turns_every_rule_and_setting_off() {
         })
         .collect();
     assert_eq!(switched.len(), 1);
+    // Read through the API, the event names bob by his public id: no internal id leaves.
+    let mine = w
+        .as_with("bob", sid(2))
+        .get("/v1/me/activity")
+        .await
+        .expect(StatusCode::OK);
+    let me = w
+        .as_with("bob", sid(2))
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    let event = mine.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "auth.email_code.switched" && e["actor"] == "service:server_command")
+        .expect("the reset is in bob's account log")
+        .clone();
+    assert!(!event.to_string().contains(&bob.id.to_string()), "{event}");
+    for v in event["attrs"].as_object().unwrap().values() {
+        if let Some(id) = v.get("id") {
+            assert_eq!(id, &me.body["user_id"], "{event}");
+        }
+    }
     // Nothing left to reset.
     let again = ls_control_plane::sign_in_reset::run(w.pg.bootstrap())
         .await

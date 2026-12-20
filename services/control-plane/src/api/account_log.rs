@@ -18,6 +18,7 @@ use crate::app::AppState;
 use crate::auth::HumanSession;
 use crate::db::sql::{self, Row as _};
 use crate::problem::ApiError;
+use uuid::Uuid;
 
 /// Most events on one page.
 const MAX_PAGE: u32 = 100;
@@ -102,7 +103,7 @@ pub async fn list(
         .with_account(user_id, move |c| {
             Box::pin(async move {
                 let rows = sql::query(
-                    "SELECT e.seq, e.at, e.kind, e.outcome, e.attrs::text AS attrs, e.hash, \
+                    "SELECT e.seq, e.at, e.kind, e.outcome, e.attrs::text AS attrs, e.hash, u.public_id AS me, \
                             CASE WHEN e.actor = 'user:' || e.user_id::text THEN 'user:' || u.public_id \
                                  ELSE e.actor END AS actor \
                        FROM account_events e JOIN users u ON u.id = e.user_id \
@@ -129,8 +130,12 @@ pub async fn list(
                 kind: r.try_get("kind")?,
                 outcome: r.try_get("outcome")?,
                 actor: r.try_get("actor")?,
-                attrs: serde_json::from_str(&r.try_get::<String, _>("attrs")?)
-                    .map_err(|e| sql::Error::Decode(Box::new(e)))?,
+                attrs: public_attrs(
+                    serde_json::from_str(&r.try_get::<String, _>("attrs")?)
+                        .map_err(|e| sql::Error::Decode(Box::new(e)))?,
+                    user_id,
+                    &r.try_get::<String, _>("me")?,
+                ),
                 digest: hex::encode(r.try_get::<Vec<u8>, _>("hash")?),
             })
         })
@@ -139,4 +144,19 @@ pub async fn list(
         .then(|| items.last().map(|e| e.seq.to_string()))
         .flatten();
     Ok(Json(AccountEventPage { items, next }))
+}
+
+/// `attrs` with no internal id: an identifier attribute (`{"id": "<uuid>"}`) naming the user becomes their public
+/// id, and any other becomes `unknown`, as the workspace audit list does (`api/audit.rs`).
+fn public_attrs(mut attrs: serde_json::Value, user_id: Uuid, public: &str) -> serde_json::Value {
+    if let Some(map) = attrs.as_object_mut() {
+        for v in map.values_mut() {
+            let Some(id) = super::audit::attr_uuid(v) else {
+                continue;
+            };
+            let shown = if id == user_id { public } else { "unknown" };
+            *v = serde_json::json!({ "id": shown });
+        }
+    }
+    attrs
 }

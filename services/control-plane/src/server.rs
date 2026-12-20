@@ -177,6 +177,11 @@ where
     };
 
     let mut state = AppState::new(config.dev_auth, readiness.clone(), database.clone());
+    // A customer's AWS role trusts the gateway's AWS identity (S5b); the console shows it and the template.
+    state = state.with_aws_trust(crate::api::aws_role::AwsTrustSetup {
+        principal: config.aws_trust_principal.clone(),
+        template_url: config.aws_template_url.clone(),
+    });
     if let Some(terms) = &config.terms {
         state = state.with_terms(terms.clone());
     }

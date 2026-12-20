@@ -19,6 +19,7 @@ pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
+pub mod aws_role;
 mod bindings;
 mod console_auth;
 pub(crate) mod default_environments;
@@ -302,6 +303,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::share_connection))
         .routes(routes!(integrations::create_integration_credential))
         .routes(routes!(integration_oauth::oauth_apps))
+        .routes(routes!(aws_role::aws_role))
         .routes(routes!(github_app::github_app))
         .routes(routes!(github_app::start_setup))
         .routes(routes!(integration_oauth::start_flow))

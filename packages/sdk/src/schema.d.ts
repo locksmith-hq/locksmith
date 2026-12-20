@@ -1613,6 +1613,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/aws-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a role for an AWS connection must trust, and the template that makes it */
+        get: operations["get_integration_aws_role"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/github-app": {
         parameters: {
             query?: never;
@@ -4657,6 +4674,19 @@ export interface components {
              *     issuer (RFC 9207).
              */
             redirect_to: string;
+        };
+        /** @description How to make the role a connection signs in with. */
+        AwsRoleSetup: {
+            /** @description Whether this install's gateway can assume a role: without a principal the role sign-in is not offered. */
+            available: boolean;
+            /** @description The external id the role requires: this workspace's public id. */
+            external_id: string;
+            /** @description The AWS identity the role trusts (an IAM role or user ARN, or an account id). */
+            principal?: string | null;
+            /** @description The CloudFormation template (YAML) that makes the role. */
+            template: string;
+            /** @description The template's published URL, for the AWS console's quick-create page. */
+            template_url?: string | null;
         };
         /**
          * @description What a binding lets the gateway do.
@@ -15424,6 +15454,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstallUpdate"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integration_aws_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trust settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsRoleSetup"];
                 };
             };
             /** @description Missing or invalid org binding */

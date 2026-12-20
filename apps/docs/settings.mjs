@@ -202,6 +202,20 @@ export const settings = [
       "See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start.",
   },
   {
+    name: "LOCKSMITH_AWS_TRUST_PRINCIPAL",
+    group: "server",
+    default: "unset: AWS connections sign in with an access key only",
+    meaning:
+      "The AWS identity the gateway signs in to AWS with (an IAM role or user ARN, or an account id). Set it to offer the IAM role sign-in for AWS connections: the console shows it as the principal a customer's role trusts, with the workspace id as the external id. The gateway takes its own credentials from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or from the ECS or EKS Pod Identity credentials endpoint.",
+  },
+  {
+    name: "LOCKSMITH_AWS_TEMPLATE_URL",
+    group: "server",
+    default: "unset: the template is downloaded from the console",
+    meaning:
+      "An `https://` S3 URL where you published the role template (the console's Download CloudFormation template). The console then links to the AWS console's quick-create page with the principal and external id filled in.",
+  },
+  {
     name: "LOCKSMITH_GATEWAY_INTERNAL_URL",
     group: "server",
     default: "*compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",

@@ -152,6 +152,7 @@ export type NewIntegrationCredential = components["schemas"]["NewIntegrationCred
 /** An OAuth sign-in started for a connection: open `start_url` in a popup, then read the flow until it is done. */
 export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
 export type GithubAppStatus = components["schemas"]["GithubAppStatus"];
+export type AwsRoleSetup = components["schemas"]["AwsRoleSetup"];
 export type GithubAppSetupStarted = components["schemas"]["GithubAppSetupStarted"];
 /** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
 export type OAuthFlow = components["schemas"]["OAuthFlow"];
@@ -537,6 +538,8 @@ export interface Client {
   startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
   /** How a sign-in this user started went. */
   getOAuthFlow(flowId: string): Promise<OAuthFlow>;
+  /** What a role for an AWS connection must trust (the gateway's identity, this workspace as external id). */
+  getAwsRole(): Promise<AwsRoleSetup>;
   /** The install's GitHub App, and whether one can be made here (owners and admins). */
   getGithubApp(): Promise<GithubAppStatus>;
   /** Starts making the install's own GitHub App, in `organization` or the creator's own account. */
@@ -1110,6 +1113,7 @@ export function createClient(
           params: { path: { flow_id } },
         }),
       ),
+    getAwsRole: () => run(c.GET("/v1/integrations/aws-role")),
     getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
     startGithubAppSetup: (organization) =>
       run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),

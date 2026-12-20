@@ -23,6 +23,7 @@ import {
   type IntegrationProvider,
   type OAuthFlow,
   type OAuthFlowStarted,
+  type AwsRoleSetup,
   type GithubAppStatus,
   type GithubAppSetupStarted,
   type ConnectionChoice,
@@ -1018,6 +1019,10 @@ export const remote = {
   /** How an OAuth sign-in this user started went. */
   oauthSignIn(flowId: string): Promise<OAuthFlow> {
     return api!.getOAuthFlow(flowId);
+  },
+  /** What a role for an AWS connection must trust, and the template that makes it. */
+  awsRole(): Promise<AwsRoleSetup> {
+    return api!.getAwsRole();
   },
   /** The install's GitHub App (owners and admins). */
   githubApp(): Promise<GithubAppStatus> {

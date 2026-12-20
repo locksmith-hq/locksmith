@@ -194,6 +194,7 @@ pub struct AppState {
     mcp_check: Option<Arc<dyn McpCheck>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
     oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
+    aws_trust: crate::api::aws_role::AwsTrustSetup,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -238,6 +239,7 @@ impl AppState {
             mcp_check: None,
             integration_check: None,
             oauth_apps: None,
+            aws_trust: Default::default(),
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -509,6 +511,16 @@ impl AppState {
 
     pub fn oauth_apps(&self) -> Option<&Arc<dyn crate::oauth_apps::OAuthApps>> {
         self.oauth_apps.as_ref()
+    }
+
+    /// What a customer's AWS role trusts for an `aws-role` connection (S5b). Default: nothing, so no role sign-in.
+    pub fn with_aws_trust(mut self, trust: crate::api::aws_role::AwsTrustSetup) -> Self {
+        self.aws_trust = trust;
+        self
+    }
+
+    pub fn aws_trust(&self) -> &crate::api::aws_role::AwsTrustSetup {
+        &self.aws_trust
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.

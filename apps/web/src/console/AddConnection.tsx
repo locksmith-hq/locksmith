@@ -20,10 +20,11 @@ import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
+import type { AwsRoleSetup, IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
+import { AwsRoleTrust } from "./AwsRoleTrust";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
 import { send } from "./live";
@@ -36,6 +37,8 @@ type ProviderField = IntegrationProvider["config"][number];
 /** Sign-ins made through the gateway (an OAuth consent, a GitHub App install): the form gets only their ref. */
 const BROKERED = new Set(["oauth2", "github-app"]);
 const brokered = (method: string) => BROKERED.has(method);
+/** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
+const keyless = (method: string) => brokered(method) || method === "aws-role";
 
 /** What the dialog sends: the project the connection belongs to and the API's body for it. */
 export type ConnectionDraft = {
@@ -251,7 +254,10 @@ function ConnectDialog({
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
   const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
-  const [method, setMethodNow] = useState(p?.auth.find((a) => !brokered(a.method))?.method ?? "");
+  // A role sign-in (AWS) is offered only when the install's gateway has an AWS identity to be trusted.
+  const offersRole = !!p?.auth.some((a) => a.method === "aws-role");
+  const [awsRole, setAwsRole] = useState<AwsRoleSetup | null>(null);
+  const [method, setMethodNow] = useState(p?.auth.find((a) => !keyless(a.method))?.method ?? "");
   // A method the user picked, or a form they started filling in, stays as it is when the OAuth apps answer late.
   const touched = useRef(false);
   const setMethod = (m: string) => {
@@ -272,9 +278,24 @@ function ConnectDialog({
       live = false;
     };
   }, [p, offersOAuth]);
-  const methods = p?.auth.filter((a) => !brokered(a.method) || oauthApp) ?? [];
+  useEffect(() => {
+    if (!offersRole) return;
+    let live = true;
+    send((r) => r.awsRole())
+      .then((setup) => {
+        if (!live || !setup?.available) return;
+        setAwsRole(setup);
+        if (!touched.current) setMethodNow("aws-role");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [offersRole]);
+  const methods =
+    p?.auth.filter((a) => (brokered(a.method) ? oauthApp : a.method === "aws-role" ? !!awsRole : true)) ?? [];
   const auth = methods.find((a) => a.method === method) ?? methods[0];
-  const tokenMethod = methods.find((a) => !brokered(a.method));
+  const tokenMethod = methods.find((a) => !keyless(a.method));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const id = `conn-${entry.id}`;
@@ -376,6 +397,7 @@ function ConnectDialog({
                   <a href="#/settings/github-app">Settings, GitHub App</a>.
                 </FieldDescription>
               )}
+              {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
               {auth.fields.map((f) =>
                 brokered(auth.method) && f.sealed ? (
                   <div key={`${project}.${method}.${f.name}`} className="grid gap-2">

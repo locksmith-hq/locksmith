@@ -14,6 +14,9 @@
 //!    environment does not unwrap. Seal the new data key to it, and check the blob opens to the same key;
 //! 5. store both blobs (`PUT /internal/v1/version-restores/{restore_id}`).
 //!
+//! A copy (restore into a new project, migration 0120) is the same request naming another secret to open
+//! (`from_secret_id`): the old value is opened bound to that secret and sealed bound to the new one.
+//!
 //! It answers `204` once stored and `409` when the secret got a newer version or a new seal key meanwhile. The value
 //! lives in a zeroizing type for the length of one request and never leaves this process; keys are dropped
 //! (zeroized) before the answer. Every failure is a bare status with no body detail.
@@ -56,6 +59,10 @@ pub struct RestoreState {
 pub struct Target {
     restore_id: Uuid,
     secret_id: Uuid,
+    /// The secret opened: `secret_id` for a restore (or when an older control plane leaves it out), another one for
+    /// a copy.
+    #[serde(default)]
+    from_secret_id: Option<Uuid>,
     environment_id: Uuid,
     from_version: u32,
     to_version: u32,
@@ -108,9 +115,12 @@ async fn restore<C: MaterialSource + ResealStore + Restores>(
         Internal::NotFound => StatusCode::NOT_FOUND,
         _ => StatusCode::BAD_GATEWAY,
     })?;
+    let source = target.from_secret_id.unwrap_or(target.secret_id);
+    let copy = source != target.secret_id;
     if target.restore_id != restore_id
         || target.from_version == 0
-        || target.to_version <= target.from_version
+        || target.to_version == 0
+        || (!copy && target.to_version <= target.from_version)
     {
         return Err(StatusCode::BAD_GATEWAY);
     }
@@ -118,29 +128,24 @@ async fn restore<C: MaterialSource + ResealStore + Restores>(
 
     // 2. The old value.
     let material = cp
-        .fetch(target.secret_id, target.from_version)
+        .fetch(source, target.from_version)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let key = open_data_key(
-        unwrapper,
-        org,
-        &material,
-        target.secret_id,
-        target.from_version,
-    )
-    .await
-    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let key = open_data_key(unwrapper, org, &material, source, target.from_version)
+        .await
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     let header = Header::parse(&material.ciphertext).map_err(bad)?;
-    let binding = |version: u32, purpose: Purpose| Binding {
+    let bound = |secret: Uuid, version: u32, purpose: Purpose| Binding {
         org_id: *org.as_bytes(),
-        secret_id: *target.secret_id.as_bytes(),
+        secret_id: *secret.as_bytes(),
         version,
         purpose,
     };
+    let binding = |version: u32, purpose: Purpose| bound(target.secret_id, version, purpose);
     let old = DataKey::from_parts(header.key_id, key);
     let value = open_version(
         &old,
-        &binding(target.from_version, Purpose::SecretPayload),
+        &bound(source, target.from_version, Purpose::SecretPayload),
         &material.ciphertext,
     )
     .map_err(bad)?;
@@ -261,6 +266,8 @@ mod tests {
     const TOKEN: &str = "test-only-gateway-service-token-0123456789";
     const ORG: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001a1);
     const SECRET: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001b2);
+    /// The new secret a copy writes to (restore into a new project).
+    const COPY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001b3);
     const ENV: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001e1);
     const RESTORE: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001c3);
     const SEAL_KEY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000001d4);
@@ -269,18 +276,32 @@ mod tests {
     /// A control plane with version 2 of SECRET, a restore of it as version 5, and the environment's seal key.
     /// The fake KMS hands back one key for everything: the old data key and the seal key's private half.
     async fn app(server: &MockServer, store_status: u16) -> (Router, testkit::Sealed) {
-        let sealed = testkit::seal(ORG, SECRET, 2, VALUE);
-        let base = format!("/internal/v1/version-restores/{RESTORE}");
-        Mock::given(method("GET"))
-            .and(path(base.clone()))
-            .and(header("x-locksmith-org", ORG.to_string().as_str()))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        app_for(
+            server,
+            store_status,
+            serde_json::json!({
                 "restore_id": RESTORE,
                 "secret_id": SECRET,
                 "environment_id": ENV,
                 "from_version": 2,
                 "to_version": 5,
-            })))
+            }),
+        )
+        .await
+    }
+
+    /// As [`app`], with the restore the control plane serves.
+    async fn app_for(
+        server: &MockServer,
+        store_status: u16,
+        target: serde_json::Value,
+    ) -> (Router, testkit::Sealed) {
+        let sealed = testkit::seal(ORG, SECRET, 2, VALUE);
+        let base = format!("/internal/v1/version-restores/{RESTORE}");
+        Mock::given(method("GET"))
+            .and(path(base.clone()))
+            .and(header("x-locksmith-org", ORG.to_string().as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(target))
             .mount(server)
             .await;
         Mock::given(method("GET"))
@@ -376,6 +397,73 @@ mod tests {
         let value = open_version(&key, &binding(5, Purpose::SecretPayload), &ciphertext).unwrap();
         assert_eq!(value.expose(), VALUE);
         assert!(open_version(&key, &binding(2, Purpose::SecretPayload), &ciphertext).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_copy_opens_the_source_secret_and_seals_the_value_to_the_new_one() {
+        let server = MockServer::start().await;
+        let (app, sealed) = app_for(
+            &server,
+            204,
+            serde_json::json!({
+                "restore_id": RESTORE,
+                "secret_id": COPY,
+                "from_secret_id": SECRET,
+                "environment_id": ENV,
+                "from_version": 2,
+                "to_version": 1,
+            }),
+        )
+        .await;
+        let resp = app.oneshot(request(Some(TOKEN), Some(ORG))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        let put = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.method.as_str() == "PUT")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+        let wrapped = B64.decode(body["wrapped_dek"].as_str().unwrap()).unwrap();
+        let ciphertext = B64.decode(body["ciphertext"].as_str().unwrap()).unwrap();
+        let private = SealPrivateKey::from_secret(
+            SealKeyKind::XWing,
+            ls_envelope::SecretKey32::from_bytes(sealed.dek),
+        );
+        let to = |secret: Uuid, version: u32, purpose: Purpose| Binding {
+            org_id: *ORG.as_bytes(),
+            secret_id: *secret.as_bytes(),
+            version,
+            purpose,
+        };
+        // Bound to the new secret's first version, never to the source.
+        let dek = open_dek_hpke(&private, &to(COPY, 1, Purpose::DekWrap), &wrapped).unwrap();
+        assert!(open_dek_hpke(&private, &to(SECRET, 1, Purpose::DekWrap), &wrapped).is_err());
+        let key = DataKey::from_parts(Header::parse(&ciphertext).unwrap().key_id, dek);
+        let value = open_version(&key, &to(COPY, 1, Purpose::SecretPayload), &ciphertext).unwrap();
+        assert_eq!(value.expose(), VALUE);
+        assert!(open_version(&key, &to(SECRET, 2, Purpose::SecretPayload), &ciphertext).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_restore_that_does_not_move_forward_is_refused() {
+        let server = MockServer::start().await;
+        let (app, _) = app_for(
+            &server,
+            204,
+            serde_json::json!({
+                "restore_id": RESTORE,
+                "secret_id": SECRET,
+                "from_secret_id": SECRET,
+                "environment_id": ENV,
+                "from_version": 2,
+                "to_version": 1,
+            }),
+        )
+        .await;
+        let resp = app.oneshot(request(Some(TOKEN), Some(ORG))).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]

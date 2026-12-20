@@ -198,7 +198,11 @@ pub async fn restore(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VersionRestoreTarget {
     pub restore_id: Uuid,
+    /// The secret the new version is written to.
     pub secret_id: Uuid,
+    /// The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+    /// a new project, migration 0120).
+    pub from_secret_id: Uuid,
     /// Whose active X-Wing key the new data key is sealed to.
     pub environment_id: Uuid,
     /// The version whose value comes back.
@@ -234,7 +238,8 @@ pub async fn target(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, environment_id, from_version, to_version FROM version_restores \
+                    "SELECT secret_id, COALESCE(from_secret_id, secret_id) AS from_secret_id, environment_id, \
+                            from_version, to_version FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3)",
                 )
@@ -250,6 +255,7 @@ pub async fn target(
                 Ok::<_, ApiError>(VersionRestoreTarget {
                     restore_id,
                     secret_id: row.try_get("secret_id")?,
+                    from_secret_id: row.try_get("from_secret_id")?,
                     environment_id: row.try_get("environment_id")?,
                     from_version: number("from_version")?,
                     to_version: number("to_version")?,
@@ -326,7 +332,7 @@ pub async fn store(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, environment_id, from_version, to_version, requested_by \
+                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by \
                      FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
@@ -343,6 +349,7 @@ pub async fn store(
                 let from_version: i32 = row.try_get("from_version")?;
                 let to_version: i32 = row.try_get("to_version")?;
                 let requested_by: Option<Uuid> = row.try_get("requested_by")?;
+                let copied_from: Option<Uuid> = row.try_get("from_secret_id")?;
                 // The lock gives concurrent writes to one secret consecutive versions.
                 let next: i32 = sql::query_scalar(
                     "SELECT COALESCE((SELECT max(v.version) FROM secret_versions v \
@@ -382,12 +389,21 @@ pub async fn store(
                 // Who restored which version, in this transaction: a value is never saved unrecorded.
                 let actor = requested_by.map_or(audit::DEV_AUTH_ACTOR, ls_audit::Actor::User);
                 let number = |v: i32| u32::try_from(v).map_err(|_| ApiError::bare(Kind::Internal));
-                let event = audit::secret_version_restored(
-                    actor,
-                    secret_id,
-                    number(to_version)?,
-                    number(from_version)?,
-                );
+                let event = match copied_from {
+                    Some(source) => audit::secret_version_copied(
+                        actor,
+                        secret_id,
+                        number(to_version)?,
+                        source,
+                        number(from_version)?,
+                    ),
+                    None => audit::secret_version_restored(
+                        actor,
+                        secret_id,
+                        number(to_version)?,
+                        number(from_version)?,
+                    ),
+                };
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>((secret_id, to_version))
             })

@@ -418,3 +418,72 @@ async fn an_environment_without_a_seal_key_gets_one_and_the_restore_works() {
         1
     );
 }
+
+#[tokio::test]
+async fn a_copy_into_another_secret_is_served_with_its_source_and_stored_as_its_first_version() {
+    let s = setup("copy-ok").await;
+    // A new secret in a new environment (restore into a new project makes both), and a copy of version 2 into it.
+    let mut c = s.w.pg.admin().await;
+    let (env, copy): (Uuid, Uuid) = sql::query_as(
+        "WITH p AS (INSERT INTO projects (org_id, name) VALUES ($1, 'p (restored)') RETURNING org_id, id), \
+              e AS (INSERT INTO environments (org_id, project_id, name) SELECT org_id, id, 'e' FROM p \
+                    RETURNING org_id, project_id, id), \
+              s AS (INSERT INTO secrets (org_id, project_id, environment_id, name) \
+                    SELECT org_id, project_id, id, 'API_KEY' FROM e RETURNING environment_id, id) \
+         SELECT environment_id, id FROM s",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let restore: Uuid = sql::query_scalar(
+        "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, from_secret_id, \
+             from_version, to_version) \
+         SELECT org_id, project_id, id, $2, $3, 2, 1 FROM environments WHERE id = $1 RETURNING id",
+    )
+    .bind(env)
+    .bind(copy)
+    .bind(s.secret)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    // A copy into the same secret must still move forward.
+    let same = sql::query(
+        "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, from_secret_id, \
+             from_version, to_version) \
+         SELECT org_id, project_id, environment_id, id, id, 2, 1 FROM secrets WHERE id = $1",
+    )
+    .bind(s.secret)
+    .execute(&mut c)
+    .await;
+    assert!(same.is_err());
+
+    s.gw.reseal(s.org, restore).await.unwrap();
+    let target = s.gw.targets.lock().unwrap()[0].clone();
+    assert_eq!(target["secret_id"], copy.to_string());
+    assert_eq!(target["from_secret_id"], s.secret.to_string());
+    assert_eq!(target["to_version"], 1);
+    let versions: Vec<i32> =
+        sql::query_scalar("SELECT version FROM secret_versions WHERE secret_id = $1")
+            .bind(copy)
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(versions, [1]);
+    assert_eq!(s.versions().await.len(), 3, "the source is untouched");
+    let ledger = s.w.ledger(s.org).await;
+    let event = ledger
+        .iter()
+        .rev()
+        .find(|e| e.0 == "secret.version_created")
+        .unwrap();
+    assert!(format!("{event:?}").contains("copied_from"), "{event:?}");
+}
+
+#[tokio::test]
+async fn a_restore_of_one_secret_names_itself_as_the_source() {
+    let s = setup("restore-source").await;
+    s.restore(s.org, 1).await.expect(StatusCode::CREATED);
+    let target = s.gw.targets.lock().unwrap()[0].clone();
+    assert_eq!(target["from_secret_id"], target["secret_id"]);
+}

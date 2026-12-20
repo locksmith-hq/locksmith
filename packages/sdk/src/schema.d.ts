@@ -8338,13 +8338,22 @@ export interface components {
              */
             environment_id: string;
             /**
+             * Format: uuid
+             * @description The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+             *     a new project, migration 0120).
+             */
+            from_secret_id: string;
+            /**
              * Format: int32
              * @description The version whose value comes back.
              */
             from_version: number;
             /** Format: uuid */
             restore_id: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The secret the new version is written to.
+             */
             secret_id: string;
             /**
              * Format: int32

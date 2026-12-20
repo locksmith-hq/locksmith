@@ -12617,6 +12617,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "from_secret_id": {
+            "description": "The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into\na new project, migration 0120).",
+            "format": "uuid",
+            "type": "string"
+          },
           "from_version": {
             "description": "The version whose value comes back.",
             "format": "int32",
@@ -12628,6 +12633,7 @@
             "type": "string"
           },
           "secret_id": {
+            "description": "The secret the new version is written to.",
             "format": "uuid",
             "type": "string"
           },
@@ -12641,6 +12647,7 @@
         "required": [
           "restore_id",
           "secret_id",
+          "from_secret_id",
           "environment_id",
           "from_version",
           "to_version"

@@ -627,6 +627,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "install_workspace_mark",
         include_str!("../migrations/0125_install_workspace_mark.sql"),
     ),
+    (
+        126,
+        "share_link_limits",
+        include_str!("../migrations/0126_share_link_limits.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

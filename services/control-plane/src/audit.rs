@@ -1492,8 +1492,12 @@ fn share(kind: Code, actor: Actor, f: &ShareFacts, attrs: Attrs) -> Event {
 }
 
 /// `share.created`: a share link was made. Never the label, the link or its key.
-pub fn share_created(actor: Actor, f: &ShareFacts, expires_at: OffsetDateTime) -> Event {
-    let attrs = Attrs::new().int(attr::EXPIRES_AT, expires_at.unix_timestamp());
+/// A link with no expiration carries no `expires_at`.
+pub fn share_created(actor: Actor, f: &ShareFacts, expires_at: Option<OffsetDateTime>) -> Event {
+    let mut attrs = Attrs::new();
+    if let Some(t) = expires_at {
+        attrs = attrs.int(attr::EXPIRES_AT, t.unix_timestamp());
+    }
     share(kind::SHARE_CREATED, actor, f, attrs)
 }
 

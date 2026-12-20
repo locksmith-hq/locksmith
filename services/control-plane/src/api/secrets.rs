@@ -507,7 +507,8 @@ pub async fn usages(
                        LEFT JOIN groups gr ON gr.org_id = ag.org_id AND gr.id = ag.group_id \
                        WHERE ag.secret_id = $1 AND (ag.expires_at IS NULL OR ag.expires_at > now()) LIMIT $2) \
                      UNION ALL (SELECT 'share', NULL, label, count(*) OVER () FROM secret_shares \
-                       WHERE secret_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY label LIMIT $2)",
+                       WHERE secret_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) \
+                         AND (max_views IS NULL OR views < max_views) ORDER BY label LIMIT $2)",
                 )
                 .bind(secret_id)
                 .bind(MAX_USAGES)

@@ -9,11 +9,15 @@ import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
+import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import { Label } from "@locksmith-hq/ui/label";
+import { NumberField } from "@locksmith-hq/ui/number-field";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { reportError, withFlow } from "@locksmith/browser-telemetry";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -32,20 +36,23 @@ import { isLive, linkFor, openSharedLink, send } from "./live";
 import { DocsLink } from "./docs";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
-const TTLS = [
-  [3600, "1 hour"],
-  [86400, "1 day"],
-  [604800, "7 days"],
-] as const;
-const VIEWS = [
-  [1, "1 view"],
-  [5, "5 views"],
-  [10, "10 views"],
-] as const;
+/** The limits the API takes: a link lives one minute to five years, and opens 1 to 999 times. */
+const MIN_TTL = 60;
+const MAX_TTL_DAYS = 5 * 365;
+const MAX_VIEWS = 999;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** Where a share stands now. Sample rows have no state: work it out from the times and views. */
 const stateOf = (s: seed.Share) =>
-  s.state ?? (s.expires <= NOW ? "expired" : s.views >= s.maxViews ? "used" : "active");
+  s.state ??
+  (s.expires !== null && s.expires <= NOW
+    ? "expired"
+    : s.maxViews !== null && s.views >= s.maxViews
+      ? "used"
+      : "active");
 
 const STATE: Record<NonNullable<seed.Share["state"]>, [label: string, variant: "secondary" | "outline"]> = {
   active: ["Active", "secondary"],
@@ -92,8 +99,28 @@ export function ShareSheet({
 }) {
   const [what, setWhat] = useState<"secret" | "value">(secret || secrets.length ? "secret" : "value");
   const [picked, setPicked] = useState(secret?.id ?? secrets[0]?.id ?? "");
-  const [ttl, setTtl] = useState("86400");
-  const [views, setViews] = useState("1");
+  // Expiration: a day and a time of the sender's choosing (one day from now to start), or none.
+  const [day, setDay] = useState(() => ymd(new Date(Date.now() + 86_400_000)));
+  const [time, setTime] = useState(() => hhmm(new Date()));
+  const [noExpiry, setNoExpiry] = useState(false);
+  const [views, setViews] = useState(1);
+  const [noViewLimit, setNoViewLimit] = useState(false);
+  const [, redraw] = useState(0);
+  const at = new Date(`${day}T${time || "00:00"}`);
+  const latest = new Date(Date.now() + MAX_TTL_DAYS * 86_400_000);
+  const expiryProblem = noExpiry
+    ? ""
+    : !day || !time || Number.isNaN(at.getTime())
+      ? "Pick a date and time."
+      : at.getTime() < Date.now() + MIN_TTL * 1000
+        ? "Pick a time at least one minute from now."
+        : at > latest
+          ? "Pick a date within five years, or choose No expiration."
+          : "";
+  const viewsProblem =
+    noViewLimit || (Number.isInteger(views) && views >= 1 && views <= MAX_VIEWS)
+      ? ""
+      : `Enter a whole number from 1 to ${MAX_VIEWS}.`;
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -120,9 +147,15 @@ export function ShareSheet({
     if (!label) return setError("Enter a name.");
     if (what === "value" && !s && !value) return setError("Enter a value.");
     if (s && prod && typed !== s.name) return setError(`Type ${s.name} to share a production secret.`);
+    if (expiryProblem || viewsProblem) return setError(expiryProblem || viewsProblem);
+    // Worked out again now: the time picked may have come too close while the dialog stayed open.
+    const ttl = noExpiry ? null : Math.floor((at.getTime() - Date.now()) / 1000);
+    // Drawing again shows the field's own message.
+    if (ttl !== null && ttl < MIN_TTL) return redraw((n) => n + 1);
+    const maxViews = noViewLimit ? null : views;
     setError(undefined);
     setBusy(true);
-    const base = { label, ttl: Number(ttl), views: Number(views) };
+    const base = { label, ttl, views: maxViews };
     const made = s
       ? send((r) => r.shareSecret({ ...base, secretId: s.id, project: s.project, env: s.env, confirmProduction: prod }))
       : send((r) => r.shareValue({ ...base, value, project }));
@@ -134,9 +167,9 @@ export function ShareSheet({
           label,
           by: seed.viewer()?.name ?? "You",
           created: NOW,
-          expires: NOW + Number(ttl),
+          expires: ttl === null ? null : NOW + ttl,
           views: 0,
-          maxViews: Number(views),
+          maxViews,
           ...(s
             ? { project: s.project, secret: { project: s.project, env: s.env, name: s.name }, version: s.version }
             : project
@@ -164,7 +197,7 @@ export function ShareSheet({
             <ModalTitle>Share link created</ModalTitle>
             <ModalDescription>
               Copy the link now. It is shown only once and is not stored by Locksmith. Anyone with the link can view the
-              secret until it expires or reaches its view limit.
+              secret until it expires, reaches its view limit or is revoked.
             </ModalDescription>
           </ModalHeader>
           <ModalBody className="grid content-start gap-4">
@@ -190,11 +223,28 @@ export function ShareSheet({
           <ModalHeader>
             <ModalTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</ModalTitle>
             <ModalDescription>
-              Create an expiring, view-limited link for someone outside this workspace. Agents cannot use share links.
+              Create a link for someone outside this workspace. Agents cannot use share links.
             </ModalDescription>
             <DocsLink topic="share" />
           </ModalHeader>
           <ModalBody className="grid content-start gap-5 pb-2">
+            {(prod || noExpiry) && (
+              // Warnings first, one line each.
+              <div className="grid gap-2">
+                {prod && (
+                  <Alert variant="warning">
+                    <Icon name="alert" />
+                    <AlertTitle>Shares a production secret</AlertTitle>
+                  </Alert>
+                )}
+                {noExpiry && (
+                  <Alert variant="warning">
+                    <Icon name="alert" />
+                    <AlertTitle>{noViewLimit ? "Never expires and has no view limit" : "Never expires"}</AlertTitle>
+                  </Alert>
+                )}
+              </div>
+            )}
             {!secret && (
               <Field>
                 <FieldLabel id="share-what">Source</FieldLabel>
@@ -258,45 +308,81 @@ export function ShareSheet({
               />
               <FieldDescription>Shown in the share list and to the recipient.</FieldDescription>
             </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field>
-                <FieldLabel htmlFor="share-ttl">Expiration</FieldLabel>
-                <Dropdown id="share-ttl" value={ttl} onChange={setTtl} disabled={busy}>
-                  {TTLS.map(([v, l]) => (
-                    <Option key={v} value={v}>
-                      {l}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="share-views">Maximum views</FieldLabel>
-                <Dropdown id="share-views" value={views} onChange={setViews} disabled={busy}>
-                  {VIEWS.map(([v, l]) => (
-                    <Option key={v} value={v}>
-                      {l}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
+            <div className="grid gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_120px] items-start gap-3">
+                <DatePicker
+                  label="Expiration date"
+                  value={noExpiry ? "" : day}
+                  min={ymd(new Date())}
+                  max={ymd(latest)}
+                  presets={[1, 7, 30]}
+                  disabled={busy || noExpiry}
+                  onChange={setDay}
+                />
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="share-time" className={noExpiry ? "opacity-50" : undefined}>
+                    Time
+                  </Label>
+                  <Input
+                    id="share-time"
+                    type="time"
+                    value={noExpiry ? "" : time}
+                    disabled={busy || noExpiry}
+                    aria-invalid={expiryProblem ? "true" : undefined}
+                    onChange={(e) => setTime(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <Label className="w-fit font-normal">
+                  <Checkbox checked={noExpiry} disabled={busy} onCheckedChange={(on) => setNoExpiry(on === true)} />
+                  No expiration
+                </Label>
+              </div>
+              {!noExpiry && (
+                <p
+                  className={`m-0 text-[13px] ${expiryProblem ? "text-(--destructive-text)" : "text-muted-foreground"}`}
+                >
+                  {expiryProblem || `Expires ${localDateTime(at.getTime() / 1000, { zone: true })}.`}
+                </p>
+              )}
+            </div>
+            <div className="grid gap-2">
+              <NumberField
+                label="Maximum views"
+                value={noViewLimit ? Number.NaN : views}
+                min={1}
+                max={MAX_VIEWS}
+                step={1}
+                disabled={busy || noViewLimit}
+                error={viewsProblem || undefined}
+                help={noViewLimit ? undefined : `1 to ${MAX_VIEWS}.`}
+                onChange={setViews}
+              />
+              <div>
+                <Label className="w-fit font-normal">
+                  <Checkbox
+                    checked={noViewLimit}
+                    disabled={busy}
+                    onCheckedChange={(on) => setNoViewLimit(on === true)}
+                  />
+                  No view limit
+                </Label>
+              </div>
             </div>
             {s && prod && (
-              <Alert variant="warning">
-                <Icon name="alert" />
-                <AlertTitle>Production secret</AlertTitle>
-                <AlertDescription>
-                  <p className="m-0">The recipient will have a production credential. Type {s.name} to confirm.</p>
-                  <Input
-                    aria-label={`Type ${s.name} to confirm`}
-                    value={typed}
-                    onChange={(e) => setTyped(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="mono mt-2"
-                    placeholder={s.name}
-                  />
-                </AlertDescription>
-              </Alert>
+              <Field>
+                <FieldLabel htmlFor="share-confirm">Type {s.name} to confirm</FieldLabel>
+                <Input
+                  id="share-confirm"
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="mono"
+                  placeholder={s.name}
+                />
+              </Field>
             )}
             {error && (
               <Alert variant="destructive">
@@ -314,7 +400,10 @@ export function ShareSheet({
             <Button variant="ghost" type="button" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || (!!s && prod && typed !== s.name)}>
+            <Button
+              type="submit"
+              disabled={busy || (!!s && prod && typed !== s.name) || !!expiryProblem || !!viewsProblem}
+            >
               {busy && <Spinner />}
               {busy ? "Creating link…" : "Create link"}
             </Button>
@@ -431,10 +520,24 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
                     <TableCell>{s.by}</TableCell>
                     <TableCell>{ago(s.created)}</TableCell>
                     <TableCell className={state === "active" ? undefined : "text-muted-foreground"}>
-                      {state === "active" ? inTime(s.expires) : state === "used" ? "Used up" : ago(s.expires)}
+                      {s.expires === null
+                        ? state === "used"
+                          ? "Used up"
+                          : "No expiration"
+                        : state === "active"
+                          ? inTime(s.expires)
+                          : state === "used"
+                            ? "Used up"
+                            : ago(s.expires)}
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {s.views} of {s.maxViews}
+                      {s.maxViews === null ? (
+                        <>
+                          {s.views} <span className="text-muted-foreground">· No limit</span>
+                        </>
+                      ) : (
+                        `${s.views} of ${s.maxViews}`
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge variant={variant}>{label}</Badge>
@@ -484,7 +587,7 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
   const [state, setState] = useState<
     | { at: "ready" }
     | { at: "opening" }
-    | { at: "open"; label: string; value: string; expires: number; viewsLeft: number }
+    | { at: "open"; label: string; value: string; expires: number | null; viewsLeft: number | null }
     | { at: "gone" }
   >({ at: "ready" });
   const reveal = () => {
@@ -515,7 +618,14 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
               <p className="m-0 text-[13px] text-muted-foreground">
                 {state.viewsLeft === 0
                   ? "This was the last view. The link no longer works."
-                  : `${state.viewsLeft} ${state.viewsLeft === 1 ? "view" : "views"} remaining. Expires ${localDateTime(state.expires, { zone: true })}.`}
+                  : [
+                      state.viewsLeft === null
+                        ? "No view limit."
+                        : `${state.viewsLeft} ${state.viewsLeft === 1 ? "view" : "views"} remaining.`,
+                      state.expires === null
+                        ? "No expiration."
+                        : `Expires ${localDateTime(state.expires, { zone: true })}.`,
+                    ].join(" ")}
               </p>
             </div>
             <SecretValue value={state.value} label={state.label} className="w-full" defaultRevealed />

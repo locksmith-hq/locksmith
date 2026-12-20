@@ -516,9 +516,10 @@ async function allAuditEvents(): Promise<AuditEvent[]> {
 /** What a new share link says about itself: its label, how long it lives and how often it opens. */
 export interface ShareInput {
   label: string;
-  /** Seconds: 3600, 86400 or 604800. */
-  ttl: number;
-  views: number;
+  /** Seconds until it expires (60 to five years); null: no expiration. */
+  ttl: number | null;
+  /** 1 to 999; null: no view limit. */
+  views: number | null;
 }
 
 const shareBody = (input: ShareInput, link: { publicKey: string; lookup: string }) => ({
@@ -540,9 +541,9 @@ function toShare(s: Share): seed.Share {
     label: s.label,
     by: s.created_by_email ?? (s.created_by ? "A former member" : "Locksmith"),
     created: secs(s.created_at),
-    expires: secs(s.expires_at),
+    expires: s.expires_at ? secs(s.expires_at) : null,
     views: s.views,
-    maxViews: s.max_views,
+    maxViews: s.max_views ?? null,
     state: s.state as seed.Share["state"],
     ...(project ? { project } : {}),
     ...(s.kind === "secret"
@@ -570,16 +571,16 @@ export async function openSharedLink(
 ): Promise<{
   label: string;
   value: string;
-  expires: number;
-  viewsLeft: number;
+  expires: number | null;
+  viewsLeft: number | null;
 }> {
   const { openShare, shareLookup } = await loadSealer();
   const m = await client.openShare(await shareLookup(key));
   return {
     label: m.label,
     value: await openShare(key, m),
-    expires: secs(m.expires_at),
-    viewsLeft: m.views_left,
+    expires: m.expires_at ? secs(m.expires_at) : null,
+    viewsLeft: m.views_left ?? null,
   };
 }
 

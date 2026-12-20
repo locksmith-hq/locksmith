@@ -19,8 +19,8 @@ Parameters:
   Scope:
     Type: String
     Description: >-
-      Secrets Manager - the name prefix (acme/production/). Parameter Store - the path, starting and ending with a
-      slash (/acme/production/).
+      Secrets Manager - the name prefix (acme/production/). Parameter Store - the path, starting with a slash and
+      without one at the end (/acme/production), or / for every parameter.
     MinLength: 1
   RoleName:
     Type: String
@@ -30,6 +30,7 @@ Parameters:
 Conditions:
   SecretsManager: !Equals [!Ref Service, secretsmanager]
   ParameterStore: !Equals [!Ref Service, ssm]
+  RootPath: !Equals [!Ref Scope, "/"]
 
 Resources:
   Role:
@@ -86,9 +87,14 @@ Resources:
               - ssm:GetParameters
               - ssm:PutParameter
               - ssm:DeleteParameters
-            Resource:
-              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}"
-              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}*"
+            # GetParametersByPath is checked on the path itself (Locksmith sends it without a trailing slash), the
+            # other actions on each parameter under it.
+            Resource: !If
+              - RootPath
+              - - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/"
+                - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/*"
+              - - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}"
+                - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}/*"
 
 Outputs:
   RoleArn:

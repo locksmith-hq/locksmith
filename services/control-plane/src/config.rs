@@ -1834,6 +1834,53 @@ mod tests {
     }
 
     #[test]
+    fn aws_trust_settings_are_optional_trimmed_and_checked() {
+        let c = Config::from_lookup(lookup(&with(&[]))).ok().unwrap();
+        assert!(c.aws_trust_principal.is_none() && c.aws_template_url.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (ENV_AWS_TRUST_PRINCIPAL, ""),
+            (ENV_AWS_TEMPLATE_URL, " "),
+        ])))
+        .ok()
+        .unwrap();
+        assert!(c.aws_trust_principal.is_none() && c.aws_template_url.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (
+                ENV_AWS_TRUST_PRINCIPAL,
+                " arn:aws:iam::111122223333:role/locksmith-gateway ",
+            ),
+            (
+                ENV_AWS_TEMPLATE_URL,
+                " https://t.s3.amazonaws.com/role.yaml",
+            ),
+        ])))
+        .ok()
+        .unwrap();
+        assert_eq!(
+            c.aws_trust_principal.as_deref(),
+            Some("arn:aws:iam::111122223333:role/locksmith-gateway")
+        );
+        assert_eq!(
+            c.aws_template_url.as_deref(),
+            Some("https://t.s3.amazonaws.com/role.yaml")
+        );
+        let err = Config::from_lookup(lookup(&with(&[(
+            ENV_AWS_TRUST_PRINCIPAL,
+            "arn:aws:sts::111122223333:assumed-role/gw/session",
+        )])))
+        .err()
+        .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_AWS_TRUST_PRINCIPAL));
+        let err = Config::from_lookup(lookup(&with(&[(
+            ENV_AWS_TEMPLATE_URL,
+            "http://t.s3.amazonaws.com/role.yaml",
+        )])))
+        .err()
+        .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_AWS_TEMPLATE_URL));
+    }
+
+    #[test]
     fn gateway_url_is_optional_must_be_http_and_needs_the_service_token() {
         let c = Config::from_lookup(lookup(&with(&[]))).ok().unwrap();
         assert!(c.gateway_url.is_none());

@@ -138,6 +138,9 @@ mod tests {
     fn the_template_requires_the_external_id_and_scopes_access() {
         assert!(TEMPLATE.contains("sts:ExternalId: !Ref ExternalId"));
         assert!(TEMPLATE.contains("secret:${Scope}*"));
-        assert!(TEMPLATE.contains("parameter${Scope}*"));
+        // Parameter Store: the path the provider sends (no trailing slash) and what is under it, nothing beside it.
+        assert!(TEMPLATE.contains(":parameter${Scope}\"\n"));
+        assert!(TEMPLATE.contains(":parameter${Scope}/*\""));
+        assert!(!TEMPLATE.contains("parameter${Scope}*"));
     }
 }

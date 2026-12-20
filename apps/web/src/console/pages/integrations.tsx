@@ -20,7 +20,7 @@ import { Empty, Head, Icon, plural, type IconName } from "../kit";
 import { AgentLogo, agentLogoFor, isAgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { providerIcon } from "@locksmith/integrations";
-import { MessageSquare } from "lucide-react";
+import { SLACK_MARK } from "../brandMarks";
 
 /**
  * The tile at the start of a connection's row: the company's own mark when the kit carries one (a sync provider, or
@@ -38,7 +38,7 @@ export function ConnectionMark({ provider, icon }: { provider: string; icon: Ico
       {brand ? (
         <BrandIcon svg={brand.svg} mono={brand.mono} size={18} className="text-foreground" />
       ) : provider === "Slack" ? (
-        <MessageSquare className="size-4" />
+        <BrandIcon svg={SLACK_MARK} size={18} />
       ) : (
         <Icon name={icon} />
       )}

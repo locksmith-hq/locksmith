@@ -664,11 +664,22 @@ pub async fn create_key(
 
 /// The bound workspace's KMS defaults.
 async fn defaults(c: &mut PgConnection, org_id: Uuid) -> Result<KmsDefaults, sql::Error> {
-    let row: Option<(Option<i32>, i32)> =
-        sql::query_as("SELECT kms_rotation_days, kms_deletion_days FROM orgs WHERE id = $1")
-            .bind(org_id)
-            .fetch_optional(c)
-            .await?;
+    read_defaults(c, org_id, false).await
+}
+
+/// The defaults, with the workspace's row locked when `lock`: a change reads and writes both fields, so two
+/// changes at once must not each write back the other's old value.
+async fn read_defaults(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    lock: bool,
+) -> Result<KmsDefaults, sql::Error> {
+    let q = if lock {
+        "SELECT kms_rotation_days, kms_deletion_days FROM orgs WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT kms_rotation_days, kms_deletion_days FROM orgs WHERE id = $1"
+    };
+    let row: Option<(Option<i32>, i32)> = sql::query_as(q).bind(org_id).fetch_optional(c).await?;
     let (rotation, deletion) = row.unwrap_or((Some(90), MAX_DELETION_DAYS as i32));
     Ok(KmsDefaults {
         rotation_days: rotation.and_then(|d| u32::try_from(d).ok()),
@@ -737,7 +748,7 @@ pub async fn set_defaults(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let before = defaults(c, org_id).await?;
+                let before = read_defaults(c, org_id, true).await?;
                 let after = KmsDefaults {
                     rotation_days: input
                         .rotation_days

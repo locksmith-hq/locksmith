@@ -7938,9 +7938,14 @@
         "additionalProperties": false,
         "properties": {
           "expires_in_seconds": {
-            "description": "3600, 86400 or 604800.",
+            "description": "How long the link lives, in seconds: 60 to 157680000 (five years). `null`: no expiration.",
             "format": "int64",
-            "type": "integer"
+            "maximum": 157680000,
+            "minimum": 60,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "label": {
             "description": "What it is, for the list (at most 200 characters). Not shown to whoever opens the link.",
@@ -7955,9 +7960,14 @@
             "type": "string"
           },
           "max_views": {
-            "description": "How many times it can be opened, 1 to 100.",
+            "description": "How many times it can be opened, 1 to 999. `null`: no view limit.",
             "format": "int32",
-            "type": "integer"
+            "maximum": 999,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "pasted": {
             "oneOf": [
@@ -8569,8 +8579,12 @@
             "type": "string"
           },
           "expires_at": {
+            "description": "Null when the link has no expiration.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "label": {
             "type": "string"
@@ -8584,9 +8598,12 @@
             "type": "integer"
           },
           "views_left": {
-            "description": "Views left after this one.",
+            "description": "Views left after this one; null when the link has no view limit.",
             "format": "int32",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "wrapped_dek": {
             "contentEncoding": "base64",
@@ -11876,8 +11893,12 @@
             ]
           },
           "expires_at": {
+            "description": "When the link stops opening; null when it has no expiration.",
             "format": "date-time",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "type": "string"
@@ -11892,8 +11913,12 @@
             "type": "string"
           },
           "max_views": {
+            "description": "How many times it can be opened; null when it has no view limit.",
             "format": "int32",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "project_id": {
             "type": [

@@ -821,9 +821,11 @@ export interface Share {
   label: string;
   by: string;
   created: number;
-  expires: number;
+  /** Null: no expiration. */
+  expires: number | null;
   views: number;
-  maxViews: number;
+  /** Null: no view limit. */
+  maxViews: number | null;
   /** Worked out from the times and views when left out (sample rows). */
   state?: "active" | "expired" | "used" | "revoked";
   /** The project it belongs to: a saved secret's, or the project whose page a value was pasted on. */

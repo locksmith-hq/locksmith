@@ -57,3 +57,48 @@ test("a project's page lists only its links, and the workspace page names each l
   expect(screen.getByText("Wi-Fi for the offsite")).toBeTruthy();
   expect(screen.getAllByText("Workspace").length).toBe(1);
 });
+
+test("a link can be made with no expiration and no view limit, after a warning", async () => {
+  const onMade = vi.fn();
+  render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} onMade={onMade} />);
+  expect(screen.queryByText("This link never expires")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "No expiration" }));
+  expect(screen.getByText("This link never expires")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "No view limit" }));
+  expect(screen.getByText(/any number of times, until you revoke it/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+  await screen.findByLabelText("Share link");
+  expect(onMade).toHaveBeenCalledWith(expect.objectContaining({ expires: null, maxViews: null }));
+  seed.shares.shift();
+});
+
+test("the view limit is a whole number from 1 to 999 and the expiration a time ahead", () => {
+  render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+  const create = screen.getByRole("button", { name: "Create link" }) as HTMLButtonElement;
+  const views = screen.getByLabelText("Maximum views");
+  fireEvent.change(views, { target: { value: "1000" } });
+  expect(screen.getByText("Enter a whole number from 1 to 999.")).toBeTruthy();
+  expect(create.disabled).toBe(true);
+  fireEvent.change(views, { target: { value: "250" } });
+  expect(create.disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "" } });
+  expect(screen.getByText("Pick a date and time.")).toBeTruthy();
+  expect(create.disabled).toBe(true);
+});
+
+test("a link with no limits is listed as such", () => {
+  seed.shares.unshift({
+    id: "shr_open",
+    label: "Lasting link",
+    by: "Tomer Levy",
+    project: "billing",
+    created: seed.shares[0]!.created,
+    expires: null,
+    views: 4,
+    maxViews: null,
+  });
+  render(<Sharing secrets={[]} project="billing" />);
+  expect(screen.getByText("No expiration")).toBeTruthy();
+  expect(screen.getByText("· No limit")).toBeTruthy();
+  seed.shares.shift();
+});

@@ -6781,9 +6781,9 @@ export interface components {
         NewShare: {
             /**
              * Format: int64
-             * @description 3600, 86400 or 604800.
+             * @description How long the link lives, in seconds: 60 to 157680000 (five years). `null`: no expiration.
              */
-            expires_in_seconds: number;
+            expires_in_seconds: number | null;
             /** @description What it is, for the list (at most 200 characters). Not shown to whoever opens the link. */
             label: string;
             /** @description The link key's X-Wing public half, base64 (1216 bytes). */
@@ -6792,9 +6792,9 @@ export interface components {
             lookup: string;
             /**
              * Format: int32
-             * @description How many times it can be opened, 1 to 100.
+             * @description How many times it can be opened, 1 to 999. `null`: no view limit.
              */
-            max_views: number;
+            max_views: number | null;
             pasted?: components["schemas"]["PastedValue"] | null;
             secret?: components["schemas"]["SharedSecret"] | null;
         };
@@ -7006,8 +7006,11 @@ export interface components {
         OpenedShare: {
             bind_ref: string;
             ciphertext: string;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description Null when the link has no expiration.
+             */
+            expires_at: string | null;
             label: string;
             /** @description What the envelope is bound to (opaque sealing data: base64url of 16 bytes each), and its version. */
             org_ref: string;
@@ -7015,9 +7018,9 @@ export interface components {
             version: number;
             /**
              * Format: int32
-             * @description Views left after this one.
+             * @description Views left after this one; null when the link has no view limit.
              */
-            views_left: number;
+            views_left: number | null;
             wrapped_dek: string;
         };
         Org: {
@@ -8149,8 +8152,11 @@ export interface components {
             created_by?: string | null;
             created_by_email?: string | null;
             environment_id?: string | null;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When the link stops opening; null when it has no expiration.
+             */
+            expires_at: string | null;
             id: string;
             /**
              * @description `secret` for a saved secret, `value` for a pasted value.
@@ -8159,8 +8165,11 @@ export interface components {
             kind: string;
             /** @description What it is, in the maker's words. */
             label: string;
-            /** Format: int32 */
-            max_views: number;
+            /**
+             * Format: int32
+             * @description How many times it can be opened; null when it has no view limit.
+             */
+            max_views: number | null;
             project_id?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;

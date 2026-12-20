@@ -400,6 +400,13 @@ pub(crate) fn utc(row: &PgRow, column: &str) -> sql::Result<OffsetDateTime> {
         .to_offset(UtcOffset::UTC))
 }
 
+/// A nullable `timestamptz` column, as [`utc`] does.
+pub(crate) fn utc_opt(row: &PgRow, column: &str) -> sql::Result<Option<OffsetDateTime>> {
+    Ok(row
+        .try_get::<Option<OffsetDateTime>, _>(column)?
+        .map(|t| t.to_offset(UtcOffset::UTC)))
+}
+
 /// A fetched optional row mapped through `map`: `404` when there is no row.
 pub(crate) fn one<T>(
     row: Option<PgRow>,

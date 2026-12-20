@@ -779,6 +779,33 @@ pub async fn get_limits(
     Ok(Json((&limits).into()))
 }
 
+/// Changes by authorized apps that wait for, or were given, a person's decision, newest first (the last 30 days, at
+/// most 200): the caller's own apps', or everyone's for an owner or admin. Deciding is a paid feature.
+#[utoipa::path(
+    get,
+    path = "/v1/mcp/call-approvals",
+    operation_id = "list_hub_call_approvals",
+    tag = "mcp",
+    summary = "List changes by apps authorized on the hub MCP that wait for approval",
+    responses(
+        (status = 200, description = "Approvals, newest first", body = crate::hub_approvals::CallApprovalList),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list_call_approvals(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<crate::hub_approvals::CallApprovalList>, ApiError> {
+    let items = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { crate::hub_approvals::list(c, &org).await })
+        })
+        .await?;
+    Ok(Json(crate::hub_approvals::CallApprovalList { items }))
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HubConnectionList {
     pub items: Vec<HubConnectionView>,

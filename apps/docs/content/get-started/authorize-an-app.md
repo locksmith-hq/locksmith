@@ -57,3 +57,18 @@ On the Team and Enterprise plans, an owner or admin can set the most any app may
 workspace, per area, with a separate limit for production environments, under **Connect AI tools › Limits**. The
 Authorize page then offers nothing above the limit, and every call an app makes is held to it, including what was
 authorized before the limit was set. In a production environment the lower of the two limits applies.
+
+## Changes that wait for approval (Enterprise)
+
+On the Enterprise plan, an owner or admin can have changes by apps wait until a user approves them: every change in a
+production environment, changes in the areas they choose (for example agent access), or both. Turn this on in the
+**Edit limits** dialog under **Connect AI tools › Limits**. Viewing never waits.
+
+When an app makes such a change, Locksmith doesn't run it. The app is told that the change waits for approval, with an
+id like `hap_…`, and the change shows under **Connect AI tools › Approvals**. The user who authorized the app, or an
+owner or admin, approves or denies it there. After an approval, the app makes the same call again (the same tool with
+the same arguments) within an hour, and it runs once. After a denial, the same call is refused for an hour. A change
+that nobody decides closes after a day.
+
+The approvals list shows the tool, the area, whether it is in production, and the call's arguments with anything that
+looks like a credential masked. It never shows a secret's value.

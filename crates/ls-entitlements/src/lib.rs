@@ -45,10 +45,13 @@ pub enum Feature {
     /// Workspace limits on what apps authorized on the hub MCP may be given, with a separate limit for
     /// production (Team).
     McpAppLimits,
+    /// Changes by authorized hub apps, in production or in chosen areas, wait for a person to approve them
+    /// (Enterprise).
+    McpChangeApprovals,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 21] = [
+    pub const ALL: [Feature; 22] = [
         Feature::Groups,
         Feature::Approvals,
         Feature::NotificationChannels,
@@ -70,6 +73,7 @@ impl Feature {
         Feature::CertificateAlerts,
         Feature::ExternalCertificateAuthority,
         Feature::McpAppLimits,
+        Feature::McpChangeApprovals,
     ];
 
     /// Stable wire name, used in plan rows, license files and error messages.
@@ -96,6 +100,7 @@ impl Feature {
             Feature::CertificateAlerts => "certificate_alerts",
             Feature::ExternalCertificateAuthority => "external_certificate_authority",
             Feature::McpAppLimits => "mcp_app_limits",
+            Feature::McpChangeApprovals => "mcp_change_approvals",
         }
     }
 

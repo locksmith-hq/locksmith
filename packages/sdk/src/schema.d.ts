@@ -2256,6 +2256,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp/call-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List changes by apps authorized on the hub MCP that wait for approval */
+        get: operations["list_hub_call_approvals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp/clients": {
         parameters: {
             query?: never;
@@ -4898,6 +4915,37 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        CallApprovalList: {
+            items: components["schemas"]["CallApprovalView"][];
+        };
+        /** @description One change waiting for, or given, a person's decision. */
+        CallApprovalView: {
+            area: string;
+            /** @description The app, as it registered itself; may be empty. */
+            client_name: string;
+            connection_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            decided_by: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description The approval (`hap_...` in the API). */
+            id: string;
+            /** @description The arguments' names and short values, credentials masked. Never the full arguments. */
+            preview: Record<string, never>;
+            /** @description The call acts in a production environment. */
+            production: boolean;
+            /** @description `open`, `approved`, `denied` or `expired` (open past its day). */
+            state: string;
+            tool: string;
+            /** @description An approved call was made again and ran. */
+            used: boolean;
+            user_email?: string | null;
+            /** @description The person who authorized the app; they, or an owner or admin, decide. */
+            user_id: string;
+        };
         /** @description What the person deciding sees of a held relay call. */
         CallPreview: {
             host: string;
@@ -6028,6 +6076,10 @@ export interface components {
         };
         /** @description The limits as the API shows them. */
         LimitsView: {
+            /** @description Areas whose changes wait for a person to approve them, anywhere (Enterprise). */
+            approve_areas: string[];
+            /** @description Changes in production wait for a person to approve them (Enterprise). */
+            approve_production: boolean;
             /** @description Area to the most it may reach; an area left out has no limit. */
             levels: Record<string, never>;
             /** @description The same in production environments. */
@@ -19067,6 +19119,71 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_hub_call_approvals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approvals, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallApprovalList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

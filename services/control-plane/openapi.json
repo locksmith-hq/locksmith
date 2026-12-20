@@ -2323,6 +2323,106 @@
         ],
         "type": "string"
       },
+      "CallApprovalList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallApprovalView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CallApprovalView": {
+        "description": "One change waiting for, or given, a person's decision.",
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "client_name": {
+            "description": "The app, as it registered itself; may be empty.",
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The approval (`hap_...` in the API).",
+            "type": "string"
+          },
+          "preview": {
+            "description": "The arguments' names and short values, credentials masked. Never the full arguments.",
+            "type": "object"
+          },
+          "production": {
+            "description": "The call acts in a production environment.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "`open`, `approved`, `denied` or `expired` (open past its day).",
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "used": {
+            "description": "An approved call was made again and ran.",
+            "type": "boolean"
+          },
+          "user_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "description": "The person who authorized the app; they, or an owner or admin, decide.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connection_id",
+          "client_name",
+          "user_id",
+          "tool",
+          "area",
+          "production",
+          "preview",
+          "state",
+          "created_at",
+          "expires_at",
+          "decided_by",
+          "decided_at",
+          "used"
+        ],
+        "type": "object"
+      },
       "CallPreview": {
         "additionalProperties": false,
         "description": "What the person deciding sees of a held relay call.",
@@ -5413,6 +5513,17 @@
       "LimitsView": {
         "description": "The limits as the API shows them.",
         "properties": {
+          "approve_areas": {
+            "description": "Areas whose changes wait for a person to approve them, anywhere (Enterprise).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "approve_production": {
+            "description": "Changes in production wait for a person to approve them (Enterprise).",
+            "type": "boolean"
+          },
           "levels": {
             "description": "Area to the most it may reach; an area left out has no limit.",
             "type": "object"
@@ -5424,7 +5535,9 @@
         },
         "required": [
           "levels",
-          "production_levels"
+          "production_levels",
+          "approve_production",
+          "approve_areas"
         ],
         "type": "object"
       },
@@ -27075,6 +27188,85 @@
           }
         ],
         "summary": "Set a tool's risk",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/call-approvals": {
+      "get": {
+        "operationId": "list_hub_call_approvals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallApprovalList"
+                }
+              }
+            },
+            "description": "Approvals, newest first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List changes by apps authorized on the hub MCP that wait for approval",
         "tags": [
           "mcp"
         ]

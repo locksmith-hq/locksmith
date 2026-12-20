@@ -559,6 +559,35 @@ pub fn mcp_connection(kind: Code, actor: Actor, org_id: Uuid, connection_id: Uui
     )
 }
 
+/// A change by an authorized hub app that waits for a person (`mcp.call_held`), or their decision
+/// (`mcp.call_approved`, `mcp.call_denied`): the org, the approval's id as `request_id`, the connection and the tool.
+/// Never the call's arguments.
+pub fn mcp_call_approval(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    approval_id: Uuid,
+    connection_id: Uuid,
+    tool: &str,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, approval_id)
+            .id(attr::CONNECTION_ID, connection_id)
+            .code(
+                attr::TOOL,
+                ls_mcp_server::access::HUB_TOOL_ACCESS
+                    .iter()
+                    .find(|(n, _, _)| *n == tool)
+                    .and_then(|(n, _, _)| Code::try_new(n).ok())
+                    .unwrap_or(Code::new("unknown")),
+            ),
+    )
+}
+
 /// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
 pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
     mcp_server_needs_attention(actor, org_id, server_id, "disconnected")

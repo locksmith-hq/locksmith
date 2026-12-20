@@ -101,6 +101,9 @@ pub struct AgentScopeGrant {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
+    /// Limits on this grant (agent data model v2, V5); `null` for none.
+    #[schema(value_type = Option<ls_agent_token::limits::Limits>, required = true)]
+    pub limits: Option<ls_agent_token::limits::Limits>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -130,7 +133,8 @@ pub struct ScopeGrantFilter {
 
 const SCOPE_COLS: &str = "id, agent_id, project_id, environment_id, includes_restricted, expires_at, \
                           (expires_at IS NULL OR expires_at > now()) AS active, reason, created_by, created_at, \
-                          (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id";
+                          (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id, \
+                          limits::text AS limits";
 
 fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
     let expires: Option<OffsetDateTime> = r.try_get("expires_at")?;
@@ -145,6 +149,7 @@ fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
         reason: r.try_get("reason")?,
         created_by: r.try_get("created_by_public_id")?,
         created_at: utc(r, "created_at")?,
+        limits: agents::limits_from_row(r)?,
     })
 }
 

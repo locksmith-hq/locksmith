@@ -25,7 +25,7 @@ use crate::auth::AgentIdentity;
 use crate::config::Binding;
 use crate::decrypt::{DecryptError, MaterialError};
 use crate::egress::{self, EgressError};
-use crate::grants::allows_relay;
+use crate::grants::allows_unlimited_relay;
 use crate::relay::{Relay, error};
 
 /// What a Git operation does to the repository; a grant for one does not allow the other.
@@ -577,7 +577,7 @@ async fn handle(
     let now = time::OffsetDateTime::now_utc();
     let selected = select(
         &relay.bindings().git_bindings,
-        |id| allows_relay(&grants, id, now),
+        |id| allows_unlimited_relay(&grants, id, now),
         host,
         rest,
         query.as_deref(),

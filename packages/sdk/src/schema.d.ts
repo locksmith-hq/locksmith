@@ -1070,6 +1070,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent_id}/grants/{grant_id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit what an agent can do with one grant
+         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
+         */
+        put: operations["set_agent_grant_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit what an agent can do
+         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
+         */
+        put: operations["set_agent_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/announcements": {
         parameters: {
             query?: never;
@@ -3713,6 +3753,11 @@ export interface components {
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
             /**
+             * @description How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
+             *     agent, whichever key the agent reaches, and the grant's by grant.
+             */
+            agent_docs: number;
+            /**
              * Format: int32
              * @description The secret's newest version, so an agent can relay without naming one; `null` when the
              *     secret has no version yet.
@@ -3727,6 +3772,11 @@ export interface components {
             expires_at?: string | null;
             /** Format: uuid */
             grant_id: string;
+            /**
+             * @description Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+             *     grant's, each present only when set. The gateway checks each and the strictest decides.
+             */
+            limits: components["schemas"]["AgentLimits"][];
             mode: components["schemas"]["GrantMode"];
             /** @description The secret's project and environment, by name, so two keys with one name can be told apart. */
             project_name: string;
@@ -3756,6 +3806,7 @@ export interface components {
              * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
              */
             last_used_at?: string | null;
+            limits: components["schemas"]["AgentLimits"] | null;
             name: string;
             /** @description The user a `user` agent acts for; `null` for the other kinds. */
             owner_user_id?: string | null;
@@ -3824,6 +3875,7 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             id: string;
+            limits: components["schemas"]["AgentLimits"] | null;
             mode: components["schemas"]["GrantMode"];
             scope?: components["schemas"]["GrantScope"] | null;
             secret_id: string;
@@ -3840,6 +3892,15 @@ export interface components {
          * @enum {string}
          */
         AgentKind: "user" | "service" | "platform";
+        /** @description A limits document. */
+        AgentLimits: {
+            rules: components["schemas"]["LimitRule"][];
+            /**
+             * Format: int32
+             * @description Always 1.
+             */
+            v: number;
+        };
         /** @description What an agent gets on every server, by slug. */
         AgentMcpAccess: {
             agent_id: string;
@@ -3911,6 +3972,7 @@ export interface components {
             id: string;
             /** @description Restricted secrets are included (the giver managed the project); otherwise they are left out. */
             includes_restricted: boolean;
+            limits: components["schemas"]["AgentLimits"] | null;
             project_id: string;
             reason: string;
         };
@@ -4750,6 +4812,12 @@ export interface components {
              */
             unchanged: number;
         };
+        /** @description What a grant's limits answer: its id and the limits now on it. */
+        GrantLimits: {
+            agent_id: string;
+            grant_id: string;
+            limits: components["schemas"]["AgentLimits"] | null;
+        };
         /**
          * @description The most a project admin may give their own project on a server.
          * @enum {string}
@@ -5176,6 +5244,33 @@ export interface components {
          * @enum {string}
          */
         Level: "info" | "action" | "urgent";
+        /**
+         * @description What a matching rule does with the call.
+         * @enum {string}
+         */
+        LimitEffect: "allow" | "approve" | "deny";
+        /**
+         * @description The window of a rate limit.
+         * @enum {string}
+         */
+        LimitPer: "second" | "minute" | "hour";
+        /** @description At most `max` matching calls per window. */
+        LimitRate: {
+            /** Format: int32 */
+            max: number;
+            per: components["schemas"]["LimitPer"];
+        };
+        /** @description One rule. */
+        LimitRule: {
+            effect: components["schemas"]["LimitEffect"];
+            /** @description Upstream hosts: a name, or `*.` and a name for its subdomains. Empty: any. */
+            hosts?: string[];
+            /** @description HTTP methods, upper case. Empty: any. */
+            methods?: string[];
+            /** @description Paths: start with `/`, may end in `*`. Empty: any. */
+            paths?: string[];
+            rate?: components["schemas"]["LimitRate"] | null;
+        };
         /** @description One entry per limit key. Null is unlimited. */
         Limits: {
             /** Format: int64 */
@@ -6625,6 +6720,7 @@ export interface components {
                  * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
                  */
                 last_used_at?: string | null;
+                limits: components["schemas"]["AgentLimits"] | null;
                 name: string;
                 /** @description The user a `user` agent acts for; `null` for the other kinds. */
                 owner_user_id?: string | null;
@@ -6642,6 +6738,7 @@ export interface components {
                 /** Format: date-time */
                 expires_at?: string | null;
                 id: string;
+                limits: components["schemas"]["AgentLimits"] | null;
                 mode: components["schemas"]["GrantMode"];
                 scope?: components["schemas"]["GrantScope"] | null;
                 secret_id: string;
@@ -7586,6 +7683,10 @@ export interface components {
             kind: string;
             /** @description The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone. */
             slug: string;
+        };
+        /** @description Limits to set; `null` takes them off. */
+        SetLimits: {
+            limits?: components["schemas"]["AgentLimits"] | null;
         };
         /** @description The token from the setup link. It travels in the body, never a query string. No `Debug`. */
         SetupClaim: {
@@ -12512,6 +12613,188 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_grant_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLimits"];
+            };
+        };
+        responses: {
+            /** @description The grant's limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantLimits"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLimits"];
+            };
+        };
+        responses: {
+            /** @description The agent with its limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Missing or invalid org binding */
             401: {

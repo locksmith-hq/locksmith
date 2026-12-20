@@ -23,6 +23,18 @@ describe("console client", () => {
     expect((f.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ authorization: "Bearer tok" });
   });
 
+  it("puts an agent's limits, and takes them off with null", async () => {
+    const f = stub(json({ id: "agt_1", limits: null }), json({ id: "agt_1", limits: null }));
+    const c = createClient("org", "http://x", () => "tok");
+    const limits = { v: 1, rules: [{ methods: ["GET"], effect: "allow" as const }] };
+    await c.setAgentLimits("agt_1", limits);
+    await c.setAgentLimits("agt_1", null);
+    expect(f.mock.calls[0]![0]).toBe("http://x/v1/agents/agt_1/limits");
+    const sent = (i: number) => JSON.parse(String((f.mock.calls[i]![1] as RequestInit).body));
+    expect(sent(0)).toEqual({ limits });
+    expect(sent(1)).toEqual({ limits: null });
+  });
+
   it("sends audit filters as comma-separated query values and leaves empty ones out", async () => {
     const f = stub(json({ items: [] }));
     await createClient("org", "http://x", () => "tok").listAuditEvents({

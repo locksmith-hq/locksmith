@@ -28,6 +28,7 @@ import {
   type KmsKey,
   type KmsKeyUpdate,
   type KmsKeyVersion,
+  type Limits,
   type ConnectionUpdate,
   type NewConnection,
   type NewSync,
@@ -1293,6 +1294,10 @@ export const remote = {
   async blockAgent(name: string, end: { until: string } | { duration: "indefinite" }) {
     return api!.blockAgent(id("agent", name), end);
   },
+  /** Puts limits on what an agent may call, or takes them off with `null`; answers the limits now on it. */
+  async setAgentLimits(name: string, limits: Limits | null) {
+    return (await api!.setAgentLimits(id("agent", name), limits)).limits;
+  },
   /** Ends an agent's block now. */
   async unblockAgent(name: string) {
     return api!.unblockAgent(id("agent", name));
@@ -1875,6 +1880,7 @@ export async function load(
         enrolled: secs(a.created_at),
         // Before its first call through the gateway, the last change to the agent.
         lastSeen: secs(seen ?? a.updated_at),
+        limits: a.limits,
         ...(p ? { profile: p } : {}),
       };
     }),

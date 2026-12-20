@@ -157,6 +157,7 @@ import {
   type Block,
   type BlockEnd,
 } from "./AgentBlock";
+import { AgentLimits } from "./AgentLimits";
 import { KebabButton } from "@locksmith-hq/ui/kebab-button";
 import {
   DropdownMenu,
@@ -4614,6 +4615,20 @@ export function Agents({ db }: { db: Db }) {
                   )}
                 </dl>
                 <AgentGrants db={db} agent={a.name} />
+                <AgentLimits
+                  agent={agentTitle(a.name, a)}
+                  limits={a.limits}
+                  onSave={async (limits) => {
+                    const now = await send((r) => r.setAgentLimits(a.name, limits));
+                    const next = now === undefined ? limits : now;
+                    db.setAgents((as) => as.map((x) => (x.name === a.name ? { ...x, limits: next } : x)));
+                    db.say(
+                      next
+                        ? `Limits saved for ${agentTitle(a.name, a)}`
+                        : `Limits removed from ${agentTitle(a.name, a)}`,
+                    );
+                  }}
+                />
                 <AgentSessions db={db} agent={a.name} />
                 <AgentMcpAccessSection agent={a.name} />
               </SheetBody>

@@ -81,7 +81,7 @@ pub mod skills;
 use crate::app::AppState;
 use crate::auth::AgentIdentity;
 use crate::config::{McpGate, McpUpstream};
-use crate::grants::allows_relay;
+use crate::grants::allows_unlimited_relay;
 use crate::mcp_endpoint::{admit, blocked, unauthorized};
 use crate::relay::{Relay, error};
 use crate::ttl::{MAX_CACHE_TTL, TtlCell};
@@ -124,7 +124,7 @@ pub(crate) async fn admits(
     now: OffsetDateTime,
 ) -> bool {
     let gated = match upstream.gate() {
-        McpGate::Grant(secret) => allows_relay(grants, secret, now),
+        McpGate::Grant(secret) => allows_unlimited_relay(grants, secret, now),
         McpGate::Rules => true,
         McpGate::Closed => false,
     };
@@ -255,7 +255,7 @@ async fn serve(
     let upstream = name
         .and_then(|n| upstreams.by_name.get(n))
         .filter(|u| match u.gate {
-            McpGate::Grant(secret) => allows_relay(&grants, secret, now),
+            McpGate::Grant(secret) => allows_unlimited_relay(&grants, secret, now),
             McpGate::Rules => true,
             McpGate::Closed => false,
         });

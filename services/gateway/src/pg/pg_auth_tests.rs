@@ -70,6 +70,8 @@ fn grant(secret_id: Uuid) -> Grant {
         mode: "relay".to_owned(),
         expires_at: None,
         current_version: None,
+        limits: Vec::new(),
+        agent_docs: 0,
         scope: None,
     }
 }

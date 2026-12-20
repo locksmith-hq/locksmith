@@ -224,6 +224,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(grant_batch::list_scopes))
         .routes(routes!(grant_batch::revoke_scope))
         .routes(routes!(agents::delete_grant))
+        .routes(routes!(agents::set_agent_limits))
+        .routes(routes!(agents::set_grant_limits))
         .routes(routes!(agents::mint_token))
         .routes(routes!(agents::jwks))
         .routes(routes!(

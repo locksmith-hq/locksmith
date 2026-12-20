@@ -950,7 +950,6 @@ async fn run(
     if !allows_relay(&grants, req.secret_id, now) {
         return Err(no_grant());
     }
-
     // 4. Binding and origin: refused before any fetch or unwrap. In the shared gateway a secret
     // with no binding of any kind gets a candidate from the request's `https` origin, pinned
     // after the attempt event (GW-2).
@@ -986,6 +985,36 @@ async fn run(
             })?;
         versions.push((id, newest));
     }
+    // 4c. The limits on the grants of every secret the call uses, and on their agent (agent data model v2, V5):
+    // method, host and path, before any DNS, fetch or unwrap. Checked after the binding, so a call the binding
+    // refuses doesn't use up a rate.
+    let mut used = binding.secret_ids();
+    if !used.contains(&req.secret_id) {
+        used.push(req.secret_id);
+    }
+    if let Some(refused) = crate::grants::limit_refusal(
+        crate::grants::limit_counter(),
+        agent_id,
+        &grants,
+        &used,
+        now,
+        ls_agent_token::limits::Call {
+            method: req.method.as_str(),
+            host: req.url.host_str().unwrap_or(""),
+            path: req.url.path(),
+        },
+    ) {
+        tracing::info!(
+            reason = refused.as_str(),
+            "relay refused by the grant's limits"
+        );
+        let status = match refused {
+            crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            _ => StatusCode::FORBIDDEN,
+        };
+        return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+    }
+
     drop(grants);
     // 5. Address guard (resolves once; the client is pinned to the result). The install's
     // internal hosts are reachable through a binding someone saved, never through a first-use pin:
@@ -1524,6 +1553,8 @@ mod tests {
             scope: None,
             expires_at,
             current_version: Some(1),
+            limits: Vec::new(),
+            agent_docs: 0,
         }
     }
 
@@ -2879,6 +2910,57 @@ mod tests {
             [(EventKind::Denied(Outcome::GrantsUnavailable), AGENT)]
         );
         assert!(ev[0].host.is_none());
+    }
+
+    /// Agent data model v2, V5: the limits on a grant and its agent are checked before any decrypt. A denied method,
+    /// a call that waits for approval and a used-up rate are refused with their own reason; an allowed call relays.
+    #[tokio::test]
+    async fn limits_refuse_before_any_decrypt_call() {
+        let h = harness(Setup::default()).await;
+        let limits: Vec<ls_agent_token::limits::Limits> = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [
+                {"methods": ["GET"], "paths": ["/ok*"], "effect": "allow", "rate": {"max": 1, "per": "hour"}},
+                {"methods": ["POST"], "effect": "approve"},
+            ]},
+        ]))
+        .unwrap();
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = limits;
+        h.grants.set(AGENT, vec![g]);
+        let reason = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
+        // No rule matches: denied.
+        let (status, raw) = h.relay_get(SECRET, &format!("{}/other", h.origin())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(
+            reason(&raw).contains("\"limit_denied\""),
+            "{}",
+            reason(&raw)
+        );
+        // A rule wants approval.
+        let (status, raw) = h
+            .call(
+                Some(h.token.as_str()),
+                serde_json::json!({"secret_id": SECRET, "version": 1, "method": "POST",
+                                   "url": format!("{}/ok", h.origin())}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(
+            reason(&raw).contains("\"approval_required\""),
+            "{}",
+            reason(&raw)
+        );
+        assert_eq!(h.kms_calls().await, 0, "no KMS decrypt call");
+        // The first allowed call goes through to the upstream's 404; the second is over the rate.
+        let (status, _) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, raw) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            reason(&raw).contains("\"rate_limited\""),
+            "{}",
+            reason(&raw)
+        );
     }
 
     /// Spec "No grant" / "Caller without a grant": `403`, no material fetch, no KMS decrypt, no

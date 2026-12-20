@@ -1,5 +1,5 @@
 // Sample data for the console. Nothing here is read from a control plane.
-import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
+import type { AgentProfile, Limits, WorkspaceHold } from "@locksmith/control-plane-client";
 import type { IconName } from "./kit";
 import { NOW } from "./time";
 
@@ -138,6 +138,8 @@ export interface Agent {
   profile?: AgentProfile;
   /** Set while it is blocked on sample data; a connected agent's block is in its profile. */
   block?: { until: string | null } | null;
+  /** Rules on what it may call through the gateway; unset or null when it has none. */
+  limits?: Limits | null;
 }
 export interface Session {
   id: string;

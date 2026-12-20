@@ -597,6 +597,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "project_restored_notifications",
         include_str!("../migrations/0119_project_restored_notifications.sql"),
     ),
+    (
+        120,
+        "org_created_by",
+        include_str!("../migrations/0120_org_created_by.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

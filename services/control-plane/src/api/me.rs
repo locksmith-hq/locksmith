@@ -143,6 +143,12 @@ pub struct Me {
     /// The terms of service and whether the user accepted them; null on an install without terms.
     #[schema(required = true)]
     pub terms: Option<TermsState>,
+    /// Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace
+    /// joined by invite never counts.
+    pub workspaces_created: u32,
+    /// The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.
+    #[schema(required = true)]
+    pub max_created_workspaces: Option<u32>,
     /// The issuer that vouched for the user (its URL).
     pub issuer: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -327,6 +333,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
     let (
         (public_id, email, email_verified, display_name, avatar, time_zone, created_at, accepted),
         sign_in_methods,
+        workspaces_created,
     ) = state
         .db()
         .with_login(&issuer, &subject, None, move |c| {
@@ -373,7 +380,8 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
                 }
                 let row = profile_row(c, user_id).await?;
                 let ways = sign_in_ways(c, user_id, &issuer_now, &subject_now).await?;
-                Ok::<_, ApiError>((row, ways))
+                let created = super::orgs::created_count(c, user_id).await?;
+                Ok::<_, ApiError>((row, ways, created))
             })
         })
         .await?;
@@ -410,6 +418,8 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
         sign_in_methods,
         single_sign_on_workspace,
         ask_every_sign_in: email_code_on,
+        workspaces_created: u32::try_from(workspaces_created).unwrap_or(u32::MAX),
+        max_created_workspaces: state.max_owned_workspaces(),
         terms: state.terms().map(|t| TermsState {
             version: t.version.clone(),
             url: t.url.clone(),

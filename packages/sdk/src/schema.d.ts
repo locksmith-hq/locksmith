@@ -6001,6 +6001,11 @@ export interface components {
             issuer: string;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
+            /**
+             * Format: int32
+             * @description The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.
+             */
+            max_created_workspaces: number | null;
             /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
             sign_in_methods: components["schemas"]["SignInWay"][];
             /**
@@ -6016,6 +6021,12 @@ export interface components {
             time_zone: string | null;
             /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
+            /**
+             * Format: int32
+             * @description Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace
+             *     joined by invite never counts.
+             */
+            workspaces_created: number;
         };
         /** @description One member of the bound org. `email` is null for an identity whose issuer gave none. */
         Member: {

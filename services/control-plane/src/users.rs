@@ -442,6 +442,12 @@ async fn resolve_in_tx(
     .bind(link_by_email)
     .fetch_one(&mut *c)
     .await?;
+    // The user created this workspace (migration 0120): it counts toward the workspaces they may create.
+    sql::query("UPDATE orgs SET created_by = $1 WHERE id = $2")
+        .bind(user_id)
+        .bind(org_id)
+        .execute(&mut *c)
+        .await?;
     // The `users_first_identity` trigger added the identity; say how it signed in.
     sql::query("UPDATE user_identities SET provider = $3 WHERE issuer = $1 AND subject = $2")
         .bind(issuer)

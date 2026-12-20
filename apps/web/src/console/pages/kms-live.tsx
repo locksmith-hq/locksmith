@@ -16,8 +16,8 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { AuditEvent, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { AuditEvent, KmsDefaults, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
@@ -37,7 +37,7 @@ import {
   type PageProps,
 } from "../kit";
 import { agentNames, refName, send } from "../live";
-import { projects } from "../data";
+import { projects, viewer } from "../data";
 import { useScope } from "../scope";
 import {
   DEFAULT_SPEC,
@@ -100,6 +100,13 @@ const ROTATIONS: [number, string][] = [
   [0, "Manual only"],
 ];
 const WAITS = [7, 14, 30];
+/** The rotation choices, with a schedule outside them (set through the API) added so it shows as it is. */
+const rotationsWith = (n: number | null | undefined): [number, string][] =>
+  ROTATIONS.some(([x]) => x === (n ?? 0)) ? ROTATIONS : [...ROTATIONS, [n!, every(n)]];
+/** What a workspace that never changed its KMS defaults has (the API's own defaults). */
+const FALLBACK_DEFAULTS: KmsDefaults = { rotation_days: 90, deletion_days: 30 };
+/** Only workspace owners and admins change the KMS defaults. */
+const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const keyHref = (id: string) => `#/app/keys/keys/${encodeURIComponent(id)}`;
 const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
@@ -182,6 +189,18 @@ function useUsage() {
     );
   }, []);
   return usage;
+}
+
+/** The workspace's KMS defaults; until they are read (or when they cannot be), the API's own defaults. */
+function useDefaults() {
+  const [d, setD] = useState<KmsDefaults | null>(null);
+  useEffect(() => {
+    send((r) => r.kmsDefaults()).then(
+      (x) => setD(x ?? FALLBACK_DEFAULTS),
+      () => setD(FALLBACK_DEFAULTS),
+    );
+  }, []);
+  return d;
 }
 
 /**
@@ -287,6 +306,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   };
   const usage = useUsage();
   const uses = useUses();
+  const defaults = useDefaults();
   const f = useListFilter();
   const all = keys.map(viewOf);
   const shown = filterKeys(all, f.q, f.picks, NOW);
@@ -322,13 +342,18 @@ export function LiveKeys({ say, sub }: PageProps) {
     const fd = new FormData(ev.currentTarget);
     const name = String(fd.get("name") ?? "").trim();
     const project = String(fd.get("project") ?? projectNames[0] ?? "");
-    const rotation = Number(fd.get("rotation")) || null;
+    // 0 is "Manual only": sent as is, since a key made without a rotation takes the workspace's default. Before the
+    // defaults are read the field is not shown, and the key takes the default.
+    const picked = fd.get("rotation");
+    const rotation = picked === null ? undefined : Number(picked) || 0;
     if (!NAME.test(name))
       return setErr("Use 1 to 100 letters, numbers, dots, dashes or underscores, starting with a letter or number.");
     if (!project) return setErr("Create a project first: every key belongs to one.");
     setBusy(true);
     setErr("");
-    send((r) => r.createKmsKey(project, { name, spec, ...(rotation ? { rotation_days: rotation } : {}) })).then(
+    send((r) =>
+      r.createKmsKey(project, { name, spec, ...(rotation === undefined ? {} : { rotation_days: rotation }) }),
+    ).then(
       (k) => {
         setBusy(false);
         if (!k) return;
@@ -436,13 +461,18 @@ export function LiveKeys({ say, sub }: PageProps) {
               </Field>
               <Field>
                 <FieldLabel>Rotation</FieldLabel>
-                <Dropdown name="rotation" aria-label="Rotation" defaultValue="90">
-                  {ROTATIONS.map(([n, t]) => (
-                    <Option key={n} value={String(n)}>
-                      {t}
-                    </Option>
-                  ))}
-                </Dropdown>
+                {/* Shown once the defaults are read, so a pick made early is never replaced by them. */}
+                {defaults ? (
+                  <Dropdown name="rotation" aria-label="Rotation" defaultValue={String(defaults.rotation_days ?? 0)}>
+                    {rotationsWith(defaults.rotation_days).map(([n, t]) => (
+                      <Option key={n} value={String(n)}>
+                        {t}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                ) : (
+                  <span className="set-fixed">The workspace&apos;s default</span>
+                )}
               </Field>
               {err && (
                 <p className="kms-warn" role="alert">
@@ -519,8 +549,14 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState("");
   const [asking, setAsking] = useState<"delete" | number | null>(null);
-  const [wait, setWait] = useState("30");
+  const [wait, setWait] = useState(String(FALLBACK_DEFAULTS.deletion_days));
   const [tab, setTab] = useState("overview");
+  const defaults = useDefaults();
+  const waitPicked = useRef(false);
+  // The deletion wait starts at the workspace's default, unless one was picked before it was read.
+  useEffect(() => {
+    if (defaults && !waitPicked.current) setWait(String(defaults.deletion_days));
+  }, [defaults]);
   const uses = useUses();
   const log = useKmsLog();
 
@@ -577,9 +613,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const pending = k.state === "pending_deletion";
   const primary = versions.find((x) => x.version === k.primary_version);
   const sorted = [...versions].sort((x, y) => y.version - x.version);
-  const rotations = ROTATIONS.some(([n]) => n === (k.rotation_days ?? 0))
-    ? ROTATIONS
-    : [...ROTATIONS, [k.rotation_days!, every(k.rotation_days)] as [number, string]];
+  const rotations = rotationsWith(k.rotation_days);
   const agents = [...new Set([...agentNames(), ...grants.map((g) => g.agent)])].sort();
   const users = grants.filter((g) => g.operations.length).length;
   const { rows: logRows, links } = logOf(log.events, [k]);
@@ -825,7 +859,10 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                   <Sel
                     label="Wait before deletion"
                     value={wait}
-                    onChange={setWait}
+                    onChange={(x) => {
+                      waitPicked.current = true;
+                      setWait(x);
+                    }}
                     options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
                   />
                 </span>
@@ -1333,30 +1370,97 @@ export function LiveActivity(_: PageProps) {
 }
 
 /**
- * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key, and this page
- * says so. What the plan allows and what the workspace used is on Plan and billing.
+ * The workspace's KMS defaults: the rotation a new key starts with and how long a scheduled deletion waits. Each key
+ * keeps its own afterwards. Owners and admins change them; others see them. Plan usage is on Plan and billing.
  */
-export function LiveSettings(_: PageProps) {
+export function LiveSettings({ say }: PageProps) {
   const usage = useUsage();
+  const saved = useDefaults();
+  const [draft, setDraft] = useState<KmsDefaults | null>(null);
+  const [now, setNow] = useState<KmsDefaults | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const base = now ?? saved;
+  const s = draft ?? base;
+  const canEdit = workspaceAdmin();
+  const changed = !!(s && base) && (s.rotation_days !== base.rotation_days || s.deletion_days !== base.deletion_days);
+  const save = (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (!s) return;
+    setBusy(true);
+    setErr("");
+    send((r) => r.setKmsDefaults({ rotation_days: s.rotation_days ?? 0, deletion_days: s.deletion_days })).then(
+      (d) => {
+        setBusy(false);
+        setNow(d ?? s);
+        setDraft(null);
+        say("Saved the KMS defaults");
+      },
+      (e: Error) => {
+        setBusy(false);
+        setErr(e.message);
+      },
+    );
+  };
   return (
-    <section className="kms-page kms-stack">
+    <form className="settings kms-page kms-stack" onSubmit={save}>
       <Head title="Settings" />
       <UsageNote usage={usage} />
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
-        <h2 id="kms-rules">Rotation and deletion</h2>
+      {err && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{err}</AlertDescription>
+        </Alert>
+      )}
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">
+        <h2 id="kms-keys">New keys</h2>
         <SettingRow
-          title="Rotation"
-          about="Set on each key: a schedule of days, or manual only. Locksmith rotates on schedule."
+          title="Default rotation"
+          about="The rotation a new key starts with. You can change it on each key. Rotating adds a new version; older versions still open data they protected."
         >
-          <span className="set-fixed">Per key</span>
+          {s ? (
+            <Sel
+              label="Default rotation"
+              value={String(s.rotation_days ?? 0)}
+              onChange={(x) => setDraft({ ...s, rotation_days: Number(x) || null })}
+              options={rotationsWith(s.rotation_days).map(([n, t]) => [String(n), t])}
+              disabled={!canEdit || busy}
+            />
+          ) : (
+            <span className="set-fixed">…</span>
+          )}
         </SettingRow>
         <SettingRow
-          title="Wait before a deletion takes effect"
-          about="Chosen when you schedule a deletion, 7 to 30 days. The key is disabled meanwhile and you can cancel."
+          title="Default deletion wait"
+          about="How long a key scheduled for deletion waits. It is disabled meanwhile and the deletion can be cancelled. After that, data it protects cannot be read."
         >
-          <span className="set-fixed">7 to 30 days</span>
+          {s ? (
+            <Sel
+              label="Default deletion wait"
+              value={String(s.deletion_days)}
+              onChange={(x) => setDraft({ ...s, deletion_days: Number(x) })}
+              options={(WAITS.includes(s.deletion_days)
+                ? WAITS
+                : [...WAITS, s.deletion_days].sort((x, y) => x - y)
+              ).map((n): [string, string] => [String(n), days(n)])}
+              disabled={!canEdit || busy}
+            />
+          ) : (
+            <span className="set-fixed">…</span>
+          )}
         </SettingRow>
+        {!canEdit && <p className="text-muted-foreground">Only workspace owners and admins change these.</p>}
       </Card>
-    </section>
+      {changed && (
+        <div className="savebar" role="status">
+          <span>You have unsaved changes.</span>
+          <Button variant="ghost" type="button" disabled={busy} onClick={() => setDraft(null)}>
+            Discard
+          </Button>
+          <Button type="submit" disabled={busy}>
+            Save changes
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }

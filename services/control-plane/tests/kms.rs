@@ -978,3 +978,100 @@ async fn any_hold_that_stops_key_operations_refuses_them() {
         1
     );
 }
+
+/// The workspace's defaults: a new key without `rotation_days` takes the default rotation, a deletion without
+/// `waiting_days` the default wait; only owners and admins change them, and a change is on the ledger.
+#[tokio::test]
+async fn workspace_defaults_shape_new_keys_and_deletions() {
+    let t = start().await;
+    let dev = || t.w.anonymous().dev(t.org);
+
+    let d = dev().get("/v1/kms/defaults").await.expect(StatusCode::OK);
+    assert_eq!(d.body, json!({ "rotation_days": 90, "deletion_days": 30 }));
+    let (_, first) = create(&t, "first", "aes-256-gcm").await;
+    assert_eq!(first["rotation_days"], json!(90));
+
+    // Out of range is refused and changes nothing.
+    dev()
+        .put("/v1/kms/defaults", json!({ "rotation_days": 4000 }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    dev()
+        .put("/v1/kms/defaults", json!({ "deletion_days": 3 }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+
+    let set = dev()
+        .put(
+            "/v1/kms/defaults",
+            json!({ "rotation_days": 0, "deletion_days": 7 }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        set.body,
+        json!({ "rotation_days": null, "deletion_days": 7 })
+    );
+    // A field left out keeps its value.
+    let kept = dev()
+        .put("/v1/kms/defaults", json!({ "rotation_days": 180 }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        kept.body,
+        json!({ "rotation_days": 180, "deletion_days": 7 })
+    );
+
+    let (key, second) = create(&t, "second", "aes-256-gcm").await;
+    assert_eq!(second["rotation_days"], json!(180));
+    // The request still decides when it says: 0 is manual only.
+    let manual = dev()
+        .post(
+            "/v1/kms/keys",
+            json!({ "project_id": t.project, "name": "manual", "rotation_days": 0 }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert!(manual.body["rotation_days"].is_null());
+    assert!(manual.body["next_rotation_at"].is_null());
+
+    // The deletion waits the default 7 days.
+    dev()
+        .post(&format!("/v1/kms/keys/{key}/deletion"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let mut c = t.w.pg.admin().await;
+    let wait: f64 = sql::query_scalar(
+        "SELECT (extract(epoch FROM deletion_at - now()) / 86400)::float8 FROM kms_keys WHERE id = $1",
+    )
+    .bind(key)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!((6.9..=7.0).contains(&wait), "{wait}");
+
+    // A member reads the defaults but does not change them.
+    let mia = t.w.person("mia").await;
+    t.w.plant(t.org, mia.id, "member").await;
+    let as_mia = || t.w.as_("mia").org(t.org);
+    as_mia()
+        .get("/v1/kms/defaults")
+        .await
+        .expect(StatusCode::OK);
+    as_mia()
+        .put("/v1/kms/defaults", json!({ "rotation_days": 30 }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let changes: Vec<_> =
+        t.w.ledger(t.org)
+            .await
+            .into_iter()
+            .filter(|(k, ..)| k == "kms.defaults_changed")
+            .collect();
+    assert_eq!(
+        changes.len(),
+        2,
+        "one entry per change that changed something"
+    );
+}

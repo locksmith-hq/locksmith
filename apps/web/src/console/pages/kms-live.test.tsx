@@ -68,6 +68,11 @@ const fake = {
     next: null,
   })),
   kmsUsage: vi.fn(async () => usage),
+  kmsDefaults: vi.fn(async () => ({ rotation_days: 90 as number | null, deletion_days: 30 })),
+  setKmsDefaults: vi.fn(async (body: { rotation_days?: number; deletion_days?: number }) => ({
+    rotation_days: body.rotation_days || null,
+    deletion_days: body.deletion_days ?? 30,
+  })),
 };
 
 vi.mock("../live", () => ({
@@ -217,11 +222,35 @@ test("activity reads the ledger's KMS events, refusals with their reason", async
   expect(fake.kmsEvents).toHaveBeenCalledWith(null);
 });
 
-test("settings leave the plan's KMS usage to Plan and billing", async () => {
-  render(<LiveSettings say={vi.fn()} />);
-  expect(await screen.findByRole("region", { name: "Rotation and deletion" })).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Plan usage" })).toBeNull();
+test("settings change the workspace's KMS defaults, and plan usage is not there", async () => {
+  const say = vi.fn();
+  render(<LiveSettings say={say} />);
+  const rotation = await screen.findByRole("combobox", { name: "Default rotation" });
+  expect(rotation.textContent).toContain("Every 90 days");
+  expect(screen.getByRole("combobox", { name: "Default deletion wait" }).textContent).toContain("30 days");
+  expect(screen.queryByText("Plan usage")).toBeNull();
   expect(screen.queryByRole("meter", { name: "Operations this month" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  fireEvent.click(rotation);
+  fireEvent.click(await screen.findByRole("option", { name: "Manual only" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Saved the KMS defaults"));
+  expect(fake.setKmsDefaults).toHaveBeenCalledWith({ rotation_days: 0, deletion_days: 30 });
+  expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+});
+
+test("a new key starts with the workspace's default rotation", async () => {
+  fake.kmsDefaults.mockResolvedValueOnce({ rotation_days: null, deletion_days: 14 });
+  fake.createKmsKey.mockClear();
+  const say = vi.fn();
+  render(<LiveKeys say={say} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Create key/ }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Rotation" }).textContent).toContain("Manual only"));
+  fireEvent.change(screen.getByPlaceholderText("order-data"), { target: { value: "manual" } });
+  fireEvent.submit(screen.getByRole("form", { name: "Create key" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Created manual"));
+  // Manual only is sent as 0: a key made without a rotation would take the workspace's default.
+  expect(fake.createKmsKey).toHaveBeenCalledWith("acme-api", { name: "manual", spec: "aes-256-gcm", rotation_days: 0 });
 });
 
 test("a key's activity tab lists only that key's events", async () => {

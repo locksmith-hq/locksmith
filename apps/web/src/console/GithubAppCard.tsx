@@ -18,7 +18,7 @@ const WAIT_MS = 60 * 60 * 1000;
 const POLL_MS = 3000;
 
 /** The gateway's last page names why a setup did not finish. */
-export const SETUP_REASONS: Record<string, string> = {
+const SETUP_REASONS: Record<string, string> = {
   expired: "The setup expired or was already used. Try again.",
   denied: "The app was not created on GitHub.",
   exists: "This install already has a GitHub App.",

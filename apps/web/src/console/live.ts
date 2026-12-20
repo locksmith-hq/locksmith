@@ -673,6 +673,17 @@ export const remote = {
   async revokeClient(clientId: string) {
     await api!.revokeMcpClient(clientId);
   },
+  /** What an authorized app may do: owners and admins only narrow someone else's. */
+  async changeClientAccess(
+    connection: string,
+    levels: Record<string, string>,
+    places: { project: string; environment: string }[],
+  ) {
+    await api!.updateHubConnection(connection, {
+      levels: levels as never,
+      places: places.map((p) => ({ project_id: p.project, environment_id: p.environment })),
+    });
+  },
   /** A new gateway binding (owners and admins); returns it as stored. */
   async createBinding(body: NewGatewayBinding) {
     return api!.createGatewayBinding(body);
@@ -1874,6 +1885,10 @@ export async function load(
   const announcements = await Promise.resolve()
     .then(() => api.listAnnouncements())
     .catch(() => null);
+  // Apps authorized on the hub MCP (Authorize page): not needed to open the console, so an API without them shows none.
+  const hubConnections = await Promise.resolve()
+    .then(() => api.listHubConnections())
+    .catch(() => []);
   // One read per project, agent and environment: a few at a time, so a large workspace does not open hundreds of
   // requests at once.
   const envs = await mapLimit(projects, FAN_OUT, (p) => api.listEnvironments(p.id));
@@ -2160,6 +2175,25 @@ export async function load(
     }),
     ...catalog.filter((c) => c.layer === "local"),
   ]);
+  const connectionById = new Map(hubConnections.map((h) => [h.id, h]));
+  const connectionOf = (principal: string) =>
+    principal.startsWith("connection|") ? connectionById.get(principal.slice("connection|".length)) : undefined;
+  const placeNames = new Map(
+    projects.flatMap((p, i) =>
+      envs[i]!.map((e) => [e.id, { label: `${p.name} (${e.name})`, production: e.production }] as const),
+    ),
+  );
+  const accessOf = (h: (typeof hubConnections)[number]) => ({
+    connection: h.id,
+    levels: h.levels,
+    places: h.places.map((pl) => ({
+      project: pl.project_id,
+      environment: pl.environment_id,
+      label: placeNames.get(pl.environment_id)?.label ?? "An environment you cannot open",
+      production: placeNames.get(pl.environment_id)?.production ?? false,
+    })),
+    mine: !!viewer?.email && h.user_email === viewer.email,
+  });
   platform.useClients.set(
     clients
       .filter((c) => !c.revoked_at)
@@ -2172,8 +2206,13 @@ export async function load(
           : {}),
         host: "",
         layer: c.layer,
-        // On the agent layer the principal is the agent's id: show the agent's name.
-        as: c.layer === "agent" ? (agentName.get(c.principal) ?? c.principal) : c.principal,
+        // On the agent layer the principal is the agent's id: show the agent's name. An app authorized on the
+        // Authorize page is `connection|<id>`: show the person it acts for.
+        as:
+          c.layer === "agent"
+            ? (agentName.get(c.principal) ?? c.principal)
+            : (connectionOf(c.principal)?.user_email ?? c.principal),
+        ...(connectionOf(c.principal) ? { access: accessOf(connectionOf(c.principal)!) } : {}),
         last: secs(c.last_seen_at),
       })),
   );

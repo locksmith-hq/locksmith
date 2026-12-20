@@ -407,7 +407,7 @@ export const settings = [
     group: "server",
     default: "unset: `/mcp` answers 401",
     meaning:
-      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings.",
+      "The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings. Where Locksmith runs its own authorization server for MCP clients, apps get their hub token from the Authorize page and the sign-in service's own tokens are refused on `/mcp`.",
   },
   {
     name: "LOCKSMITH_WEB_ORIGINS",

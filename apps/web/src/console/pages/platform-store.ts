@@ -371,7 +371,7 @@ const t = (layer: Layer, name: string, about: string, kind: Kind, on = true, ris
 
 export const useTools = createStore<Tool[]>([
   t("hub", "list_projects", "List the projects the signed-in user can open.", "read"),
-  t("hub", "list_secret_names", "List the names of secrets in a project. Never their values.", "read"),
+  t("hub", "list_secrets", "List the secrets of an environment: names and versions. Never their values.", "read"),
   t("hub", "read_activity", "Read recent activity: who used or changed what.", "read"),
   t("hub", "list_findings", "List exposed-secret findings and their status.", "read"),
   t("hub", "list_approvals", "List requests waiting for a yes.", "read"),
@@ -436,9 +436,19 @@ export const useServers = createStore<Record<Layer, boolean>>({ hub: true, agent
 
 export type App = "Claude Code" | "Cursor" | "Codex" | "Gemini CLI" | "Other";
 export const APPS: App[] = ["Claude Code", "Cursor", "Codex", "Gemini CLI", "Other"];
+/** What a person authorized an app to do on the hub MCP (the Authorize page): a level per area, and where. */
+export interface ClientAccess {
+  connection: string;
+  levels: Record<string, string>;
+  places: { project: string; environment: string; label: string; production: boolean }[];
+  /** Whether it is the signed-in person's own app: only they can give it more, by authorizing again. */
+  mine: boolean;
+}
 export interface Client {
   id: string;
   app: App;
+  /** Apps authorized on the Authorize page carry what they may do. */
+  access?: ClientAccess;
   /** The name the client gave itself, when it is not one of `APPS`. */
   name?: string;
   /** The machine it runs on; empty when the server does not know it. */
@@ -452,7 +462,24 @@ export const clientLabel = (c: Pick<Client, "app" | "name" | "host">) =>
   `${c.name ?? c.app}${c.host ? ` on ${c.host}` : ""}`;
 
 export const useClients = createStore<Client[]>([
-  { id: "k1", app: "Claude Code", host: "tomer-mbp", layer: "hub", as: "Tomer Levy", last: NOW - 14 * MIN },
+  {
+    id: "k1",
+    app: "Claude Code",
+    host: "tomer-mbp",
+    layer: "hub",
+    as: "Tomer Levy",
+    last: NOW - 14 * MIN,
+    access: {
+      connection: "hcn_sample00000001",
+      levels: { projects: "view", secrets: "change", audit_log: "view" },
+      places: [
+        { project: "p1", environment: "e1", label: "payments-api (development)", production: false },
+        { project: "p1", environment: "e2", label: "payments-api (staging)", production: false },
+        { project: "p2", environment: "e3", label: "web-app (production)", production: true },
+      ],
+      mine: true,
+    },
+  },
   { id: "k2", app: "Cursor", host: "dana-mbp", layer: "hub", as: "Dana Okafor", last: NOW - 2 * HOUR },
   { id: "k3", app: "Claude Code", host: "tomer-mbp", layer: "agent", as: "claude-laptop", last: NOW - 40 },
   { id: "k4", app: "Codex", host: "dana-linux", layer: "agent", as: "codex-billing", last: NOW - 6 * MIN },

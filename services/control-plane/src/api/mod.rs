@@ -32,6 +32,7 @@ mod gateway_bindings;
 pub(crate) mod github_app;
 pub(crate) mod grant_batch;
 mod holds;
+mod hub_oauth;
 mod install_update;
 pub(crate) mod integration_oauth;
 pub(crate) mod integrations;
@@ -212,6 +213,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(oauth::authorize))
         .routes(routes!(oauth::token))
         .routes(routes!(oauth::jwks))
+        .routes(routes!(hub_oauth::consent))
+        .routes(routes!(hub_oauth::authorize))
+        .routes(routes!(hub_oauth::list_connections))
+        .routes(routes!(hub_oauth::update_connection))
+        .routes(routes!(hub_oauth::revoke_connection))
         .routes(routes!(sealed::key))
         .routes(routes!(sealed::create))
         .routes(routes!(agents::create, agents::list))

@@ -34,6 +34,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/get-started/concepts/" },
           { route: "/get-started/install-the-cli/" },
           { route: "/get-started/connect-an-agent/" },
+          { route: "/get-started/authorize-an-app/" },
           { route: "/get-started/cloud-and-self-hosted/" },
           { route: "/get-started/locksmith-cloud/" },
         ],

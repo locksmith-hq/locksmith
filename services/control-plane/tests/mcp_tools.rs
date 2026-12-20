@@ -40,13 +40,20 @@ const RESOURCE: &str = "https://hub.test/mcp";
 const HOST: &str = "hub.test";
 /// The stored secret value of every seeded version. No tool result may contain it.
 const SENTINEL: &str = "SENTINEL-7c1f0e9a-secret-value-do-not-echo";
-const READ_TOOLS: [&str; 6] = [
+/// Every hub tool, sorted: all on by default (an app gets only what the person authorizes on the Authorize page).
+const HUB_TOOLS: [&str; 12] = [
+    "create_environment",
+    "create_project",
+    "create_secret",
     "explain_block",
     "list_agents",
     "list_grants",
     "list_projects",
-    "list_secret_names",
+    "list_secrets",
     "read_activity",
+    "revoke_grant",
+    "update_environment",
+    "update_project",
 ];
 
 struct FakeKms(AtomicU32);
@@ -526,14 +533,13 @@ async fn two_people() -> (Fixture, Person, Person, Seed, Seed) {
 }
 
 #[tokio::test]
-async fn mcp_tools_list_has_the_six_read_tools_with_real_schemas() {
+async fn mcp_tools_list_has_every_hub_tool_with_real_schemas() {
     let f = start().await;
     let mut p = Person::connect(&f, "alice").await;
     let tools = p.list_tools().await;
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    // The tools that change state ship off and are not listed (the switch itself is task 2.3).
-    assert_eq!(names, READ_TOOLS);
+    assert_eq!(names, HUB_TOOLS);
     for t in &tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["inputSchema"]["properties"].is_object(), "{t}");
@@ -571,13 +577,13 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert_eq!(names, ["development", "staging", "production", "prod"]);
     assert_eq!(
         environments[3],
-        json!({"id": a.env.to_string(), "name": "prod"})
+        json!({"id": a.env.to_string(), "name": "prod", "production": false, "authorized": true})
     );
 
     let args = json!({"project_id": a.project, "environment_id": a.env});
-    let (err, out) = alice.call("list_secret_names", args).await;
+    let (err, out) = alice.call("list_secrets", args).await;
     assert!(!err, "{out}");
-    conforms(&schema("list_secret_names"), &out, "list_secret_names");
+    conforms(&schema("list_secrets"), &out, "list_secrets");
     let s = &out["items"][0];
     assert_eq!(s["secret_id"], a.secret.to_string());
     assert_eq!(s["name"], "API_KEY_a");
@@ -670,7 +676,7 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     // A's ids are not found for B (the same 404 the console gives), never a leak or a hint.
     let (err, out) = bob
         .call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": a.project, "environment_id": a.env}),
         )
         .await;
@@ -682,7 +688,7 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     // B's own ids work for B and fail for A.
     let (err, _) = alice
         .call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": b.project, "environment_id": b.env}),
         )
         .await;
@@ -733,7 +739,7 @@ async fn mcp_no_tool_result_or_response_contains_a_stored_secret_value() {
     for s in [&a, &b] {
         let p = if s.org == a.org { &mut alice } else { &mut bob };
         p.call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": s.project, "environment_id": s.env}),
         )
         .await;
@@ -775,14 +781,14 @@ async fn mcp_bad_arguments_unknown_and_off_tools_are_protocol_errors() {
     let mut p = Person::connect(&f, "alice").await;
     let calls = [
         ("list_projects", json!({"unexpected": 1})),
-        ("list_secret_names", json!({})),
+        ("list_secrets", json!({})),
         (
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": "not-a-uuid", "environment_id": Uuid::nil()}),
         ),
         ("list_grants", json!({"agent_id": 5})),
-        // Off by default (state-changing): not listed, and not callable.
-        ("revoke_grant", json!({"grant_id": Uuid::nil()})),
+        ("create_project", json!({})),
+        // Removed in m2-hub-authorize: unknown now.
         ("pause_agents", json!({})),
         ("no_such_tool", json!({})),
     ];
@@ -857,10 +863,10 @@ async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
     put(org_a, "list_projects", true).await;
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
-    // An off-by-default tool the org turns on is listed.
-    put(org_a, "revoke_grant", true).await;
+    // A tool that changes things can be switched off for the whole workspace too.
+    put(org_a, "revoke_grant", false).await;
     assert!(
-        alice
+        !alice
             .list_tools()
             .await
             .iter()
@@ -914,7 +920,7 @@ async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_o
         ("bob", first_org(&f, "bob").await),
     ] {
         let _ = who;
-        for tool in ["revoke_grant", "pause_agents"] {
+        for tool in ["revoke_grant"] {
             rest(
                 &f,
                 "PUT",
@@ -953,14 +959,6 @@ async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_o
         .await;
     assert!(err);
     assert_eq!(out["error"]["code"], "not-found");
-
-    // Pause waits for the session and revoke change: a typed error, the argument not echoed.
-    let (err, out) = alice
-        .call("pause_agents", json!({"agent_ids": [a.agent]}))
-        .await;
-    assert!(err);
-    assert_eq!(out["error"]["code"], "not_available");
-    assert!(!out.to_string().contains(&a.agent.to_string()));
 }
 
 /// `(kind, actor, target, outcome, attrs)` of every ledger row of `kind`, oldest first.
@@ -984,11 +982,19 @@ async fn mcp_every_call_is_audited_denied_ones_too_and_arguments_are_never_recor
     let mut alice = Person::connect(&f, "alice").await;
     let canary = "ARG-CANARY-5e1d-do-not-record";
 
-    // Allowed, off (revoke_grant ships off), unknown, bad arguments, and a failed read.
+    // Allowed, off (the workspace switched revoke_grant off), unknown, bad arguments, and a failed read.
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
     // The first call created the person and the org.
     let org = first_org(&f, "alice").await;
+    rest(
+        &f,
+        "PUT",
+        "/v1/mcp/tools/hub/revoke_grant",
+        org,
+        json!({"enabled": false}),
+    )
+    .await;
     for (tool, args) in [
         (
             "revoke_grant",

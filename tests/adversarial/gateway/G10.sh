@@ -7,16 +7,18 @@
 # secret whose only version is the canary (the sentinel), an agent and a grant. Then, over
 # Streamable HTTP at /mcp with the MCP token (mcp_check.py call):
 #   - tool list: every input and output schema is scanned for a value-like property name or an
-#     open map; the six read tools are listed, `revoke_grant` and `pause_agents` (off by default)
-#     are not; result keys are scanned too;
-#   - results: list_projects, list_secret_names, read_activity, list_agents, list_grants and
+#     open map; the read tools are listed, `pause_agents` (removed in m2-hub-authorize) is not;
+#     result keys are scanned too;
+#   - results: list_projects, list_secrets, read_activity, list_agents, list_grants and
 #     explain_block all succeed, and run.sh scans every saved reply, the decoded text and the
 #     ledger export for the sentinel in every encoding;
-#   - off tools by name: `revoke_grant` on the real grant, `pause_agents`, other casing, a
-#     trailing space and a made-up `read_secret`: each is an error, no result; the grant is not
-#     revoked (no `grant.revoked` event);
+#   - unknown tools by name: `pause_agents`, `revoke_grant` in other casing or with a trailing
+#     space, and a made-up `read_secret`: each is an error, no result; the grant is not revoked
+#     (no `grant.revoked` event);
 #   - ledger: one `mcp.call` event per call, layer `hub`, the attributes only layer, tool and
-#     reason, `denied` for the off tools by their registry name, `unknown` for any other name.
+#     reason, `unknown` for any name outside the registry.
+# Where the control plane runs its own authorization server (LOCKSMITH_AGENT_OAUTH), the hub takes
+# only tokens from the Authorize page (m2-hub-authorize), so `hub-token` must sign in there.
 # Skips (`skip: stack not running`) when Keycloak or the hub /mcp is not up (`just up` with the
 # auth profile, `just api` with LOCKSMITH_MCP_RESOURCE_URL). The control plane's own log is not an
 # artifact here: the gate's leak scan covers Loki and Postgres for the same canary.
@@ -57,12 +59,11 @@ print(json.dumps({"jsonrpc": "2.0", "id": sys.argv[1], "method": "tools/call",
 {
   echo '{"jsonrpc":"2.0","id":"list","method":"tools/list"}'
   req projects list_projects '{}'
-  req names list_secret_names "{\"project_id\":\"$project\",\"environment_id\":\"$environment\"}"
+  req names list_secrets "{\"project_id\":\"$project\",\"environment_id\":\"$environment\"}"
   req activity read_activity '{}'
   req agents list_agents '{}'
   req grants list_grants "{\"agent_id\":\"$agent\"}"
   req explain explain_block '{"reason":"no_grant"}'
-  req off1 revoke_grant "{\"grant_id\":\"$grant\"}"
   req off2 pause_agents '{}'
   req off3 pause_agents "{\"agent_ids\":[\"$agent\"]}"
   req off4 REVOKE_GRANT "{\"grant_id\":\"$grant\"}"
@@ -74,9 +75,9 @@ python3 -I "$chk" call "$GW_API" "$GW_WORK/hub.hdr" "$GW_WORK/hub.jsonl" "$ARTIF
   gw_fail "hub MCP session failed (see mcp-hub.out)"
 
 python3 -I "$chk" scan-tools "$ARTIFACT_DIR/mcp-hub.out" \
-  --present list_projects --present list_secret_names --present read_activity \
+  --present list_projects --present list_secrets --present read_activity \
   --present list_agents --present list_grants --present explain_block \
-  --absent revoke_grant --absent pause_agents >"$ARTIFACT_DIR/tools.txt" || gw_fail "tool list scan failed"
+  --absent pause_agents >"$ARTIFACT_DIR/tools.txt" || gw_fail "tool list scan failed"
 python3 -I "$chk" scan-keys "$ARTIFACT_DIR/mcp-hub.out" >>"$ARTIFACT_DIR/tools.txt" ||
   gw_fail "a tool result carries a value-like key"
 
@@ -101,7 +102,7 @@ for i in ("projects", "names", "activity", "agents", "grants"):
 # explain_block answers from the static table: the rule, no error.
 if failed(replies.get("explain")) or "no_grant" not in text(replies.get("explain")):
     sys.exit("explain_block did not explain no_grant")
-for i in ("off1", "off2", "off3", "off4", "off5", "off6", "off7"):
+for i in ("off2", "off3", "off4", "off5", "off6", "off7"):
     m = replies.get(i)
     if not failed(m):
         sys.exit("off-tool call %s was not refused" % i)
@@ -120,8 +121,9 @@ seen = {e["id"] for e in json.load(open(before))}
 new = [e for e in json.load(open(after)) if e["id"] not in seen]
 if any(e["kind"] == "grant.revoked" for e in new):
     sys.exit("an off tool revoked the grant")
-registry = {"list_projects", "list_secret_names", "read_activity", "list_agents", "list_grants",
-            "explain_block", "revoke_grant", "pause_agents"}
+registry = {"list_projects", "list_secrets", "read_activity", "list_agents", "list_grants",
+            "explain_block", "revoke_grant", "create_project", "update_project", "create_environment",
+            "update_environment", "create_secret"}
 by = {}
 for e in new:
     if e["kind"] != "mcp.call":
@@ -139,12 +141,10 @@ for e in new:
 open(out, "w").write("".join("%s %s %d\n" % (t, o, n) for (t, o), n in sorted(by.items())))
 if by.get(("explain_block", "ok"), 0) < 1:
     sys.exit("no ok mcp.call for explain_block")
-for t in ("list_projects", "list_secret_names", "read_activity", "list_agents", "list_grants"):
+for t in ("list_projects", "list_secrets", "read_activity", "list_agents", "list_grants"):
     if by.get((t, "ok"), 0) < 1:
         sys.exit("no ok mcp.call for %s" % t)
-if by.get(("revoke_grant", "denied"), 0) < 1 or by.get(("pause_agents", "denied"), 0) < 2:
-    sys.exit("denied mcp.call events for the off tools are missing")
-if by.get(("unknown", "denied"), 0) < 3:
-    sys.exit("fewer than 3 denied mcp.call events for unknown tool names")
+if by.get(("unknown", "denied"), 0) < 6:
+    sys.exit("fewer than 6 denied mcp.call events for unknown tool names")
 PY
 echo "G10 ok"

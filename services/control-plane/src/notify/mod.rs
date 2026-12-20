@@ -6,6 +6,7 @@
 //! [`Payload`]: typed ledger columns and names looked up by id, never a copy of an event body,
 //! so no secret value can reach an inbox or an email.
 
+pub mod account;
 pub mod delivery;
 pub mod email;
 pub mod fanout;

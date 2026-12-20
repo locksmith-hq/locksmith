@@ -2053,14 +2053,17 @@ async fn a_connection_for_the_whole_workspace_serves_every_project_and_only_admi
             .fetch_one(&mut c)
             .await
             .unwrap();
-    s.w.anonymous()
-        .dev(s.other)
-        .get(&format!("/v1/projects/{theirs}/connections"))
-        .await
-        .expect(StatusCode::OK)
-        .body["items"]
-        .as_array()
-        .map(|v| assert!(v.is_empty()));
+    assert!(
+        s.w.anonymous()
+            .dev(s.other)
+            .get(&format!("/v1/projects/{theirs}/connections"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 
     // Only admins widen or narrow it, even the home project's manager.
     let projects = format!("/v1/connections/{public}/projects");

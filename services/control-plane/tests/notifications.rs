@@ -55,7 +55,7 @@ struct Setup {
     alice: Person,
 }
 
-/// The app with a mailer and a console address; Bob and Alice each own their personal org.
+/// The app with a mailer and a console address; Bob and Alice each own their first workspace.
 async fn setup() -> Setup {
     let outbox = Arc::new(Outbox::default());
     let mailer = outbox.clone();

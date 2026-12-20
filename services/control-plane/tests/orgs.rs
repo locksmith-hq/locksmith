@@ -9,7 +9,7 @@ use common::people::{Person, World};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// Alice, bob, carol and dave signed in, each with a personal org.
+/// Alice, bob, carol and dave signed in, each with a first workspace.
 struct Cast {
     w: World,
     alice: Person,
@@ -176,7 +176,7 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     assert!(
         c.mine("alice")
             .await
-            .contains(&json!({ "id": pid, "name": "Acme", "personal": false, "role": "owner" }))
+            .contains(&json!({ "id": pid, "name": "Acme", "role": "owner" }))
     );
     let current = c.w.as_("alice").org(id).get("/v1/orgs/current").await;
     assert_eq!(current.expect(StatusCode::OK).body, res.body);
@@ -190,9 +190,12 @@ async fn a_signed_in_person_creates_a_team_org_owns_it_lists_it_and_acts_in_it()
     bob.expect(StatusCode::NOT_FOUND);
     // The workspace sign-up made is an ordinary one (decision WA-2).
     let alice_org = c.pid(c.alice.org).await;
-    assert!(c.mine("alice").await.iter().any(|o| {
-        o["id"] == json!(alice_org) && o["personal"] == json!(false) && o["role"] == json!("owner")
-    }));
+    assert!(
+        c.mine("alice")
+            .await
+            .iter()
+            .any(|o| { o["id"] == json!(alice_org) && o["role"] == json!("owner") })
+    );
 }
 
 #[tokio::test]
@@ -246,7 +249,7 @@ async fn the_dev_auth_create_is_unchanged_no_token_no_member_no_ledger_event() {
     let list = c.w.anonymous().dev(id).get("/v1/orgs").await;
     assert_eq!(
         list.expect(StatusCode::OK).body,
-        json!({ "items": [{ "id": pid, "name": "Dev", "personal": false, "role": "owner" }] })
+        json!({ "items": [{ "id": pid, "name": "Dev", "role": "owner" }] })
     );
 }
 

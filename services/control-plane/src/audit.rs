@@ -1209,7 +1209,7 @@ pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {
     )
 }
 
-/// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's personal org.
+/// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's account log.
 pub fn email_code_switched_by_server(user: Uuid) -> Event {
     Event {
         kind: kind::AUTH_EMAIL_CODE_SWITCHED,
@@ -1279,18 +1279,6 @@ pub fn auth_identity_linked(user: Uuid, issuer: &str, method: crate::auth::SignI
     };
     event.attrs = event.attrs.code(attr::METHOD, method);
     event
-}
-
-/// `org.personal_created`: a first sign-in created the user's personal org.
-pub fn org_personal_created(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(
-        kind::ORG_PERSONAL_CREATED,
-        user,
-        Some(Target::Org(org_id)),
-        outcome::OK,
-        issuer,
-        None,
-    )
 }
 
 /// `notification.rules_changed`: an owner changed the org's notification rules or turned email

@@ -707,7 +707,7 @@ async fn require_manages_member(
         .as_deref()
         .and_then(crate::auth::OrgRole::parse)
         .ok_or_else(ApiError::not_found)?;
-    // The dev header and the owner of a personal workspace have no role here and manage it all.
+    // The dev header has no role here and manages it all.
     if org.role.is_some() && !super::members::may_manage(org.role, theirs, None) {
         return Err(ApiError::forbidden());
     }

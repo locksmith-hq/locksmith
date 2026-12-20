@@ -50,8 +50,6 @@ export interface NavInput {
   selfHosted?: boolean;
   /** Whether Smith MCP has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
-  /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
-  holds?: boolean;
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
@@ -125,7 +123,6 @@ export function navModel({
   selfHosted = false,
   billing = true,
   mcpRequests = false,
-  holds = true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -179,9 +176,7 @@ export function navModel({
             label: "Settings",
             icon: "s_window" as IconName,
             // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
-            sections: SETTINGS_TABS.filter(
-              ([id]) => (holds || id !== "holds") && (selfHosted || id !== "github-app"),
-            ).map(([id, label]) => ({
+            sections: SETTINGS_TABS.filter(([id]) => selfHosted || id !== "github-app").map(([id, label]) => ({
               id,
               label,
               href: id === "general" ? "#/settings" : `#/settings/${id}`,

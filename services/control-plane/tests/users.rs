@@ -342,25 +342,30 @@ async fn users_identity_is_unique_per_issuer_and_subject() {
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
 }
 
-/// Migration 0124 on data written before it: a user with a personal workspace and no last-opened one lands there,
-/// and a self-hosted install still finds its own workspace, not the older personal one.
+/// Migration 0124 on data written before it: a user whose own workspace was named by the old column, with no
+/// last-opened one, lands there; a self-hosted install still finds its own workspace, not that older one; the setup
+/// walkthrough's old per-user track becomes `workspace`; and the column is gone.
 #[tokio::test]
-async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_workspace() {
+async fn migration_0124_keeps_where_people_land_and_the_install_workspace() {
     use sqlx_core::executor::Executor as _;
     use sqlx_core::sql_str::AssertSqlSafe;
     let pg = Pg::migrated().await;
     let mut c = pg.admin().await;
-    // The shape before 0124: the column back, the marker not yet there.
-    sql::query("ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id)")
-        .execute(&mut c)
+    // The shape before 0124 (the old column and track back, no install mark), as the bootstrap superuser.
+    (&mut c)
+        .execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(
+            "ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id); \
+             DROP INDEX orgs_one_install_workspace; \
+             ALTER TABLE orgs DROP COLUMN is_install_workspace; \
+             ALTER TABLE setup_progress DROP CONSTRAINT setup_progress_track_check; \
+             ALTER TABLE setup_progress ADD CONSTRAINT setup_progress_track_check \
+                 CHECK (track IN ('workspace', 'member', 'viewer', 'personal'));"
+                .to_owned(),
+        )))
         .await
         .unwrap();
-    sql::query("ALTER TABLE orgs DROP COLUMN legacy_personal")
-        .execute(&mut c)
-        .await
-        .unwrap();
-    let personal: Uuid = sql::query_scalar(
-        "INSERT INTO orgs (name, created_at) VALUES ('Personal', now() - interval '2 days') RETURNING id",
+    let own: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Ada', now() - interval '2 days') RETURNING id",
     )
     .fetch_one(&mut c)
     .await
@@ -375,13 +380,19 @@ async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_worksp
         "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
          VALUES ('https://idp.test', 'ada', 'ada@acme.test', true, $1) RETURNING id",
     )
-    .bind(personal)
+    .bind(own)
     .fetch_one(&mut c)
     .await
     .unwrap();
+    sql::query("INSERT INTO setup_progress (org_id, user_id, track) VALUES ($1, $2, 'personal')")
+        .bind(own)
+        .bind(ada)
+        .execute(&mut c)
+        .await
+        .unwrap();
 
     // The upgrade, as the migration runner applies it: one transaction, the whole file.
-    let file = include_str!("../migrations/0124_drop_personal_org_id.sql");
+    let file = include_str!("../migrations/0124_one_kind_of_workspace.sql");
     (&mut c)
         .execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(format!(
             "BEGIN; {file} COMMIT;"
@@ -394,7 +405,7 @@ async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_worksp
         .fetch_one(&mut c)
         .await
         .unwrap();
-    assert_eq!(last, Some(personal), "Ada still lands in her old workspace");
+    assert_eq!(last, Some(own), "Ada still lands in her own workspace");
     let install: Option<Uuid> = sql::query_scalar("SELECT install_workspace()")
         .fetch_one(&mut c)
         .await
@@ -402,8 +413,16 @@ async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_worksp
     assert_eq!(
         install,
         Some(team),
-        "the older personal workspace is not the install's"
+        "the install's workspace is not Ada's own"
     );
+    let track: String =
+        sql::query_scalar("SELECT track FROM setup_progress WHERE org_id = $1 AND user_id = $2")
+            .bind(own)
+            .bind(ada)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(track, "workspace");
     let gone: bool = sql::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns \
          WHERE table_name = 'users' AND column_name = 'personal_org_id')",

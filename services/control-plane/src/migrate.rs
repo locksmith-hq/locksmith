@@ -619,8 +619,8 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         124,
-        "drop_personal_org_id",
-        include_str!("../migrations/0124_drop_personal_org_id.sql"),
+        "one_kind_of_workspace",
+        include_str!("../migrations/0124_one_kind_of_workspace.sql"),
     ),
 ];
 

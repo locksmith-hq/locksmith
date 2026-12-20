@@ -6,8 +6,7 @@
 //! before creating, so concurrent first requests for the same `(issuer, subject)` produce exactly one user.
 //!
 //! There is one kind of workspace (decision WA-2): the first one is an ordinary workspace the user owns, named after
-//! them, and the user's own records live in their account, outside every workspace (migration 0122). A personal
-//! workspace from before that is an ordinary workspace too (migration 0124 dropped `users.personal_org_id`).
+//! them, and the user's own records live in their account, outside every workspace (migration 0122).
 //!
 //! Identity linking (`apps/docs/content/sign-in/account-linking.md`): a user is a person, with one or more identities
 //! (`user_identities`, one per `(issuer, subject)`). A new identity whose email the issuer reports as verified is added
@@ -56,8 +55,8 @@ pub fn first_workspace_name(email: Option<&str>) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedUser {
     pub user_id: Uuid,
-    /// The workspace a request that names none acts in: the one the user last opened (`users.last_org_id`; migration
-    /// 0124 set it to the old personal workspace where it was empty). `None` for a user with none; the request then acts in
+    /// The workspace a request that names none acts in: the one the user last opened (`users.last_org_id`). `None` for
+    /// a user with none; the request then acts in
     /// a workspace they are a member of, or is refused with `409` no-workspace ([`crate::auth`]).
     pub org_id: Option<Uuid>,
     /// The identity was seen for the first time by this call.
@@ -117,7 +116,7 @@ pub async fn resolve_with(
 
 /// [`resolve_with`] under a sign-in `policy` ([`crate::sign_in_policy`]). When the policy answers
 /// [`SignInPolicy::links_by_email`] false (a workspace's own connection vouched for the identity), a new identity stays
-/// out of an existing user's personal org even when their verified emails match: it gets a personal org of its own.
+/// out of an existing user's account even when their verified emails match: it becomes a user of its own.
 /// Such an identity takes an invite sent to its address, or gets into an install that admits invited users only
 /// without one, only as far as [`SignInPolicy::admits`] vouches for it. An invite accepted on the way gives its groups
 /// and project roles through `access` ([`ProjectAccessSource::joined`]).
@@ -215,7 +214,7 @@ impl Default for SignInRules {
 
 /// [`role_in`] and the workspace's [`SignInRules`], in one read. The rules of an org the user is
 /// not a member of are not visible (migration 0024), so they are the default there, as they are
-/// for the user's personal org, which has no members but them.
+/// for a workspace whose only member is the user.
 pub async fn access_in(
     db: &Database,
     user_id: Uuid,
@@ -730,7 +729,7 @@ async fn accept_invite_link(
     if invited != email.to_lowercase() {
         return Ok(false);
     }
-    // Only an invite to the install's workspace admits anyone: never one to someone's hidden personal org.
+    // Only an invite to the install's workspace admits anyone: never one to any other org.
     if crate::install::workspace_in(c).await? != Some(org_id) {
         return Ok(false);
     }

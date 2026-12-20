@@ -1936,11 +1936,10 @@ export async function load(
       seed.workspaces,
       own.orgs.map((o) => ({
         name: o.name,
-        org: true,
         sub: cap(o.role),
       })),
     );
-  } else put(seed.workspaces, [{ name: org.name, org: true, sub: org.region }]);
+  } else put(seed.workspaces, [{ name: org.name, sub: org.region }]);
   // The workspace on screen carries what the control plane keeps for it beyond its name.
   const shown = seed.workspaces[own ? chosen : 0];
   if (shown) Object.assign(shown, { icon: icon ?? undefined, region: org.region });

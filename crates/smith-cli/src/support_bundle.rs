@@ -388,7 +388,6 @@ pub fn fetch_server(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|o| o["personal"] != Value::Bool(true))
                 .filter_map(|o| o["id"].as_str())
                 .collect();
             match shared.as_slice() {
@@ -873,7 +872,7 @@ mod tests {
             .and(path("/v1/orgs"))
             .and(header("authorization", "Bearer tok"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "items": [{ "id": "org_me", "personal": true }, { "id": "org_ws", "personal": false }]
+                "items": [{ "id": "org_ws" }]
             })))
             .mount(&s)
             .await;

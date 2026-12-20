@@ -11,7 +11,7 @@
 //!   company's directory created: [`crate::sign_in_policy::SignInPolicy::admits`]). Anyone else is refused with
 //!   `not-invited` before any row is written.
 //! * No other org can be created (`POST /v1/orgs` answers `409`). A user gets no workspace of their own (decision
-//!   WA-2); one who signed up before that still has a hidden personal one, but no request can act in it: every
+//!   WA-2), and no request can act in any other org there: every
 //!   request is bound to the workspace and needs a membership there ([`crate::auth::OrgBinding`]), the gateway serves
 //!   only the workspace, and only an invite to the workspace admits anyone. The console shows only the workspace.
 

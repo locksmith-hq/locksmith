@@ -2,7 +2,7 @@
 //! 2026-12-13), kept on the server so it follows them to any browser.
 //!
 //! The track is picked from the caller's role on every read, so a role change needs nothing to run: owners and admins
-//! get `workspace` and members `member` (one kind of workspace, decision WA-2: no workspace has a `personal` track any more). Each track keeps its own row, so turning the
+//! get `workspace` and members `member`. Each track keeps its own row, so turning the
 //! panel off on one track leaves another one on. Which steps are done is never stored here: it is read from what the
 //! workspace holds. Changes are the caller's preferences, not audit events.
 
@@ -35,9 +35,6 @@ pub enum SetupTrack {
     Member,
     /// Members who can only view (picked from project permissions in a later slice).
     Viewer,
-    /// The owner of a personal workspace, before decision WA-2 made every workspace one kind. No longer given: kept so
-    /// a stored row still reads.
-    Personal,
 }
 
 impl SetupTrack {
@@ -46,7 +43,6 @@ impl SetupTrack {
             Self::Workspace => "workspace",
             Self::Member => "member",
             Self::Viewer => "viewer",
-            Self::Personal => "personal",
         }
     }
 

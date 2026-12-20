@@ -2,8 +2,8 @@
 //!
 //! A user's sign-ins and sign-outs, email codes, sign-in methods added and the server's changes to their account are
 //! written to a chain of their own, outside every workspace: no workspace admin reads them, and the user reads them
-//! whichever workspace they are in. Events from before the account log stay in the ledger of the user's personal
-//! workspace, where they were written.
+//! whichever workspace they are in. Events from before the account log stay in the workspace ledger they were written
+//! to.
 
 use axum::Json;
 use axum::extract::State;

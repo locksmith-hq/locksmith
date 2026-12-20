@@ -961,7 +961,6 @@ export function Console() {
     billing: !selfHosted() || !!paid.billing,
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
-    holds: true,
   });
   const here = current(nav, route);
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
@@ -1551,7 +1550,7 @@ export function Console() {
                     ) : page === "settings" ? (
                       <Settings
                         key={ws.name}
-                        // The tab the nav opened, so the content matches the highlighted tab (no Holds on a personal workspace).
+                        // The tab the nav opened, so the content matches the highlighted tab.
                         tab={here?.page.id === "settings" ? here.section.id : "general"}
                         ws={ws}
                         say={say}
@@ -1635,7 +1634,7 @@ export function Console() {
                       // open them lands on Home, as before, rather than being told the page does not exist.
                       <NotFound />
                     ) : (
-                      <Hub db={db} org={ws.org} name={ws.name} />
+                      <Hub db={db} name={ws.name} />
                     )}
                   </UnderTabs.Provider>
                 </DetailTrail.Provider>
@@ -1654,7 +1653,7 @@ export function Console() {
         </SheetContent>
       </Sheet>
       {isAdmin ? (
-        <OnboardingDock workspace={ws.name} org={ws.org} db={db} onHeight={setOnbHeight} />
+        <OnboardingDock workspace={ws.name} db={db} onHeight={setOnbHeight} />
       ) : (
         <MemberOnboarding
           workspace={ws.name}
@@ -1712,24 +1711,13 @@ function MemberOnboarding({
 }
 
 /** Onboarding for owners and admins, on every page; it reads the whole workspace, not only the project in scope. */
-function OnboardingDock({
-  workspace,
-  org,
-  db,
-  onHeight,
-}: {
-  workspace: string;
-  org: boolean;
-  db: Db;
-  onHeight: (px: number) => void;
-}) {
+function OnboardingDock({ workspace, db, onHeight }: { workspace: string; db: Db; onHeight: (px: number) => void }) {
   const steps = useOnboardingSteps({
     workspace,
     secrets: db.secrets,
     agents: db.agents,
     sessions: db.sessions.length,
     members: seed.members,
-    org,
   });
   return <Onboarding workspace={workspace} steps={steps} onHeight={onHeight} />;
 }
@@ -1750,12 +1738,12 @@ function ConnectionPill({ status }: { status?: seed.ConnectionStatus }) {
   return <Pill tone={tone}>{label}</Pill>;
 }
 
-function Hub({ db, org, name }: { db: Db; org: boolean; name: string }) {
+function Hub({ db, name }: { db: Db; name: string }) {
   const { project } = useScope();
   const mine = <T extends { project: string }>(xs: T[]) => (project ? xs.filter((x) => x.project === project) : xs);
   return (
     <section className="hub">
-      <Head title={org ? `${name} home` : "Your home"} />
+      <Head title={`${name} home`} />
       <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
@@ -2471,7 +2459,7 @@ function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => 
       className="welcome"
       onSubmit={(e) => {
         e.preventDefault();
-        create({ name: name.trim(), org: true, sub: "Owner" });
+        create({ name: name.trim(), sub: "Owner" });
         location.hash = "#/home";
       }}
     >

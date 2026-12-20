@@ -187,7 +187,7 @@ pub async fn call(
 /// token comes from the same sign-in at the issuer, so the console's proof covers it.
 ///
 /// The tools act in the workspace a console request that names none acts in (the one the user last opened), with the
-/// user's own role there, as a console request does (decision WA-2: there is no personal workspace to fall back on).
+/// user's own role there, as a console request does.
 pub async fn caller(
     state: &AppState,
     principal: &McpPrincipal,

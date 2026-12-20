@@ -79,8 +79,8 @@ pub async fn list(
     Ok(Json(Policies { items }))
 }
 
-/// Turns one policy on or off for the workspace. Owners only (the owner of a personal workspace
-/// included); with the dev org header there is no person, as for every dev-auth write.
+/// Turns one policy on or off for the workspace. Owners only; with the dev org header there is no person, as for every
+/// dev-auth write.
 #[utoipa::path(
     put,
     path = "/v1/policies/{key}",

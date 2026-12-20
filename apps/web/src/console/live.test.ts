@@ -222,7 +222,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
   await load(api, "o1", { name: "Ada Lovelace", email: "ada@real.example" });
 
   expect(seed.workspaces).toEqual([
-    { name: "Real Org", org: true, sub: "eu", region: "eu", icon: "data:image/png;base64,iVBORw0KGgo=" },
+    { name: "Real Org", sub: "eu", region: "eu", icon: "data:image/png;base64,iVBORw0KGgo=" },
   ]);
   expect(seed.projects.map((p) => [p.id, p.description, p.envs])).toEqual([["shop", "The shop", ["prod"]]]);
   // The workspace's list for new projects, and each environment's production tag, come from the API.
@@ -756,8 +756,8 @@ test("the console opens the organization this browser last chose, if the person 
   await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs, chosen: orgs[1]! });
   // The switcher offers every organization, and the console starts on the chosen one.
   expect(seed.workspaces).toEqual([
-    { name: "Ada's workspace", org: true, sub: "Owner" },
-    { name: "Acme", org: true, sub: "Admin", region: "eu" },
+    { name: "Ada's workspace", sub: "Owner" },
+    { name: "Acme", sub: "Admin", region: "eu" },
   ]);
   expect(startWorkspace()).toBe(1);
 
@@ -925,7 +925,7 @@ test("a member's console opens without the invite list, which only owners and ad
     "current",
     { name: "Bob", email: "bob@real.example" },
     {
-      orgs: [{ id: "o1", name: "Personal", role: "owner" }, team],
+      orgs: [{ id: "o1", name: "Ada's workspace", role: "owner" }, team],
       chosen: team,
     },
   );

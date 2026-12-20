@@ -1,6 +1,7 @@
 ---
 description: Run Locksmith on Kubernetes with the Helm chart each release publishes.
 nav: Kubernetes (Helm)
+runs: [self-hosted]
 ---
 
 # Kubernetes (Helm)

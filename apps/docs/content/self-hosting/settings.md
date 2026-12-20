@@ -1,6 +1,7 @@
 ---
 description: Every environment variable a self-hosted install reads, its default and what it does.
 nav: Settings
+runs: [self-hosted]
 ---
 
 # Settings reference

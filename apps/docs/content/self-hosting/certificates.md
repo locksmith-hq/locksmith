@@ -2,6 +2,7 @@
 description: Run your own certificate authorities and issue and revoke TLS and mTLS certificates.
 nav: Certificates
 plans: [free, team, enterprise]
+runs: [self-hosted]
 ---
 
 # Certificates

@@ -1,6 +1,7 @@
 ---
 description: Let agents use internal services, such as a Git server or an internal API, through the gateway.
 nav: Internal services
+runs: [self-hosted]
 ---
 
 # Internal services

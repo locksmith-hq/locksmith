@@ -80,12 +80,43 @@ impl Held {
     }
 }
 
-/// SHA-256 of a call's arguments, lowercase hex: the same arguments give the same digest (keys in order).
+/// SHA-256 of a call's arguments, lowercase hex: the same arguments give the same digest whatever order their keys
+/// came in, at every depth (keys are sorted here, so it does not depend on `serde_json`'s `preserve_order`).
 pub fn args_sha256(args: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
-    let text = args.map_or_else(
-        || "{}".to_owned(),
-        |a| serde_json::Value::Object(a.clone()).to_string(),
-    );
+    fn canonical(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::Value::from(k.as_str()).to_string());
+                    out.push(':');
+                    canonical(&m[k], out);
+                }
+                out.push('}');
+            }
+            serde_json::Value::Array(a) => {
+                out.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    canonical(x, out);
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut text = String::new();
+    match args {
+        Some(a) => canonical(&serde_json::Value::Object(a.clone()), &mut text),
+        None => text.push_str("{}"),
+    }
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
@@ -100,6 +131,14 @@ pub async fn hold(
     args: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<Held, ApiError> {
     let digest = args_sha256(args);
+    // One call of a connection at a time decides here, so two identical calls at once join one approval, and the
+    // cap on open approvals holds (released when the transaction ends).
+    sql::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('hub_call_approvals:' || $1::text, 0))",
+    )
+    .bind(conn.id)
+    .execute(&mut *c)
+    .await?;
     // Approved and not used: the call runs, once.
     let approved: Option<Uuid> = sql::query_scalar(
         "SELECT id FROM hub_call_approvals WHERE connection_id = $1 AND tool = $2 AND args_sha256 = $3 \
@@ -340,6 +379,26 @@ mod tests {
         let a: serde_json::Map<_, _> = serde_json::from_str(r#"{"b": 1, "a": "x"}"#).unwrap();
         let b: serde_json::Map<_, _> = serde_json::from_str(r#"{"a": "x", "b": 1}"#).unwrap();
         assert_eq!(args_sha256(Some(&a)), args_sha256(Some(&b)));
+        // At every depth, whatever order the map keeps.
+        let mut x = serde_json::Map::new();
+        x.insert(
+            "z".into(),
+            serde_json::json!({"b": [1, {"d": 1, "c": 2}], "a": null}),
+        );
+        x.insert("y".into(), serde_json::json!("v"));
+        let mut y = serde_json::Map::new();
+        y.insert("y".into(), serde_json::json!("v"));
+        y.insert(
+            "z".into(),
+            serde_json::json!({"a": null, "b": [1, {"c": 2, "d": 1}]}),
+        );
+        assert_eq!(args_sha256(Some(&x)), args_sha256(Some(&y)));
+        // An array's order still counts.
+        let mut w = serde_json::Map::new();
+        w.insert("l".into(), serde_json::json!([1, 2]));
+        let mut v = serde_json::Map::new();
+        v.insert("l".into(), serde_json::json!([2, 1]));
+        assert_ne!(args_sha256(Some(&w)), args_sha256(Some(&v)));
         assert_ne!(args_sha256(Some(&a)), args_sha256(None));
         assert_eq!(args_sha256(None).len(), 64);
     }

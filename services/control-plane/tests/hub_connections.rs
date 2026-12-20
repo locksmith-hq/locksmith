@@ -977,6 +977,13 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     let first = hap(&m);
     let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
     assert_eq!(hap(&m), first);
+    // Two identical calls at once join one approval.
+    let ((_, _, _, m1), (_, _, _, m2)) = tokio::join!(
+        mcp(&w, &access, Some(&s), rename(&b, "prod-race")),
+        mcp(&w, &access, Some(&s), rename(&b, "prod-race")),
+    );
+    assert_eq!(hap(&m1), hap(&m2));
+    let race = hap(&m1);
     // Reading never waits.
     let (_, _, _, m) = mcp(&w, &access, Some(&s), call("list_projects", json!({}))).await;
     assert_eq!(m["result"]["isError"], false, "{m}");
@@ -990,13 +997,16 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
         .expect(StatusCode::OK)
         .body;
     let items = list["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{list}");
-    let item = Uuid::try_parse(items[0]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(items.len(), 2, "{list}");
+    // Newest first: the race, then the first.
+    let item = Uuid::try_parse(items[1]["id"].as_str().unwrap()).unwrap();
     assert_eq!(w.public_id("hub_call_approvals", item).await, first);
-    assert_eq!(items[0]["state"], "open");
-    assert_eq!(items[0]["production"], true);
-    assert_eq!(items[0]["tool"], "update_environment");
-    assert_eq!(items[0]["preview"]["name"], "prod2");
+    let newest = Uuid::try_parse(items[0]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(w.public_id("hub_call_approvals", newest).await, race);
+    assert_eq!(items[1]["state"], "open");
+    assert_eq!(items[1]["production"], true);
+    assert_eq!(items[1]["tool"], "update_environment");
+    assert_eq!(items[1]["preview"]["name"], "prod2");
 
     // Approved (as the paid build records it): the same call runs once, then waits again.
     let mut c = w.pg.admin().await;

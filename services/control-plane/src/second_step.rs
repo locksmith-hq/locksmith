@@ -555,13 +555,20 @@ pub async fn proven_within(
 /// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`
 /// step-up-required, which the console answers by sending a code (`POST /v1/me/sign-in-code/step-up`), asking for
 /// it and trying again. A Locksmith that cannot send email cannot ask, so it does not (as a workspace cannot require
-/// a code there either).
+/// a code there either). An account with no email address is refused (`403`): no code can reach it.
 pub async fn require_step_up(
     state: &crate::app::AppState,
     s: &crate::auth::HumanSession,
 ) -> Result<(), ApiError> {
     if state.mailer().is_none() {
         return Ok(());
+    }
+    if s.email.is_none() {
+        // No address to send the code to: say so, instead of asking for a code that cannot come.
+        return Err(ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "This change needs a code sent to your email address, and this account has none. Sign in with an account that has an email address.",
+        ));
     }
     if proven_within(state.db(), s.org_id, s.user_id, s.sign_in, STEP_UP_WITHIN).await? {
         return Ok(());

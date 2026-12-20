@@ -1001,14 +1001,18 @@ async fn guarded(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[tokio::test]
-async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
+/// A world with a mailer, the shared store when given one, and the guarded change at `/v1/test/guarded`.
+async fn guarded_world(codes: Option<Arc<RedisSessions>>) -> (World, Arc<Outbox>) {
     let outbox = Arc::new(Outbox::default());
     let mailer: Arc<dyn Mailer> = outbox.clone();
     let kept = Arc::new(Mutex::new(None));
     let keep = kept.clone();
     let mut w = World::start_with(move |s| {
         let s = s.with_mailer(mailer);
+        let s = match codes {
+            Some(codes) => s.with_code_store(codes),
+            None => s,
+        };
         *keep.lock().unwrap() = Some(s.clone());
         s
     })
@@ -1019,6 +1023,37 @@ async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
             .route("/v1/test/guarded", axum::routing::post(guarded))
             .with_state(state),
     );
+    (w, outbox)
+}
+
+#[tokio::test]
+async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
+    let (w, outbox) = guarded_world(None).await;
+    step_up(&w, &outbox, None).await;
+}
+
+#[tokio::test]
+async fn a_step_up_asks_for_a_new_code_from_the_shared_store() {
+    for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
+        let valkey = Valkey::start(mode).await;
+        let store = Arc::new(
+            RedisSessions::new(
+                &valkey.url,
+                None,
+                mode,
+                None,
+                &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+            )
+            .unwrap(),
+        );
+        let (w, outbox) = guarded_world(Some(store)).await;
+        step_up(&w, &outbox, Some(&valkey)).await;
+    }
+}
+
+/// Asked when never proven or proven too long ago, let through after a new code, for this sign-in only.
+/// With the shared store (`valkey`), its resend wait is cleared after the first code, as `prove` does in Postgres.
+async fn step_up(w: &World, outbox: &Outbox, valkey: Option<&Valkey>) {
     w.person("alice").await;
 
     // Never proven: asked.
@@ -1033,7 +1068,10 @@ async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
     );
 
     // Proven just now: let through.
-    prove(&w, &outbox, "alice", 1).await;
+    prove(w, outbox, "alice", 1).await;
+    if let Some(v) = valkey {
+        v.flush().await;
+    }
     w.as_with("alice", sid(1))
         .post("/v1/test/guarded", json!({}))
         .await
@@ -1081,6 +1119,26 @@ async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
         .post("/v1/test/guarded", json!({}))
         .await
         .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_account_without_an_email_address_is_told_a_step_up_cannot_reach_it() {
+    let (w, outbox) = guarded_world(None).await;
+    let r = w
+        .as_with(
+            "nomail",
+            json!({ "sid": "s-1", "email": null, "email_verified": true }),
+        )
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:forbidden"));
+    assert!(
+        r.body["detail"].as_str().unwrap().contains("no"),
+        "{}",
+        r.body
+    );
+    assert!(outbox.sent().is_empty());
 }
 
 #[tokio::test]

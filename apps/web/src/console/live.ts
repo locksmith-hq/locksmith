@@ -1043,8 +1043,13 @@ export const remote = {
    * Shares a connection with these projects (by the console's names), in place of the ones it had. `keep` are API ids
    * it stays shared with as they are: projects this console does not know by name.
    */
-  shareConnection(connectionId: string, projects: string[], keep: string[] = []): Promise<Connection> {
-    return api!.shareConnection(connectionId, [...keep, ...projects.map((p) => id("project", p))]);
+  shareConnection(
+    connectionId: string,
+    projects: string[],
+    keep: string[] = [],
+    allProjects?: boolean,
+  ): Promise<Connection> {
+    return api!.shareConnection(connectionId, [...keep, ...projects.map((p) => id("project", p))], allProjects);
   },
   /** Check now: signs in with the saved connection and returns it with its new status. */
   checkConnection(connectionId: string): Promise<Connection> {

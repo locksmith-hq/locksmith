@@ -266,6 +266,7 @@ function ConnectModal({
           <ModalTitle>Connect a system</ModalTitle>
           <ModalDescription>
             Locksmith checks the sign-in before saving. Your token is encrypted in this browser.
+            {workspaceAdmin() ? " Every project in this workspace can use it." : ""}
           </ModalDescription>
           <DocsLink topic="integrations" />
         </ModalHeader>
@@ -755,7 +756,9 @@ export function LiveSyncs({ project, say }: PageProps) {
                   </TableCell>
                   <TableCell className="mono text-sm">
                     {sharedFrom(c, p) ? (
-                      <span className="font-sans text-muted-foreground">Shared from {sharedFrom(c, p)}</span>
+                      <span className="font-sans text-muted-foreground">
+                        {c.all_projects ? "For every project" : `Shared from ${sharedFrom(c, p)}`}
+                      </span>
                     ) : (
                       Object.values(c.credentials)
                         .map((v) =>

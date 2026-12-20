@@ -26,9 +26,10 @@ const fake = {
       return [connection("c1", "Company GitLab", { instance_url: "https://git.corp.example" })];
     return [];
   }),
-  shareConnection: vi.fn(async (id: string, projects: string[], keep: string[] = []) => ({
+  shareConnection: vi.fn(async (id: string, projects: string[], keep: string[] = [], every?: boolean) => ({
     ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
     shared_with: [...keep, ...projects.map((p) => Object.keys(names).find((k) => names[k] === p)!)],
+    all_projects: every ?? false,
   })),
   checkConnection: vi.fn(async (id: string) => ({
     ...connection(id, "Company GitLab", { instance_url: "https://git.corp.example" }),
@@ -80,8 +81,27 @@ test("a connection shared with another project is listed once, and Share sets th
   expect(ops.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(ops);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(fake.shareConnection).toHaveBeenCalledWith("c1", [], ["p9"]));
+  await waitFor(() => expect(fake.shareConnection).toHaveBeenCalledWith("c1", [], ["p9"], undefined));
   expect(await screen.findByText("Shared with a project you cannot open")).toBeTruthy();
+});
+
+test("a connection for every project reads All projects, and an admin opens one to every project", async () => {
+  const every = { ...connection("c1", "Company GitLab", {}), shared_with: [], all_projects: true };
+  const own = { ...connection("c2", "Team GitLab", {}), shared_with: [], all_projects: false };
+  fake.listConnections.mockImplementation(async (project: string) =>
+    project === "acme-api" ? [every, own] : project === "billing" ? [every] : [],
+  );
+  render(<LiveIntegrations />);
+  expect(await screen.findAllByText("Company GitLab")).toHaveLength(1);
+  expect(screen.getByText("All projects")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Share Team GitLab with projects" }));
+  const all = screen.getByRole("switch", { name: "Every project" });
+  expect(all.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(all);
+  expect(screen.queryByRole("checkbox", { name: "billing" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(fake.shareConnection).toHaveBeenLastCalledWith("c2", [], [], true));
+  expect(await screen.findAllByText("All projects")).toHaveLength(2);
 });
 
 test("a viewer who manages no project is told who sees connections, not that there are none", async () => {

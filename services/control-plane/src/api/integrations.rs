@@ -635,6 +635,8 @@ pub struct Connection {
     /// The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
     /// or remove the connection.
     pub shared_with: Vec<Uuid>,
+    /// Every project of the workspace may use it, those made later included; `shared_with` then adds nothing.
+    pub all_projects: bool,
     /// When the gateway last signed in with its current settings. Unset for a connection saved before connections
     /// were checked.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -686,6 +688,10 @@ pub struct NewConnection {
     /// scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
     #[serde(default)]
     pub check_scope: BTreeMap<String, String>,
+    /// Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
+    /// otherwise only `project_id`. Only owners and admins may set it.
+    #[serde(default)]
+    pub all_projects: Option<bool>,
 }
 
 /// Only the fields given change; `config` and `credentials` are replaced as a whole.
@@ -706,7 +712,7 @@ pub struct ConnectionUpdate {
 
 const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
      c.credentials::text AS credentials, \
-     c.checked_at, c.status, c.status_reason, c.status_at, c.created_at, c.updated_at, \
+     c.checked_at, c.status, c.status_reason, c.status_at, c.created_at, c.updated_at, c.all_projects, \
      (SELECT count(*) FROM integration_syncs y WHERE y.org_id = c.org_id AND y.connection_id = c.id) AS syncs, \
      ARRAY(SELECT s.project_id FROM integration_connection_projects s \
            WHERE s.org_id = c.org_id AND s.connection_id = c.id ORDER BY s.created_at, s.project_id) AS shared_with \
@@ -723,6 +729,7 @@ fn connection_row(r: &PgRow) -> sql::Result<Connection> {
         credentials: from_json(r.try_get("credentials")?),
         syncs: r.try_get("syncs")?,
         shared_with: r.try_get("shared_with")?,
+        all_projects: r.try_get("all_projects")?,
         checked_at: r
             .try_get::<Option<OffsetDateTime>, _>("checked_at")?
             .map(|t| t.to_offset(time::UtcOffset::UTC)),
@@ -765,20 +772,38 @@ pub(super) async fn lock_connection(c: &mut PgConnection, id: Uuid) -> Result<()
     Ok(())
 }
 
-/// Whether `project_id` may use connection `conn`: it is the connection's home, or the connection is shared with it.
+/// Whether `project_id` (a project of the workspace) may use connection `conn`: it is the connection's home, the
+/// connection is for every project, or it is shared with this one.
 fn usable_in(conn: &Connection, project_id: Uuid) -> bool {
-    conn.project_id == project_id || conn.shared_with.contains(&project_id)
+    conn.all_projects || conn.project_id == project_id || conn.shared_with.contains(&project_id)
 }
 
-/// Refuses unless the caller manages a project that may use `conn` (its home or one it is shared with): enough to
+/// The most projects [`require_user_of`] tries for a connection of the whole workspace.
+const MAX_USER_PROJECTS: i64 = 500;
+
+/// Refuses unless the caller manages a project that may use `conn` (its home, one it is shared with, or any project
+/// for a connection of the whole workspace): enough to
 /// check it or list a picker's choices through it, never to change it.
 async fn require_user_of(
     c: &mut PgConnection,
     access: &Access,
     conn: &Connection,
 ) -> Result<(), ApiError> {
+    let mut projects: Vec<Uuid> = std::iter::once(conn.project_id)
+        .chain(conn.shared_with.iter().copied())
+        .collect();
+    if conn.all_projects {
+        let rest: Vec<Uuid> = sql::query_scalar(
+            "SELECT id FROM projects WHERE id <> ALL($1) ORDER BY created_at, id LIMIT $2",
+        )
+        .bind(&projects)
+        .bind(MAX_USER_PROJECTS)
+        .fetch_all(&mut *c)
+        .await?;
+        projects.extend(rest);
+    }
     let mut last = None;
-    for project in std::iter::once(conn.project_id).chain(conn.shared_with.iter().copied()) {
+    for project in projects {
         match require_manager(c, access, project).await {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
@@ -802,7 +827,7 @@ fn connection_facts(org_id: Uuid, c: &Connection) -> IntegrationFacts {
     path = "/v1/projects/{project_id}/connections",
     operation_id = "list_connections",
     tag = "integrations",
-    summary = "A project's connections to other systems, its own and those shared with it (those who manage the project)",
+    summary = "A project's connections to other systems: its own, those for every project and those shared with it (those who manage the project)",
     params(("project_id" = Uuid, Path, description = "Project id")),
     responses(
         (status = 200, description = "By name", body = ConnectionList),
@@ -822,7 +847,7 @@ pub async fn list_connections(
             Box::pin(async move {
                 require_manager(c, &access, project_id).await?;
                 let mut rows = sql::query(AssertSqlSafe(format!(
-                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 OR EXISTS ( \
+                    "SELECT {CONNECTION_COLS} WHERE c.project_id = $1 OR c.all_projects OR EXISTS ( \
                          SELECT 1 FROM integration_connection_projects s \
                          WHERE s.org_id = c.org_id AND s.connection_id = c.id AND s.project_id = $1) \
                      ORDER BY lower(c.name), c.id LIMIT $2"
@@ -838,6 +863,14 @@ pub async fn list_connections(
         })
         .await?;
     Ok(Json(ConnectionList { items, truncated }))
+}
+
+/// The refusal when one who is not a workspace owner or admin asks for a connection of every project.
+fn workspace_admins_only() -> ApiError {
+    ApiError::new(
+        crate::problem::Kind::PolicyDenied,
+        "Only workspace owners and admins connect every project of the workspace; leave out `all_projects` to connect this project.",
+    )
 }
 
 /// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
@@ -1160,7 +1193,7 @@ pub async fn integration_check_spec(
     path = "/v1/connections",
     operation_id = "create_connection",
     tag = "integrations",
-    summary = "Connect a project to another system (those who manage the project)",
+    summary = "Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins)",
     request_body = NewConnection,
     responses(
         (status = 201, description = "Created", body = Connection),
@@ -1179,6 +1212,12 @@ pub async fn create_connection(
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
     let target = check_target(&m, &input.check_scope)?;
     let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
+    // Lending a sign-in to every project is the workspace's call: owners and admins get it by default.
+    let all_projects = match input.all_projects {
+        Some(true) if !org.is_owner_or_admin() => return Err(workspace_admins_only()),
+        Some(wanted) => wanted,
+        None => org.is_owner_or_admin(),
+    };
     // Connect means verified (CV-1): the gateway signs in with it before anything is saved.
     verify(
         &state,
@@ -1224,8 +1263,8 @@ pub async fn create_connection(
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_connections \
                          (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
-                          target_by_admin, checked_at, status, status_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now(), 'ok', now()) RETURNING id",
+                          target_by_admin, all_projects, checked_at, status, status_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, now(), 'ok', now()) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
@@ -1236,6 +1275,7 @@ pub async fn create_connection(
                 .bind(&creds_json)
                 .bind(me)
                 .bind(decides_targets(binder))
+                .bind(all_projects)
                 .fetch_one(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -1784,6 +1824,11 @@ pub async fn delete_connection(
 pub struct ConnectionProjects {
     /// Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100.
     pub project_ids: Vec<Uuid>,
+    /// Whether every project of the workspace may use it, those made later included. Without it, unchanged. Only
+    /// workspace owners and admins change it; turning it off is refused while a project that would lose it has syncs
+    /// on the connection.
+    #[serde(default)]
+    pub all_projects: Option<bool>,
 }
 
 /// How many projects one connection may be shared with.
@@ -1794,7 +1839,7 @@ const MAX_SHARED: usize = 100;
     path = "/v1/connections/{connection_id}/projects",
     operation_id = "share_connection",
     tag = "integrations",
-    summary = "Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off)",
+    summary = "Share a connection with other projects or every project, so their syncs use it (those who manage its project and each project added or taken off; for every project, owners and admins)",
     params(("connection_id" = Uuid, Path, description = "Connection id")),
     request_body = ConnectionProjects,
     responses(
@@ -1813,6 +1858,7 @@ pub async fn share_connection(
     let org_id = org.org_id;
     let actor = org.actor();
     let me = org.user;
+    let admin = org.is_owner_or_admin();
     let access = state.access(org);
     let wanted: BTreeSet<Uuid> = input.project_ids.into_iter().collect();
     if wanted.len() > MAX_SHARED {
@@ -1831,6 +1877,10 @@ pub async fn share_connection(
                     return Err(ApiError::validation(
                         "`project_ids` names the connection's own project; list only the others",
                     ));
+                }
+                let all_projects = input.all_projects.unwrap_or(conn.all_projects);
+                if all_projects != conn.all_projects && !admin {
+                    return Err(workspace_admins_only());
                 }
                 let had: BTreeSet<Uuid> = conn.shared_with.iter().copied().collect();
                 let added: Vec<Uuid> = wanted.difference(&had).copied().collect();
@@ -1851,7 +1901,24 @@ pub async fn share_connection(
                 for &project in added.iter().chain(&removed) {
                     require_manager(c, &access, project).await?;
                 }
-                for &project in &removed {
+                // A project keeps the connection while it is for every project; once it is not, only the home and
+                // the listed projects do, and none that loses it may still have syncs on it.
+                let losing: Vec<Uuid> = if all_projects {
+                    Vec::new()
+                } else if conn.all_projects {
+                    sql::query_scalar(
+                        "SELECT DISTINCT project_id FROM integration_syncs \
+                         WHERE connection_id = $1 AND project_id <> $2 AND project_id <> ALL($3)",
+                    )
+                    .bind(connection_id)
+                    .bind(conn.project_id)
+                    .bind(wanted.iter().copied().collect::<Vec<Uuid>>())
+                    .fetch_all(&mut *c)
+                    .await?
+                } else {
+                    removed.clone()
+                };
+                for &project in &losing {
                     let using: i64 = sql::query_scalar(
                         "SELECT count(*) FROM integration_syncs WHERE connection_id = $1 AND project_id = $2",
                     )
@@ -1885,6 +1952,23 @@ pub async fn share_connection(
                     .bind(connection_id)
                     .bind(&removed)
                     .execute(&mut *c)
+                    .await?;
+                }
+                if all_projects != conn.all_projects {
+                    sql::query("UPDATE integration_connections SET all_projects = $2, updated_at = now() WHERE id = $1")
+                        .bind(connection_id)
+                        .bind(all_projects)
+                        .execute(&mut *c)
+                        .await?;
+                    audit::append(
+                        c,
+                        org_id,
+                        &audit::integration_event(
+                            ls_audit::kind::INTEGRATION_CONNECTION_CHANGED,
+                            actor,
+                            &connection_facts(org_id, &conn),
+                        ),
+                    )
                     .await?;
                 }
                 for (kind, list) in [
@@ -2795,7 +2879,7 @@ pub async fn sync_spec(
                      JOIN orgs o ON o.id = y.org_id \
                      WHERE y.id = $1 AND y.org_id = $2 AND y.state = 'running' \
                        AND y.last_run_at > now() - make_interval(secs => $3) \
-                       AND (c.project_id = y.project_id OR EXISTS ( \
+                       AND (c.project_id = y.project_id OR c.all_projects OR EXISTS ( \
                            SELECT 1 FROM integration_connection_projects s \
                            WHERE s.org_id = y.org_id AND s.connection_id = c.id AND s.project_id = y.project_id))",
                 )

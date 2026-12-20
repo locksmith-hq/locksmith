@@ -235,6 +235,20 @@ async fn make_connection(s: &Setup) -> Uuid {
         .await
 }
 
+/// A connection of `s.project` alone, not of the whole workspace.
+async fn make_project_connection(s: &Setup) -> Uuid {
+    let mut body = connection(s);
+    body["all_projects"] = json!(false);
+    let r =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", body)
+            .await;
+    let body = r.expect(StatusCode::CREATED).body;
+    assert_eq!(body["all_projects"], json!(false));
+    s.w.internal_id(body["id"].as_str().unwrap()).await
+}
+
 async fn make_sync(s: &Setup, conn: Uuid) -> Uuid {
     let r =
         s.w.anonymous()
@@ -1641,7 +1655,7 @@ async fn a_connection_keeps_its_health_from_checks_and_sync_runs() {
 #[tokio::test]
 async fn a_connection_shared_with_another_project_serves_its_syncs_and_stays_its_homes() {
     let s = setup("int-share").await;
-    let conn = make_connection(&s).await;
+    let conn = make_project_connection(&s).await;
     let public = s.w.public_id("integration_connections", conn).await;
     let mut c = s.w.pg.admin().await;
     let mut project = async |name: &str| -> (Uuid, Uuid) {
@@ -1812,7 +1826,7 @@ async fn a_connection_shared_with_another_project_serves_its_syncs_and_stays_its
 async fn only_managers_of_a_project_that_uses_a_shared_connection_check_it_and_only_its_homes_change_it()
  {
     let s = setup_with("int-share-roles", true).await;
-    let conn = make_connection(&s).await;
+    let conn = make_project_connection(&s).await;
     let public = s.w.public_id("integration_connections", conn).await;
     let mut c = s.w.pg.admin().await;
     let mut project = async |name: &str| -> (Uuid, Uuid) {
@@ -1941,6 +1955,185 @@ async fn only_managers_of_a_project_that_uses_a_shared_connection_check_it_and_o
         .delete(&format!("/v1/connections/{public}"))
         .await
         .expect(StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_connection_for_the_whole_workspace_serves_every_project_and_only_admins_widen_it() {
+    let s = setup_with("int-workspace", true).await;
+    let mut c = s.w.pg.admin().await;
+    let mut project = async |name: &str| -> (Uuid, Uuid) {
+        let p: Uuid =
+            sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
+                .bind(s.org)
+                .bind(name)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        let e: Uuid = sql::query_scalar(
+            "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'prod') RETURNING id",
+        )
+        .bind(s.org)
+        .bind(p)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        (p, e)
+    };
+    let (web, web_env) = project("web").await;
+    // hana manages the home project and oscar manages ops; both are members, not workspace admins.
+    let admin_of = async |who: &str, p: Uuid| {
+        let person = s.w.person(who).await;
+        s.w.plant(s.org, person.id, "member").await;
+        sql::query("INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, 'admin')")
+            .bind(s.org)
+            .bind(p)
+            .bind(person.id)
+            .execute(&mut s.w.pg.admin().await)
+            .await
+            .unwrap();
+    };
+    admin_of("hana", s.project).await;
+    let as_ = |who: &'static str| s.w.as_(who).org(s.org);
+
+    // An admin's new connection is for every project, with no list to keep.
+    let body =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", connection(&s))
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    assert_eq!(body["all_projects"], json!(true));
+    assert_eq!(body["shared_with"], json!([]));
+    let public = body["id"].as_str().unwrap().to_owned();
+    let conn = s.w.internal_id(&public).await;
+    let listed = async |p: Uuid| -> Vec<Value> {
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/projects/{p}/connections"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let sync_in = async |p: Uuid, e: Uuid| {
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                "/v1/syncs",
+                json!({
+                    "project_id": p,
+                    "environment_id": e,
+                    "connection_id": conn,
+                    "name": "Web service",
+                    "scope": { "service_id": "srv-abc123" },
+                    "options": { "prefix": "", "deletion": "keep" },
+                }),
+            )
+            .await
+    };
+    assert_eq!(listed(web).await.len(), 1);
+    sync_in(web, web_env).await.expect(StatusCode::CREATED);
+    // A project made later has it too, and its manager may check it.
+    let (ops, ops_env) = project("ops").await;
+    admin_of("oscar", ops).await;
+    assert_eq!(listed(ops).await[0]["id"], json!(public));
+    sync_in(ops, ops_env).await.expect(StatusCode::CREATED);
+    let check = format!("/v1/connections/{public}/check");
+    as_("oscar")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::OK);
+    // A project of another workspace never sees it.
+    let theirs: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'theirs') RETURNING id")
+            .bind(s.other)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert!(
+        s.w.anonymous()
+            .dev(s.other)
+            .get(&format!("/v1/projects/{theirs}/connections"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Only admins widen or narrow it, even the home project's manager.
+    let projects = format!("/v1/connections/{public}/projects");
+    let mut mine = connection(&s);
+    mine["name"] = json!("Hana's");
+    mine["all_projects"] = json!(true);
+    as_("hana")
+        .post("/v1/connections", mine.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    mine.as_object_mut().unwrap().remove("all_projects");
+    let hers = as_("hana")
+        .post("/v1/connections", mine)
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(hers["all_projects"], json!(false));
+    as_("hana")
+        .put(
+            &format!("/v1/connections/{}/projects", hers["id"].as_str().unwrap()),
+            json!({ "project_ids": [], "all_projects": true }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_("hana")
+        .put(
+            &projects,
+            json!({ "project_ids": [], "all_projects": false }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // Narrowed while web and ops have syncs on it: refused until each keeps it or its syncs go.
+    s.w.anonymous()
+        .dev(s.org)
+        .put(
+            &projects,
+            json!({ "project_ids": [web], "all_projects": false }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    sql::query("DELETE FROM integration_syncs WHERE project_id = $1")
+        .bind(ops)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let got =
+        s.w.anonymous()
+            .dev(s.org)
+            .put(
+                &projects,
+                json!({ "project_ids": [web], "all_projects": false }),
+            )
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(got["all_projects"], json!(false));
+    assert_eq!(got["shared_with"], json!([web]));
+    assert!(listed(ops).await.is_empty());
+    sync_in(ops, ops_env).await.expect(StatusCode::BAD_REQUEST);
+    as_("oscar")
+        .post(&check, json!({}))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let ledger = s.w.ledger(s.org).await;
+    let changed = ledger
+        .iter()
+        .filter(|e| e.0 == "integration.connection_changed")
+        .count();
+    assert_eq!(changed, 1);
 }
 
 /// The X-Wing seal key of `env`, as the core would have made it.

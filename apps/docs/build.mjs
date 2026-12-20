@@ -142,7 +142,7 @@ export function checkLinks(rendered, base) {
       if (!path) path = route;
       else if (path.startsWith(base)) path = `/${path.slice(base.length)}`;
       else continue;
-      if (path.endsWith(".md") || files.has(path.slice(1)) || path.startsWith("/assets/")) continue;
+      if (path.endsWith(".md") || files.has(path.slice(1)) || path === "/mcp" || path.startsWith("/assets/")) continue;
       if (!ids.has(path)) {
         problems.push(`${route}: link to ${url}: no such page`);
         continue;
@@ -320,6 +320,8 @@ async function build() {
       "> Locksmith keeps credentials away from AI coding agents: secrets management, and an agent gateway that uses a secret on the agent's behalf.",
       "",
       `These docs describe Locksmith ${version}. Each link below is the page as Markdown; its front matter gives the plans it is on (\`plans\`) and where it runs (\`runs\`).`,
+      "",
+      `To search and read these docs from an agent, connect the docs MCP server at ${pageUrl("/mcp")} (Streamable HTTP, no sign-in; tools docs_outline, search_docs and fetch_doc).`,
       "",
       "Rules for agents that work with Locksmith:",
       "",

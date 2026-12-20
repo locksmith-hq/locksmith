@@ -345,8 +345,9 @@ impl ServerHandler for HubMcp {
             let access = ls_mcp_server::access::hub_tool_access(def.name);
             let allowed = access.is_some_and(|(area, need)| conn.allows(area, need));
             // The workspace's limits hold whatever the person authorized (the production limit when the call
-            // names a production environment, or makes one).
-            if allowed && let Some((area, need)) = access {
+            // names a production environment, or makes one). They are checked first: a call above the limit gets the
+            // refusal that names who can change it, not "authorize it again", which the step-up would not offer.
+            if let Some((area, need)) = access {
                 let production =
                     match production_of(&self.state, conn, def.name, request.arguments.as_ref())
                         .await

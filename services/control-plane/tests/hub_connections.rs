@@ -804,6 +804,9 @@ async fn the_workspaces_limits_hold_on_the_page_on_authorize_and_on_every_call()
     assert_eq!(st, StatusCode::OK, "{m}");
     assert!(challenge.is_none());
     assert_eq!(m["result"]["isError"], true, "{m}");
+    // The refusal names the limit, not authorizing again (which would only loop).
+    assert!(m.to_string().contains("production"), "{m}");
+    assert!(!m.to_string().contains("authorize it again"), "{m}");
     // ...and still asks for it outside production.
     let (st, challenge, _, _) = mcp(&w, &viewing, Some(&vs), rename(&a, "dev3")).await;
     assert_eq!(st, StatusCode::FORBIDDEN);

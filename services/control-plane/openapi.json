@@ -880,7 +880,7 @@
         "type": "object"
       },
       "AgentSession": {
-        "description": "One agent session as the gateway reported it: live, or ended in the last day.",
+        "description": "One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended\nin the last day.",
         "properties": {
           "agent_id": {
             "type": "string"
@@ -893,6 +893,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "credential_kind": {
+            "description": "How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or\n`public_key`. `null` for a session the gateway saw before its token was recorded.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it was revoked, or when its token expired; `null` while live.",
             "format": "date-time",
@@ -902,7 +909,7 @@
             ]
           },
           "expires_at": {
-            "description": "When the session's token expires at the latest (when the gateway first saw it, plus a\ntoken's lifetime).",
+            "description": "When the session's newest token expires; a refresh moves it on.",
             "format": "date-time",
             "type": "string"
           },
@@ -917,16 +924,8 @@
               "null"
             ]
           },
-          "kind": {
-            "description": "`http`, `git`, `aws`, `pg` or `mcp`.",
-            "type": "string"
-          },
           "last_seen_at": {
             "format": "date-time",
-            "type": "string"
-          },
-          "slug": {
-            "description": "The secret id the session uses, or `agent` for the agent MCP endpoint.",
             "type": "string"
           },
           "started_at": {
@@ -935,6 +934,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/SessionState"
+          },
+          "used": {
+            "description": "What it used so far, in the order first used: at most 16. The session's actions are its audit events.",
+            "items": {
+              "$ref": "#/components/schemas/SessionUsed"
+            },
+            "type": "array"
           },
           "user_agent": {
             "description": "The caller's `User-Agent` on the last call. `null` unless the reader is a workspace owner\nor admin.",
@@ -948,8 +954,8 @@
           "id",
           "agent_id",
           "agent_name",
-          "kind",
-          "slug",
+          "used",
+          "credential_kind",
           "state",
           "started_at",
           "last_seen_at",
@@ -10905,6 +10911,24 @@
         ],
         "type": "string"
       },
+      "SessionUsed": {
+        "description": "One thing a session used.",
+        "properties": {
+          "kind": {
+            "description": "`http`, `git`, `aws`, `pg` or `mcp`.",
+            "type": "string"
+          },
+          "slug": {
+            "description": "The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "slug"
+        ],
+        "type": "object"
+      },
       "SetupClaim": {
         "additionalProperties": false,
         "description": "The token from the setup link. It travels in the body, never a query string. No `Debug`.",
@@ -12312,7 +12336,7 @@
     },
     "/internal/v1/agent-sessions": {
       "post": {
-        "description": "Opens a session the first time a (`token_jti`, `kind`, `slug`) is reported and moves its `last_seen_at` on afterwards. A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
+        "description": "Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
         "operationId": "report_agent_sessions",
         "parameters": [
           {

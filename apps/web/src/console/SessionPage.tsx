@@ -33,7 +33,7 @@ import {
   toneOf,
   type Action,
 } from "./session-actions";
-import { KIND, capital, personOf } from "./Sessions";
+import { CREDENTIAL, KIND, capital, personOf } from "./Sessions";
 
 export interface SessionPageDb {
   sessions: Session[];
@@ -215,7 +215,9 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   const p = agent?.profile;
   const type = p?.type ?? (agent?.icon === "s_claude" ? "person" : "service");
   const isLiveSession = s.state === "active";
-  const uses = s.project ? `${s.secrets.join(", ")} in ${s.project} / ${s.env}` : (KIND[s.kind ?? ""] ?? s.kind ?? "");
+  const secretNames = s.secrets.filter((n) => n !== "Agent MCP");
+  const uses = s.project ? `${secretNames.join(", ")} in ${s.project} / ${s.env}` : secretNames.join(", ");
+  const kinds = s.kinds ?? (s.kind ? [s.kind] : []);
   const facts: { label: string; value: ReactNode }[] = [];
   const add = (label: string, value: ReactNode) => {
     if (value !== null && value !== undefined && value !== "") facts.push({ label, value });
@@ -223,14 +225,19 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Service agent");
   add(
     "Use",
-    s.kind ? (
-      <span className="inline-flex items-center gap-1.5">
-        <KindIcon kind={s.kind} className="size-3.5 text-muted-foreground" />
-        {KIND[s.kind] ?? s.kind}
+    kinds.length ? (
+      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+        {kinds.map((k) => (
+          <span key={k} className="inline-flex items-center gap-1.5">
+            <KindIcon kind={k} className="size-3.5 text-muted-foreground" />
+            {KIND[k] ?? k}
+          </span>
+        ))}
       </span>
     ) : null,
   );
-  add("Secret", s.project ? uses : null);
+  add("Authentication", s.credential ? (CREDENTIAL[s.credential] ?? s.credential) : null);
+  add(secretNames.length > 1 ? "Secrets" : "Secret", secretNames.length ? uses : null);
   add("Started", `${when(s.started)}, ${ago(s.started)}`);
   add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);

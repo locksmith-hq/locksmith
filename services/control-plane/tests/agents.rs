@@ -590,6 +590,202 @@ async fn enrollment_secrets_are_agent_credentials() {
     );
 }
 
+/// A session row: id, `token_jti`, `earlier_jtis`, `credential_id`, calls, revoked.
+type SessionRow = (Uuid, Uuid, Vec<Uuid>, Option<Uuid>, i64, bool);
+
+/// The `jti` of an agent token, read from its claims (the test signs nothing).
+fn jti_of(token: &str) -> Uuid {
+    let claims = token.split('.').nth(1).unwrap();
+    let raw = URL_SAFE_NO_PAD.decode(claims).unwrap();
+    let v: Value = serde_json::from_slice(&raw).unwrap();
+    v["jti"].as_str().unwrap().parse().unwrap()
+}
+
+/// Agent data model v2, slice V3: a session is one connection. The token mint opens it on the credential, a new
+/// token with the same credential continues it (every replaced token that can still verify stays known in
+/// `earlier_jtis`, so a late heartbeat for any of them lands on the same row), revoking it refuses all of its tokens, and the next token after a revoke
+/// or with a new credential starts a new session.
+#[tokio::test]
+async fn a_session_is_one_connection_through_every_refresh() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "conn").await;
+    let sessions = async || -> Vec<SessionRow> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT s.id, s.token_jti, s.earlier_jtis, s.credential_id, s.calls, s.revoked_at IS NOT NULL \
+             FROM agent_sessions s WHERE s.agent_id = $1 ORDER BY s.started_at, s.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let live_credential = async || -> Uuid {
+        let mut c = f.pg.admin().await;
+        let id = sql::query_scalar(
+            "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(agent)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        id
+    };
+    let token = async |secret: &str| -> Uuid {
+        let r = mint(&f.app, secret).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        jti_of(r.body["access_token"].as_str().unwrap())
+    };
+    let heartbeat = async |jti: Uuid| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": jti, "kind": "http", "slug": "api",
+                                  "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+
+    // The first token opens the session on the live credential.
+    let credential = live_credential().await;
+    let first = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1);
+    assert_eq!(
+        (s[0].1, s[0].2.clone(), s[0].3),
+        (first, vec![], Some(credential))
+    );
+
+    // Refreshes continue it, early ones too (a client that refreshes before its token expires, or two processes
+    // sharing the secret): a heartbeat for any of its live tokens lands on it.
+    let second = token(&secret).await;
+    let third = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!((s[0].1, s[0].2.clone()), (third, vec![first, second]));
+    heartbeat(first).await;
+    heartbeat(second).await;
+    heartbeat(third).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[0].4), (1, 3));
+
+    // Revoked: all three tokens are refused.
+    let session_p = f.pg.public_id("agent_sessions", s[0].0).await;
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-sessions/{session_p}/revoke"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    let mut revoked: Vec<Uuid> =
+        serde_json::from_value(access.body["revoked_jtis"].clone()).unwrap();
+    revoked.sort_unstable();
+    let mut all = vec![first, second, third];
+    all.sort_unstable();
+    assert_eq!(revoked, all);
+
+    // The next token is a new connection; so is a token from a new credential.
+    let after_revoke = token(&secret).await;
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fresh = token(&new_secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 3, "{s:?}");
+    assert_eq!((s[1].1, s[1].3), (after_revoke, Some(credential)));
+    assert_eq!((s[2].1, s[2].3), (fresh, Some(live_credential().await)));
+    assert!(s[0].5 && !s[1].5 && !s[2].5);
+
+    // A token the mint never recorded (minted before this slice) gets a session of its own from the heartbeat.
+    heartbeat(Uuid::now_v7()).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[3].3), (4, None));
+}
+
+/// A session keeps every earlier token that can still verify: once its newest token is past its expiry the list
+/// starts over, and a session whose list is full is not continued (the next token starts a new session), so no live
+/// token drops out of its session.
+#[tokio::test]
+async fn a_session_never_loses_a_token_that_still_verifies() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "busy").await;
+    let set = async |sql_text: &'static str| {
+        let mut c = f.pg.admin().await;
+        sql::query(sql_text)
+            .bind(agent)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+    };
+    let rows = async || -> Vec<(Uuid, Vec<Uuid>)> {
+        let mut c = f.pg.admin().await;
+        let r = sql::query_as(
+            "SELECT token_jti, earlier_jtis FROM agent_sessions WHERE agent_id = $1 ORDER BY started_at, id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        r
+    };
+    let token = async || -> Uuid {
+        let r = mint(&f.app, &secret).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        jti_of(r.body["access_token"].as_str().unwrap())
+    };
+    let first = token().await;
+    // Its newest token long expired (but within the grace to continue): the next token continues the session and
+    // keeps none of the expired ones.
+    set("UPDATE agent_sessions SET expires_at = now() - interval '5 minutes' WHERE agent_id = $1")
+        .await;
+    let second = token().await;
+    assert_eq!(rows().await, vec![(second, vec![])]);
+    let _ = first;
+    // A full list: the next token starts a new session.
+    set(
+        "UPDATE agent_sessions SET earlier_jtis = ARRAY(SELECT uuidv7() FROM generate_series(1, 32)) \
+         WHERE agent_id = $1",
+    )
+    .await;
+    let third = token().await;
+    let r = rows().await;
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert_eq!((r[0].0, r[0].1.len()), (second, 32));
+    assert_eq!(r[1], (third, vec![]));
+}
+
 /// Agent data model v2, slice V2b: a service agent's enrollment secret ends after the workspace's service secret
 /// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
 /// outside it and survives rotation.

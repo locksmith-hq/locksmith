@@ -40,8 +40,8 @@ async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     .unwrap()
 }
 
-/// A session as the gateway would report it: last seen `ago` seconds ago, first seen `started`
-/// seconds ago.
+/// A session as the token mint and the gateway would record it: last seen `ago` seconds ago, opened `started` seconds
+/// ago with one 15-minute token, used for `kind` (the agent MCP endpoint).
 async fn session(
     w: &World,
     at: (Uuid, Uuid),
@@ -52,9 +52,10 @@ async fn session(
 ) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agent_sessions (org_id, agent_id, token_jti, kind, slug, started_at, last_seen_at) \
-         VALUES ($1, $2, $3, $4, 'agent', now() - make_interval(secs => $6), \
-                 now() - make_interval(secs => $5)) RETURNING id",
+        "INSERT INTO agent_sessions (org_id, agent_id, token_jti, used, started_at, last_seen_at, expires_at) \
+         VALUES ($1, $2, $3, ARRAY[$4 || ':agent'], now() - make_interval(secs => $6), \
+                 now() - make_interval(secs => $5), now() - make_interval(secs => $6) + interval '15 minutes') \
+         RETURNING id",
     )
     .bind(at.0)
     .bind(at.1)
@@ -152,7 +153,8 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
     let first = find(live);
     assert_eq!(first["agent_id"], x.1.to_string());
     assert_eq!(first["agent_name"], "list-x-agent");
-    assert_eq!(first["kind"], "mcp");
+    assert_eq!(first["used"], json!([{ "kind": "mcp", "slug": "agent" }]));
+    assert_eq!(first["credential_kind"], Value::Null);
     assert_eq!(first["ended_at"], Value::Null);
     let old = find(expired);
     assert_eq!(old["ended_at"], old["expires_at"]);
@@ -172,15 +174,15 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
             "agent_id",
             "agent_name",
             "calls",
+            "credential_kind",
             "ended_at",
             "expires_at",
             "id",
             "ip",
-            "kind",
             "last_seen_at",
-            "slug",
             "started_at",
             "state",
+            "used",
             "user_agent"
         ]
     );
@@ -233,10 +235,7 @@ async fn revoking_a_session_revokes_its_token_is_recorded_and_refuses_what_is_no
     let w = World::start().await;
     let x = org_with_agent(&w, "rev-x").await;
     let y = org_with_agent(&w, "rev-y").await;
-    let token = Uuid::new_v4();
-    let one = session(&w, x, token, "mcp", 0.0, 0.0).await;
-    // The same token, used for another kind.
-    session(&w, x, token, "http", 0.0, 0.0).await;
+    let one = fresh(&w, x, "mcp").await;
     let keep = fresh(&w, x, "pg").await;
     let theirs = fresh(&w, y, "mcp").await;
 
@@ -259,8 +258,7 @@ async fn revoking_a_session_revokes_its_token_is_recorded_and_refuses_what_is_no
 
     let left = listed(&w, x.0).await;
     assert_eq!(ids(&left, "live"), sorted(&[keep]));
-    // Both rows of the revoked token.
-    assert_eq!(ids(&left, "revoked").len(), 2);
+    assert_eq!(ids(&left, "revoked"), sorted(&[one]));
     assert_eq!(ids(&listed(&w, y.0).await, "live"), sorted(&[theirs]));
     assert_eq!(
         events(&w, x.0).await,

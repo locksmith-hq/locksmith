@@ -30,6 +30,18 @@ export const KIND: Record<string, string> = {
   mcp: "Agent MCP",
 };
 
+/** How an agent authenticated for a session, in words. */
+export const CREDENTIAL: Record<string, string> = {
+  secret: "Agent secret",
+  oauth: "OAuth",
+  workload: "Workload identity",
+  platform: "Agent platform",
+  public_key: "Public key",
+};
+
+/** The kinds of use a session made, in words. */
+const kindsOf = (s: Session): string[] => (s.kinds ?? (s.kind ? [s.kind] : [])).map((k) => KIND[k] ?? k);
+
 /** A token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). */
 const TOKEN_MS = 15 * 60_000;
 
@@ -72,7 +84,7 @@ export function personOf(a: Agent | undefined): string {
 function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
   const agent = agents.find((a) => a.name === s.agent);
   const p = agent?.profile;
-  const where = s.project ? (inProject ? s.env : `${s.project} / ${s.env}`) : (KIND[s.kind ?? ""] ?? s.kind ?? "");
+  const where = s.project ? (inProject ? s.env : `${s.project} / ${s.env}`) : kindsOf(s).join(", ");
   return {
     s,
     agent,
@@ -90,7 +102,8 @@ function matches(r: Row, q: string, f: FilterValue): boolean {
   if (!pick("status", r.live ? "Live" : "Ended")) return false;
   if (!pick("type", TYPE_LABEL[r.type])) return false;
   if (!pick("client", r.product || "Unknown")) return false;
-  if (!pick("use", KIND[r.s.kind ?? ""] ?? "Sample")) return false;
+  const uses = kindsOf(r.s);
+  if (f.use?.length && !(uses.length ? uses : ["Sample"]).some((u) => f.use!.includes(u))) return false;
   if (!q) return true;
   const hay = [r.s.agent, r.s.id, r.product, r.uses, ...r.s.secrets, r.agent?.profile?.person?.email ?? ""]
     .join(" ")
@@ -147,7 +160,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         name={<AgentName name={r.s.agent} agent={r.agent} />}
         badge={[r.product, r.agent?.profile?.mcp?.version].filter(Boolean).join(" ")}
         detail={r.uses}
-        tags={r.s.kind ? [r.s.kind] : r.s.secrets.slice(0, 3)}
+        tags={r.s.kinds?.length ? r.s.kinds : r.s.kind ? [r.s.kind] : r.s.secrets.slice(0, 3)}
         state={r.live ? "live" : r.s.state === "revoked" ? "revoked" : "expired"}
         aside={
           r.live ? (
@@ -180,7 +193,11 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
                 { key: "status", label: "Status", options: ["Live", "Ended"] },
                 { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
                 { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
-                { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
+                {
+                  key: "use",
+                  label: "Use",
+                  options: [...new Set(rows.flatMap((r) => (kindsOf(r.s).length ? kindsOf(r.s) : ["Sample"])))].sort(),
+                },
               ]}
             >
               <InputGroup className="h-8 w-64">

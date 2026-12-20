@@ -180,8 +180,8 @@ export type NotifyKind = Notification["kind"];
 export type NotificationRule = Json<paths["/v1/notification-rules"]["get"]["responses"][200]>["rules"][number];
 /** The channels this deployment can deliver, and whether email is on for the org. */
 export type NotificationChannels = Json<paths["/v1/notification-channels"]["get"]["responses"][200]>;
-/** One live agent session (T8): ids, a kind, a slug and times; never a token. */
 export type AgentBlock = Json<paths["/v1/agents/{agent_id}/block"]["put"]["responses"][200]>;
+/** One agent session, one connection (agent data model v2, V3): ids, what it used and times; never a token. */
 export type AgentSession = Json<paths["/v1/agent-sessions"]["get"]["responses"][200]>["items"][number];
 export type AgentProfileList = Json<paths["/v1/agent-profiles"]["get"]["responses"][200]>;
 export type AgentProfile = AgentProfileList["items"][number];

@@ -525,8 +525,8 @@ async fn members_see_only_their_own_agents_sessions() {
     let (olga_session, bob_session) = (Uuid::now_v7(), Uuid::now_v7());
     for (session, agent) in [(olga_session, olga_bot), (bob_session, bob_bot)] {
         t.w.exec(
-            "INSERT INTO agent_sessions (id, org_id, agent_id, token_jti, kind, slug) \
-             VALUES ($1, $2, $3, $4, 'mcp', 'agent')",
+            "INSERT INTO agent_sessions (id, org_id, agent_id, token_jti, used) \
+             VALUES ($1, $2, $3, $4, ARRAY['mcp:agent'])",
             &[session, t.org, agent, Uuid::new_v4()],
         )
         .await;
@@ -538,7 +538,7 @@ async fn members_see_only_their_own_agents_sessions() {
 
     let r = t.session("bob", bob_session).await.expect(StatusCode::OK);
     assert_eq!(r.body["agent_id"], json!(bob_bot));
-    assert_eq!(r.body["kind"], "mcp");
+    assert_eq!(r.body["used"], json!([{ "kind": "mcp", "slug": "agent" }]));
     t.session("bob", olga_session)
         .await
         .expect(StatusCode::NOT_FOUND);

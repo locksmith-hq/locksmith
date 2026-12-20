@@ -130,17 +130,41 @@ test("load replaces the sample rows with the control plane's and drops what it c
       {
         ...sessionAt,
         id: "ss1",
-        kind: "http",
-        slug: "s1",
+        used: [{ kind: "http", slug: "s1" }],
+        credential_kind: "oauth",
         state: "live" as const,
         ended_at: null,
         calls: 3,
         ip: "203.0.113.7",
         user_agent: "claude-code/2.1.3",
       },
-      { ...sessionAt, id: "ss2", kind: "mcp", slug: "agent", state: "live" as const, ended_at: null },
-      { ...sessionAt, id: "ss3", kind: "http", slug: "s1", state: "expired" as const, ended_at: in15 },
-      { ...sessionAt, id: "ss4", kind: "mcp", slug: "agent", state: "revoked" as const, ended_at: at },
+      {
+        ...sessionAt,
+        id: "ss2",
+        used: [{ kind: "mcp", slug: "agent" }],
+        credential_kind: null,
+        state: "live" as const,
+        ended_at: null,
+      },
+      {
+        ...sessionAt,
+        id: "ss3",
+        used: [{ kind: "http", slug: "s1" }],
+        credential_kind: null,
+        state: "expired" as const,
+        ended_at: in15,
+      },
+      {
+        ...sessionAt,
+        id: "ss4",
+        used: [
+          { kind: "mcp", slug: "agent" },
+          { kind: "http", slug: "s1" },
+        ],
+        credential_kind: null,
+        state: "revoked" as const,
+        ended_at: at,
+      },
     ],
     getAgentPause: async () => true,
     listNotifications: async () => ({
@@ -226,8 +250,9 @@ test("load replaces the sample rows with the control plane's and drops what it c
     { seq: 7, label: "relay.denied", outcome: "denied", digest: "abcdef01" },
     { seq: 6, label: "relay.outcome", outcome: "ok" },
   ]);
-  // Sessions (T8): one names a secret, so it is placed in its project and environment; the MCP one names none. The
-  // API's expiry and state are kept; an ended session carries when it ended.
+  // Sessions (T8, one per connection since agent data model v2 slice V3): one used a secret, so it is placed in its
+  // project and environment; the MCP one names none; one that used both lists both. The API's expiry and state are
+  // kept; an ended session carries when it ended.
   expect(seed.sessions).toEqual([
     {
       id: "ss1",
@@ -239,6 +264,8 @@ test("load replaces the sample rows with the control plane's and drops what it c
       expires: 1793491200 + 900,
       state: "active",
       kind: "http",
+      kinds: ["http"],
+      credential: "oauth",
       calls: 3,
       ip: "203.0.113.7",
       userAgent: "claude-code/2.1.3",
@@ -246,7 +273,14 @@ test("load replaces the sample rows with the control plane's and drops what it c
     },
     expect.objectContaining({ id: "ss2", project: "", env: "", secrets: ["Agent MCP"], kind: "mcp" }),
     expect.objectContaining({ id: "ss3", state: "expired", endedAt: 1793491200 + 900 }),
-    expect.objectContaining({ id: "ss4", state: "revoked", endedAt: 1793491200 }),
+    expect.objectContaining({
+      id: "ss4",
+      state: "revoked",
+      endedAt: 1793491200,
+      project: "shop",
+      secrets: ["DB_URL", "Agent MCP"],
+      kinds: ["mcp", "http"],
+    }),
   ]);
   expect(seed.agentPause.on).toBe(true);
   expect([seed.shares, seed.connections, seed.groups]).toEqual([[], [], []]);

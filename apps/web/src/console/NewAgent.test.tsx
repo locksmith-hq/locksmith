@@ -35,7 +35,7 @@ test("name and purpose are both needed before the next step", () => {
 });
 
 test("projects, access and sign-in can be skipped, and the review says so", async () => {
-  const { db } = open();
+  const { db, onClose } = open();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ci" } });
   fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "Runs the tests" } });
   next();
@@ -49,6 +49,12 @@ test("projects, access and sign-in can be skipped, and the review says so", asyn
   expect(screen.getByRole("heading", { name: "Connect ci" })).toBeTruthy();
   expect(screen.getByLabelText("Access key for ci")).toBeTruthy();
   expect(db.setAgents).toHaveBeenCalled();
+  // Shown once, so only its own button closes it.
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
+  expect(onClose).toHaveBeenCalled();
 });
 
 test("picked projects narrow the access step to them", () => {

@@ -290,7 +290,8 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
 
   if (made)
     return (
-      <Modal onClose={close} wide>
+      // The key is shown once: only "I have copied it" closes this.
+      <Modal onClose={close} wide locked>
         <ModalHeader>
           <ModalTitle>Connect {made.name}</ModalTitle>
         </ModalHeader>

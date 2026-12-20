@@ -11,7 +11,7 @@ import * as seed from "./data";
 import { Head } from "./kit";
 import { useState } from "react";
 import { paid } from "./paid";
-import { FEATURES, livePlan, salesLink, setLivePlan, workspaceCap, type PlanId } from "./plans";
+import { FEATURES, livePlan, salesLink, setLivePlan, type PlanId } from "./plans";
 
 const PLANS: { id: PlanId; who: string }[] = [
   { id: "Free", who: "One user or a small project, with everything needed to keep secrets from agents." },
@@ -66,13 +66,6 @@ export function Upgrade({
               <h2>{p.id}</h2>
               <div className="plan-tag">{current && <Badge>Current plan</Badge>}</div>
               <p className="text-muted-foreground">{p.who}</p>
-              <p className="plan-limit">
-                {workspaceCap(p.id) === null
-                  ? "As many workspaces as you need"
-                  : workspaceCap(p.id) === 1
-                    ? "1 workspace"
-                    : `Up to ${workspaceCap(p.id)} workspaces`}
-              </p>
               {adds.length > 0 && (
                 <ul className="plan-adds">
                   {adds.map((f) => (

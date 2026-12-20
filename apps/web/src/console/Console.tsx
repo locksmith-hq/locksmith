@@ -186,10 +186,7 @@ import {
   planOf as limitsOf,
   livePlan,
   useLocked,
-  bestPlan,
   offersUpgrade,
-  salesLink,
-  workspaceCap,
   type PlanId,
 } from "./plans";
 import { PRODUCT_ICON } from "./pages/platformNotify";
@@ -661,31 +658,20 @@ const Loader = () => (
 );
 
 /** Picks who the console is working for: one person, or an organization with members and teams. */
-/** Said where a workspace would be added once the plan's limit is reached, with the way past it. */
-function WorkspaceLimit({ limit }: { limit: { best: PlanId; cap: number } }) {
+/**
+ * Said where a workspace would be added once the user has created as many as one user may (decision WA-3, on any
+ * plan): workspaces they were invited to never count, and deleting or handing over one of theirs makes room.
+ */
+function WorkspaceLimit({ cap }: { cap: number }) {
   return (
     <p className="text-muted-foreground">
-      {limit.best === "Free" ? (
-        <>
-          The Free plan has {plural(limit.cap, "workspace")}. <a href="#/upgrade">Upgrade</a> for up to{" "}
-          {workspaceCap("Team")}.
-        </>
-      ) : (
-        <>
-          The {limit.best} plan has up to {limit.cap} workspaces.
-          {salesLink() && (
-            <>
-              {" "}
-              <a href={salesLink()}>Talk to us</a> for more.
-            </>
-          )}
-        </>
-      )}
+      You have created {plural(cap, "workspace")}, the most one user can create. Workspaces you were invited to
+      don&apos;t count. To create another, delete one you no longer use or hand it over to another owner.
     </p>
   );
 }
 
-function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: number } | null }) {
+function Workspace({ at, limit }: { at: number; limit: number | null }) {
   const w = seed.workspaces[at]!;
   return (
     <Selector
@@ -728,9 +714,9 @@ function Workspace({ at, limit }: { at: number; limit: { best: PlanId; cap: numb
               {i === at && <Check />}
             </Button>
           ))}
-          {limit ? (
+          {limit !== null ? (
             <div className="ws-limit">
-              <WorkspaceLimit limit={limit} />
+              <WorkspaceLimit cap={limit} />
             </div>
           ) : (
             <a href="#/welcome" onClick={shut}>
@@ -855,11 +841,10 @@ export function Console() {
   const [planOf, setPlanOf] = useState<PlanId[]>(() =>
     seed.live.on ? seed.workspaces.map((_, i) => (i === at ? (livePlan.id ?? "Free") : "Free")) : ["Free", "Team"],
   );
-  // The account's best plan sets how many workspaces it may have (Free 1, Team 3, Enterprise by arrangement). The API
-  // does not count workspaces, so on a real workspace with no plan catalog (self-hosted) nothing limits them.
-  const best = bestPlan(planOf);
-  const wsCap = seed.live.on && !paid.plans ? null : workspaceCap(best);
-  const wsLimit = wsCap !== null && seed.workspaces.length >= wsCap ? { best, cap: wsCap } : null;
+  // A user creates at most a few workspaces on any plan (decision WA-3, `GET /v1/me`); invites never count. With no
+  // limit (self-hosted, or a server that sets none) nothing stops a new one.
+  const created = seed.account.workspaces;
+  const wsLimit = created && created.max !== null && created.created >= created.max ? created.max : null;
   const gate = gateOf(route); // the feature this address needs, when it is not in every plan
   const Billing = paid.billing ?? PlanAndBilling; // the billing module replaces the open page when a build has it
   const [viewerAt, preview] = useState(0);
@@ -1618,10 +1603,10 @@ export function Console() {
                         }}
                       />
                     ) : page === "welcome" ? (
-                      wsLimit ? (
+                      wsLimit !== null ? (
                         <section>
                           <Head title="Create a workspace" />
-                          <WorkspaceLimit limit={wsLimit!} />
+                          <WorkspaceLimit cap={wsLimit} />
                         </section>
                       ) : (
                         <Welcome
@@ -1632,6 +1617,7 @@ export function Console() {
                                 w.org ? r.createOrg(w.name) : r.unsupported("Creating another personal workspace"),
                               () => {
                                 seed.workspaces.push(w);
+                                if (seed.account.workspaces) seed.account.workspaces.created += 1;
                                 setPlanOf((x) => [...x, "Free"]);
                                 setAt(seed.workspaces.length - 1);
                               },

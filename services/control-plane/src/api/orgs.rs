@@ -108,11 +108,12 @@ pub async fn create(
                     refuse_past_owned_cap(c, owner, max).await?;
                 }
                 let row = sql::query(concat!(
-                    "INSERT INTO orgs (id, name) VALUES ($1, $2) RETURNING ",
+                    "INSERT INTO orgs (id, name, created_by) VALUES ($1, $2, $3) RETURNING ",
                     cols!()
                 ))
                 .bind(id)
                 .bind(input.name)
+                .bind(owner)
                 .fetch_one(&mut *c)
                 .await?;
                 if let Some(owner) = owner {
@@ -132,9 +133,10 @@ pub async fn create(
     Ok(created(format!("/v1/orgs/{}", org.id), org))
 }
 
-/// `403 plan-limit` when `owner` already owns `max` workspaces that are not deleted, their Personal one included
-/// (`LOCKSMITH_MAX_OWNED_WORKSPACES`). Concurrent creates by one person wait on a per-person lock, so the cap holds.
-/// `app.login_user` shows the person's own memberships for the count and is cleared again.
+/// `403 plan-limit` when `owner` already owns `max` workspaces they created that are not deleted, the first one made
+/// at sign-up included (`LOCKSMITH_MAX_OWNED_WORKSPACES`, decision WA-3). A workspace they joined by invite never
+/// counts, even once they own it, and neither does one they created and handed over. Concurrent creates by one person
+/// wait on a per-person lock, so the cap holds.
 async fn refuse_past_owned_cap(
     c: &mut sql::PgConnection,
     owner: Uuid,
@@ -144,27 +146,36 @@ async fn refuse_past_owned_cap(
         .bind(format!("owned-workspaces:{owner}"))
         .execute(&mut *c)
         .await?;
+    if created_count(c, owner).await? >= i64::from(max) {
+        return Err(ApiError::new(
+            crate::problem::Kind::PlanLimit,
+            format!(
+                "a user can create at most {max} workspaces; joining one by invite does not count"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// How many workspaces `user` created and still owns, not deleted: what [`refuse_past_owned_cap`] counts.
+/// `app.login_user` shows the user's own memberships, and the workspaces they name, for the count, and is cleared
+/// again.
+pub(crate) async fn created_count(c: &mut sql::PgConnection, user: Uuid) -> sql::Result<i64> {
     sql::query("SELECT set_config('app.login_user', $1, true)")
-        .bind(owner.to_string())
+        .bind(user.to_string())
         .execute(&mut *c)
         .await?;
-    let owned: i64 = sql::query_scalar(
+    let created: i64 = sql::query_scalar(
         "SELECT count(*) FROM memberships m JOIN orgs o ON o.id = m.org_id \
-         WHERE m.user_id = $1 AND m.role = 'owner' AND o.deleted_at IS NULL",
+         WHERE m.user_id = $1 AND m.role = 'owner' AND o.created_by = $1 AND o.deleted_at IS NULL",
     )
-    .bind(owner)
+    .bind(user)
     .fetch_one(&mut *c)
     .await?;
     sql::query("SELECT set_config('app.login_user', '', true)")
         .execute(&mut *c)
         .await?;
-    if owned >= i64::from(max) {
-        return Err(ApiError::new(
-            crate::problem::Kind::PlanLimit,
-            format!("one person may own at most {max} workspaces"),
-        ));
-    }
-    Ok(())
+    Ok(created)
 }
 
 /// One org of `GET /v1/orgs`.

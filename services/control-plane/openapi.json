@@ -6212,6 +6212,15 @@
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
           },
+          "max_created_workspaces": {
+            "description": "The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sign_in_methods": {
             "description": "Every way the user can sign in, oldest first: one per provider their verified email was seen with.",
             "items": {
@@ -6247,6 +6256,12 @@
           "user_id": {
             "description": "The user's public id (`usr_` and 14 characters).",
             "type": "string"
+          },
+          "workspaces_created": {
+            "description": "Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace\njoined by invite never counts.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -6261,6 +6276,8 @@
           "time_zone",
           "ask_every_sign_in",
           "terms",
+          "workspaces_created",
+          "max_created_workspaces",
           "issuer",
           "created_at"
         ],

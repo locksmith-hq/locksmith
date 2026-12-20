@@ -1992,6 +1992,7 @@ export async function load(
       .then(() => api.setTimeZone(zone))
       .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
+  seed.account.workspaces = me ? { created: me.workspaces_created, max: me.max_created_workspaces } : undefined;
   // Who the viewer is, for every page that asks "is this me?" (see `viewer` in ./data.ts).
   seed.account.userId = me?.user_id ?? undefined;
   seed.account.email = me?.email ?? viewer?.email ?? undefined;

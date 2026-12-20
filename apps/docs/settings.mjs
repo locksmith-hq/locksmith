@@ -479,7 +479,7 @@ export const settings = [
     group: "server",
     default: "unset: no limit",
     meaning:
-      "A server shared by many workspaces: the most workspaces one person may own, their Personal one included. Creating one more is refused (`403`). Workspaces they joined by invite do not count. A self-hosted install has one workspace and ignores it.",
+      "A server shared by many workspaces: the most workspaces one user may create and still own, the first one made at sign-up included. Creating one more is refused (`403`). Workspaces they joined by invite never count, even once they own one, and deleting or handing over one of theirs makes room. A self-hosted install has one workspace and ignores it.",
   },
   {
     name: "LOCKSMITH_SECURITY_HOOK_SEED",

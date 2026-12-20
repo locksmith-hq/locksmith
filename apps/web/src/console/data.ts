@@ -599,6 +599,11 @@ export const account: {
   signInMethods?: { kind: string; name: string; email: string | null; current: boolean }[];
   /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
   userId?: string;
+  /**
+   * Workspaces the user created and still owns, and the most they may create (`GET /v1/me`; `max` null when nothing
+   * limits it). Workspaces they were invited to never count.
+   */
+  workspaces?: { created: number; max: number | null };
   email?: string;
 } = {
   login: { kind: "google", name: "Google" },
@@ -606,6 +611,8 @@ export const account: {
     { kind: "google", name: "Google", email: "sam@acme.example", current: true },
     { kind: "github", name: "GitHub", email: "sam@acme.example", current: false },
   ],
+  // Sample data: both sample workspaces were created by the viewer, under the hosted service's limit of 3.
+  workspaces: { created: 2, max: 3 },
 };
 
 /**

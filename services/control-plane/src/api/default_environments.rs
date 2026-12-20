@@ -64,7 +64,7 @@ fn first_environments() -> Vec<DefaultEnvironment> {
 }
 
 /// The bound workspace's list, or the built-in one when it has not set its own.
-pub(super) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
+pub(crate) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
     let rows = sql::query("SELECT name, production FROM default_environments ORDER BY position")
         .fetch_all(c)
         .await?;

@@ -32,10 +32,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_sessions::{SessionUse, tag_event};
-use super::agents::{GrantMode, GrantScope, grant_cols, optional_utc, scope_from_row};
+use super::agents::{GrantMode, GrantScope};
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, InternalWriteErrors};
-use super::{all, exists_or_404, one};
+use super::{exists_or_404, one};
 use crate::agent_profile;
 use crate::app::AppState;
 use crate::auth::ServiceOrgBinding;
@@ -265,56 +265,56 @@ pub async fn agent_grants(
                     sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
                 )
                 .await?;
-                // A person's agent gets what its person may use now (GP-2): role changes, new
-                // secrets and policy changes reach the gateway within its grant cache.
-                crate::policy::sync_agent(c, source, org_id, agent_id).await?;
-                // Grants on one key, then grants on a whole environment or project expanded to one per secret
-                // there now (restricted ones only when the giver managed the project; disabled ones never),
-                // except a key the agent holds on its own. Each secret appears once.
-                let rows = sql::query(concat!(
-                    "SELECT * FROM ((SELECT ",
-                    grant_cols!(),
-                    " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-                     WHERE g.agent_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())) \
-                     UNION ALL \
-                     (SELECT DISTINCT ON (s.id) g.id, g.agent_id, s.id AS secret_id, s.name AS secret_name, \
-                       'relay' AS mode, NULL::text AS scope, g.expires_at, g.created_at \
-                     FROM agent_scope_grants g \
-                     JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
-                       AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
-                     JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-                     WHERE g.agent_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now()) \
-                       AND s.disabled_at IS NULL \
-                       AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
-                       AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id \
-                         AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now())) \
-                     ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
-                     CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
-                       WHERE v.secret_id = x.secret_id) cv \
-                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id, pr.name AS project_name, \
-                       en.name AS environment_name FROM secrets p \
-                       JOIN projects pr ON pr.org_id = p.org_id AND pr.id = p.project_id \
-                       JOIN environments en ON en.org_id = p.org_id AND en.id = p.environment_id \
-                       WHERE p.id = x.secret_id) sp \
-                     ORDER BY x.id, x.secret_id"
-                ))
-                .bind(agent_id)
-                .fetch_all(c)
+                // A person's agent gets what its person may use now (GP-2, DM-3): role changes, new secrets and
+                // policy changes reach the gateway within its grant cache.
+                let reached = super::agent_reach::reached(c, source, org_id, agent_id).await?;
+                let secrets: Vec<Uuid> = reached.iter().map(|g| g.secret_id).collect();
+                let rows = sql::query(
+                    "SELECT s.id, s.public_id, s.name, pr.name AS project_name, en.name AS environment_name, \
+                       (SELECT max(v.version) FROM secret_versions v WHERE v.secret_id = s.id) AS current_version \
+                     FROM secrets s \
+                     JOIN projects pr ON pr.org_id = s.org_id AND pr.id = s.project_id \
+                     JOIN environments en ON en.org_id = s.org_id AND en.id = s.environment_id \
+                     WHERE s.id = ANY($1)",
+                )
+                .bind(&secrets)
+                .fetch_all(&mut *c)
                 .await?;
-                all(&rows, |r| {
-                    Ok(ActiveGrant {
-                        grant_id: r.try_get("id")?,
-                        secret_id: r.try_get("secret_id")?,
-                        secret_public_id: r.try_get("secret_public_id")?,
-                        secret_name: r.try_get("secret_name")?,
-                        project_name: r.try_get("project_name")?,
-                        environment_name: r.try_get("environment_name")?,
-                        mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
-                        scope: scope_from_row(r)?,
-                        expires_at: optional_utc(r, "expires_at")?,
-                        current_version: r.try_get("current_version")?,
-                    })
-                })
+                let mut facts = std::collections::BTreeMap::new();
+                for r in &rows {
+                    let id: Uuid = r.try_get("id")?;
+                    facts.insert(
+                        id,
+                        (
+                            r.try_get::<String, _>("public_id")?,
+                            r.try_get::<String, _>("name")?,
+                            r.try_get::<String, _>("project_name")?,
+                            r.try_get::<String, _>("environment_name")?,
+                            r.try_get::<Option<i32>, _>("current_version")?,
+                        ),
+                    );
+                }
+                Ok::<_, ApiError>(
+                    reached
+                        .into_iter()
+                        .filter_map(|g| {
+                            let (public_id, name, project, environment, version) =
+                                facts.get(&g.secret_id)?.clone();
+                            Some(ActiveGrant {
+                                grant_id: g.grant_id,
+                                secret_id: g.secret_id,
+                                secret_public_id: public_id,
+                                secret_name: name,
+                                project_name: project,
+                                environment_name: environment,
+                                mode: g.mode,
+                                scope: g.scope,
+                                expires_at: g.expires_at,
+                                current_version: version,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
             })
         })
         .await?;

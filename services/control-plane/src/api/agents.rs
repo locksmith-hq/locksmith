@@ -720,9 +720,11 @@ pub async fn create_grant(
                 let default_expiry =
                     input.expires_at.is_none() && service_expiry_applies(c, agent_id).await?;
                 let row = sql::query(concat!(
-                    "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, scope, expires_at, created_by) \
-                     VALUES ($1, $2, $3, $4, $5::text::jsonb, \
-                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9) RETURNING *) \
+                    "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+                       scope, expires_at, created_by) \
+                     SELECT $1, $2, k.project_id, k.environment_id, k.id, $4, $5::text::jsonb, \
+                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9 FROM secrets k WHERE k.id = $3 \
+                     RETURNING *) \
                      SELECT ",
                     grant_cols!(),
                     " FROM g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id"
@@ -848,6 +850,7 @@ fn grant_conflict(e: sql::Error) -> ApiError {
     operation_id = "list_agent_grants",
     tag = "agents",
     summary = "List an agent's grants (including expired ones)",
+    description = "Grants on one key. A person's agent reaches only what its person may use now: its own grants while its person may use their keys, and, when it follows its person, relay use of every other key its person may use. Those are computed when read, never copied, and each is named by the key's own id; revoking one gives the agent the rest as grants of its own.",
     params(("agent_id" = Uuid, Path, description = "Agent id"), PageParams),
     responses(
         (status = 200, description = "A page of grants", body = Paged<AgentGrant>),
@@ -873,24 +876,65 @@ pub async fn list_grants(
                     sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
                 )
                 .await?;
-                // A person's agent shows what its person may use now.
-                policy::sync_agent(c, source, org.org_id, agent_id).await?;
                 // Only grants on secrets of projects the caller may open.
                 let visible = agent_rights::visible_projects(c, &org, &access).await?;
                 let rows = sql::query(concat!(
                     "SELECT ",
                     grant_cols!(),
                     " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-                     WHERE g.agent_id = $1 AND ($2::uuid IS NULL OR g.id > $2) \
-                     AND ($4::uuid[] IS NULL OR s.project_id = ANY($4)) ORDER BY g.id LIMIT $3"
+                     WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+                     AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id"
                 ))
                 .bind(agent_id)
-                .bind(page.after)
-                .bind(page.fetch())
-                .bind(visible)
-                .fetch_all(c)
+                .bind(&visible)
+                .fetch_all(&mut *c)
                 .await?;
-                all(&rows, grant_from_row)
+                let mut grants = all(&rows, grant_from_row)?;
+                // A person's agent shows what its person may use now (DM-3): its own keys only while its person may
+                // use them, and, when it follows its person, every other key its person may use.
+                if let Some((reach, follows)) =
+                    policy::person_reach(c, source, org.org_id, agent_id).await?
+                {
+                    let usable: std::collections::BTreeSet<Uuid> = reach.iter().copied().collect();
+                    grants.retain(|g| usable.contains(&g.secret_id));
+                    if follows {
+                        let relayed: std::collections::BTreeSet<Uuid> = grants
+                            .iter()
+                            .filter(|g| g.mode == GrantMode::Relay)
+                            .map(|g| g.secret_id)
+                            .collect();
+                        let more: Vec<Uuid> =
+                            reach.into_iter().filter(|s| !relayed.contains(s)).collect();
+                        let named: Vec<(Uuid, String)> = sql::query_as(
+                            "SELECT s.id, s.name FROM secrets s WHERE s.id = ANY($1) \
+                             AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))",
+                        )
+                        .bind(&more)
+                        .bind(&visible)
+                        .fetch_all(&mut *c)
+                        .await?;
+                        let now = OffsetDateTime::now_utc();
+                        grants.extend(named.into_iter().map(|(secret_id, secret_name)| AgentGrant {
+                            id: policy::computed_grant_id(agent_id, secret_id),
+                            agent_id,
+                            secret_id,
+                            secret_name,
+                            mode: GrantMode::Relay,
+                            scope: None,
+                            expires_at: None,
+                            created_at: now,
+                        }));
+                    }
+                }
+                grants.sort_by_key(|g| g.id);
+                let fetch = usize::try_from(page.fetch()).unwrap_or(usize::MAX);
+                Ok::<_, ApiError>(
+                    grants
+                        .into_iter()
+                        .filter(|g| page.after.is_none_or(|after| g.id > after))
+                        .take(fetch)
+                        .collect::<Vec<_>>(),
+                )
             })
         })
         .await?;
@@ -932,19 +976,34 @@ pub async fn revoke_grant_as(
     grant_id: Uuid,
 ) -> Result<StatusCode, ApiError> {
     let access = state.access(org);
+    let source = state.project_access();
     let status = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                let own: Option<(Uuid, String)> = sql::query_as(
+                    "SELECT secret_id, mode FROM agent_grants \
+                     WHERE id = $1 AND agent_id = $2 AND secret_id IS NOT NULL",
+                )
+                .bind(grant_id)
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                // Not a grant of its own: a key a user's agent that follows its person gets from that person (DM-3).
+                let secret_id = match &own {
+                    Some((s, _)) => *s,
+                    None => policy::person_reach(c, source.clone(), org.org_id, agent_id)
+                        .await?
+                        .filter(|(_, follows)| *follows)
+                        .and_then(|(reach, _)| {
+                            reach
+                                .into_iter()
+                                .find(|s| policy::computed_grant_id(agent_id, *s) == grant_id)
+                        })
+                        // Not a key that follows the person either.
+                        .ok_or_else(ApiError::not_found)?,
+                };
                 if !org.manages_workspace() {
-                    let secret_id: Uuid = sql::query_scalar(
-                        "SELECT secret_id FROM agent_grants WHERE id = $1 AND agent_id = $2",
-                    )
-                    .bind(grant_id)
-                    .bind(agent_id)
-                    .fetch_optional(&mut *c)
-                    .await?
-                    .ok_or_else(ApiError::not_found)?;
                     let could = agent_rights::could_give(c, &access, secret_id)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
@@ -955,19 +1014,38 @@ pub async fn revoke_grant_as(
                         return Err(ApiError::forbidden());
                     }
                 }
-                let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND agent_id = $2")
-                    .bind(grant_id)
-                    .bind(agent_id)
-                    .execute(&mut *c)
-                    .await?
-                    .rows_affected();
-                let status = deleted_or_404(n)?;
-                // A person's agent that loses one grant keeps the ones it has from now on,
-                // instead of following its person (and getting this one back).
-                sql::query("UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1")
+                let status = if own.is_some() {
+                    let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND agent_id = $2")
+                        .bind(grant_id)
+                        .bind(agent_id)
+                        .execute(&mut *c)
+                        .await?
+                        .rows_affected();
+                    let status = deleted_or_404(n)?;
+                    // A person's agent that loses one grant keeps the ones it has from now on, instead of following
+                    // its person (and getting this one back): every other key its person may use becomes its own.
+                    let relay = own.as_ref().is_some_and(|(_, mode)| mode == "relay");
+                    policy::narrow_to_own_grants(
+                        c,
+                        source,
+                        org.org_id,
+                        agent_id,
+                        relay.then_some(secret_id),
+                    )
+                    .await?;
+                    sql::query(
+                        "UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1",
+                    )
                     .bind(agent_id)
                     .execute(&mut *c)
                     .await?;
+                    status
+                } else {
+                    // It keeps every other key its person may use, as grants of its own from now on.
+                    policy::narrow_to_own_grants(c, source, org.org_id, agent_id, Some(secret_id))
+                        .await?;
+                    StatusCode::NO_CONTENT
+                };
                 audit::append(
                     c,
                     org.org_id,

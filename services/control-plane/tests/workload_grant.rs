@@ -771,7 +771,7 @@ async fn wag_each_platform_agent_is_an_agent_with_the_platform_access() {
     );
     // Each starts with the platform's access: a project grant.
     let mut granted: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
-        "SELECT agent_id, project_id, environment_id FROM agent_scope_grants WHERE org_id = $1",
+        "SELECT agent_id, project_id, environment_id FROM agent_grants WHERE org_id = $1 AND secret_id IS NULL",
     )
     .bind(org)
     .fetch_all(&mut c)

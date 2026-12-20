@@ -457,10 +457,20 @@ pub async fn authorize(
                 .execute(&mut *c)
                 .await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
-                for secret_id in &ids {
+                // A person's agent that follows the person gets its keys from the person's access when it uses
+                // them (agent data model v2, DM-3): no copies. One narrowed to some keys, and a service agent (no
+                // person), get grants of their own.
+                let own_grants = if follows_person && org.user.is_some() {
+                    &[][..]
+                } else {
+                    &ids[..]
+                };
+                for secret_id in own_grants {
                     let grant_id: Uuid = sql::query_scalar(
-                        "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, created_by) \
-                         VALUES ($1, $2, $3, 'relay', $4) RETURNING id",
+                        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+                           created_by) \
+                         SELECT $1, $2, s.project_id, s.environment_id, s.id, 'relay', $4 FROM secrets s \
+                         WHERE s.id = $3 RETURNING id",
                     )
                     .bind(org_id)
                     .bind(agent_id)

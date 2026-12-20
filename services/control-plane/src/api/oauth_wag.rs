@@ -552,9 +552,10 @@ async fn platform_agent(
                 audit::append(c, org_id, &audit::agent_created(actor, new_id)).await?;
                 // It starts with the access set on the platform it signed in through.
                 let scopes: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
-                    "INSERT INTO agent_scope_grants \
-                     (org_id, agent_id, project_id, environment_id, reason) \
-                     SELECT org_id, $2, project_id, environment_id, $3 FROM platform_access \
+                    "INSERT INTO agent_grants \
+                     (public_id, org_id, agent_id, project_id, environment_id, mode, reason) \
+                     SELECT new_public_id('sgr'), org_id, $2, project_id, environment_id, 'relay', $3 \
+                     FROM platform_access \
                      WHERE workload_identity_id = $1 ORDER BY created_at, id \
                      ON CONFLICT DO NOTHING \
                      RETURNING id, project_id, environment_id",

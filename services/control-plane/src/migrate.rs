@@ -572,6 +572,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_sessions_per_connection",
         include_str!("../migrations/0114_agent_sessions_per_connection.sql"),
     ),
+    (
+        115,
+        "agent_grants_one_table",
+        include_str!("../migrations/0115_agent_grants_one_table.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

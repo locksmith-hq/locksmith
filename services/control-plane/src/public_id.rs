@@ -155,7 +155,8 @@ impl Kind {
             Self::Secret => "secrets",
             Self::Agent => "agents",
             Self::Grant => "agent_grants",
-            Self::ScopeGrant => "agent_scope_grants",
+            // Merged into `agent_grants` (agent data model v2, V4); its rows keep their `sgr_` ids.
+            Self::ScopeGrant => "agent_grants",
             Self::AccessGrant => "access_grants",
             Self::ProductionAccess => "production_access",
             Self::Group => "groups",
@@ -376,7 +377,12 @@ mod tests {
             for b in Kind::ALL {
                 if a != b {
                     assert_ne!(a.prefix(), b.prefix());
-                    assert_ne!(a.table(), b.table());
+                    // Scope grants live in `agent_grants` since agent data model v2, V4, and keep their prefix.
+                    let merged =
+                        [a, b].contains(&Kind::Grant) && [a, b].contains(&Kind::ScopeGrant);
+                    if !merged {
+                        assert_ne!(a.table(), b.table());
+                    }
                 }
             }
         }
@@ -395,29 +401,35 @@ mod tests {
             include_str!("../migrations/0077_certificates.sql"),
         ];
         for k in Kind::ALL {
+            // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).
+            let table = if k == Kind::ScopeGrant {
+                "agent_scope_grants"
+            } else {
+                k.table()
+            };
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());
             if later.iter().any(|m| {
-                m.contains(&format!("CREATE TABLE {} (", k.table()))
+                m.contains(&format!("CREATE TABLE {} (", table))
                     && m.contains(&own)
                     && m.contains("register_public_id()")
             }) {
                 continue;
             }
-            let pair = format!("('{}', '{}')", k.table(), k.prefix());
+            let pair = format!("('{}', '{}')", table, k.prefix());
             let column = format!(
                 "ALTER TABLE {} ADD COLUMN public_id text NOT NULL DEFAULT new_public_id('{}')",
-                k.table(),
+                table,
                 k.prefix()
             );
             assert!(
                 first.contains(&pair) || registry.contains(&column),
                 "no migration gives {} its prefix",
-                k.table()
+                table
             );
             assert!(
-                registry.contains(&format!("'{}'", k.table())),
+                registry.contains(&format!("'{}'", table)),
                 "0057 does not register {}",
-                k.table()
+                table
             );
         }
     }

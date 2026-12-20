@@ -79,6 +79,19 @@ export const sampleProviders: IntegrationProvider[] = [
           },
         ],
       },
+      {
+        method: "aws-role",
+        label: "IAM role",
+        fields: [
+          {
+            name: "role_arn",
+            label: "Role ARN",
+            sealed: false,
+            required: true,
+            example: "arn:aws:iam::123456789012:role/locksmith-sync",
+          },
+        ],
+      },
     ],
     config: [
       { name: "region", label: "Region", sealed: false, required: true, example: "us-east-1" },

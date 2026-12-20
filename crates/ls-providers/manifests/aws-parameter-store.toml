@@ -28,6 +28,13 @@ fields = [
   { name = "secret_access_key", label = "Secret access key", secret = true, help = "An IAM user's access key with ssm:GetParametersByPath, GetParameters, PutParameter and DeleteParameters on the path (and kms:Decrypt and kms:Encrypt on its key)." },
 ]
 
+[[auth]]
+method = "aws-role"
+label = "IAM role"
+fields = [
+  { name = "role_arn", label = "Role ARN", example = "arn:aws:iam::123456789012:role/locksmith-sync", pattern = "arn:aws(-cn|-us-gov)?:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}", help = "A role in your account that trusts the Locksmith gateway with your workspace id as the external id. No key is stored: the gateway assumes the role for each sync." },
+]
+
 [[config]]
 name = "region"
 label = "Region"

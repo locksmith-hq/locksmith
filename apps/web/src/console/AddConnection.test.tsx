@@ -8,6 +8,16 @@ import { sampleProviders } from "./sampleProviders";
 // next answer from `oauth.reads` (the last one repeats).
 type Read = { status: string; credential_ref?: string; reason?: string } | { error: number };
 const sealed = vi.hoisted(() => [] as string[]);
+// The install's AWS trust settings (`awsRole`): `null` is an install whose gateway has no AWS identity.
+const aws = vi.hoisted(() => ({
+  setup: null as null | {
+    available: boolean;
+    principal?: string;
+    external_id: string;
+    template: string;
+    template_url?: string;
+  },
+}));
 const oauth = vi.hoisted(() => ({
   apps: ["gitlab"] as string[],
   appsGate: null as Promise<void> | null,
@@ -22,6 +32,7 @@ vi.mock("./live", async (importOriginal) => ({
         sealed.push(`${project}:${value}`);
         return "sealed-ref";
       },
+      awsRole: async () => aws.setup ?? { available: false, external_id: "org_test", template: "" },
       listOAuthApps: async () => {
         await oauth.appsGate;
         return oauth.apps;
@@ -49,6 +60,7 @@ beforeEach(() => {
   oauth.reads = [{ status: "pending" }, { status: "done", credential_ref: "oauth-ref" }];
   oauth.started = [];
   sealed.length = 0;
+  aws.setup = null;
 });
 
 const open = (onConnect = vi.fn(async () => {})) =>
@@ -262,4 +274,49 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   expect(draft.body.auth_method).toBe("github-app");
   expect(draft.body.credentials).toEqual({ token: { credential_ref: "install-ref" } });
   vi.restoreAllMocks();
+});
+
+it("connects AWS with an IAM role: shows what the role trusts and sends only the role's ARN", async () => {
+  aws.setup = {
+    available: true,
+    principal: "arn:aws:iam::111122223333:role/locksmith-gateway",
+    external_id: "org_7Hq2Lm",
+    template: "AWSTemplateFormatVersion: 2010-09-09",
+    template_url: "https://templates.s3.amazonaws.com/locksmith-sync-role.yaml",
+  };
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(screen.getByRole("button", { name: /AWS Secrets Manager/ }));
+  expect(await screen.findByLabelText("Trusted principal")).toHaveProperty(
+    "value",
+    "arn:aws:iam::111122223333:role/locksmith-gateway",
+  );
+  expect(screen.getByLabelText("External ID")).toHaveProperty("value", "org_7Hq2Lm");
+  const link = screen.getByRole("link", { name: "Create the role in AWS" }).getAttribute("href")!;
+  const params = new URLSearchParams(link.split("#/stacks/quickcreate?")[1]);
+  expect(params.get("param_ExternalId")).toBe("org_7Hq2Lm");
+  expect(params.get("param_TrustedPrincipal")).toBe("arn:aws:iam::111122223333:role/locksmith-gateway");
+  expect(params.get("param_Service")).toBe("secretsmanager");
+  expect(params.get("templateURL")).toBe("https://templates.s3.amazonaws.com/locksmith-sync-role.yaml");
+  expect(screen.queryByLabelText(/Secret access key/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Role ARN/), {
+    target: { value: "arn:aws:iam::444455556666:role/locksmith-sync" },
+  });
+  fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect AWS Secrets Manager/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("aws-role");
+  expect(draft.body.credentials).toEqual({ role_arn: { text: "arn:aws:iam::444455556666:role/locksmith-sync" } });
+  expect(sealed).toEqual([]);
+});
+
+it("offers only the access key when the gateway has no AWS identity", async () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /AWS Secrets Manager/ }));
+  expect(await screen.findByLabelText(/Secret access key/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByLabelText("Sign in with")).toBeNull());
+  expect(screen.queryByLabelText("Trusted principal")).toBeNull();
 });

@@ -1,0 +1,96 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  A role Locksmith assumes to sync secrets into this account. It trusts the Locksmith gateway only with your
+  workspace id as the external id, and reaches only the secrets under the name prefix or parameter path you choose.
+
+Parameters:
+  TrustedPrincipal:
+    Type: String
+    Description: The Locksmith gateway's AWS identity (shown in Locksmith when you connect AWS).
+  ExternalId:
+    Type: String
+    Description: Your Locksmith workspace id (shown in Locksmith when you connect AWS).
+    AllowedPattern: "[A-Za-z0-9_+=,.@:/-]{2,1224}"
+  Service:
+    Type: String
+    Description: Where Locksmith writes.
+    AllowedValues: [secretsmanager, ssm]
+    Default: secretsmanager
+  Scope:
+    Type: String
+    Description: >-
+      Secrets Manager - the name prefix (acme/production/). Parameter Store - the path, starting and ending with a
+      slash (/acme/production/).
+    MinLength: 1
+  RoleName:
+    Type: String
+    Default: locksmith-sync
+    Description: The role's name.
+
+Conditions:
+  SecretsManager: !Equals [!Ref Service, secretsmanager]
+  ParameterStore: !Equals [!Ref Service, ssm]
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Locksmith syncs secrets here.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipal
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+
+  SecretsManagerAccess:
+    Type: AWS::IAM::RolePolicy
+    Condition: SecretsManager
+    Properties:
+      RoleName: !Ref Role
+      PolicyName: locksmith-secrets-manager
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: secretsmanager:ListSecrets
+            Resource: "*"
+          - Effect: Allow
+            Action:
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetSecretValue
+              - secretsmanager:CreateSecret
+              - secretsmanager:PutSecretValue
+              - secretsmanager:RestoreSecret
+              - secretsmanager:DeleteSecret
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:${Scope}*"
+
+  ParameterStoreAccess:
+    Type: AWS::IAM::RolePolicy
+    Condition: ParameterStore
+    Properties:
+      RoleName: !Ref Role
+      PolicyName: locksmith-parameter-store
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - ssm:GetParametersByPath
+              - ssm:GetParameters
+              - ssm:PutParameter
+              - ssm:DeleteParameters
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}"
+              - !Sub "arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter${Scope}*"
+
+Outputs:
+  RoleArn:
+    Description: Paste it into Locksmith.
+    Value: !GetAtt Role.Arn

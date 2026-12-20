@@ -157,6 +157,12 @@ pub const ENV_CORE_URL: &str = "LOCKSMITH_CORE_URL";
 /// gateway seals the version's data key to the link (`/internal/v1/shares/{id}/rewrap`, with
 /// [`ENV_GATEWAY_SERVICE_TOKEN`]). Optional.
 pub const ENV_GATEWAY_URL: &str = "LOCKSMITH_GATEWAY_URL";
+/// The AWS identity the gateway signs in to AWS with (`arn:aws:iam::123456789012:role/locksmith-gateway`, or an
+/// account id): what a customer's role trusts for an `aws-role` connection. Unset: the console offers no role sign-in.
+pub const ENV_AWS_TRUST_PRINCIPAL: &str = "LOCKSMITH_AWS_TRUST_PRINCIPAL";
+/// Where this install publishes the role template (an `https://` S3 object URL): the console then links to the AWS
+/// console's quick-create page for it. Optional: without it the template is downloaded and deployed by hand.
+pub const ENV_AWS_TEMPLATE_URL: &str = "LOCKSMITH_AWS_TEMPLATE_URL";
 /// The current version of this install's terms of service (`2027-02-01`), which the console asks each user to
 /// accept ([`crate::terms`]). Set with [`ENV_TERMS_URL`]. Unset (a self-hosted install): nothing is asked.
 pub const ENV_TERMS_VERSION: &str = "LOCKSMITH_TERMS_VERSION";
@@ -276,6 +282,10 @@ pub struct Config {
     pub gateway_url: Option<String>,
     /// [`ENV_GATEWAY_INTERNAL_URL`]: where this API calls the gateway, when not at [`Self::gateway_url`].
     pub gateway_internal_url: Option<String>,
+    /// [`ENV_AWS_TRUST_PRINCIPAL`], validated.
+    pub aws_trust_principal: Option<String>,
+    /// [`ENV_AWS_TEMPLATE_URL`], validated.
+    pub aws_template_url: Option<String>,
     /// The agent-token signing seed (S4 design decision 1), validated. `None` when unset: with
     /// dev auth an ephemeral key is generated at startup, otherwise token requests answer `503`.
     pub agent_signing_key: Option<SecretString>,
@@ -526,6 +536,18 @@ impl Config {
             }
             Some(v) => Some(v),
         };
+        let aws_trust_principal = match get(ENV_AWS_TRUST_PRINCIPAL).map(|v| v.trim().to_owned()) {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if crate::api::aws_role::valid_principal(&v) => Some(v),
+            Some(_) => return Err(ConfigError::Invalid(ENV_AWS_TRUST_PRINCIPAL)),
+        };
+        let aws_template_url = match get(ENV_AWS_TEMPLATE_URL).map(|v| v.trim().to_owned()) {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if v.starts_with("https://") && is_http_url(&v) => Some(v),
+            Some(_) => return Err(ConfigError::Invalid(ENV_AWS_TEMPLATE_URL)),
+        };
         let gateway_internal_url = match get(ENV_GATEWAY_INTERNAL_URL).map(|v| v.trim().to_owned())
         {
             None => None,
@@ -653,6 +675,8 @@ impl Config {
             gateway_service_token,
             gateway_url,
             gateway_internal_url,
+            aws_trust_principal,
+            aws_template_url,
             agent_signing_key,
             human_auth,
             workload_issuers,

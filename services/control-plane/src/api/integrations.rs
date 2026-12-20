@@ -28,10 +28,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx_core::sql_str::AssertSqlSafe;
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::extract::{ApiJson, ApiPath};
+use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{created, utc};
 use crate::app::AppState;
@@ -2397,15 +2397,26 @@ pub async fn update_sync(
     Ok(Json(sync))
 }
 
+/// How a sync is removed.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RemoveSync {
+    /// Also delete, in the other system, every key this sync wrote. Without it they stay there.
+    #[serde(default)]
+    pub remove_keys: bool,
+}
+
 #[utoipa::path(
     delete,
     path = "/v1/syncs/{sync_id}",
     operation_id = "delete_sync",
     tag = "integrations",
-    summary = "Remove a sync; what it wrote stays in the other system (those who manage the project)",
-    params(("sync_id" = Uuid, Path, description = "Sync id")),
+    summary = "Remove a sync, and with `remove_keys` the keys it wrote in the other system (those who manage the project)",
+    params(("sync_id" = Uuid, Path, description = "Sync id"), RemoveSync),
     responses(
         (status = 204, description = "Removed"),
+        (status = 409, description = "It is running, or the keys it wrote could not all be removed: the sync is kept"),
+        (status = 503, description = "`remove_keys` needs the gateway, and this server is not connected to one"),
         DeleteErrors,
     ),
     security(("bearer" = []), ("dev_org" = []))
@@ -2414,9 +2425,65 @@ pub async fn delete_sync(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(sync_id): ApiPath<Uuid>,
+    ApiQuery(how): ApiQuery<RemoveSync>,
 ) -> Result<StatusCode, ApiError> {
     let org_id = org.org_id;
     let actor = org.actor();
+    if how.remove_keys {
+        let Some(runner) = state.sync_runner().cloned() else {
+            return Err(ApiError::new(
+                Kind::Unavailable,
+                "Removing the keys a sync wrote needs the gateway, and this server is not connected to one.",
+            ));
+        };
+        // 1. Mark it running as a removal: its spec now lists no secrets and deletes every key it manages.
+        let access = state.access(org);
+        let facts = state
+            .db()
+            .with_org(org, move |c| {
+                Box::pin(async move {
+                    let sync = read_sync(c, sync_id).await?;
+                    require_manager(c, &access, sync.project_id).await?;
+                    if !begin(c, sync_id, true).await? {
+                        return Err(ApiError::conflict(
+                            "this sync is running; remove it once the run is over",
+                        ));
+                    }
+                    Ok::<_, ApiError>(sync_facts(org_id, &sync))
+                })
+            })
+            .await?;
+        // 2. The gateway deletes them, and 3. the run is recorded; in their own task, as a person's run is.
+        let db = state.db().clone();
+        let done = tokio::spawn(async move {
+            let outcome = runner.run(org_id, sync_id).await;
+            let clean = matches!(&outcome, Ok(r) if r.error.is_none() && r.failed.is_empty());
+            let sync = finish_run(&db, org_id, sync_id, actor, facts, outcome).await?;
+            if !clean {
+                db.with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query("UPDATE integration_syncs SET removing = false WHERE id = $1")
+                            .bind(sync_id)
+                            .execute(&mut *c)
+                            .await?;
+                        Ok::<_, ApiError>(())
+                    })
+                })
+                .await?;
+            }
+            Ok::<_, ApiError>((clean, sync))
+        })
+        .await
+        .map_err(|_| ApiError::bare(Kind::Internal))??;
+        let (clean, sync) = done;
+        if !clean {
+            let code = sync.last_error.as_deref().unwrap_or("failed");
+            return Err(ApiError::conflict(format!(
+                "Not every key this sync wrote could be removed ({code}). The sync was kept; run it, or remove it and leave its keys."
+            )));
+        }
+        // 4. Then the sync itself, as without `remove_keys`.
+    }
     let access = state.access(org);
     state
         .db()
@@ -2516,13 +2583,20 @@ pub async fn run_sync(
 }
 
 /// Marks a sync running unless a run started within the window still holds it. `false` when it is held.
+/// An ordinary run clears `removing`, so only the removal that set it reads an empty spec.
 pub(crate) async fn begin_run(c: &mut PgConnection, sync_id: Uuid) -> Result<bool, sql::Error> {
+    begin(c, sync_id, false).await
+}
+
+async fn begin(c: &mut PgConnection, sync_id: Uuid, removing: bool) -> Result<bool, sql::Error> {
     let n = sql::query(
-        "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), retry_at = NULL \
+        "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), retry_at = NULL, \
+             removing = $3 \
          WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2))",
     )
     .bind(sync_id)
     .bind(RUN_WINDOW_SECS)
+    .bind(removing)
     .execute(&mut *c)
     .await?
     .rows_affected();
@@ -2870,7 +2944,7 @@ pub async fn sync_spec(
                 let row = sql::query(
                     "SELECT y.environment_id, y.connection_id, y.public_id AS sync_public_id, o.public_id AS org_public_id, \
                          y.scope::text AS scope, y.options::text AS options, \
-                         y.managed::text AS managed, c.provider, c.auth_method, c.config::text AS config, \
+                         y.managed::text AS managed, y.removing, c.provider, c.auth_method, c.config::text AS config, \
                          c.credentials::text AS credentials, c.target_by_admin, e.name AS environment_name, p.name AS project_name \
                      FROM integration_syncs y \
                      JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id \
@@ -2893,6 +2967,8 @@ pub async fn sync_spec(
                 let creds: BTreeMap<String, CredentialRef> = from_json(row.try_get("credentials")?);
                 let cred_ids: Vec<Uuid> = creds.values().filter_map(|c| c.secret_id).collect();
                 let credentials = spec_credentials(c, &creds).await?;
+                // A person removing the sync with its keys: nothing to write, and every key it manages goes.
+                let removing: bool = row.try_get("removing")?;
                 // Every secret of the environment with a value, except the connection's own sign-in secrets and
                 // decoys: a decoy is never pushed to a provider, and the gateway's fetch of it would trip it. (A decoy
                 // picked as a sign-in secret reads as having no value, above.)
@@ -2906,6 +2982,11 @@ pub async fn sync_spec(
                 .bind(&cred_ids)
                 .fetch_all(&mut *c)
                 .await?;
+                let secrets = if removing { Vec::new() } else { secrets };
+                let mut options: SyncSettings = from_json(row.try_get("options")?);
+                if removing {
+                    options.deletion = Deletion::DeleteManaged;
+                }
                 Ok::<_, ApiError>(SyncSpec {
                     sync_id,
                     connection_id: row.try_get("connection_id")?,
@@ -2916,7 +2997,7 @@ pub async fn sync_spec(
                     config: from_json(row.try_get("config")?),
                     credentials,
                     scope: from_json(row.try_get("scope")?),
-                    options: from_json(row.try_get("options")?),
+                    options,
                     environment_name: row.try_get("environment_name")?,
                     project_name: row.try_get("project_name")?,
                     internal_allowed: row.try_get("target_by_admin")?,

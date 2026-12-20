@@ -3782,7 +3782,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a sync; what it wrote stays in the other system (those who manage the project) */
+        /** Remove a sync, and with `remove_keys` the keys it wrote in the other system (those who manage the project) */
         delete: operations["delete_sync"];
         options?: never;
         head?: never;
@@ -27142,7 +27142,10 @@ export interface operations {
     };
     delete_sync: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete, in the other system, every key this sync wrote. Without it they stay there. */
+                remove_keys?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Sync id */

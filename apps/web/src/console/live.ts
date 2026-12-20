@@ -1087,8 +1087,8 @@ export const remote = {
     const y = await api!.updateSync(syncId, { auto_sync: on });
     return { ...y, env: envName(project, y.environment_id) ?? "" };
   },
-  deleteSync(syncId: string): Promise<void> {
-    return api!.deleteSync(syncId);
+  deleteSync(syncId: string, removeKeys?: boolean): Promise<void> {
+    return api!.deleteSync(syncId, removeKeys);
   },
   /**
    * KMS keys, each with its project's name: of one project, or of every project the console knows. A project the

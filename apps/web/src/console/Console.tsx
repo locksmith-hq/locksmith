@@ -68,6 +68,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { orgNoun, selfHosted } from "./runtimeSettings";
 import { toast } from "sonner";
 import { Toaster } from "@locksmith-hq/ui/sonner";
+import { Stepper } from "@locksmith-hq/ui/stepper";
 import { memberTrackOf, Onboarding, ownWork, useMemberSteps, useOnboardingSteps } from "./Onboarding";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -2994,6 +2995,9 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [problem, setProblem] = useState<string>();
   const groupsLocked = useLocked("groups");
   const access = groupsLocked ? undefined : paid.projectAccess;
+  // With project roles in the build, Access is a second step; without them it is one line under the details.
+  const [step, setStep] = useState(0);
+  const last = access ? 1 : 0;
   const id = projectSlug(name);
   const taken = !!id && seed.projects.some((p) => p.id === id);
   const reset = () => {
@@ -3003,10 +3007,15 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     setPicks([]);
     setProblem(undefined);
     setBusy(false);
+    setStep(0);
   };
   const create = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!id || taken) return;
+    if (step < last) {
+      setStep(step + 1);
+      return;
+    }
     setBusy(true);
     setProblem(undefined);
     try {
@@ -3054,67 +3063,80 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               A project holds the secrets of one codebase. It starts with the workspace's default environments.
             </DialogDescription>
             <DocsLink topic="projects" />
+            {access && (
+              <Stepper steps={["Details", "Access"]} current={step} label="New project steps" className="mt-3" />
+            )}
           </DialogHeader>
           <div className="flex flex-col gap-4 py-2">
-            <AvatarUpload
-              name={id || "New project"}
-              src={avatar}
-              shape="square"
-              hint="Optional. Shown in the project switcher and list."
-              onChange={setAvatar}
-              onRemove={() => setAvatar(undefined)}
-            />
-            <div className="flex flex-col gap-1.5">
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Name
-                <Input
-                  name="name"
-                  required
-                  autoFocus
-                  autoComplete="off"
-                  placeholder="my-project"
-                  maxLength={200}
-                  value={name}
-                  aria-invalid={taken || undefined}
-                  aria-describedby="new-project-name"
-                  onChange={(e) => setName(e.target.value)}
+            {step === 0 && (
+              <>
+                <AvatarUpload
+                  name={id || "New project"}
+                  src={avatar}
+                  shape="square"
+                  hint="Optional. Shown in the project switcher and list."
+                  onChange={setAvatar}
+                  onRemove={() => setAvatar(undefined)}
                 />
-              </Label>
-              <span
-                id="new-project-name"
-                className={cn("text-[13px] font-normal", taken ? "text-(--destructive-text)" : "text-muted-foreground")}
-              >
-                {taken
-                  ? `There is already a project named ${id}.`
-                  : id && id !== name.trim()
-                    ? `It will be called ${id}.`
-                    : "Lower case letters, numbers and dashes."}
-              </span>
-            </div>
-            <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-              Description
-              <Textarea
-                name="description"
-                rows={3}
-                maxLength={4096}
-                placeholder="What this project is, for example: Public REST API and background workers"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </Label>
-            <div className="flex flex-col gap-1.5 text-[13px] leading-5">
-              <span className="flex items-center gap-2 font-semibold text-foreground">
-                Access <GateBadge feature="groups" />
-              </span>
-              {access ? (
+                <div className="flex flex-col gap-1.5">
+                  <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+                    Name
+                    <Input
+                      name="name"
+                      required
+                      autoFocus
+                      autoComplete="off"
+                      placeholder="my-project"
+                      maxLength={200}
+                      value={name}
+                      aria-invalid={taken || undefined}
+                      aria-describedby="new-project-name"
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </Label>
+                  <span
+                    id="new-project-name"
+                    className={cn(
+                      "text-[13px] font-normal",
+                      taken ? "text-(--destructive-text)" : "text-muted-foreground",
+                    )}
+                  >
+                    {taken
+                      ? `There is already a project named ${id}.`
+                      : id && id !== name.trim()
+                        ? `It will be called ${id}.`
+                        : "Lower case letters, numbers and dashes."}
+                  </span>
+                </div>
+                <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+                  Description
+                  <Textarea
+                    name="description"
+                    rows={3}
+                    maxLength={4096}
+                    placeholder="What this project is, for example: Public REST API and background workers"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </Label>
+                {!access && (
+                  <div className="flex flex-col gap-1.5 text-[13px] leading-5">
+                    <span className="flex items-center gap-2 font-semibold text-foreground">
+                      Access <GateBadge feature="groups" />
+                    </span>
+                    <span className="text-muted-foreground">
+                      Everyone in the workspace has access.
+                      {groupsLocked && " Upgrade for groups and project roles to choose who has access and their role."}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            {access && step === 1 && (
+              <div className="text-[13px] leading-5">
                 <access.Picker value={picks} onChange={setPicks} disabled={busy} />
-              ) : (
-                <span className="text-muted-foreground">
-                  Everyone in the workspace has access.
-                  {groupsLocked && " Upgrade for groups and project roles to choose who has access and their role."}
-                </span>
-              )}
-            </div>
+              </div>
+            )}
             {problem && (
               <Alert variant="destructive">
                 <AlertDescription>{problem}</AlertDescription>
@@ -3122,12 +3144,18 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             )}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
+            {step === 0 ? (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setStep(step - 1)}>
+                Back
+              </Button>
+            )}
             <Button type="submit" disabled={busy || !id || taken}>
               {busy ? <Spinner /> : null}
-              Create project
+              {step < last ? "Next" : "Create project"}
             </Button>
           </DialogFooter>
         </form>

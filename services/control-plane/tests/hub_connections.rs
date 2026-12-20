@@ -42,6 +42,7 @@ fn configure(s: AppState) -> AppState {
 struct Place {
     project: Uuid,
     env: Uuid,
+    secret: Uuid,
 }
 
 /// A project with one environment and one secret in `org`.
@@ -62,17 +63,21 @@ async fn place(w: &World, org: Uuid, name: &str) -> Place {
     .fetch_one(&mut c)
     .await
     .unwrap();
-    sql::query(
-        "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, $4)",
+    let secret: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(org)
     .bind(project)
     .bind(env)
     .bind(format!("{}_KEY", name.to_uppercase()))
-    .execute(&mut c)
+    .fetch_one(&mut c)
     .await
     .unwrap();
-    Place { project, env }
+    Place {
+        project,
+        env,
+        secret,
+    }
 }
 
 async fn register(w: &World) -> String {
@@ -578,4 +583,85 @@ async fn a_member_cannot_authorize_more_than_their_role_and_an_admin_only_narrow
         .expect(StatusCode::OK)
         .body;
     assert_eq!(mine["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn grants_outside_the_apps_places_are_neither_listed_nor_revoked() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let agent = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({"name": "builder"}))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut grants = Vec::new();
+    for secret in [a.secret, b.secret] {
+        let g = w
+            .as_("alice")
+            .org(alice.org)
+            .post(
+                &format!("/v1/agents/{agent}/grants"),
+                json!({"secret_id": secret}),
+            )
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+        grants.push(g["id"].as_str().unwrap().to_owned());
+    }
+    let client = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"agent_access": "change"}),
+        &[&a],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("list_grants", json!({"agent_id": agent})),
+    )
+    .await;
+    let items = m["result"]["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(items.len(), 1, "{m}");
+    assert_eq!(items[0]["grant_id"], grants[0].as_str());
+    assert!(!m.to_string().contains("B_KEY"), "{m}");
+
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("revoke_grant", json!({"grant_id": grants[1]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("revoke_grant", json!({"grant_id": grants[0]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
 }

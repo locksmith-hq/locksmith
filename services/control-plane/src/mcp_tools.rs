@@ -471,9 +471,25 @@ async fn list_grants(
     let q: PageParams = paging(a.cursor, a.limit)?;
     let Json(p) =
         agents::list_grants(State(state.clone()), org, ApiPath(a.agent_id), ApiQuery(q)).await?;
+    // An authorized app sees only the grants in the places it may work in: a grant names its secret.
+    let covered = match principal.connection() {
+        Some(conn) => {
+            let ids: Vec<Uuid> = p.items.iter().map(|g| g.id).collect();
+            let places = grant_places(state, org, ids).await?;
+            Some(
+                places
+                    .into_iter()
+                    .filter(|(_, (project, env))| place_covered(conn, *project, *env))
+                    .map(|(id, _)| id)
+                    .collect::<std::collections::HashSet<Uuid>>(),
+            )
+        }
+        None => None,
+    };
     let items = p
         .items
         .into_iter()
+        .filter(|g| covered.as_ref().is_none_or(|c| c.contains(&g.id)))
         .map(|g: AgentGrant| {
             json!({"grant_id": g.id, "agent_id": g.agent_id, "secret_id": g.secret_id,
                    "secret_name": g.secret_name, "mode": g.mode.as_str(),
@@ -492,24 +508,71 @@ async fn revoke_grant(
 ) -> Result<Value, ApiError> {
     let (user, org) = caller(state, principal).await?;
     let grant_id = a.grant_id;
-    let agent_id = state
+    let (agent_id, project_id, environment_id) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let row = sql::query("SELECT agent_id FROM agent_grants WHERE id = $1")
-                    .bind(grant_id)
-                    .fetch_optional(&mut *c)
-                    .await?;
+                let row = sql::query(
+                    "SELECT agent_id, project_id, environment_id FROM agent_grants WHERE id = $1",
+                )
+                .bind(grant_id)
+                .fetch_optional(&mut *c)
+                .await?;
                 match row {
-                    Some(r) => Ok::<_, ApiError>(r.try_get::<Uuid, _>("agent_id")?),
+                    Some(r) => Ok::<_, ApiError>((
+                        r.try_get::<Uuid, _>("agent_id")?,
+                        r.try_get::<Option<Uuid>, _>("project_id")?,
+                        r.try_get::<Option<Uuid>, _>("environment_id")?,
+                    )),
                     None => Err(ApiError::not_found()),
                 }
             })
         })
         .await?;
+    // An authorized app revokes only grants in the places it may work in.
+    if let Some(conn) = principal.connection()
+        && !place_covered(conn, project_id, environment_id)
+    {
+        return Err(not_authorized());
+    }
     // The event is attributed to the person, not the dev actor.
     agents::revoke_grant_as(state, org, Actor::User(user.user_id), agent_id, grant_id).await?;
     Ok(json!({"grant_id": grant_id, "revoked_at": ts(OffsetDateTime::now_utc())}))
+}
+
+/// Where each grant is: its project and environment (a project-wide grant has no environment).
+async fn grant_places(
+    state: &AppState,
+    org: OrgBinding,
+    ids: Vec<Uuid>,
+) -> Result<HashMap<Uuid, (Option<Uuid>, Option<Uuid>)>, ApiError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sql::query_as(
+                    "SELECT id, project_id, environment_id FROM agent_grants WHERE id = ANY($1)",
+                )
+                .bind(ids)
+                .fetch_all(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(rows.into_iter().map(|(id, p, e)| (id, (p, e))).collect())
+            })
+        })
+        .await
+}
+
+/// Whether a grant's place is one the connection covers: its environment, or for a project-wide grant its
+/// project. A grant with no project (workspace-wide) is outside every connection's places.
+fn place_covered(conn: &HubConnection, project: Option<Uuid>, environment: Option<Uuid>) -> bool {
+    match (project, environment) {
+        (Some(p), Some(e)) => conn.covers_environment(p, e),
+        (Some(p), None) => conn.covers_project(p),
+        _ => false,
+    }
 }
 
 /// The refusal of a call outside the connection's places. The hub's step-up check answers these before they reach a

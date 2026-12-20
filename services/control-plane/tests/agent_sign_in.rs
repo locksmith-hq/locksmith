@@ -30,7 +30,8 @@ async fn ending(w: &World, who: &str, org: Uuid) -> Vec<Value> {
 async fn signed_in_for(w: &World, agent: Uuid, days: i32) {
     let mut c = w.pg.admin().await;
     sql::query(
-        "UPDATE agents SET signed_in_until = now() + make_interval(days => $2) WHERE id = $1",
+        "UPDATE agent_credentials SET kind = 'oauth', expires_at = now() + make_interval(days => $2) \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
     )
     .bind(agent)
     .bind(days)
@@ -162,8 +163,8 @@ async fn the_person_who_connected_an_agent_hears_a_week_before_its_sign_in_ends(
     // Signing in again starts a new period, so a later end is told again.
     let mut c = w.pg.admin().await;
     sql::query(
-        "UPDATE agents SET signed_in_until = now() + interval '1 day', sign_in_reminded_at = NULL \
-         WHERE id = $1",
+        "UPDATE agent_credentials SET expires_at = now() + interval '1 day', reminded_at = NULL \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
     )
     .bind(soon)
     .execute(&mut c)

@@ -238,8 +238,8 @@ async fn usages_find_every_kind_and_skip_what_no_longer_works() {
             ("old-agent", "now() - interval '1 day'"),
         ] {
             run(&format!(
-                "WITH a AS (INSERT INTO agents (org_id, name, enrollment_hash) \
-                   SELECT $1, '{name}', '$argon2id$x' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL \
+                "WITH a AS (INSERT INTO agents (org_id, name) \
+                   SELECT $1, '{name}' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL \
                    AND $5::uuid IS NOT NULL RETURNING id) \
                  INSERT INTO agent_grants (org_id, agent_id, secret_id, expires_at) SELECT $1, id, $4, {expires} FROM a"
             ))

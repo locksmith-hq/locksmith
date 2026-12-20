@@ -246,14 +246,14 @@ pub async fn put(
 }
 
 /// Writes `agent.sign_in_ending` once for each agent of the bound org whose sign-in ends within [`REMIND_DAYS`], so
-/// the fan-out tells its person. Run before each fan-out pass; each agent is told once per sign-in (a new sign-in
-/// clears `sign_in_reminded_at`).
+/// the fan-out tells its person. Run before each fan-out pass; each agent is told once per sign-in (a new sign-in is a
+/// new credential, not yet reminded).
 pub(crate) async fn remind_due(c: &mut PgConnection, org_id: Uuid) -> Result<u64, sql::Error> {
     let due: Vec<(Uuid, i64)> = sql::query_as(
-        "UPDATE agents SET sign_in_reminded_at = now() \
-         WHERE signed_in_until IS NOT NULL AND sign_in_reminded_at IS NULL \
-           AND signed_in_until > now() AND signed_in_until <= now() + make_interval(days => $1) \
-         RETURNING id, greatest(1, ceil(extract(epoch FROM signed_in_until - now()) / 86400))::bigint",
+        "UPDATE agent_credentials SET reminded_at = now() \
+         WHERE kind = 'oauth' AND revoked_at IS NULL AND reminded_at IS NULL \
+           AND expires_at > now() AND expires_at <= now() + make_interval(days => $1) \
+         RETURNING agent_id, greatest(1, ceil(extract(epoch FROM expires_at - now()) / 86400))::bigint",
     )
     .bind(REMIND_DAYS)
     .fetch_all(&mut *c)

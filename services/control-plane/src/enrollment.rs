@@ -1,7 +1,7 @@
 //! Agent enrollment secrets (S4 design decisions 2 and 3).
 //!
 //! Registering an agent returns an enrollment secret exactly once; only its Argon2id hash is
-//! stored (`agents.enrollment_hash`, via `ls-crypto`). The human or launcher hands it to
+//! stored (`agent_credentials.secret_hash`, via `ls-crypto`). The human or launcher hands it to
 //! `smith login --agent`, which exchanges it for short-lived agent tokens. It is not a vault
 //! secret and Locksmith never places it in an agent's reach.
 //!

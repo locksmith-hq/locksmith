@@ -810,7 +810,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
     let bens = agent(&w, x.id, "ben-laptop", Some(ben)).await;
     let ci = agent(&w, x.id, "ci", None).await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id) \
          SELECT org_id, $1, id FROM projects WHERE id = $2",
         &[ci, data],
     )
@@ -818,7 +818,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
     // A scope grant that has ended puts nobody in a project.
     let old = project(&w, x.id, "Old").await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id, expires_at) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, expires_at) \
          SELECT org_id, $1, id, now() - interval '1 minute' FROM projects WHERE id = $2",
         &[bens, old],
     )
@@ -1180,7 +1180,7 @@ async fn a_projects_people_check_its_agents_and_a_missing_agent_looks_hidden() {
     let x = cast(&w, "check-project").await;
     let server = server(&w, &x, "via-project").await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id) \
          SELECT org_id, $1, id FROM projects WHERE id = $2",
         &[x.daves, x.p],
     )

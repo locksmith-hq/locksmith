@@ -249,8 +249,8 @@ async fn names_the_agent_of_a_one_session_revoke_and_counts_a_revoke_all() {
     let Setup { w, bob, .. } = setup().await;
     let agent = Uuid::now_v7();
     w.exec(
-        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
-         VALUES ($1, $2, 'claude-laptop', '$argon2id$stub')",
+        "INSERT INTO agents (org_id, id, name) \
+         VALUES ($1, $2, 'claude-laptop')",
         &[bob.org, agent],
     )
     .await;
@@ -642,8 +642,8 @@ async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_re
         Uuid::now_v7(),
     );
     w.exec(
-        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
-         VALUES ($1, $2, 'deploy-bot', '$argon2id$stub')",
+        "INSERT INTO agents (org_id, id, name) \
+         VALUES ($1, $2, 'deploy-bot')",
         &[bob.org, agent],
     )
     .await;

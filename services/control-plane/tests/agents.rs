@@ -323,11 +323,13 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     let dump = f.dump_text().await;
     assert!(!dump.contains(secret_body));
     let mut c = f.pg.admin().await;
-    let hash: String = sql::query_scalar("SELECT enrollment_hash FROM agents WHERE id = $1")
-        .bind(agent)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
+    let hash: String = sql::query_scalar(
+        "SELECT secret_hash FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
     c.close().await.unwrap();
     assert!(
         hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
@@ -1746,12 +1748,10 @@ async fn cross_org_isolation() {
     let err = db
         .with_org(org_b, move |c| {
             Box::pin(async move {
-                sql::query(
-                    "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, 'x', '$argon2id$x')",
-                )
-                .bind(org_a)
-                .execute(c)
-                .await
+                sql::query("INSERT INTO agents (org_id, name) VALUES ($1, 'x')")
+                    .bind(org_a)
+                    .execute(c)
+                    .await
             })
         })
         .await

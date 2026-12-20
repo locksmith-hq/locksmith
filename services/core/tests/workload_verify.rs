@@ -158,8 +158,8 @@ async fn verdicts_follow_the_policy() {
             .await
             .unwrap();
         query(
-            "INSERT INTO agents (id, org_id, name, enrollment_hash) \
-             VALUES ($1, $2, 'a', '$argon2id$x')",
+            "INSERT INTO agents (id, org_id, name) \
+             VALUES ($1, $2, 'a')",
         )
         .bind(agent)
         .bind(org)

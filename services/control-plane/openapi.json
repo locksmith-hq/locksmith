@@ -4338,6 +4338,7 @@
           "agent.approval_requested",
           "agent.approval_decided",
           "project.restored",
+          "integration.sync_failing",
           "notification.test"
         ],
         "type": "string"

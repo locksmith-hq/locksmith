@@ -147,7 +147,9 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
                 (None, None)
                     if matches!(
                         kind,
-                        Kind::McpServerNeedsAttention | Kind::McpServerReconnected
+                        Kind::McpServerNeedsAttention
+                            | Kind::McpServerReconnected
+                            | Kind::SyncFailing
                     ) =>
                 {
                     owners_and_admins.clone()
@@ -528,6 +530,20 @@ async fn payload(
             .flatten(),
             None => None,
         }
+    } else if kind == Kind::SyncFailing {
+        // The connection the sync writes through, by name.
+        match id_attr(ev.try_get("attrs")?, "connection_id") {
+            Some(connection) => {
+                sql::query_scalar(
+                    "SELECT name FROM integration_connections WHERE org_id = $1 AND id = $2",
+                )
+                .bind(org_id)
+                .bind(connection)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -622,6 +638,9 @@ async fn payload(
         let decision = code_attr(ev.try_get("attrs")?, "decision")
             .filter(|d| ["approved", "denied", "expired"].contains(&d.as_str()));
         (None, None, decision)
+    } else if kind == Kind::SyncFailing {
+        // Why, as a code the words switch on.
+        (None, None, code_attr(ev.try_get("attrs")?, "reason"))
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
@@ -659,6 +678,11 @@ async fn payload(
         // The project's History, where the restore is listed (and can be undone).
         Kind::ProjectRestored => match id_attr(ev.try_get("attrs")?, "project_id") {
             Some(project) => format!("{}/{project}/history", kind.link()),
+            None => kind.link().to_owned(),
+        },
+        // The project's Syncs page, where the sync and its last run are.
+        Kind::SyncFailing => match id_attr(ev.try_get("attrs")?, "project_id") {
+            Some(project) => format!("{}/{project}/syncs", kind.link()),
             None => kind.link().to_owned(),
         },
         _ => payload_link(kind, reason.as_deref()),

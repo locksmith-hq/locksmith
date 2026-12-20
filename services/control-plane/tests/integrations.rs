@@ -2678,6 +2678,11 @@ async fn removing_a_sync_with_its_keys_deletes_them_first_and_keeps_the_sync_whe
         .rposition(|k| k == "integration.sync_deleted")
         .unwrap();
     assert!(ran < gone, "{kinds:?}");
+    // A failed removal tells nobody: the person removing the sync saw it.
+    assert!(
+        !kinds.iter().any(|k| k == "integration.sync_failing"),
+        "{kinds:?}"
+    );
 }
 
 /// The spec the gateway reads while `sync` runs, as an ordinary run or a removal.
@@ -2876,4 +2881,59 @@ async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or
         2,
         "{kinds:?}"
     );
+}
+
+#[tokio::test]
+async fn a_sync_that_fails_for_good_is_told_once_until_a_run_works_again() {
+    let s = setup("int-sync-failing").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let run = async |next: Result<RunReport, RunError>| {
+        s.answer(next);
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let failing = async || -> Vec<String> {
+        s.w.ledger(s.org)
+            .await
+            .into_iter()
+            .filter(|e| e.0 == "integration.sync_failing")
+            .map(|e| e.3)
+            .collect()
+    };
+    let refused = || {
+        Ok(RunReport {
+            error: Some("auth".into()),
+            ..RunReport::default()
+        })
+    };
+
+    // A failure that may pass is retried by itself: nobody is told yet.
+    let y = run(transient()).await;
+    assert!(y["next_run_at"].is_string());
+    assert!(failing().await.is_empty());
+
+    // A refused sign-in will not pass by itself: the ledger says so once, with the sync's ids and why.
+    run(refused()).await;
+    let told = failing().await;
+    assert_eq!(told.len(), 1);
+    let attrs: Value = serde_json::from_str(&told[0]).unwrap();
+    assert_eq!(attrs["reason"]["code"], "auth");
+    assert_eq!(attrs["sync_id"]["id"], sync.to_string());
+    assert_eq!(attrs["connection_id"]["id"], conn.to_string());
+    assert_eq!(attrs["project_id"]["id"], s.project.to_string());
+
+    // Failing again, the same way or another, tells nobody again.
+    run(refused()).await;
+    run(Err(RunError::Unavailable)).await;
+    assert_eq!(failing().await.len(), 1);
+
+    // Once a run works, the next failure for good is told again.
+    run(worked()).await;
+    run(refused()).await;
+    assert_eq!(failing().await.len(), 2);
 }

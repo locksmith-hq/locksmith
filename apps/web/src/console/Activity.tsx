@@ -118,6 +118,7 @@ const KIND_LABEL: Record<string, string> = {
   "integration.sync_deleted": "Sync removed",
   "integration.sync_ran": "Sync ran",
   "integration.sync_imported": "Keys imported from a sync",
+  "integration.sync_failing": "Sync failing",
   "secret.synced": "Secret sent by a sync",
   "kms.key_created": "Key created",
   "kms.key_changed": "Key changed",

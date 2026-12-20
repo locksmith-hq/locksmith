@@ -6309,7 +6309,7 @@
             "type": "array"
           },
           "single_sign_on_workspace": {
-            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.",
+            "description": "The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any\nother sign-in. A console opens it first. Grants nothing.",
             "type": [
               "string",
               "null"

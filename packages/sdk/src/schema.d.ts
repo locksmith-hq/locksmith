@@ -6146,7 +6146,7 @@ export interface components {
             sign_in_methods: components["schemas"]["SignInWay"][];
             /**
              * @description The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
-             *     other sign-in. A console opens it and leaves the user's personal workspace out of sight. Grants nothing.
+             *     other sign-in. A console opens it first. Grants nothing.
              */
             single_sign_on_workspace: string | null;
             terms: components["schemas"]["TermsState"] | null;

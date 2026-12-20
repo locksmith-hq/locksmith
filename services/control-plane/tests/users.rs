@@ -341,3 +341,75 @@ async fn users_identity_is_unique_per_issuer_and_subject() {
             .unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"), "{err}");
 }
+
+/// Migration 0124 on data written before it: a user with a personal workspace and no last-opened one lands there,
+/// and a self-hosted install still finds its own workspace, not the older personal one.
+#[tokio::test]
+async fn dropping_personal_org_id_keeps_where_people_land_and_the_install_workspace() {
+    use sqlx_core::executor::Executor as _;
+    use sqlx_core::sql_str::AssertSqlSafe;
+    let pg = Pg::migrated().await;
+    let mut c = pg.admin().await;
+    // The shape before 0124: the column back, the marker not yet there.
+    sql::query("ALTER TABLE users ADD COLUMN personal_org_id uuid REFERENCES orgs (id)")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    sql::query("ALTER TABLE orgs DROP COLUMN legacy_personal")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let personal: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Personal', now() - interval '2 days') RETURNING id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let team: Uuid = sql::query_scalar(
+        "INSERT INTO orgs (name, created_at) VALUES ('Acme', now() - interval '1 day') RETURNING id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let ada: Uuid = sql::query_scalar(
+        "INSERT INTO users (issuer, subject, email, email_verified, personal_org_id) \
+         VALUES ('https://idp.test', 'ada', 'ada@acme.test', true, $1) RETURNING id",
+    )
+    .bind(personal)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+
+    // The upgrade, as the migration runner applies it: one transaction, the whole file.
+    let file = include_str!("../migrations/0124_drop_personal_org_id.sql");
+    (&mut c)
+        .execute(sqlx_core::raw_sql::raw_sql(AssertSqlSafe(format!(
+            "BEGIN; {file} COMMIT;"
+        ))))
+        .await
+        .unwrap();
+
+    let last: Option<Uuid> = sql::query_scalar("SELECT last_org_id FROM users WHERE id = $1")
+        .bind(ada)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(last, Some(personal), "Ada still lands in her old workspace");
+    let install: Option<Uuid> = sql::query_scalar("SELECT install_workspace()")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(
+        install,
+        Some(team),
+        "the older personal workspace is not the install's"
+    );
+    let gone: bool = sql::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM information_schema.columns \
+         WHERE table_name = 'users' AND column_name = 'personal_org_id')",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!(gone);
+}

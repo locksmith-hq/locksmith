@@ -30,7 +30,16 @@ const EVEN = "group-has-data-horizontal/field:text-wrap";
 /** A length as users read it. */
 const lengthLabel = (days: number) => `${days} days`;
 
-export function AgentSignInCard({ canManage, say }: { canManage: boolean; say: (note: string) => void }) {
+export function AgentSignInCard({
+  canManage,
+  say,
+  bare = false,
+}: {
+  canManage: boolean;
+  say: (note: string) => void;
+  /** Its row alone, inside a card the page already has (Agent Gateway > Policies, with the token length). */
+  bare?: boolean;
+}) {
   const [now, setNow] = useState<AgentSignIn>(SAMPLE);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
@@ -43,8 +52,8 @@ export function AgentSignInCard({ canManage, say }: { canManage: boolean; say: (
       live = false;
     };
   }, []);
-  return (
-    <Card variant="panel" className="panel block" role="region" aria-label="Agent sign-in">
+  const body = (
+    <>
       <SettingRow
         title="Agent sign-in length"
         badge={<DocsLink topic="connect" />}
@@ -73,6 +82,13 @@ export function AgentSignInCard({ canManage, say }: { canManage: boolean; say: (
           }}
         />
       )}
+    </>
+  );
+  return bare ? (
+    body
+  ) : (
+    <Card variant="panel" className="panel block" role="region" aria-label="Agent sign-in">
+      {body}
     </Card>
   );
 }

@@ -23,7 +23,7 @@ export const policies: { items: PolicyState[] } = {
   ],
 };
 
-/** Production access on one project beyond its managers, as the Environments page lists it. */
+/** Production access on one project beyond its managers, as its Access > Production access tab lists it. */
 export interface ProductionGrant {
   id: string;
   /** The member's email, or the group's id (groups are Team). */
@@ -769,6 +769,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["access", "Agent access", "s_terminal", "Access"],
     ["mcp", "MCP tools", "token", "Access"],
     ["members", "Members", "sessions", "Access"],
+    ["production", "Production access", "lock", "Access"],
     ["machines", "Machines", "run", "Access"],
     ["approvals", "Approvals", "token", "Access"],
     ["activity", "Activity", "doc", "Observe"],

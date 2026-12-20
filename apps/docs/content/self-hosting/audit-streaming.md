@@ -57,7 +57,7 @@ A webhook can take a secret too, or none.
 
 ## 3. Add the destination
 
-Sign in as an owner or admin, open **Administration > Settings > Audit**, and choose **Set up** next to **Audit streaming**.
+Sign in as an owner or admin, open **Administration > Activity** and choose **Audit streaming** at the top of the page.
 Then **Add a destination**:
 
 | Kind | Address | Token sent as |

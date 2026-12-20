@@ -77,7 +77,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
-import { current, menuOf, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
+import { current, menuOf, movedSetting, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
   DetailTrail,
@@ -114,7 +114,7 @@ import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { paid, type AccessPick } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
-import { ProjectEnvironments } from "./ProjectEnvironments";
+import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
@@ -127,6 +127,7 @@ import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { GatewaySettings } from "./GatewaySettings";
+import { PaidAction } from "./PaidAction";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
 import { GitHubMark, GoogleG } from "./SignIn";
 import { AvatarUpload, PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
@@ -927,6 +928,15 @@ export function Console() {
     )
       location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
+  // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
+  // it named is brought into view there.
+  const [settingsFocus, setSettingsFocus] = useState<string>();
+  useEffect(() => {
+    const moved = movedSetting(route);
+    if (!moved) return;
+    setSettingsFocus(moved.focus);
+    location.replace(moved.href);
+  }, [page, route[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
   const spaces = seed.live.on
@@ -934,7 +944,9 @@ export function Console() {
     : seed.spaces;
   const items = (product ? spaces[product]! : []).filter(
     ([t]) =>
-      !proj || !["members", "machines", "environments", "settings"].includes(t) || acl.roleIn(proj.id) === "Admin",
+      !proj ||
+      !["members", "production", "machines", "environments", "settings"].includes(t) ||
+      acl.roleIn(proj.id) === "Admin",
   );
   const tab = (product === "access" ? route[1] : route[2]) ?? items[0]?.[0] ?? "";
   // One sidebar for the whole console (change u1-console-navigation): products with their pages, a page's sections as tabs.
@@ -980,7 +992,7 @@ export function Console() {
       admin: s !== "all" && acl.roleIn(s) === "Admin",
       tabs: (spaces.secrets ?? [])
         .map(([t]) => t)
-        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "machines"].includes(t)),
+        .filter((t) => acl.roleIn(s) === "Admin" || !["members", "production", "machines"].includes(t)),
     });
     if (to && to !== location.hash) location.hash = to;
   };
@@ -1492,7 +1504,7 @@ export function Console() {
                       ) : tab === "grants" ? (
                         <Grants key={route[2] ?? ""} db={db} />
                       ) : tab === "settings" ? (
-                        <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                        <GatewaySettings db={db} owner={viewer.role === "Owner"} admin={isAdmin} />
                       ) : (
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
@@ -1547,6 +1559,8 @@ export function Console() {
                         canLoosen={viewer.role === "Owner"}
                         holds={holds}
                         setHolds={changeHolds}
+                        focus={settingsFocus}
+                        onFocused={() => setSettingsFocus(undefined)}
                       />
                     ) : page === "integrations" ? (
                       seed.live.on ? (
@@ -3204,6 +3218,8 @@ function Projects({
   return (
     <section>
       <Head title={all ? "Projects" : "Secret Management"}>
+        {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
+        {all && acl.isAdmin && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
         {acl.isAdmin && (
           <Button
             type="button"
@@ -3343,6 +3359,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     );
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
+  if (tab === "production") return <ProjectProductionAccess p={p} />;
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
     return <Soon id="secrets" tab={tab} project={id} sub={envParam} say={db.say} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.

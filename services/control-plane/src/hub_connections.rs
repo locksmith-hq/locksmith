@@ -2,7 +2,7 @@
 //!
 //! An app signs in to the hub `/mcp` through Locksmith's own OAuth server (`/v1/oauth`, the same issuer the
 //! gateway's agent sign-in uses). On the Authorize page the person picks where the app may work (projects and their
-//! environments) and a [`Level`] for each [`Area`] of tools. That choice is a connection (migration 0130). The hub
+//! environments) and a [`Level`] for each [`Area`] of tools. That choice is a connection (migration 0131). The hub
 //! lists and runs a tool only when the connection's level for the tool's area allows it, in a place the connection
 //! covers, and every tool still runs as the person, so their role at that moment applies too.
 //!

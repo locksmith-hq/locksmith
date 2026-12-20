@@ -24,7 +24,7 @@ import { viewer } from "../data";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { TokenField, signInOf } from "../TokenField";
+import { AddConnection } from "../AddConnection";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
 type LiveSync = Sync & { env: string };
@@ -212,148 +212,6 @@ const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
       .filter(([, v]) => v !== ""),
   );
 
-function ConnectModal({
-  project,
-  providers,
-  onClose,
-  onMade,
-}: {
-  project: string;
-  providers: IntegrationProvider[];
-  onClose: () => void;
-  onMade: (c: Connection) => void;
-}) {
-  const usable = providers.filter((p) => p.available && p.capabilities.sync_out);
-  const [providerId, setProviderId] = useState(usable[0]?.id ?? "");
-  const provider = usable.find((p) => p.id === providerId);
-  const [method, setMethod] = useState(provider?.auth[0]?.method ?? "");
-  const auth = provider?.auth.find((a) => a.method === method) ?? provider?.auth[0];
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  // The target a provider checks the sign-in on (a repository): asked here so the connection is tested first.
-  const target = provider?.scope.filter((f) => provider.check_scope.includes(f.name)) ?? [];
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!provider || !auth) return;
-    const form = new FormData(e.currentTarget);
-    setBusy(true);
-    setError("");
-    signInOf(form, auth.fields, project)
-      .then((credentials) =>
-        send((r) =>
-          r.createConnection(project, {
-            name: String(form.get("name") ?? "").trim(),
-            provider: provider.id,
-            auth_method: auth.method,
-            config: valuesOf(form, provider.config, "config"),
-            credentials,
-            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
-          }),
-        ),
-      )
-      .then(
-        (c) => c && onMade(c),
-        (err: Error) => {
-          setError(err.message);
-          setBusy(false);
-        },
-      );
-  };
-  return (
-    <Modal onClose={onClose}>
-      <form className="contents" onSubmit={submit} aria-label="Connect a system">
-        <ModalHeader>
-          <ModalTitle>Connect a system</ModalTitle>
-          <ModalDescription>
-            Locksmith checks the sign-in before saving. Your token is encrypted in this browser.
-            {workspaceAdmin() ? " Every project in this workspace can use it." : ""}
-          </ModalDescription>
-          <DocsLink topic="integrations" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          <Field>
-            <FieldLabel>System</FieldLabel>
-            <Dropdown
-              value={providerId}
-              aria-label="System"
-              onChange={(v) => {
-                setProviderId(v);
-                setMethod(usable.find((p) => p.id === v)?.auth[0]?.method ?? "");
-              }}
-            >
-              {usable.map((p) => (
-                <Option key={p.id} value={p.id}>
-                  <span className="flex items-center gap-2">
-                    <ProviderMark id={p.id} />
-                    {p.name}
-                  </span>
-                </Option>
-              ))}
-            </Dropdown>
-            {provider?.docs && (
-              <FieldDescription>
-                <a href={provider.docs} target="_blank" rel="noreferrer">
-                  {provider.name} API documentation
-                </a>
-              </FieldDescription>
-            )}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="connection-name">Name</FieldLabel>
-            <Input
-              id="connection-name"
-              name="name"
-              required
-              maxLength={100}
-              defaultValue={provider ? `${provider.name} for ${project}` : ""}
-              key={providerId}
-              autoComplete="off"
-            />
-          </Field>
-          {provider && provider.auth.length > 1 && (
-            <Field>
-              <FieldLabel>Sign in with</FieldLabel>
-              <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                {provider.auth.map((a) => (
-                  <Option key={a.method} value={a.method}>
-                    {a.label ?? a.method}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
-          )}
-          {auth?.fields.map((f) =>
-            f.sealed ? (
-              <TokenField key={`${providerId}.${f.name}`} f={f} project={project} />
-            ) : (
-              <PlainField key={`${providerId}.${f.name}`} f={f} prefix="auth" />
-            ),
-          )}
-          {provider?.config.map((f) => (
-            <PlainField key={`${providerId}.${f.name}`} f={f} prefix="config" />
-          ))}
-          {target.map((f) => (
-            <PlainField key={`${providerId}.check.${f.name}`} f={f} prefix="check" />
-          ))}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || !provider}>
-            {busy ? "Checking…" : "Connect"}
-          </Button>
-        </ModalFooter>
-      </form>
-    </Modal>
-  );
-}
-
 /** Add a sync. `connectionId` picks the connection, as right after connecting one; `fresh` says it was just made. */
 export function SyncModal({
   project,
@@ -361,6 +219,7 @@ export function SyncModal({
   providers,
   connectionId,
   fresh,
+  onConnectNew,
   onClose,
   onMade,
 }: {
@@ -369,6 +228,8 @@ export function SyncModal({
   providers: IntegrationProvider[];
   connectionId?: string;
   fresh?: boolean;
+  /** Opens Add connection; the sync step comes back on the connection made there. */
+  onConnectNew?: () => void;
   onClose: () => void;
   onMade: (y: LiveSync) => void;
 }) {
@@ -377,6 +238,8 @@ export function SyncModal({
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
   const [keep, setKeep] = useState(false);
+  // Keys the other system already has that this sync did not write: left alone unless the user says otherwise.
+  const [existing, setExisting] = useState<"skip" | "take-over" | "fail">("skip");
   const [auto, setAuto] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -395,7 +258,7 @@ export function SyncModal({
         options: {
           prefix: String(form.get("prefix") ?? "").trim(),
           suffix: "",
-          existing: "skip",
+          existing,
           deletion: keep ? "keep" : "delete-managed",
         },
         auto_sync: auto,
@@ -438,6 +301,14 @@ export function SyncModal({
                 </Option>
               ))}
             </Dropdown>
+            {onConnectNew && (
+              <FieldDescription>
+                Not listed?{" "}
+                <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
+                  Connect another system
+                </Button>
+              </FieldDescription>
+            )}
           </Field>
           {provider?.scope.map((f) => (
             <ScopeField
@@ -468,11 +339,29 @@ export function SyncModal({
               Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
             </FieldDescription>
           </Field>
+          <Field>
+            <FieldLabel>Keys already there</FieldLabel>
+            <Dropdown
+              value={existing}
+              onChange={(v) => setExisting(v as typeof existing)}
+              aria-label="Keys already there"
+            >
+              <Option value="skip">Leave them as they are</Option>
+              <Option value="take-over">Overwrite them with this environment's values</Option>
+              <Option value="fail">Stop the sync and list them</Option>
+            </Dropdown>
+            <FieldDescription>
+              {existing === "take-over"
+                ? "A key with the same name is replaced, and this sync manages it from now on."
+                : existing === "fail"
+                  ? "Nothing is written while a key with the same name is there; the run names them."
+                  : "A key with the same name that this sync did not write is skipped and named in the run."}
+            </FieldDescription>
+          </Field>
           <Field orientation="horizontal">
             <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
             <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
           </Field>
-          <FieldDescription>Keys already there that this sync did not write are left alone.</FieldDescription>
           <Field orientation="horizontal">
             <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
             <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
@@ -512,6 +401,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   const [justMade, setJustMade] = useState<string>();
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ kind: "sync"; y: LiveSync } | { kind: "connection"; c: Connection }>();
+  // Removing a sync can take the keys it wrote with it, where the other system lets them be deleted.
+  const [wipe, setWipe] = useState(false);
 
   const load = useCallback(() => {
     Promise.all([
@@ -535,6 +426,8 @@ export function LiveSyncs({ project, say }: PageProps) {
   useEffect(load, [load]);
 
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  // A sync that wrote keys to a system that lets them be deleted.
+  const wipeable = (y: LiveSync) => y.managed > 0 && !!providers.find((x) => x.id === y.provider)?.capabilities.delete;
   const count = (env: string) => secrets.filter((x) => x.project === p && x.env === env).length;
   const place = (y: LiveSync) => Object.values(y.scope).join(" / ");
 
@@ -615,7 +508,7 @@ export function LiveSyncs({ project, say }: PageProps) {
           <Icon name="plus" />
           Connect a system
         </Button>
-        <Button type="button" onClick={() => setSheet("sync")} disabled={connections.length === 0}>
+        <Button type="button" onClick={() => setSheet(connections.length === 0 ? "connect" : "sync")}>
           <Icon name="plus" />
           Add sync
         </Button>
@@ -818,11 +711,15 @@ export function LiveSyncs({ project, say }: PageProps) {
       )}
 
       {sheet === "connect" && (
-        <ConnectModal
-          project={p}
+        <AddConnection
           providers={providers}
-          onClose={() => setSheet(null)}
-          onMade={(c) => {
+          projects={[p]}
+          project={p}
+          workspace={workspaceAdmin()}
+          onClose={() => setSheet((s) => (s === "connect" ? null : s))}
+          onConnect={async ({ body }) => {
+            const c = await send((r) => r.createConnection(p, body));
+            if (!c) return;
             setConnections((all) => [...all, c].sort((a, b) => a.name.localeCompare(b.name)));
             say(`Connected ${c.name}`);
             // One flow: the sync to it is the next step.
@@ -837,6 +734,10 @@ export function LiveSyncs({ project, say }: PageProps) {
           connections={connections}
           providers={providers}
           {...(justMade ? { connectionId: justMade, fresh: true } : {})}
+          onConnectNew={() => {
+            setJustMade(undefined);
+            setSheet("connect");
+          }}
           onClose={() => {
             setSheet(null);
             setJustMade(undefined);
@@ -855,20 +756,25 @@ export function LiveSyncs({ project, say }: PageProps) {
         <ConfirmDialog
           danger
           open
-          onClose={() => setRemoving(undefined)}
+          onClose={() => {
+            setRemoving(undefined);
+            setWipe(false);
+          }}
           title={removing.kind === "sync" ? `Remove ${removing.y.name}?` : `Remove ${removing.c.name}?`}
           confirmLabel="Remove"
           onConfirm={() => {
             const r = removing;
+            const keys = wipe && r.kind === "sync" && wipeable(r.y);
             setRemoving(undefined);
+            setWipe(false);
             if (r.kind === "sync")
-              send((x) => x.deleteSync(r.y.id)).then(
+              send((x) => x.deleteSync(r.y.id, keys)).then(
                 () => {
                   setSyncs((all) => all.filter((y) => y.id !== r.y.id));
                   setConnections((all) =>
                     all.map((c) => (c.id === r.y.connection_id ? { ...c, syncs: Math.max(0, c.syncs - 1) } : c)),
                   );
-                  say("Removed the sync");
+                  say(keys ? "Removed the sync and the keys it wrote" : "Removed the sync");
                 },
                 (e: Error) => say(e.message),
               );
@@ -883,9 +789,26 @@ export function LiveSyncs({ project, say }: PageProps) {
               );
           }}
         >
-          {removing.kind === "sync"
-            ? "Locksmith stops copying this environment. What it already wrote stays there; nothing is deleted."
-            : `Its ${plural(removing.c.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`}
+          {removing.kind === "sync" && wipeable(removing.y) ? (
+            <div className="grid gap-3">
+              <p className="m-0">Locksmith stops copying this environment.</p>
+              <Field orientation="horizontal">
+                <Switch id="sync-wipe" checked={wipe} onCheckedChange={setWipe} />
+                <FieldLabel htmlFor="sync-wipe">
+                  Also delete the {plural(removing.y.managed, "key")} it wrote in {providerName(removing.y.provider)}
+                </FieldLabel>
+              </Field>
+              <FieldDescription>
+                {wipe
+                  ? "Only keys this sync wrote are deleted. If any can't be, the sync is kept."
+                  : "Off: what it wrote stays there."}
+              </FieldDescription>
+            </div>
+          ) : removing.kind === "sync" ? (
+            "Locksmith stops copying this environment. What it already wrote stays there; nothing is deleted."
+          ) : (
+            `Its ${plural(removing.c.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`
+          )}
         </ConfirmDialog>
       )}
     </section>

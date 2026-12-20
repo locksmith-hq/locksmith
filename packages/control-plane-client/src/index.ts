@@ -555,7 +555,8 @@ export interface Client {
   listSyncs(projectId: string): Promise<Sync[]>;
   createSync(body: NewSync): Promise<Sync>;
   updateSync(syncId: string, body: SyncUpdate): Promise<Sync>;
-  deleteSync(syncId: string): Promise<void>;
+  /** Removes a sync; with `removeKeys` the gateway first deletes every key it wrote in the other system. */
+  deleteSync(syncId: string, removeKeys?: boolean): Promise<void>;
   /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
   runSync(syncId: string): Promise<Sync>;
   /** A project's KMS keys, by name (the project's viewers). */
@@ -1152,8 +1153,12 @@ export function createClient(
       ).items,
     createSync: (body) => run(c.POST("/v1/syncs", { body })),
     updateSync: (sync_id, body) => run(c.PATCH("/v1/syncs/{sync_id}", { params: { path: { sync_id } }, body })),
-    deleteSync: async (sync_id) => {
-      await run(c.DELETE("/v1/syncs/{sync_id}", { params: { path: { sync_id } } }));
+    deleteSync: async (sync_id, removeKeys) => {
+      await run(
+        c.DELETE("/v1/syncs/{sync_id}", {
+          params: { path: { sync_id }, query: removeKeys ? { remove_keys: true } : {} },
+        }),
+      );
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
     listKmsKeys: async (project_id) =>

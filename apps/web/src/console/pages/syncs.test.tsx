@@ -112,7 +112,51 @@ test("a sync is removed from its row's menu, after a confirmation, with no red l
   const dialog = await screen.findByRole("alertdialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the sync"));
-  expect(fake.deleteSync).toHaveBeenCalledWith("y1");
+  expect(fake.deleteSync).toHaveBeenCalledWith("y1", false);
+});
+
+test("removing a sync can delete the keys it wrote, where the other system allows it", async () => {
+  fake.listIntegrationProviders.mockResolvedValueOnce([
+    {
+      id: "render",
+      name: "Render",
+      category: "hosting",
+      capabilities: { delete: true },
+      auth: [],
+      config: [],
+      scope: [],
+      available: true,
+    },
+  ] as never);
+  fake.listSyncs.mockResolvedValueOnce([{ ...sync, managed: 3 }]);
+  const say = vi.fn();
+  render(<LiveSyncs project="billing" say={say} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for staging to web" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("switch", { name: "Also delete the 3 keys it wrote in Render" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Removed the sync and the keys it wrote"));
+  expect(fake.deleteSync).toHaveBeenLastCalledWith("y1", true);
+});
+
+test("a new sync says what happens to keys already there, and sends the choice", async () => {
+  const createSync = vi.fn(async () => sync);
+  Object.assign(fake, { createSync });
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
+  const form = await screen.findByRole("form", { name: "Add a sync" });
+  expect(within(form).getByText(/is skipped and named in the run/)).toBeTruthy();
+  fireEvent.click(within(form).getByRole("combobox", { name: "Keys already there" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Overwrite them/ }));
+  expect(within(form).getByText(/this sync manages it from now on/)).toBeTruthy();
+  fireEvent.submit(form);
+  await waitFor(() => expect(createSync).toHaveBeenCalled());
+  expect(createSync.mock.calls[0]).toEqual(
+    expect.arrayContaining([expect.objectContaining({ options: expect.objectContaining({ existing: "take-over" }) })]),
+  );
 });
 
 test("someone who does not manage the project gets one note instead of an error and enabled buttons", async () => {
@@ -152,4 +196,25 @@ test("a sync waiting for its automatic run is read again only while the page is 
     fake.listSyncs.mockImplementation(async () => [sync]);
     vi.useRealTimers();
   }
+});
+
+test("Add sync connects another system from its Connection field, with the full catalog", async () => {
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/staging to web/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
+  const sync = await screen.findByRole("form", { name: "Add a sync" });
+  fireEvent.click(within(sync).getByRole("button", { name: "Connect another system" }));
+  expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
+  expect(screen.queryByRole("form", { name: "Add a sync" })).toBeNull();
+});
+
+test("with nothing connected yet, Add sync starts by connecting a system", async () => {
+  fake.listConnections.mockResolvedValueOnce([]);
+  fake.listSyncs.mockResolvedValueOnce([]);
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  const add = await screen.findByRole("button", { name: "Add sync" });
+  await waitFor(() => expect(fake.listSyncs).toHaveBeenCalled());
+  expect(add.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(add);
+  expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
 });

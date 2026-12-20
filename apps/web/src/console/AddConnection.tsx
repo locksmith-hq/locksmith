@@ -21,7 +21,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { AwsRoleSetup, IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
-import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
+import { SYNC_CATALOG, SYNC_CATEGORIES, SYNC_MOST_USED, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { AwsRoleTrust } from "./AwsRoleTrust";
@@ -53,7 +53,7 @@ export type ConnectionDraft = {
 /** A company's mark, or its initials on a tile when Simple Icons has no mark for it. Decorative: the name is beside it. */
 function CompanyMark({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
   const icon = providerIcon(id);
-  if (icon) return <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" />;
+  if (icon) return <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" data-provider={id} />;
   const letters = name
     .split(/[\s.-]+/)
     .filter((w) => /^[A-Za-z0-9]/.test(w))
@@ -115,6 +115,11 @@ export function AddConnection({
       (which === "coming" ? !e.provider : !!e.provider) &&
       (!needle || e.name.toLowerCase().includes(needle) || e.category.toLowerCase().includes(needle)),
   );
+  // The usual first picks, as tiles above the full list: only those this build connects, and not while searching.
+  const mostUsed =
+    which === "ready" && !needle
+      ? SYNC_MOST_USED.map((id) => entries.find((e) => e.id === id && e.provider)).filter((e) => e !== undefined)
+      : [];
   return (
     <>
       {!picked && (
@@ -154,6 +159,26 @@ export function AddConnection({
               <EmptyState kind="no-results" size="compact" title="No system matches">
                 {which === "ready" && coming > 0 ? "Try another name, or look under Coming." : "Try another name."}
               </EmptyState>
+            )}
+            {mostUsed.length > 0 && (
+              <section aria-label="Most used" className="grid gap-2">
+                <h3 className="m-0 px-2 pt-1 text-[13px] font-semibold text-muted-foreground">Most used</h3>
+                <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3">
+                  {mostUsed.map((e) => (
+                    <li key={e.id}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="flex h-auto w-full items-center justify-start gap-2.5 px-3 py-2.5 text-left font-medium"
+                        onClick={() => setPicked(e)}
+                      >
+                        <CompanyMark id={e.id} name={e.name} />
+                        <span className="truncate">{e.name}</span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
             {SYNC_CATEGORIES.map((c) => {
               const list = shown.filter((e) => e.category === c);

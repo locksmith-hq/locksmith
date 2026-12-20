@@ -38,6 +38,17 @@ fn cases() -> Vec<Case> {
             scope: &[],
             instance: None,
         },
+        // https://open-api.netlify.com/#tag/accountMembership/operation/getAccount
+        Case {
+            id: "netlify",
+            field: "token",
+            auth_header: "authorization",
+            auth_value: bearer(),
+            path: "/api/v1/accounts/acme",
+            config: &[("account", "acme")],
+            scope: &[],
+            instance: None,
+        },
         // https://api-docs.render.com/reference/list-owners
         Case {
             id: "render",

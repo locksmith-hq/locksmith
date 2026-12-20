@@ -649,8 +649,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         130,
+        "sync_removal",
+        include_str!("../migrations/0130_sync_removal.sql"),
+    ),
+    (
+        131,
         "hub_connections",
-        include_str!("../migrations/0130_hub_connections.sql"),
+        include_str!("../migrations/0131_hub_connections.sql"),
     ),
 ];
 

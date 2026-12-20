@@ -38399,6 +38399,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Also delete, in the other system, every key this sync wrote. Without it they stay there.",
+            "in": "query",
+            "name": "remove_keys",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -38474,7 +38483,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Remove a sync; what it wrote stays in the other system (those who manage the project)",
+        "summary": "Remove a sync, and with `remove_keys` the keys it wrote in the other system (those who manage the project)",
         "tags": [
           "integrations"
         ]

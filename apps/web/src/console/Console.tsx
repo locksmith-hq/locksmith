@@ -126,6 +126,7 @@ import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { GatewaySettings } from "./GatewaySettings";
+import { PaidAction } from "./PaidAction";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
 import { GitHubMark, GoogleG } from "./SignIn";
 import { AvatarUpload, PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
@@ -928,9 +929,11 @@ export function Console() {
     )
       location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
-  // Single sign-on and SCIM provisioning had tabs of their own; they now sit on Authentication.
+  // Single sign-on and SCIM provisioning had tabs of their own; they now sit on Authentication. Audit export and
+  // streaming had one too; they now sit on Activity, with the log they act on.
   useEffect(() => {
     if (page === "settings" && (route[1] === "sso" || route[1] === "scim")) location.replace("#/settings/sign-in");
+    if (page === "settings" && route[1] === "audit") location.replace("#/activity");
   }, [page, route[1]]);
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
@@ -1504,7 +1507,7 @@ export function Console() {
                       ) : tab === "grants" ? (
                         <Grants key={route[2] ?? ""} db={db} />
                       ) : tab === "settings" ? (
-                        <GatewaySettings db={db} owner={viewer.role === "Owner"} />
+                        <GatewaySettings db={db} owner={viewer.role === "Owner"} admin={isAdmin} />
                       ) : (
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
@@ -3227,6 +3230,8 @@ function Projects({
   return (
     <section>
       <Head title={all ? "Projects" : "Secret Management"}>
+        {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
+        {all && acl.isAdmin && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
         {acl.isAdmin && (
           <Button
             type="button"

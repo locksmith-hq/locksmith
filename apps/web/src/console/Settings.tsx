@@ -10,7 +10,6 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
 import { useState } from "react";
 import * as seed from "./data";
-import { saveFile } from "./audit-export";
 import { send, signInCodes, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -20,7 +19,6 @@ import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, 
 import { paid } from "./paid";
 import { HoldsCard } from "./HoldsCard";
 import { GithubAppCard } from "./GithubAppCard";
-import { AgentSignInCard } from "./AgentSignInCard";
 import { DocsLink } from "./docs";
 import type { WorkspaceHold } from "@locksmith/control-plane-client";
 import "./settings.css";
@@ -143,27 +141,6 @@ export function Settings({
       },
       warn,
     );
-  const [exporting, setExporting] = useState(false);
-  const exportAudit = () => {
-    setExporting(true);
-    write(
-      (r) => r.exportAudit(),
-      (file) => {
-        setExporting(false);
-        if (!file) return say("The sample workspace has no audit ledger to export.");
-        saveFile(file.name, file.text);
-        say(
-          file.broken === null
-            ? `Exported ${file.events} audit events. Every event links to the one before it.`
-            : `Exported ${file.events} audit events, but the chain does not link at event ${file.broken}. Tell your security team.`,
-        );
-      },
-      (m) => {
-        setExporting(false);
-        warn(m);
-      },
-    );
-  };
   // A personal workspace has no rules of its own (User settings has the code switch), and members only read them.
   const fixed = seed.live.on && (r.personal || !canManage);
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
@@ -270,16 +247,6 @@ export function Settings({
                 about="Where this workspace's data is stored. It is chosen when the workspace is created and cannot be changed."
               >
                 <span className="set-fixed">{regionLabel(ws.region ?? "us-east-1")}</span>
-              </SettingRow>
-            )}
-            {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
-            {canManage && (
-              <SettingRow
-                title="Deleted projects"
-                about="Bring back a project deleted inside your plan's restore window, with its environments, secrets and values."
-                badge={<GateBadge feature="recovery" />}
-              >
-                <Paid feature="recovery" action="View" />
               </SettingRow>
             )}
           </Card>
@@ -394,34 +361,6 @@ export function Settings({
               }
             >
               {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}
-            </SettingRow>
-          </Card>
-          <AgentSignInCard canManage={canManage} say={say} />
-        </>
-      )}
-
-      {tab === "audit" && (
-        <>
-          <Head title="Audit" />
-          <Card variant="panel" className="panel block" role="region" aria-label="Audit">
-            <SettingRow
-              title="Audit file export"
-              about="Export the audit ledger as a file, with its proof that nothing was changed. In every plan."
-            >
-              <Button variant="outline" size="sm" type="button" onClick={exportAudit} disabled={exporting}>
-                {exporting ? "Exporting…" : "Export"}
-              </Button>
-            </SettingRow>
-            <SettingRow
-              title="Audit streaming"
-              about={FEATURES.streaming.about}
-              badge={
-                <>
-                  <GateBadge feature="streaming" /> <DocsLink topic="audit" />
-                </>
-              }
-            >
-              <Paid feature="streaming" action="Set up" />
             </SettingRow>
           </Card>
         </>

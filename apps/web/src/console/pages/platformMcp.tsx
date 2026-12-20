@@ -139,7 +139,11 @@ function Overview() {
         Connected now <span className="n">{clients.length}</span>
       </h2>
       {clients.length === 0 ? (
-        <p className="pf-lead">Nothing is connected yet. Pick a tool above.</p>
+        <p className="pf-lead">
+          {address("agent") !== undefined
+            ? "Nothing is connected yet. Pick a tool above."
+            : "Nothing is connected yet."}
+        </p>
       ) : (
         // One row per client: the tool and its machine, the layer it uses, who it signed in as, and its last call. The
         // layer tells apart the same tool on the same machine reaching two layers.

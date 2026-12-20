@@ -76,7 +76,7 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
-import { current, navModel, pageRedirect, scopeHref } from "./nav";
+import { current, movedSetting, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
   DetailTrail,
@@ -929,12 +929,15 @@ export function Console() {
     )
       location.replace(`#/projects/${part(route[1])}/settings`);
   }, [page, route[1], route[2]]);
-  // Single sign-on and SCIM provisioning had tabs of their own; they now sit on Authentication. Audit export and
-  // streaming had one too; they now sit on Activity, with the log they act on.
+  // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
+  // it named is brought into view there.
+  const [settingsFocus, setSettingsFocus] = useState<string>();
   useEffect(() => {
-    if (page === "settings" && (route[1] === "sso" || route[1] === "scim")) location.replace("#/settings/sign-in");
-    if (page === "settings" && route[1] === "audit") location.replace("#/activity");
-  }, [page, route[1]]);
+    const moved = movedSetting(route);
+    if (!moved) return;
+    setSettingsFocus(moved.focus);
+    location.replace(moved.href);
+  }, [page, route[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
   const spaces = seed.live.on
@@ -1564,6 +1567,8 @@ export function Console() {
                         canLoosen={viewer.role === "Owner"}
                         holds={holds}
                         setHolds={changeHolds}
+                        focus={settingsFocus}
+                        onFocused={() => setSettingsFocus(undefined)}
                       />
                     ) : page === "integrations" ? (
                       seed.live.on ? (

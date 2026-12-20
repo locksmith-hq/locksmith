@@ -21,8 +21,9 @@ const find = (word: string, over?: Partial<NavInput>, planned = true) =>
     .map(([, e]) => [e.title, e.href]);
 
 test("sso, scim, licence and kms each lead to their page or setting", () => {
-  expect(find("sso")).toEqual([["Single sign-on (SSO)", "#/settings/sign-in"]]);
-  expect(find("scim")).toEqual([["SCIM provisioning", "#/settings/sign-in"]]);
+  // Single sign-on and SCIM go by their old addresses, which open Authentication with their card in view.
+  expect(find("sso")).toEqual([["Single sign-on (SSO)", "#/settings/sso"]]);
+  expect(find("scim")).toEqual([["SCIM provisioning", "#/settings/scim"]]);
   // Settings that sit on the page they act on are found there.
   expect(find("siem")).toEqual([["Audit streaming", "#/activity"]]);
   expect(find("restore")).toContainEqual(["Deleted projects", "#/projects"]);

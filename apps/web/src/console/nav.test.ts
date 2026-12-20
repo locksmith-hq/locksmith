@@ -250,3 +250,14 @@ test("Projects and Integrations are their own sidebar items under Notifications,
   expect(at("integrations")?.section.href).toBe("#/integrations");
   expect(at("integrations")?.product).toBeUndefined();
 });
+
+test("old addresses of settings that moved open the page they act on, with their card in view", async () => {
+  const { movedSetting } = await import("./nav");
+  expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
+  // The tabs that stay, and every other page, keep their address.
+  expect(movedSetting(["settings", "sign-in"])).toBeUndefined();
+  expect(movedSetting(["settings"])).toBeUndefined();
+  expect(movedSetting(["activity"])).toBeUndefined();
+});

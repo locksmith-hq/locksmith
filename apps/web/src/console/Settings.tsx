@@ -8,7 +8,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as seed from "./data";
 import { send, signInCodes, write } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
@@ -85,6 +85,8 @@ export function Settings({
   canLoosen = true,
   holds = [],
   setHolds = () => {},
+  focus,
+  onFocused,
 }: {
   /** The open tab (SETTINGS_TABS in nav.ts): each shows only its own settings. */
   tab?: string;
@@ -96,7 +98,15 @@ export function Settings({
   /** The workspace's live holds, and how the console learns a change to them (the agents pill reads them too). */
   holds?: WorkspaceHold[];
   setHolds?: (items: WorkspaceHold[]) => void;
+  /** A card to bring into view, by id, when an old address of a setting that moved here opened the tab. */
+  focus?: string;
+  onFocused?: () => void;
 }) {
+  useEffect(() => {
+    if (!focus) return;
+    document.getElementById(focus)?.scrollIntoView({ block: "start" });
+    onFocused?.();
+  }, [focus, tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const { name, org } = ws;
   const r = seed.signInRules;
   const first: S = {

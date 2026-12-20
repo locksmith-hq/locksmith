@@ -200,6 +200,6 @@ test("setup: a personal workspace has no invite or sign-in step", () => {
 
 test("setup: without email the sign-in step is single sign-on only, or left out when the plan has none", () => {
   const sso = setupOf({ ...fresh, canSend: false, sso: true }).find((s) => s.id === "sign-in");
-  expect([sso?.title, sso?.href]).toEqual(["Set up SSO", "#/settings/sign-in"]);
+  expect([sso?.title, sso?.href]).toEqual(["Set up SSO", "#/settings/sso"]);
   expect(ids({ ...fresh, canSend: false })).not.toContain("sign-in");
 });

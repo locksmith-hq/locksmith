@@ -25,7 +25,7 @@ const PAGE_WORDS: Record<string, string[]> = {
 };
 
 /** Settings found by name, with the Settings tab that holds each. */
-const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
+const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string }[] = [
   { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
   { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"] },
   { tab: "sign-in", title: "Sign-in methods", keywords: ["authentication", "login", "password", "google", "github"] },
@@ -36,11 +36,14 @@ const SETTINGS: { tab: string; title: string; keywords: string[] }[] = [
   },
   {
     tab: "sign-in",
+    // Its old address: it opens Authentication with the single sign-on card in view (movedSetting in nav.ts).
+    href: "#/settings/sso",
     title: "Single sign-on (SSO)",
     keywords: ["sso", "saml", "oidc", "okta", "entra", "identity provider", "idp", "domain"],
   },
   {
     tab: "sign-in",
+    href: "#/settings/scim",
     title: "SCIM provisioning",
     keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
   },
@@ -82,7 +85,7 @@ export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
       out.push({
         title: s.title,
         where: `Administration / Settings / ${tab.label}`,
-        href: tab.href,
+        href: s.href ?? tab.href,
         group: "Settings",
         keywords: s.keywords,
       });

@@ -62,6 +62,18 @@ const SETTINGS_TABS: [id: string, label: string][] = [
   ["holds", "Holds"],
 ];
 
+/**
+ * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
+ * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
+ * Authentication, in the card with id "sso"; audit export and streaming sit on Activity.
+ */
+export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
+  if (route[0] !== "settings") return undefined;
+  if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "audit") return { href: "#/activity" };
+  return undefined;
+}
+
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
   access: [

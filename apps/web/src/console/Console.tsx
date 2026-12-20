@@ -665,8 +665,8 @@ const Loader = () => (
 
 /** Picks who the console is working for: one person, or an organization with members and teams. */
 /**
- * Said where a workspace would be added once the user has created as many as one user may (decision WA-3, on any
- * plan): workspaces they were invited to never count, and deleting or handing over one of theirs makes room.
+ * Shown on the Create a workspace page (opened by its address) once the user has created as many as one user may
+ * (decision WA-3, on any plan); the workspace menu just leaves out New workspace instead.
  */
 function WorkspaceLimit({ cap }: { cap: number }) {
   return (
@@ -714,11 +714,8 @@ function Workspace({ at, limit, current }: { at: number; limit: number | null; c
               {i === at && <Check />}
             </Button>
           ))}
-          {limit !== null ? (
-            <div className="ws-limit">
-              <WorkspaceLimit cap={limit} />
-            </div>
-          ) : (
+          {/* At the limit the menu just leaves out New workspace: no note about it (owner, 2026-12-20). */}
+          {limit === null && (
             <a href="#/welcome" onClick={shut}>
               <span className="av grid size-10 place-items-center rounded-[11px] bg-muted text-[15px] font-bold text-muted-foreground [&_svg]:size-[18px]">
                 <Icon name="plus" />

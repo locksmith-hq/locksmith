@@ -10,8 +10,8 @@ import type { ComponentType } from "react";
 import type { Plan, PlanId } from "./plans";
 
 export interface Paid {
-  /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "projects/members" and
-   * "notifications/channels". */
+  /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
+   * group's page, given its `id`), "projects/members" and "notifications/channels". */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */

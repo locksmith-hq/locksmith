@@ -78,6 +78,7 @@ import { Dashboard } from "./Dashboard";
 import { current, navModel, pageRedirect, scopeHref } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import {
+  Crumbs,
   DetailTrail,
   Head,
   Icon,
@@ -1599,6 +1600,8 @@ export function Console() {
                         canManage={isAdmin}
                         viewerEmail={viewer.email}
                       />
+                    ) : page === "members" && route[1] === "groups" && route[2] ? (
+                      <GroupPage key={route[2]} id={route[2]} />
                     ) : page === "members" ? (
                       <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
                     ) : page === "account" ? (
@@ -2358,6 +2361,23 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
 
       {at !== "users" && (noGroups || !Groups) && <Locked feature="groups" />}
       {at !== "users" && !noGroups && Groups && <Groups at={at} users={users} />}
+    </section>
+  );
+}
+
+/**
+ * One group's own page (`#/members/groups/<id>`): its people and their roles, what it reaches, archive and delete.
+ * Groups are a Team feature and paid code, so the page comes from a paid build (`paid.pages["members/group"]`);
+ * without it, or on a plan without the feature, it is locked under its trail.
+ */
+function GroupPage({ id }: { id: string }) {
+  const locked = useLocked("groups");
+  const Page = paid.pages["members/group"];
+  if (!locked && Page) return <Page id={id} />;
+  return (
+    <section>
+      <Crumbs trail={[["User Management", "#/members"], ["Groups", "#/members/groups"], ["Group"]]} />
+      <Locked feature="groups" />
     </section>
   );
 }

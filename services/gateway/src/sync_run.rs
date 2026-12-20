@@ -66,6 +66,8 @@ pub struct SyncState {
     pub internal_hosts: Arc<InternalHosts>,
     /// The install's OAuth apps: an OAuth sign-in's expired access token is refreshed with its app.
     pub oauth_apps: Arc<crate::oauth_broker::Apps>,
+    /// Where an `aws-role` sign-in's STS calls go.
+    pub aws_trust: crate::aws_role::AwsTrust,
 }
 
 impl SyncState {
@@ -82,7 +84,14 @@ impl SyncState {
             local_test_provider: false,
             internal_hosts: Arc::new(InternalHosts::default()),
             oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
+            aws_trust: crate::aws_role::AwsTrust::default(),
         }
+    }
+
+    /// Send `aws-role` sign-ins' STS calls here.
+    pub fn with_aws_trust(mut self, trust: crate::aws_role::AwsTrust) -> Self {
+        self.aws_trust = trust;
+        self
     }
 
     /// Refresh OAuth sign-ins with these apps.
@@ -337,6 +346,8 @@ async fn carry_out_check(
             auth_method: &spec.auth_method,
             connection_id: spec.connection_id,
             credentials: &spec.credentials,
+            org_public_id: &spec.org_public_id,
+            config: &spec.config,
         },
     )
     .await?;
@@ -498,7 +509,30 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
         auth_method,
         connection_id,
         credentials,
+        org_public_id,
+        config,
     } = sign;
+    // An assumed role: the run's workspace is the external id, the gateway's own AWS identity signs the call.
+    if auth_method == ls_providers::manifest::AuthMode::AwsRole.as_str() {
+        let field = |name: &str| {
+            credentials
+                .iter()
+                .find(|c| c.field == name)
+                .and_then(|c| c.text.as_deref())
+        };
+        let role_arn = field("role_arn").ok_or("spec")?;
+        let region = config.get("region").ok_or("spec")?;
+        if org_public_id.is_empty() {
+            return Err("spec");
+        }
+        let http = client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        return crate::aws_role::sign_in(&state.aws_trust, &http, role_arn, region, org_public_id)
+            .await;
+    }
     let oauth = auth_method == ls_providers::manifest::AuthMode::Oauth2.as_str();
     let github_app = auth_method == ls_providers::manifest::AuthMode::GithubApp.as_str();
     let http = if oauth || github_app {
@@ -556,6 +590,9 @@ struct SignIn<'a> {
     auth_method: &'a str,
     connection_id: Option<Uuid>,
     credentials: &'a [SpecCredential],
+    /// The run's workspace: an assumed role's external id.
+    org_public_id: &'a str,
+    config: &'a std::collections::BTreeMap<String, String>,
 }
 
 fn text(v: SecretBytes) -> Result<Zeroizing<String>, &'static str> {
@@ -634,6 +671,8 @@ async fn carry_out(
             auth_method: &spec.auth_method,
             connection_id: spec.connection_id,
             credentials: &spec.credentials,
+            org_public_id: &spec.org_public_id,
+            config: &spec.config,
         },
     )
     .await?;
@@ -1122,6 +1161,119 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             serde_json::json!({ "check_id": CHECK }),
             "a token that is not about to expire is used as it is, with no refresh"
         );
+    }
+
+    /// The gateway's own AWS keys, for the `aws-role` tests.
+    struct GatewayKeys;
+
+    impl crate::aws_role::Env for GatewayKeys {
+        fn var(&self, name: &str) -> Option<String> {
+            match name {
+                "AWS_ACCESS_KEY_ID" => Some("AKIDGATEWAY".into()),
+                "AWS_SECRET_ACCESS_KEY" => Some("gateway-secret".into()),
+                _ => None,
+            }
+        }
+        fn file(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Runs a check whose sign-in is an assumed role, with STS answered on `server` at `/sts/`.
+    async fn role_check(server: &MockServer, org_public_id: &str) -> serde_json::Value {
+        let uri = server.uri();
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "org_public_id": org_public_id,
+                "provider": "fake",
+                "auth_method": "aws-role",
+                "config": { "url": uri, "region": "eu-west-1" },
+                "credentials": [{ "field": "role_arn", "text": "arn:aws:iam::123456789012:role/locksmith" }],
+                "scope": { "app": "web" },
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/sts/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<AssumeRoleResponse><AssumeRoleResult><Credentials>\
+                 <AccessKeyId>ASIATEMP</AccessKeyId><SecretAccessKey>temp-secret</SecretAccessKey>\
+                 <SessionToken>temp-token</SessionToken><Expiration>2030-01-01T00:00:00Z</Expiration>\
+                 </Credentials></AssumeRoleResult></AssumeRoleResponse>",
+            ))
+            .mount(server)
+            .await;
+        Mock::given(path_regex("^/apps/"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "items": [] })),
+            )
+            .mount(server)
+            .await;
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: None,
+                calls: Default::default(),
+            }),
+            None,
+        )
+        .with_aws_trust(crate::aws_role::AwsTrust {
+            sts_endpoint: Some(format!("{uri}/sts/")),
+            env: Arc::new(GatewayKeys),
+        });
+        state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn sts_calls(reqs: &[wiremock::Request]) -> Vec<std::collections::HashMap<String, String>> {
+        reqs.iter()
+            .filter(|r| r.url.path() == "/sts/")
+            .map(|r| url::form_urlencoded::parse(&r.body).into_owned().collect())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_assumed_role_uses_the_run_s_workspace_as_its_external_id() {
+        let server = MockServer::start().await;
+        let r = role_check(&server, "org_7Hq2Lm").await;
+        let calls = sts_calls(&server.received_requests().await.unwrap());
+        assert_eq!(calls.len(), 1, "{r}");
+        assert_eq!(
+            calls[0]["RoleArn"],
+            "arn:aws:iam::123456789012:role/locksmith"
+        );
+        assert_eq!(calls[0]["ExternalId"], "org_7Hq2Lm");
+        assert_eq!(calls[0]["RoleSessionName"], crate::aws_role::SESSION_NAME);
+    }
+
+    #[tokio::test]
+    async fn an_assumed_role_with_no_workspace_is_refused_before_sts() {
+        let server = MockServer::start().await;
+        let r = role_check(&server, "").await;
+        assert_eq!(r["error"], "spec");
+        assert!(sts_calls(&server.received_requests().await.unwrap()).is_empty());
     }
 
     #[tokio::test]

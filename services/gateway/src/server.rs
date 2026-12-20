@@ -325,7 +325,11 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
             config.bindings.as_ref().map(|b| b.org_id),
         )
         .with_internal_hosts(shared.internal_hosts.clone())
-        .with_oauth_apps(oauth_apps.clone()),
+        .with_oauth_apps(oauth_apps.clone())
+        .with_aws_trust(crate::aws_role::AwsTrust {
+            sts_endpoint: config.aws_sts_endpoint.clone(),
+            ..Default::default()
+        }),
     );
     // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
     let deliveries = crate::delivery::router(crate::delivery::DeliveryState {

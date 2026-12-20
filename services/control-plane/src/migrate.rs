@@ -637,6 +637,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "kms_defaults",
         include_str!("../migrations/0127_kms_defaults.sql"),
     ),
+    (
+        128,
+        "workspace_connections",
+        include_str!("../migrations/0128_workspace_connections.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

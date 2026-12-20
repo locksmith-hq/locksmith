@@ -2602,6 +2602,10 @@
       },
       "Connection": {
         "properties": {
+          "all_projects": {
+            "description": "Every project of the workspace may use it, those made later included; `shared_with` then adds nothing.",
+            "type": "boolean"
+          },
           "auth_method": {
             "type": "string"
           },
@@ -2703,6 +2707,7 @@
           "credentials",
           "syncs",
           "shared_with",
+          "all_projects",
           "status",
           "created_at",
           "updated_at"
@@ -2732,6 +2737,13 @@
         "additionalProperties": false,
         "description": "The projects a connection is shared with, as a whole list.",
         "properties": {
+          "all_projects": {
+            "description": "Whether every project of the workspace may use it, those made later included. Without it, unchanged. Only\nworkspace owners and admins change it; turning it off is refused while a project that would lose it has syncs\non the connection.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "project_ids": {
             "description": "Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100.",
             "items": {
@@ -6999,6 +7011,13 @@
       "NewConnection": {
         "additionalProperties": false,
         "properties": {
+          "all_projects": {
+            "description": "Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,\notherwise only `project_id`. Only owners and admins may set it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "auth_method": {
             "description": "One of the provider's sign-in methods.",
             "type": "string"
@@ -21060,7 +21079,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Connect a project to another system (those who manage the project)",
+        "summary": "Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins)",
         "tags": [
           "integrations"
         ]
@@ -21560,7 +21579,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off)",
+        "summary": "Share a connection with other projects or every project, so their syncs use it (those who manage its project and each project added or taken off; for every project, owners and admins)",
         "tags": [
           "integrations"
         ]
@@ -34078,7 +34097,7 @@
             "dev_org": []
           }
         ],
-        "summary": "A project's connections to other systems, its own and those shared with it (those who manage the project)",
+        "summary": "A project's connections to other systems: its own, those for every project and those shared with it (those who manage the project)",
         "tags": [
           "integrations"
         ]

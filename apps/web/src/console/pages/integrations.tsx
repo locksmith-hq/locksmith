@@ -2,7 +2,8 @@
 // connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
 // that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
 // out: the API refuses their connections. A connection shared with other projects is listed once, under its own
-// project, and Share sets the list. Each row shows whether its sign-in last worked, with Check now.
+// project, and Share sets the list. A connection an owner or admin makes is for every project of the workspace, those
+// made later included, and reads "All projects". Each row shows whether its sign-in last worked, with Check now.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -12,7 +13,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 import { ShareConnection } from "../ShareConnection";
-import { projects } from "../data";
+import { projects, viewer } from "../data";
 import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
 import { SyncModal } from "./syncs";
@@ -66,6 +67,9 @@ const withNames = (c: Connection, listedIn: string): Row => ({
   sharedNames: (c.shared_with ?? []).map((id) => projectNameOf(id) ?? "a project you cannot open"),
 });
 
+/** A workspace owner or admin: connects every project at once, and opens or closes a connection to all of them. */
+const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
+
 /** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
 const urls = (c: Connection) => Object.values(c.config).filter((v) => /^https?:\/\//.test(v));
 
@@ -106,6 +110,7 @@ export function LiveIntegrations() {
   }, []);
 
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
+  const admin = workspaceAdmin();
   const first = managed[0];
 
   return (
@@ -122,6 +127,7 @@ export function LiveIntegrations() {
         <AddConnection
           providers={providers}
           projects={managed}
+          workspace={admin}
           onClose={() => setAdding(false)}
           onConnect={async ({ project, body }) => {
             const c = await send((r) => r.createConnection(project, body));
@@ -157,14 +163,17 @@ export function LiveIntegrations() {
           home={sharing.project}
           shared={sharing.shared_with ?? []}
           projects={managed}
+          workspace={admin}
           onClose={() => setSharing(undefined)}
           onShared={(c) => {
             setRows((rs) => rs.map((x) => (x.id === c.id ? withNames(c, x.project) : x)));
             setSharing(undefined);
             toast(
-              c.shared_with.length
-                ? `${c.name} is shared with ${plural(c.shared_with.length, "project")}`
-                : `${c.name} is no longer shared`,
+              c.all_projects
+                ? `Every project can use ${c.name}`
+                : c.shared_with.length
+                  ? `${c.name} is shared with ${plural(c.shared_with.length, "project")}`
+                  : `${c.name} is no longer shared`,
             );
           }}
         />
@@ -207,8 +216,8 @@ export function LiveIntegrations() {
                 </TableCell>
                 <TableCell>
                   <div className="grid gap-0.5">
-                    <span>{c.project}</span>
-                    {c.sharedNames.length > 0 && (
+                    <span>{c.all_projects ? "All projects" : c.project}</span>
+                    {!c.all_projects && c.sharedNames.length > 0 && (
                       <span className="text-xs text-muted-foreground">Shared with {c.sharedNames.join(", ")}</span>
                     )}
                   </div>
@@ -231,7 +240,7 @@ export function LiveIntegrations() {
                         onError={(m) => toast.error(m)}
                       />
                     )}
-                    {managed.includes(c.project) && managed.length > 1 && (
+                    {((managed.includes(c.project) && managed.length > 1) || admin) && (
                       <Button
                         variant="outline"
                         size="sm"

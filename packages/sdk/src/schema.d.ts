@@ -1426,7 +1426,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Connect a project to another system (those who manage the project) */
+        /** Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins) */
         post: operations["create_connection"];
         delete?: never;
         options?: never;
@@ -1494,7 +1494,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Share a connection with other projects, so their syncs use it (those who manage its project and each project added or taken off) */
+        /** Share a connection with other projects or every project, so their syncs use it (those who manage its project and each project added or taken off; for every project, owners and admins) */
         put: operations["share_connection"];
         post?: never;
         delete?: never;
@@ -3367,7 +3367,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's connections to other systems, its own and those shared with it (those who manage the project) */
+        /** A project's connections to other systems: its own, those for every project and those shared with it (those who manage the project) */
         get: operations["list_connections"];
         put?: never;
         post?: never;
@@ -4843,6 +4843,8 @@ export interface components {
             name: string;
         };
         Connection: {
+            /** @description Every project of the workspace may use it, those made later included; `shared_with` then adds nothing. */
+            all_projects: boolean;
             auth_method: string;
             /**
              * Format: date-time
@@ -4898,6 +4900,12 @@ export interface components {
         };
         /** @description The projects a connection is shared with, as a whole list. */
         ConnectionProjects: {
+            /**
+             * @description Whether every project of the workspace may use it, those made later included. Without it, unchanged. Only
+             *     workspace owners and admins change it; turning it off is refused while a project that would lose it has syncs
+             *     on the connection.
+             */
+            all_projects?: boolean | null;
             /** @description Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100. */
             project_ids: string[];
         };
@@ -6455,6 +6463,11 @@ export interface components {
             validity_days?: number | null;
         };
         NewConnection: {
+            /**
+             * @description Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
+             *     otherwise only `project_id`. Only owners and admins may set it.
+             */
+            all_projects?: boolean | null;
             /** @description One of the provider's sign-in methods. */
             auth_method: string;
             /**

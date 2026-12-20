@@ -1,8 +1,10 @@
 // Share a connection with other projects of the workspace: their syncs use its sign-in, while the connection stays in
 // its own project, whose managers alone change or remove it. A project whose syncs still use it cannot be taken off.
+// A workspace owner or admin can also open it to every project, those made later included, or close it again.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
+import { Switch } from "@locksmith-hq/ui/switch";
 import type { Connection } from "@locksmith/control-plane-client";
 import { useState, type FormEvent } from "react";
 import { projectNameOf, send } from "./live";
@@ -13,6 +15,7 @@ export function ShareConnection({
   home,
   shared,
   projects,
+  workspace = false,
   onClose,
   onShared,
 }: {
@@ -23,6 +26,8 @@ export function ShareConnection({
   shared: string[];
   /** The projects the viewer manages, by name: the ones they may add or take off. */
   projects: string[];
+  /** The viewer is a workspace owner or admin, who may open it to every project. */
+  workspace?: boolean;
   onClose: () => void;
   onShared: (c: Connection) => void;
 }) {
@@ -34,6 +39,7 @@ export function ShareConnection({
   const [picked, setPicked] = useState<string[]>(
     named.flatMap((s) => (s.name && choices.includes(s.name) ? [s.name] : [])),
   );
+  const [every, setEvery] = useState(connection.all_projects);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -46,6 +52,7 @@ export function ShareConnection({
         connection.id,
         picked,
         kept.map((k) => k.id),
+        every === connection.all_projects ? undefined : every,
       ),
     )
       .then(
@@ -66,7 +73,13 @@ export function ShareConnection({
           </ModalDescription>
         </ModalHeader>
         <ModalBody className="grid content-start gap-2">
-          {choices.length === 0 ? (
+          {workspace && (
+            <label className="inline-flex items-center gap-2 text-sm font-medium">
+              <Switch aria-label="Every project" checked={every} onCheckedChange={setEvery} />
+              Every project, including new ones
+            </label>
+          )}
+          {every ? null : choices.length === 0 ? (
             <p className="m-0 text-sm text-muted-foreground">You manage no other project to share it with.</p>
           ) : (
             choices.map((p) => (
@@ -95,7 +108,7 @@ export function ShareConnection({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={saving || choices.length === 0}>
+          <Button type="submit" disabled={saving || (choices.length === 0 && !workspace)}>
             {saving ? "Saving…" : "Save"}
           </Button>
         </ModalFooter>

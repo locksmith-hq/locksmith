@@ -40,7 +40,10 @@ const brokered = (method: string) => BROKERED.has(method);
 /** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
 const keyless = (method: string) => brokered(method) || method === "aws-role";
 
-/** What the dialog sends: the project the connection belongs to and the API's body for it. */
+/**
+ * What the dialog sends: the project the connection belongs to (for a connection of the whole workspace, the one that
+ * keeps its typed-in token) and the API's body for it.
+ */
 export type ConnectionDraft = {
   project: string;
   body: Omit<NewConnection, "project_id">;
@@ -85,6 +88,7 @@ export function AddConnection({
   providers,
   projects,
   project,
+  workspace = false,
   onClose,
   onConnect,
 }: {
@@ -93,6 +97,8 @@ export function AddConnection({
   projects: string[];
   /** The project to preselect, when the page is scoped to one. */
   project?: string;
+  /** The viewer is a workspace owner or admin: the connection is for every project, so no project is asked. */
+  workspace?: boolean;
   onClose: () => void;
   /** Makes the connection; rejects with a message to show in the dialog. */
   onConnect: (draft: ConnectionDraft) => Promise<void>;
@@ -185,6 +191,7 @@ export function AddConnection({
           entry={picked}
           projects={projects}
           project={project}
+          workspace={workspace}
           onBack={() => setPicked(null)}
           onConnect={async (d) => {
             await onConnect(d);
@@ -240,12 +247,14 @@ function ConnectDialog({
   entry,
   projects,
   project: start,
+  workspace,
   onBack,
   onConnect,
 }: {
   entry: Entry;
   projects: string[];
   project?: string;
+  workspace: boolean;
   onBack: () => void;
   onConnect: (d: ConnectionDraft) => Promise<void>;
 }) {
@@ -358,15 +367,21 @@ function ConnectDialog({
           </DialogHeader>
           {p && auth && (
             <div className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1">
-              <Field>
-                <FieldLabel>Project</FieldLabel>
-                <Dropdown value={project} onChange={setProject} aria-label="Project">
-                  {projects.map((x) => (
-                    <Option key={x}>{x}</Option>
-                  ))}
-                </Dropdown>
-                <FieldDescription>The connection belongs to this project.</FieldDescription>
-              </Field>
+              {workspace ? (
+                <FieldDescription>Every project in this workspace can use it, including new ones.</FieldDescription>
+              ) : (
+                <Field>
+                  <FieldLabel>Project</FieldLabel>
+                  <Dropdown value={project} onChange={setProject} aria-label="Project">
+                    {projects.map((x) => (
+                      <Option key={x}>{x}</Option>
+                    ))}
+                  </Dropdown>
+                  <FieldDescription>
+                    Only this project can use it. A workspace owner or admin can open it to every project.
+                  </FieldDescription>
+                </Field>
+              )}
               <Field>
                 <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
                 <Input
@@ -374,7 +389,7 @@ function ConnectDialog({
                   name="name"
                   required
                   maxLength={100}
-                  defaultValue={`${entry.name} for ${project}`}
+                  defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
                   key={project}
                   autoComplete="off"
                 />

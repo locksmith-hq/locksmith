@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AddConnection } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
@@ -89,6 +89,35 @@ it("opens a dialog with the company's own fields", () => {
   expect(screen.getByRole("dialog", { name: /Connect Vercel/ })).toBeTruthy();
   expect(screen.getByLabelText("Team ID")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
+it("asks a project's admin which project it is for, and connects the whole workspace for an owner or admin", async () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: /Vercel/ }));
+  expect(screen.getByRole("combobox", { name: "Project" })).toBeTruthy();
+  expect(screen.getByText(/Only this project can use it/)).toBeTruthy();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for acme-api");
+  cleanup();
+  const onConnect = vi.fn(async () => {});
+  render(
+    <AddConnection
+      providers={sampleProviders}
+      projects={["acme-api", "billing"]}
+      workspace
+      onClose={() => {}}
+      onConnect={onConnect}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Bitbucket/ }));
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
+  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
+  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ project: string }];
+  expect(draft.project).toBe("acme-api");
 });
 
 it("says a planned system is not available yet", () => {

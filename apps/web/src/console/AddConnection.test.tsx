@@ -239,3 +239,27 @@ it("shows only the token sign-in when the install has no OAuth app for the provi
   await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in with GitLab" })).toBeNull());
   expect(screen.queryByRole("button", { name: "Use a token instead" })).toBeNull();
 });
+
+it("connects GitHub by installing the GitHub App and sends only the installation's ref", async () => {
+  oauth.apps = ["github"];
+  oauth.reads = [{ status: "done", credential_ref: "install-ref" }];
+  const popup = fakePopup();
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(screen.getByRole("button", { name: /GitHub/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
+  await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
+  expect(oauth.started).toEqual(["acme-api:github"]);
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("Installed on GitHub")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect GitHub/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("github-app");
+  expect(draft.body.credentials).toEqual({ token: { credential_ref: "install-ref" } });
+  vi.restoreAllMocks();
+});

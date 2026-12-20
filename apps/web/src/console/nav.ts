@@ -61,6 +61,7 @@ const SETTINGS_TABS: [id: string, label: string][] = [
   ["sso", "Single sign-on (SSO)"],
   ["scim", "SCIM provisioning"],
   ["audit", "Audit"],
+  ["github-app", "GitHub App"],
   ["holds", "Holds"],
 ];
 
@@ -168,7 +169,10 @@ export function navModel({
             id: "settings",
             label: "Settings",
             icon: "s_window" as IconName,
-            sections: SETTINGS_TABS.filter(([id]) => holds || id !== "holds").map(([id, label]) => ({
+            // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
+            sections: SETTINGS_TABS.filter(
+              ([id]) => (holds || id !== "holds") && (selfHosted || id !== "github-app"),
+            ).map(([id, label]) => ({
               id,
               label,
               href: id === "general" ? "#/settings" : `#/settings/${id}`,

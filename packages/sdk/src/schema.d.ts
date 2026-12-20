@@ -1613,6 +1613,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The install's GitHub App, and whether one can be made here */
+        get: operations["get_integration_github_app"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/github-app/setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start making the install's own GitHub App */
+        post: operations["start_integration_github_app_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/oauth-apps": {
         parameters: {
             query?: never;
@@ -4981,6 +5015,34 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description A setup started: open `start_url` in a popup and hand it `binding`. */
+        GithubAppSetupStarted: {
+            /**
+             * @description Hand it to the popup only: when its page posts `{type: "locksmith-github-app-ready"}`, answer
+             *     `{type: "locksmith-github-app-binding", binding}` with `postMessage` to the gateway's origin. Never put it in a
+             *     URL.
+             */
+            binding: string;
+            /** @description The gateway's `/oauth/github-app/new` for this setup, valid for an hour, once. */
+            start_url: string;
+        };
+        /** @description Whether the install has a GitHub App, and whether one can be made from the console. */
+        GithubAppStatus: {
+            app?: components["schemas"]["GithubAppView"] | null;
+            /** @description A self-hosted install with no app, whose gateway can save one. */
+            can_create: boolean;
+        };
+        /** @description The install's GitHub App as the gateway reports it (`GET /internal/v1/github-app`). */
+        GithubAppView: {
+            /** @description The app's page on GitHub. */
+            html_url: string;
+            /** @description The account that owns it, for an app made from the console. */
+            owner?: string | null;
+            /** @description The app's URL name (`github.com/apps/<slug>`). */
+            slug: string;
+            /** @description `environment` (set in the gateway's settings) or `created` (made from the console). */
+            source: string;
+        };
         /** @description What one call gave. */
         GivenGrants: {
             /** @description Given to users (new or given again). */
@@ -6285,6 +6347,13 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        NewGithubAppSetup: {
+            /**
+             * @description The GitHub organization to make the app in (its login). Without it the app is made in the account of whoever
+             *     creates it, and only that account can install it.
+             */
+            organization?: string | null;
         };
         NewGrants: {
             /** @description Agents to give to. */
@@ -7730,6 +7799,12 @@ export interface components {
              * @description The environment's active X-Wing seal key the data key was sealed to.
              */
             key_id: string;
+            /**
+             * Format: uuid
+             * @description The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that
+             *     source: a gateway that does not send it cannot copy, and its value is refused rather than stored.
+             */
+            opened_secret_id?: string | null;
             /** @description A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64. */
             wrapped_dek: string;
         };
@@ -8349,13 +8424,22 @@ export interface components {
              */
             environment_id: string;
             /**
+             * Format: uuid
+             * @description The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+             *     a new project, migration 0120).
+             */
+            from_secret_id: string;
+            /**
              * Format: int32
              * @description The version whose value comes back.
              */
             from_version: number;
             /** Format: uuid */
             restore_id: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The secret the new version is written to.
+             */
             secret_id: string;
             /**
              * Format: int32
@@ -11314,7 +11398,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The secret has a newer version, or the key is not the environment's active X-Wing key */
+            /** @description The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15240,6 +15324,140 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integration_github_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app, if any */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppStatus"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_integration_github_app_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGithubAppSetup"];
+            };
+        };
+        responses: {
+            /** @description Open the popup */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppSetupStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

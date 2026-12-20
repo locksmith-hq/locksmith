@@ -78,6 +78,7 @@ hmac = "0.13"
 # Tests only: the relay ledger tests run a real control plane in-process.
 ls-control-plane = { path = "../control-plane" }
 proptest = { workspace = true }
+tempfile = "3.27"
 http-body-util = "0.1"
 wiremock = { workspace = true }
 ls-pg-test = { path = "../../crates/ls-pg-test" }

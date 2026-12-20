@@ -65,6 +65,10 @@ const OAUTH_POLL_MS = 2000;
 
 const OAUTH_REASONS: Record<string, string> = {
   denied: "The sign-in was turned down.",
+  requested: "An owner of the organization must approve the install first. Connect again once they have.",
+  not_installed: "Your account cannot reach that installation. Try again.",
+  not_admin: "Only an owner of that organization, or the account itself, can connect its installation.",
+  not_this_app: "Your account cannot reach that installation. Try again.",
   expired: "The sign-in took too long. Try again.",
   not_configured: "This install has no OAuth app for this provider. Use a token instead.",
 };
@@ -81,11 +85,14 @@ export function OAuthSignIn({
   project,
   provider,
   name,
+  install = false,
 }: {
   f: AuthField;
   project: string;
   provider: string;
   name: string;
+  /** The sign-in installs the provider's app (a GitHub App) instead of asking for consent. */
+  install?: boolean;
 }) {
   const [state, setState] = useState<OAuthState>({ at: "idle" });
   const stop = useRef<() => void>(() => {});
@@ -196,9 +203,9 @@ export function OAuthSignIn({
       <FieldLabel>{f.label}</FieldLabel>
       {state.at === "done" ? (
         <div className="flex items-center gap-3">
-          <Badge variant="secondary">Signed in to {name}</Badge>
+          <Badge variant="secondary">{install ? `Installed on ${name}` : `Signed in to ${name}`}</Badge>
           <Button type="button" variant="link" className="h-auto p-0 text-[13px]" onClick={begin}>
-            Sign in again
+            {install ? "Choose another installation" : "Sign in again"}
           </Button>
           <input type="hidden" name={`auth.${f.name}.ref`} value={state.ref} />
         </div>
@@ -211,13 +218,19 @@ export function OAuthSignIn({
           onClick={begin}
         >
           {state.at === "waiting" && <Spinner />}
-          {state.at === "waiting" ? "Waiting for the sign-in…" : `Sign in with ${name}`}
+          {state.at === "waiting"
+            ? "Waiting for the sign-in…"
+            : install
+              ? `Install the ${name} App`
+              : `Sign in with ${name}`}
         </Button>
       )}
       <FieldDescription>
         {state.at === "failed"
           ? state.why
-          : `Opens ${name} in a new window. The token is encrypted for this project; Locksmith's API cannot read it.`}
+          : install
+            ? `Opens ${name} in a new window to install the app on an organization or account. Each sync uses a short-lived token for that installation only.`
+            : `Opens ${name} in a new window. The token is encrypted for this project; Locksmith's API cannot read it.`}
       </FieldDescription>
     </Field>
   );

@@ -46,7 +46,6 @@ use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
-use ls_providers::manifest::AuthMode;
 
 /// How long the popup may take to open after the sign-in started.
 pub const START_WINDOW_SECS: f64 = 120.0;
@@ -55,10 +54,10 @@ pub const FLOW_WINDOW_SECS: f64 = 600.0;
 /// How long one refresh may hold its lease.
 pub const REFRESH_LEASE_SECS: f64 = 30.0;
 
-/// Whether `provider` signs in with OAuth (its manifest has an `oauth2` sign-in).
+/// Whether `provider` signs in through the gateway's broker (its manifest has an `oauth2` or `github-app` sign-in).
 fn offers_oauth(provider: &str) -> bool {
     ls_providers::registry::find(provider)
-        .is_some_and(|m| m.auth.iter().any(|a| a.method == AuthMode::Oauth2))
+        .is_some_and(|m| m.auth.iter().any(|a| a.method.is_brokered()))
 }
 
 /// The providers with an app at the gateway that sign in with OAuth. Empty with no gateway or no apps.

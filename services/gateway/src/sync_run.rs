@@ -1197,6 +1197,16 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .await;
         Mock::given(method("POST"))
             .and(path("/sts/"))
+            .and(wiremock::matchers::body_string_contains("Action=GetCallerIdentity"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<GetCallerIdentityResponse><GetCallerIdentityResult>\
+                 <Account>111122223333</Account></GetCallerIdentityResult></GetCallerIdentityResponse>",
+            ))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/sts/"))
+            .and(wiremock::matchers::body_string_contains("Action=AssumeRole"))
             .respond_with(ResponseTemplate::new(200).set_body_string(
                 "<AssumeRoleResponse><AssumeRoleResult><Credentials>\
                  <AccessKeyId>ASIATEMP</AccessKeyId><SecretAccessKey>temp-secret</SecretAccessKey>\
@@ -1228,6 +1238,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         .with_aws_trust(crate::aws_role::AwsTrust {
             sts_endpoint: Some(format!("{uri}/sts/")),
             env: Arc::new(GatewayKeys),
+            own_account: Default::default(),
         });
         state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
         state.local_test_provider = true;
@@ -1249,7 +1260,10 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
 
     fn sts_calls(reqs: &[wiremock::Request]) -> Vec<std::collections::HashMap<String, String>> {
         reqs.iter()
-            .filter(|r| r.url.path() == "/sts/")
+            .filter(|r| {
+                r.url.path() == "/sts/"
+                    && String::from_utf8_lossy(&r.body).contains("Action=AssumeRole")
+            })
             .map(|r| url::form_urlencoded::parse(&r.body).into_owned().collect())
             .collect()
     }

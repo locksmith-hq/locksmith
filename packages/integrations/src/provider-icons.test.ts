@@ -13,6 +13,7 @@ const BUILTIN_PROVIDERS = [
   "databricks",
   "github",
   "gitlab",
+  "netlify",
   "render",
   "supabase",
   "terraform-cloud",

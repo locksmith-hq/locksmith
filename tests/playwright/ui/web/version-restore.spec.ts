@@ -42,7 +42,10 @@ test("an older version is restored as a new version through the gateway, and not
   await page.getByRole("button", { name: "Save v2" }).click();
   expect((await second).status()).toBe(201);
 
-  // Restore v1 from the secret's details: it comes back as v3.
+  // Restore v1 from the secret's details: it comes back as v3. New version left the details open, and the name
+  // button toggles them, so open them afresh after a reload.
+  await reload(page);
+  await open(page, `#/secrets/${project}/secrets/prod`);
   await page.getByRole("button", { name }).first().click();
   await page.getByRole("button", { name: "Restore v1" }).click();
   const restored = page.waitForResponse((r) => r.request().method() === "POST" && /\/restore/.test(r.url()));

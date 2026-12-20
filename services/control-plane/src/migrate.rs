@@ -632,6 +632,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "share_link_limits",
         include_str!("../migrations/0126_share_link_limits.sql"),
     ),
+    (
+        127,
+        "kms_defaults",
+        include_str!("../migrations/0127_kms_defaults.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

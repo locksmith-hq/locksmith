@@ -167,6 +167,8 @@ export type SyncUpdate = components["schemas"]["SyncUpdate"];
 export type KmsKey = components["schemas"]["KmsKey"];
 export type NewKmsKey = components["schemas"]["NewKmsKey"];
 export type KmsKeyUpdate = components["schemas"]["KmsKeyUpdate"];
+export type KmsDefaults = components["schemas"]["KmsDefaults"];
+export type KmsDefaultsUpdate = components["schemas"]["KmsDefaultsUpdate"];
 export type KmsKeyVersion = components["schemas"]["KmsKeyVersion"];
 /** An agent's right to run some of a key's operations. */
 export type KmsGrant = components["schemas"]["KmsGrant"];
@@ -556,7 +558,11 @@ export interface Client {
   updateKmsKey(keyId: string, body: KmsKeyUpdate): Promise<KmsKey>;
   /** Makes a new primary version; older ones still decrypt and verify until retired. */
   rotateKmsKey(keyId: string): Promise<KmsKey>;
-  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, default 30). */
+  /** What a new key and a deletion start with when left out (`rotation_days` null: manual only). */
+  getKmsDefaults(): Promise<KmsDefaults>;
+  /** Changes the KMS defaults (owners and admins); `rotation_days` 0 makes new keys manual only. */
+  setKmsDefaults(body: KmsDefaultsUpdate): Promise<KmsDefaults>;
+  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, the workspace's default). */
   scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey>;
   /** Takes a pending deletion back; the key comes back disabled. */
   cancelKmsKeyDeletion(keyId: string): Promise<KmsKey>;
@@ -1160,6 +1166,8 @@ export function createClient(
           params: { path: { key_id } },
         }),
       ),
+    getKmsDefaults: () => run(c.GET("/v1/kms/defaults")),
+    setKmsDefaults: (body) => run(c.PUT("/v1/kms/defaults", { body })),
     scheduleKmsKeyDeletion: (key_id, waiting_days) =>
       run(
         c.POST("/v1/kms/keys/{key_id}/deletion", {

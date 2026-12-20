@@ -349,6 +349,9 @@ pub mod kind {
     pub const KMS_KEY_ROTATED: Code = Code::new("kms.key_rotated");
     pub const KMS_KEY_DELETION_SCHEDULED: Code = Code::new("kms.key_deletion_scheduled");
     pub const KMS_KEY_DELETION_CANCELLED: Code = Code::new("kms.key_deletion_cancelled");
+    /// The workspace's KMS defaults changed: `rotation_days` a new key starts with (0: by hand only) and `days` a
+    /// scheduled deletion waits. Targets the org.
+    pub const KMS_DEFAULTS_CHANGED: Code = Code::new("kms.defaults_changed");
     /// An agent was given a key, its grant changed or removed: `project_id`, `kms_key_id`, `kms_grant_id`,
     /// `agent_id`, `operations` and `expires_at` when it ends by itself.
     pub const KMS_GRANT_GIVEN: Code = Code::new("kms.grant_given");
@@ -560,6 +563,7 @@ pub mod kind {
         KMS_KEY_ROTATED,
         KMS_KEY_DELETION_SCHEDULED,
         KMS_KEY_DELETION_CANCELLED,
+        KMS_DEFAULTS_CHANGED,
         KMS_GRANT_GIVEN,
         KMS_GRANT_CHANGED,
         KMS_GRANT_REMOVED,
@@ -773,6 +777,8 @@ pub mod attr {
     pub const OPERATIONS: Code = Code::new("operations");
     /// How many days until something happens (a KMS key's deletion), as an integer.
     pub const DAYS: Code = Code::new("days");
+    /// Days between a KMS key's automatic rotations, as an integer (0: by hand only).
+    pub const ROTATION_DAYS: Code = Code::new("rotation_days");
     /// One of the org's MCP servers (`mcp_servers`).
     pub const SERVER_ID: Code = Code::new("server_id");
     /// One MCP access rule; on an upstream call, the rule that decided it.
@@ -877,6 +883,7 @@ pub mod attr {
         OPERATION,
         OPERATIONS,
         DAYS,
+        ROTATION_DAYS,
         SERVER_ID,
         RULE_ID,
         REQUEST_ID,

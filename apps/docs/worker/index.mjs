@@ -16,7 +16,17 @@ import { serveMcp } from "./http.mjs";
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
-    if (pathname === "/mcp" || pathname === "/mcp/") return serveMcp(request, env, ctx);
+    if (pathname === "/mcp" || pathname === "/mcp/") {
+      try {
+        return await serveMcp(request, env, ctx);
+      } catch {
+        // Anything unexpected is a JSON-RPC error, never Cloudflare's error page; nothing about it is logged.
+        return Response.json(
+          { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } },
+          { status: 500 },
+        );
+      }
+    }
     return env.ASSETS.fetch(request);
   },
 };

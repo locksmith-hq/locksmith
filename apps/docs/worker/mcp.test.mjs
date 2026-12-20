@@ -86,6 +86,8 @@ test("a page is found by URL, Markdown URL or path, with its anchor", () => {
     assert.equal(found.anchor, "lifetimes", ref);
   }
   assert.equal(locatePage(INDEX, "/nope/"), null);
+  assert.equal(locatePage(INDEX, "/agent-gateway/sessions/#%E0"), null);
+  assert.equal(locatePage(INDEX, "/agent-gateway/sessions/#%"), null);
 });
 
 test("a section is read with the sections under it, and a cut lists what is left", () => {
@@ -165,6 +167,12 @@ test("an unknown modern version gets the versions we speak", async () => {
   assert.deepEqual(out.body.error.data.supported, [MODERN, ...LEGACY]);
 });
 
+test("a malformed anchor is a tool error, not a crash", async () => {
+  const out = await handle(ctx, call("fetch_doc", { page: "/agent-gateway/sessions/#%E0" }), legacy);
+  assert.equal(out.status, 200);
+  assert.equal(out.body.result.isError, true);
+});
+
 test("bad tool arguments come back as a tool error the model can read", async () => {
   const long = await handle(ctx, call("search_docs", { query: "x".repeat(201) }), legacy);
   assert.equal(long.body.result.isError, true);
@@ -232,5 +240,11 @@ test("over HTTP: the rate limit, the size cap and bad JSON are refused before an
 test("clients are counted per IPv4 address and per IPv6 /64", () => {
   assert.equal(clientKey("203.0.113.9"), "203.0.113.9");
   assert.equal(clientKey("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2");
+  // Compressed addresses in one /64 share a key, however the zeros are written.
+  assert.equal(clientKey("2001:db8::1"), "2001:db8:0:0");
+  assert.equal(clientKey("2001:db8::2"), "2001:db8:0:0");
+  assert.equal(clientKey("2001:DB8:0:0:0:0:0:3"), "2001:db8:0:0");
+  assert.equal(clientKey("2001:db8:0:5::9"), "2001:db8:0:5");
+  assert.equal(clientKey("::1"), "0:0:0:0");
   assert.equal(clientKey(null), "unknown");
 });

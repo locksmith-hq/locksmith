@@ -173,7 +173,11 @@ export function locatePage(index, ref) {
   let anchor = "";
   const hash = s.indexOf("#");
   if (hash >= 0) {
-    anchor = decodeURIComponent(s.slice(hash + 1));
+    try {
+      anchor = decodeURIComponent(s.slice(hash + 1));
+    } catch {
+      return null;
+    }
     s = s.slice(0, hash);
   }
   try {

@@ -46,7 +46,16 @@ export function originAllowed(origin, self) {
 export function clientKey(ip) {
   if (!ip) return "unknown";
   if (!ip.includes(":")) return ip;
-  return ip.split(":").slice(0, 4).join(":");
+  // Expand `::` first: in a compressed address the first four fields are not always the /64.
+  const [head, tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+  const groups =
+    tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":");
 }
 
 /** A cache key for a tools/call: the tool, its arguments and the docs version, as a URL on this site. */

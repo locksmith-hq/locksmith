@@ -3823,6 +3823,107 @@
         ],
         "type": "object"
       },
+      "ImportResult": {
+        "description": "How an import went: counts, and a short code when it failed.",
+        "properties": {
+          "created": {
+            "description": "Keys that were not in the environment and are now.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "error": {
+            "description": "A short code when nothing was imported (`auth`, `unsupported`, `egress_denied`, ...).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipped": {
+            "description": "Keys left as they were: the environment already has them, or their name does not fit.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unchanged": {
+            "description": "Keys whose value is the same in both places.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updated": {
+            "description": "Keys the environment had, given the other system's value as a new version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "unchanged",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "ImportedValue": {
+        "additionalProperties": false,
+        "description": "One value the gateway imported: sealed to the environment's active X-Wing key, bound to `secret_id` and `version`.",
+        "properties": {
+          "ciphertext": {
+            "description": "Base64 of the AES-256-GCM payload.",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "The environment's active X-Wing seal key the data key is sealed to.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "The key's name in the environment.",
+            "type": "string"
+          },
+          "secret_id": {
+            "description": "The environment's secret of that name, or a new id the gateway chose when it has none.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "description": "The secret's next version (1 for a new one).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wrapped_dek": {
+            "description": "Base64 of the data key sealed to `key_id`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_id",
+          "version",
+          "key_id",
+          "ciphertext",
+          "wrapped_dek"
+        ],
+        "type": "object"
+      },
+      "ImportedValues": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedValue"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
       "InstallUpdate": {
         "description": "The running version and the newest release after it.",
         "properties": {
@@ -7234,6 +7335,17 @@
           "stops",
           "reason"
         ],
+        "type": "object"
+      },
+      "NewImport": {
+        "additionalProperties": false,
+        "description": "What to do with keys the environment already has when importing.",
+        "properties": {
+          "overwrite": {
+            "description": "Replace a key the environment already has with the other system's value (a new version). Off: keep ours.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "NewIntegrationCredential": {
@@ -12579,8 +12691,20 @@
             },
             "type": "array"
           },
+          "environment_id": {
+            "description": "The environment an import stores into (its seal key seals the values).",
+            "format": "uuid",
+            "type": "string"
+          },
           "environment_name": {
             "type": "string"
+          },
+          "import": {
+            "description": "Set while a person imports: `skip` keeps the environment's values, `overwrite` replaces them. The gateway then\nreads the other system instead of writing to it, and `entries` are the keys the environment has.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "internal_allowed": {
             "description": "An owner or admin set where the connection points, so the gateway may reach a host on the\ninstall's internal list for it (as it does for a binding an owner or admin saved).",
@@ -12638,7 +12762,8 @@
           "project_name",
           "entries",
           "managed",
-          "internal_allowed"
+          "internal_allowed",
+          "environment_id"
         ],
         "type": "object"
       },
@@ -16749,6 +16874,148 @@
           }
         ],
         "summary": "A new share of a saved secret, for the gateway to seal its data key to the link (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/syncs/{sync_id}/imported": {
+      "put": {
+        "description": "Accepted only while a person's import of this sync runs. All or nothing: a name that is not new and not the environment's, a version that is not the next one, a key that already exists when the import keeps ours, or a key other than the environment's active X-Wing key refuses the whole set with `409`.",
+        "operationId": "store_imported_values",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportedValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No import of this sync is running in the org"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Refused; nothing was stored"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Store the values an import read from the other system (gateway only)",
         "tags": [
           "internal"
         ]
@@ -37741,6 +38008,127 @@
           }
         ],
         "summary": "Rename a sync or change where and how it writes (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/syncs/{sync_id}/import": {
+      "post": {
+        "description": "The gateway reads the values there, seals each one to the environment key and stores it, so the API never sees a value. Keys whose names start and end with the sync's prefix and suffix are imported, without them; with no prefix or suffix, every key is. A key the environment already has keeps its value unless `overwrite` is set.",
+        "operationId": "import_sync",
+        "parameters": [
+          {
+            "description": "Sync id",
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            },
+            "description": "It ran; `error` says why when nothing was imported"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Copy the keys a sync's place in the other system holds into its environment (those who manage the project and may change the environment)",
         "tags": [
           "integrations"
         ]

@@ -320,6 +320,8 @@ pub fn router() -> OpenApiRouter<AppState> {
             integrations::delete_sync
         ))
         .routes(routes!(integrations::run_sync))
+        .routes(routes!(integrations::import_sync))
+        .routes(routes!(integrations::store_imported))
         .routes(routes!(integrations::sync_spec))
         .routes(routes!(integrations::integration_check_spec))
         .routes(routes!(kms::create_key))

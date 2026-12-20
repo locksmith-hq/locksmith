@@ -285,7 +285,7 @@ pub struct RestoredVersion {
     pub wrapped_dek: String,
 }
 
-fn payload(ciphertext: &str) -> Result<Vec<u8>, ApiError> {
+pub(super) fn payload(ciphertext: &str) -> Result<Vec<u8>, ApiError> {
     let invalid = || ApiError::validation("`ciphertext` is not a sealed payload");
     if ciphertext.len() > MAX_CIPHERTEXT_CHARS {
         return Err(invalid());

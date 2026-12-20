@@ -48,15 +48,31 @@ impl Default for AwsTrust {
 }
 
 /// An STS failure as a run's error slug: an unreachable, slow or busy STS is `transient`; anything else (an untrusted
-/// role, a wrong external id, a missing role) refuses the sign-in. STS's own text is dropped here, never logged.
+/// role, a wrong external id, a missing role) refuses the sign-in. Only the parts `ls_proxy`'s STS client writes itself
+/// are read (`<Action>: request failed: …`, `<Action>: could not read the response (HTTP n)`, `<Action> failed: HTTP
+/// <status> <code>: …`), never STS's message, which names the customer's role. STS's text is dropped here, never logged.
 fn sts_failure(e: &str) -> &'static str {
-    let busy = [
-        "request failed",
-        "could not read the response",
-        "HTTP 5",
-        "Throttling",
-    ];
-    if busy.iter().any(|b| e.contains(b)) {
+    // The client writes `<Action>: ...` or `<Action> failed: HTTP ...`, and the action is one word.
+    // Read only what follows it, so text STS echoes back (a role name, say) is never matched.
+    let rest = &e[e.find([':', ' ']).unwrap_or(e.len())..];
+    if rest.starts_with(": request failed: ")
+        || rest.starts_with(": could not read the response (HTTP ")
+    {
+        return "transient";
+    }
+    let Some(rest) = rest.strip_prefix(" failed: HTTP ") else {
+        return "auth";
+    };
+    let (status, code) = match rest.split_once(' ') {
+        Some((status, rest)) => (status, rest.split(':').next().unwrap_or("")),
+        None => (rest, ""),
+    };
+    if status.starts_with('5')
+        || matches!(
+            code,
+            "Throttling" | "ThrottlingException" | "RequestLimitExceeded"
+        )
+    {
         "transient"
     } else {
         "auth"
@@ -304,6 +320,39 @@ mod tests {
              <SessionToken>temp-token</SessionToken><Expiration>2030-01-01T00:00:00Z</Expiration>\
              </Credentials></AssumeRoleResult></AssumeRoleResponse>",
         )
+    }
+
+    #[test]
+    fn sts_failures_read_only_the_status_and_code() {
+        assert_eq!(
+            sts_failure("AssumeRole: request failed: io: connection refused"),
+            "transient"
+        );
+        assert_eq!(
+            sts_failure("AssumeRole: could not read the response (HTTP 200)"),
+            "transient"
+        );
+        assert_eq!(sts_failure("AssumeRole failed: HTTP 503"), "transient");
+        assert_eq!(
+            sts_failure("AssumeRole failed: HTTP 400 Throttling: Rate exceeded"),
+            "transient"
+        );
+        assert_eq!(
+            sts_failure("AssumeRole failed: HTTP 403 AccessDenied: no"),
+            "auth"
+        );
+        // The message names the customer's role: a role called ThrottlingSync is still a refusal.
+        assert_eq!(
+            sts_failure(
+                "AssumeRole failed: HTTP 403 AccessDenied: User arn:aws:sts::123456789012:assumed-role/gw/s is not \
+                 authorized to perform: sts:AssumeRole on resource: arn:aws:iam::123456789012:role/ThrottlingSync: request failed: x"
+            ),
+            "auth"
+        );
+        assert_eq!(
+            sts_failure("AssumeRole: response has no Credentials"),
+            "auth"
+        );
     }
 
     #[test]

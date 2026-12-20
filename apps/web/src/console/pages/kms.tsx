@@ -30,8 +30,6 @@ import {
   ago,
   createStore,
   inTime,
-  localDateTime,
-  monthlyReset,
   plural,
   type IconName,
   type PageProps,
@@ -61,7 +59,6 @@ import {
   ListFilters,
   LogView,
   NoMatch,
-  PlanLine,
   RotationCell,
   Spark,
   StatusPill,
@@ -1162,7 +1159,7 @@ const LABELS: Record<keyof Cfg, string> = {
   aws: "AWS connection",
 };
 
-/** KMS rules, in sections: what the plan allows, how new keys rotate and are deleted, and where the root key lives. */
+/** KMS rules, in sections: how new keys rotate and are deleted, and where the root key lives. Plan usage is on Plan and billing. */
 function Settings({ say }: PageProps) {
   const kms = useKms(say);
   const saved = kms.cfg;
@@ -1190,21 +1187,6 @@ function Settings({ say }: PageProps) {
       }}
     >
       <Head title="Settings" />
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
-        <h2 id="kms-plan">Plan usage</h2>
-        <PlanLine
-          title="Keys"
-          about="Keys in this workspace. Every key type is available on every plan."
-          used={kms.keys.length}
-          limit={PLAN.keys}
-        />
-        <PlanLine
-          title="Operations this month"
-          about={`Only successful operations count. Resets on ${localDateTime(monthlyReset(NOW), { zone: true })}.`}
-          used={PLAN.operations}
-          limit={PLAN.operationsLimit}
-        />
-      </Card>
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">
         <h2 id="kms-keys">New keys</h2>
         <SettingRow

@@ -652,6 +652,13 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
       "A sync failed and Locksmith will not retry it on its own. Told once until a run works again; owners and admins are told.",
   },
   {
+    kind: "lease.cleanup_failed",
+    product: "Secret Management",
+    label: "Dynamic secret cleanup failing",
+    about:
+      "A login made for an agent could not be removed after several tries. Locksmith keeps trying; owners and admins are told.",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",

@@ -67,7 +67,8 @@ production environment, changes in the areas they choose (for example agent acce
 When an app makes such a change, Locksmith doesn't run it. The app is told that the change waits for approval, with an
 id like `hap_…`, and the change shows under **Connect AI tools › Approvals**. The user who authorized the app, or an
 owner or admin, approves or denies it there. After an approval, the app makes the same call again (the same tool with
-the same arguments) within an hour, and it runs once. After a denial, the same call is refused for an hour. A change
+the same arguments) within an hour, and it runs once. If that call fails, the approval is kept,
+so the app can try again within the hour. After a denial, the same call is refused for an hour. A change
 that nobody decides closes after a day.
 
 The approvals list shows the tool, the area, whether it is in production, and the call's arguments with anything that

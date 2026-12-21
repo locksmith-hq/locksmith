@@ -1049,6 +1049,48 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     assert!(m.to_string().contains("denied"), "{m}");
     assert_eq!(hap(&m), other);
 
+    // An approved call that fails keeps its approval: it can run again once the problem is fixed, then it is used up.
+    let mut c = w.pg.admin().await;
+    let sibling: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'taken') RETURNING id",
+    )
+    .bind(alice.org)
+    .bind(b.project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert!(m.to_string().contains("waits for approval"), "{m}");
+    let clash = hap(&m);
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_call_approvals SET state = 'approved', decided_at = now(), decided_by = $2 WHERE public_id = $1",
+    )
+    .bind(&clash)
+    .bind(alice.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    for _ in 0..2 {
+        let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+        assert_eq!(m["result"]["isError"], true, "{m}");
+        assert!(!m.to_string().contains("hap_"), "runs on the approval: {m}");
+    }
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE environments SET name = 'freed' WHERE id = $1")
+        .bind(sibling)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert_ne!(hap(&m), clash);
+
     // Areas can wait anywhere too.
     let mut c = w.pg.admin().await;
     sql::query(

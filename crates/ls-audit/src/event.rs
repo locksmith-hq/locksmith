@@ -379,8 +379,8 @@ pub mod kind {
     /// `mcp_app_limits`). Targets the org; the limits themselves are on the page, not in the event.
     pub const MCP_LIMITS_CHANGED: Code = Code::new("mcp.limits_changed");
     /// A change by an authorized hub app waited for approval (`held`), and a person approved or denied it (paid
-    /// `mcp_change_approvals`). Targets the org and records `approval_id` (`hap_`), `connection_id` and `tool`; never
-    /// the call's arguments.
+    /// `mcp_change_approvals`). Targets the org and records the approval (`hap_`) as `request_id`, plus `connection_id`
+    /// and `tool`; never the call's arguments.
     pub const MCP_CALL_HELD: Code = Code::new("mcp.call_held");
     pub const MCP_CALL_APPROVED: Code = Code::new("mcp.call_approved");
     pub const MCP_CALL_DENIED: Code = Code::new("mcp.call_denied");

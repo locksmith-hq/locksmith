@@ -35,8 +35,9 @@ pub const DENIED_MINUTES: i64 = 60;
 /// What happens to a call that needs approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
-    /// A person approved this exact call: it runs (the approval is used up).
-    Pass,
+    /// A person approved this exact call: it runs, and the approval is set aside for it. If the call fails, `refund`
+    /// gives the approval back, so only a call that worked uses it up.
+    Pass(Uuid),
     /// It waits: an approval is open (opened now, or by the same call before). Its public id.
     Waiting(String),
     /// A person denied this call in the last hour. The approval's public id.
@@ -49,7 +50,7 @@ impl Held {
     /// The refusal the app gets, and the reason the ledger records for the call.
     pub fn refusal(&self) -> Option<(ApiError, Code)> {
         match self {
-            Held::Pass => None,
+            Held::Pass(_) => None,
             Held::Waiting(id) => Some((
                 ApiError::new(
                     Kind::Forbidden,
@@ -158,7 +159,7 @@ pub async fn hold(
             .bind(id)
             .execute(&mut *c)
             .await?;
-        return Ok(Held::Pass);
+        return Ok(Held::Pass(id));
     }
     // The same call is waiting already, or was denied a moment ago.
     let earlier = sql::query(
@@ -218,6 +219,17 @@ pub async fn hold(
     );
     crate::audit::append(c, conn.org_id, &event).await?;
     Ok(Held::Waiting(public_id))
+}
+
+/// Gives back an approval that `hold` set aside for a call that then failed, so the same call can run again on it.
+pub async fn refund(c: &mut PgConnection, approval_id: Uuid) -> Result<(), ApiError> {
+    sql::query(
+        "UPDATE hub_call_approvals SET spent_at = NULL WHERE id = $1 AND state = 'approved'",
+    )
+    .bind(approval_id)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
 }
 
 /// One change waiting for, or given, a person's decision.
@@ -406,7 +418,7 @@ mod tests {
 
     #[test]
     fn only_a_pass_runs() {
-        assert!(Held::Pass.refusal().is_none());
+        assert!(Held::Pass(Uuid::nil()).refusal().is_none());
         let (e, code) = Held::Waiting("hap_x".into()).refusal().unwrap();
         assert!(e.detail.unwrap().contains("hap_x"));
         assert_eq!(code, Code::new("held"));

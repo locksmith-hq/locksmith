@@ -32,7 +32,7 @@ CREATE FUNCTION refuse_dynamic_kind_with_versions() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM secret_versions v WHERE v.org_id = NEW.org_id AND v.secret_id = NEW.id) THEN
-        RAISE EXCEPTION 'a secret with a stored value cannot become dynamic' USING ERRCODE = 'check_violation';
+        RAISE EXCEPTION 'a secret that has versions cannot become dynamic' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END $$;

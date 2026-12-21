@@ -1,6 +1,7 @@
 ---
 description: Run Locksmith on your own server with Docker. What you run, what you need, and what you look after.
 nav: Overview
+runs: [self-hosted]
 ---
 
 # Self-hosting

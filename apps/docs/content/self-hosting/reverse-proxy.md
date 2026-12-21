@@ -1,6 +1,7 @@
 ---
 description: Serve Locksmith on your own https addresses behind a reverse proxy.
 nav: Reverse proxy and TLS
+runs: [self-hosted]
 ---
 
 # Reverse proxy and TLS

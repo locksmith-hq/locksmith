@@ -20,12 +20,15 @@
         "*.test.mjs",
         "lib/pages.mjs",
         "src/entry-server.tsx",
-        "src/**/*.test.tsx"
+        "src/**/*.test.tsx",
+        "worker/index.mjs",
+        "worker/*.test.mjs"
       ],
       "project": [
         "src/**/*.{ts,tsx}",
         "lib/*.mjs",
-        "*.mjs"
+        "*.mjs",
+        "worker/*.mjs"
       ]
     },
     "apps/desktop": {

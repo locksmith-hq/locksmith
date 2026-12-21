@@ -1,6 +1,7 @@
 ---
 description: Move a self-hosted install to a new release.
 nav: Upgrade
+runs: [self-hosted]
 ---
 
 # Upgrade

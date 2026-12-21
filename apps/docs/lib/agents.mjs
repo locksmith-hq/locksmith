@@ -25,7 +25,7 @@ export const AGENT_RULES = [
   "Never print, log or echo a secret value. Refer to secrets by name only.",
   "Use a secret through Locksmith instead of holding it: `smith run` for a command, or the agent gateway (HTTP relay, Git, databases, AWS, Smith MCP).",
   "When Locksmith refuses a request, ask a person for access; do not look for another route to the same secret or tool.",
-  "Check a page's `plans` and `runs` before telling someone a feature is available to them.",
+  "Check a page's `plans` and `runs` before telling someone a feature is available to them. A page that names neither is on every plan (free, team, enterprise), in the cloud and self-hosted.",
 ];
 
 /** A page's plans and where it runs, with the defaults spelled out: a page that names none is on every plan, everywhere. */

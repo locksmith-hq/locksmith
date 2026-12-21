@@ -1,6 +1,7 @@
 ---
 description: Start Locksmith on one machine with Docker Compose and become its owner.
 nav: Install with Docker Compose
+runs: [self-hosted]
 ---
 
 # Install with Docker Compose

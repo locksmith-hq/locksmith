@@ -1,12 +1,17 @@
-// The docs site on Cloudflare Workers static assets: only files, no Worker code. Cloudflare's Workers Builds
+// The docs site on Cloudflare Workers static assets, plus the docs MCP server at /mcp (worker/index.mjs): only /mcp runs
+// Worker code, every other address is a static file. Cloudflare's Workers Builds
 // (connected to this repository through Cloudflare's GitHub app, so the repository holds no token) builds main from
 // the repository root and runs `npx --yes wrangler@4.174.0 deploy -c apps/docs/wrangler.jsonc` (settings in README.md); DOCS_SITE_URL and VITE_WAITLIST_URL are build
 // variables there. Headers and long caching of the hashed files are in public/_headers.
 {
   "name": "locksmith-docs",
   "compatibility_date": "2026-12-01",
+  "main": "./worker/index.mjs",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    // Only the MCP endpoint runs code; pages stay free static assets.
+    "run_worker_first": ["/mcp", "/mcp/"],
     // /a/b -> /a/b/, /a/b/ is served from a/b/index.html.
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
@@ -14,4 +19,7 @@
   // The *.workers.dev address stays on for checks and answers with noindex (public/_headers).
   "workers_dev": true,
   "preview_urls": false,
+  // Per client IP, 60 MCP calls a minute (approximate: counted per Cloudflare location). The rate limiting rule on
+  // /mcp in the Cloudflare dashboard is the first layer; see worker/index.mjs.
+  "ratelimits": [{ "name": "MCP_RATE_LIMIT", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
 }

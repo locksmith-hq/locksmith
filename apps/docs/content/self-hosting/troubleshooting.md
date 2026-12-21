@@ -1,6 +1,7 @@
 ---
 description: Fixes for the problems a self-hosted install runs into most often.
 nav: Troubleshooting
+runs: [self-hosted]
 ---
 
 # Troubleshooting

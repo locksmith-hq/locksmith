@@ -1,6 +1,7 @@
 ---
 description: What to back up, how often, and how to bring an install back from a backup.
 nav: Backup and restore
+runs: [self-hosted]
 ---
 
 # Backup and restore

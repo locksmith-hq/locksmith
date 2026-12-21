@@ -279,6 +279,21 @@ async fn a_dynamic_secret_takes_no_version() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("a dynamic secret has no stored value"), "{e}");
+
+    // Nor can a secret that has a value become one.
+    let s = api.secret(org).await;
+    let r = api
+        .post(&format!("{s}/versions"), org, json!({ "value": CANARY }))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let e = sqlx_core::query::query(
+        "UPDATE secrets SET kind = 'dynamic' WHERE id IN (SELECT secret_id FROM secret_versions)",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("cannot become dynamic"), "{e}");
     c.close().await.unwrap();
 }
 

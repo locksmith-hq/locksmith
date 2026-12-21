@@ -3,8 +3,9 @@
 -- row of `secrets` like any other, so grants, approvals, limits, restriction and deletion apply to it unchanged, and
 -- it never has a stored value.
 --
--- This build makes none: the kind exists so that every path that writes a value knows to refuse one. The trigger is
--- the last guard behind those checks; it raises check_violation.
+-- This build makes none: the kind exists so that every path that writes a value knows to refuse one. The triggers are
+-- the last guard behind those checks: no version of a dynamic secret, and no secret with versions turned into one. They
+-- raise check_violation.
 SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE secrets DROP CONSTRAINT secrets_kind_check;
@@ -26,5 +27,17 @@ BEGIN
 END $$;
 CREATE TRIGGER refuse_dynamic_secret_version BEFORE INSERT ON secret_versions
     FOR EACH ROW EXECUTE FUNCTION refuse_dynamic_secret_version();
+
+CREATE FUNCTION refuse_dynamic_kind_with_versions() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM secret_versions v WHERE v.org_id = NEW.org_id AND v.secret_id = NEW.id) THEN
+        RAISE EXCEPTION 'a secret with a stored value cannot become dynamic' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER refuse_dynamic_kind_with_versions BEFORE UPDATE OF kind ON secrets
+    FOR EACH ROW WHEN (NEW.kind = 'dynamic' AND OLD.kind <> 'dynamic')
+    EXECUTE FUNCTION refuse_dynamic_kind_with_versions();
 
 RESET ROLE;

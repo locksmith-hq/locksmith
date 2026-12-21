@@ -1,0 +1,59 @@
+---
+description: Let an AI app manage projects, environments and secrets in Locksmith through the hub MCP, with only the access you authorize.
+nav: Authorize an app
+---
+
+# Authorize an app
+
+The hub MCP lets an AI app (Claude, Cursor, or any other MCP client) do the setup work you would otherwise do in the
+console: create projects, add environments, create secrets and check who can use them. The app works as you, but only
+where and as far as you authorize it. It never sees the value of a secret.
+
+## Connect the app
+
+Add the hub MCP's address to your app as a remote MCP server. You find the address in the console under
+**Connect AI tools**. When the app connects, Locksmith opens the **Authorize** page in your browser.
+
+## Choose what it may do
+
+The Authorize page has two parts:
+
+- **Where it may work.** Pick the projects and environments the app may work in. Production environments are marked
+  with a lock. Projects you add later are not included until you authorize them too. A project or environment the app
+  creates itself is added to its access.
+- **This will allow access to.** Pick a level for each area: **No access**, **View**, **View and change**, and for
+  secrets also **Change only** (create secrets without seeing the list). A preset fills in all areas at once.
+
+You only see the areas and levels your role can give. A member, for example, can let an app view agent access but not
+change it.
+
+| Area | View | Change |
+| --- | --- | --- |
+| Projects and environments | List projects and environments | Create projects and environments, rename them, mark one as production |
+| Secrets | List secrets and their versions | Create a secret (its value is set in the console) |
+| Agent access | List agents and their grants | Take a grant away |
+| Audit log | Read recent activity | |
+
+Press **Authorize**. The app gets access until you remove it, for 60 days at most; after that it asks you again.
+
+## When the app needs more
+
+If the app tries something you did not authorize, such as a secret in another project, Locksmith refuses and the app
+asks you again. The Authorize page opens with what the app already has and marks the new request. Authorizing again
+replaces the app's access with what you choose then.
+
+## Change or remove it
+
+In the console, **Connect AI tools › Clients** lists the apps you authorized. Remove one there and its access ends at
+once. An owner or admin can narrow or remove anyone's app, but cannot give it more: only the person who authorized it
+can.
+
+Every call the app makes is in the audit log, under your name, as `mcp.call`. Authorizing, changing and removing an
+app are recorded as `mcp.connection_authorized`, `mcp.connection_changed` and `mcp.connection_removed`.
+
+## Workspace limits (Team)
+
+On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the
+workspace, per area, with a separate limit for production environments, under **Connect AI tools › Limits**. The
+Authorize page then offers nothing above the limit, and every call an app makes is held to it, including what was
+authorized before the limit was set. In a production environment the lower of the two limits applies.

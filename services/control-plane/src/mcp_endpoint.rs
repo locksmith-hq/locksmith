@@ -46,6 +46,7 @@ use crate::app::AppState;
 use crate::auth::bearer;
 use crate::auth::human::{HumanAuth, HumanAuthConfig, HumanIdentity};
 use crate::auth::jwks::JwksError;
+use crate::hub_connections::{self, HubConnection};
 use crate::problem::ApiError;
 
 /// The path the MCP service is mounted at.
@@ -72,9 +73,26 @@ impl std::fmt::Display for McpConfigError {
 
 impl std::error::Error for McpConfigError {}
 
-/// The verified person behind an MCP request, inserted as a request extension.
+/// Who is behind an MCP request, inserted as a request extension.
 #[derive(Debug, Clone)]
-pub struct McpPrincipal(pub HumanIdentity);
+pub enum McpPrincipal {
+    /// A person's own token from the identity provider: the hub acts as them, with the workspace's tool switches.
+    /// Accepted only where Locksmith's own authorization server is not set up.
+    Person(HumanIdentity),
+    /// An app the person authorized on the Authorize page (change m2-hub-authorize): the hub acts as them, only in
+    /// the connection's places and areas.
+    Connection(Arc<HubConnection>),
+}
+
+impl McpPrincipal {
+    /// The authorized connection, when the request carries one.
+    pub fn connection(&self) -> Option<&HubConnection> {
+        match self {
+            Self::Connection(c) => Some(c),
+            Self::Person(_) => None,
+        }
+    }
+}
 
 /// Verifier and metadata for the hub `/mcp` route.
 pub struct McpEndpoint {
@@ -140,16 +158,31 @@ impl McpEndpoint {
         })
     }
 
+    /// The protected-resource metadata URL a challenge names.
+    pub(crate) fn metadata_url(&self) -> &str {
+        &self.metadata_url
+    }
+
     /// The `WWW-Authenticate` challenge. `invalid_token` is added when a token was presented.
     fn challenge(&self, token_presented: bool) -> HeaderValue {
         // Built from validated URL text; a bad value falls back to the bare scheme.
         crate::auth::bearer_challenge(token_presented, Some(&self.metadata_url))
     }
 
-    fn metadata(&self) -> serde_json::Value {
+    /// The canonical URL of `/mcp`: the `resource` an app names when it asks to authorize the hub.
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+
+    /// Where an app gets a token: Locksmith's own authorization server when it is set up (the Authorize page), else
+    /// the identity provider.
+    fn metadata(&self, state: &AppState) -> serde_json::Value {
+        let issuer = state
+            .agent_oauth()
+            .map_or(self.issuer.as_str(), |o| o.issuer.as_str());
         json!({
             "resource": self.resource,
-            "authorization_servers": [self.issuer],
+            "authorization_servers": [issuer],
             "bearer_methods_supported": ["header"],
         })
     }
@@ -225,10 +258,35 @@ impl ServerHandler for HubMcp {
         let overrides = mcp_tools::tool_overrides(&self.state, &principal)
             .await
             .map_err(internal)?;
+        // An app the person authorized sees the tools the person's role could grant it, so it can ask for more
+        // (step-up) when it needs a tool it has not been given yet. A tool no role of theirs reaches is not shown.
+        let role = match principal.connection() {
+            Some(conn) => match mcp_tools::caller(&self.state, &principal).await {
+                Ok((_, org)) => {
+                    let limits = crate::hub_limits::for_org(&self.state, conn.org_id)
+                        .await
+                        .map_err(internal)?;
+                    Some((org.role.map(crate::hub_step_up::role_of), limits))
+                }
+                Err(_) => return Err(McpError::invalid_request("not authorized", None)),
+            },
+            None => None,
+        };
         let tools = self
             .registry
             .list(&overrides)
             .into_iter()
+            .filter(
+                |def| match (&role, ls_mcp_server::access::hub_tool_access(def.name)) {
+                    (None, _) => true,
+                    (Some((Some(role), limits)), Some((area, need))) => limits
+                        .levels_for(area, *role)
+                        .iter()
+                        .any(|l| l.allows(need)),
+                    // No role in the workspace, or a tool outside the areas a person authorizes: not for an app.
+                    _ => false,
+                },
+            )
             .map(to_tool)
             .collect();
         Ok(ListToolsResult {
@@ -281,7 +339,62 @@ impl ServerHandler for HubMcp {
                 return Err(McpError::invalid_params("unknown tool", None));
             }
         };
-        // Mutating tools (revoke_grant, pause_agents) are handled in `mcp_tools::call`, off by default.
+        // An authorized app calls only the tools its levels allow. The step-up check answers before this; this keeps a
+        // call it let through from going past the levels the person chose.
+        if let Some(conn) = principal.connection() {
+            let access = ls_mcp_server::access::hub_tool_access(def.name);
+            let allowed = access.is_some_and(|(area, need)| conn.allows(area, need));
+            // The workspace's limits hold whatever the person authorized (the production limit when the call
+            // names a production environment, or makes one). They are checked first: a call above the limit gets the
+            // refusal that names who can change it, not "authorize it again", which the step-up would not offer.
+            if let Some((area, need)) = access {
+                let production =
+                    match production_of(&self.state, conn, def.name, request.arguments.as_ref())
+                        .await
+                    {
+                        Ok(p) => p,
+                        Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                    };
+                let limits = match crate::hub_limits::for_org(&self.state, conn.org_id).await {
+                    Ok(l) => l,
+                    Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                };
+                if !limits.allows(area, need, production) {
+                    mcp_tools::record_call(
+                        &self.state,
+                        &user,
+                        org_id,
+                        layer,
+                        def.name,
+                        outcome::DENIED,
+                        Some(Code::new("over_limit")),
+                    )
+                    .await
+                    .map_err(internal)?;
+                    return Ok(
+                        mcp_tools::result(Err(crate::hub_limits::over_limit(production))).into(),
+                    );
+                }
+            }
+            if !allowed {
+                mcp_tools::record_call(
+                    &self.state,
+                    &user,
+                    org_id,
+                    layer,
+                    def.name,
+                    outcome::DENIED,
+                    Some(Code::new("not_authorized")),
+                )
+                .await
+                .map_err(internal)?;
+                return Ok(mcp_tools::result(Err(ApiError::new(
+                    crate::problem::Kind::Forbidden,
+                    "this app is not authorized for that; authorize it again to add the access",
+                )))
+                .into());
+            }
+        }
         let result = mcp_tools::call(&self.state, &principal, def.name, request.arguments).await;
         // Fail closed: a call that cannot be recorded is reported as failed.
         let (call_outcome, reason) = mcp_tools::call_outcome(&result);
@@ -300,7 +413,7 @@ impl ServerHandler for HubMcp {
     }
 }
 
-fn unauthorized(endpoint: Option<&McpEndpoint>, token_presented: bool) -> Response {
+pub(crate) fn unauthorized(endpoint: Option<&McpEndpoint>, token_presented: bool) -> Response {
     let mut response = ApiError::unauthenticated().into_response();
     let challenge = endpoint.map_or(HeaderValue::from_static("Bearer"), |e| {
         e.challenge(token_presented)
@@ -311,21 +424,68 @@ fn unauthorized(endpoint: Option<&McpEndpoint>, token_presented: bool) -> Respon
     response
 }
 
+/// Whether a hub call acts in production (see `hub_limits::production_of`).
+async fn production_of(
+    state: &AppState,
+    conn: &HubConnection,
+    tool: &'static str,
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<bool, crate::problem::ApiError> {
+    let args = args.cloned();
+    state
+        .db()
+        .with_org(conn.org_id, move |c| {
+            Box::pin(async move { crate::hub_limits::production_of(c, tool, args.as_ref()).await })
+        })
+        .await
+}
+
 async fn require_token(
     State((endpoint, state)): State<(Arc<McpEndpoint>, AppState)>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
     let Some(value) = request.headers().get(header::AUTHORIZATION) else {
         return unauthorized(Some(&endpoint), false);
     };
-    let token = bearer(value.as_bytes()).and_then(|t| std::str::from_utf8(t).ok());
+    let token = bearer(value.as_bytes())
+        .and_then(|t| std::str::from_utf8(t).ok())
+        .map(str::to_owned);
     let Some(token) = token else {
         return unauthorized(Some(&endpoint), true);
     };
+    let token = token.as_str();
+    if token.starts_with(hub_connections::ACCESS_PREFIX) {
+        // An app the person authorized. An unknown, expired or revoked token, or one whose connection ended, is the
+        // same `401`: the app signs in again.
+        return match hub_connections::by_access_token(&state, token).await {
+            Ok(Some(conn)) => {
+                let conn = Arc::new(conn);
+                match crate::hub_step_up::check(&endpoint, &state, conn, request).await {
+                    Ok(mut request) => {
+                        let conn = request.extensions().get::<Arc<HubConnection>>().cloned();
+                        if let Some(conn) = conn {
+                            request
+                                .extensions_mut()
+                                .insert(McpPrincipal::Connection(conn));
+                        }
+                        next.run(request).await
+                    }
+                    Err(response) => response,
+                }
+            }
+            _ => unauthorized(Some(&endpoint), true),
+        };
+    }
+    // A person's own token from the identity provider gives an app everything the person can do, so it is refused
+    // where apps authorize through Locksmith (the Authorize page).
+    if state.agent_oauth().is_some() {
+        return unauthorized(Some(&endpoint), true);
+    }
+    let mut request = request;
     match endpoint.auth.verify(token).await {
         Ok(identity) => {
-            let principal = McpPrincipal(identity);
+            let principal = McpPrincipal::Person(identity);
             // A revoked client is refused like a bad token, on every request (task 4.2). If the
             // check cannot run, fail closed.
             match mcp_tools::client_revoked(&state, &principal).await {
@@ -364,9 +524,11 @@ pub fn router(state: &AppState) -> Router<AppState> {
                 require_token,
             ));
     let meta = endpoint.clone();
+    let meta_state = state.clone();
     let meta_handler = move || {
         let meta = meta.clone();
-        async move { (StatusCode::OK, Json(meta.metadata())) }
+        let state = meta_state.clone();
+        async move { (StatusCode::OK, Json(meta.metadata(&state))) }
     };
     let mut router = Router::new()
         .route(METADATA_PREFIX, get(meta_handler.clone()))

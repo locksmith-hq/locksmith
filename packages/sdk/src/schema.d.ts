@@ -2293,6 +2293,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the apps people authorized on the hub MCP */
+        get: operations["list_hub_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change what an authorized app may do on the hub MCP */
+        patch: operations["update_hub_connection"];
+        trace?: never;
+    };
+    "/v1/mcp/connections/{connection_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove an app authorized on the hub MCP */
+        post: operations["revoke_hub_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's limits on what apps authorized on the hub MCP may do */
+        get: operations["get_hub_access_limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp/tools": {
         parameters: {
             query?: never;
@@ -2668,6 +2736,40 @@ export interface paths {
         put?: never;
         /** Approve an MCP client: makes its agent and a one-time code */
         post: operations["authorize_oauth_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the Authorize page shows for an app signing in to the hub MCP */
+        get: operations["get_hub_consent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/hub/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorize an app on the hub MCP: makes or updates its connection and a one-time code */
+        post: operations["authorize_hub_connection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4966,6 +5068,47 @@ export interface components {
             } | null;
             name?: string | null;
         };
+        /** @description What the Authorize page shows. */
+        Consent: {
+            /** @description Only the areas the role can authorize something in. */
+            areas: components["schemas"]["ConsentArea"][];
+            current?: components["schemas"]["ConsentCurrent"] | null;
+            /** @description The projects the person can open, with their environments. */
+            projects: components["schemas"]["ConsentProject"][];
+            /** @description What the app asked for. */
+            requested: components["schemas"]["Requested"];
+            /** @description `owner`, `admin` or `member`. */
+            role: string;
+        };
+        ConsentArea: {
+            /** @description `projects`, `secrets`, `agent_access` or `audit_log`. */
+            area: string;
+            /** @description The levels the person's role can authorize, `none` first. */
+            levels: string[];
+            /** @description Whether the area deserves a second look (shown with a caution). */
+            sensitive: boolean;
+            summary: string;
+            title: string;
+        };
+        ConsentCurrent: {
+            connection_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            levels: {
+                [key: string]: string;
+            };
+            places: components["schemas"]["Place"][];
+        };
+        ConsentEnvironment: {
+            id: string;
+            name: string;
+            production: boolean;
+        };
+        ConsentProject: {
+            environments: components["schemas"]["ConsentEnvironment"][];
+            id: string;
+            name: string;
+        };
         /**
          * @description One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
          *     value for a field that is not secret.
@@ -5332,6 +5475,57 @@ export interface components {
             reason: string;
             /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
+        };
+        /** @description The person's Authorize on the Authorize page. */
+        HubAuthorizeRequest: {
+            client_id: string;
+            code_challenge: string;
+            /** @description Only `S256`. */
+            code_challenge_method?: string | null;
+            /** @description Area to level (`none`, `view`, `change_only` or `change`), each within what the person's role can authorize. */
+            levels: {
+                [key: string]: string;
+            };
+            /** @description The environments the app may work in. */
+            places: components["schemas"]["Place"][];
+            redirect_uri: string;
+            /** @description The hub MCP's URL, as the app sent it (RFC 8707). */
+            resource: string;
+            state?: string | null;
+        };
+        HubAuthorizeResult: {
+            connection_id: string;
+            /** @description Where to send the person: the app's redirect URI with the code, the state and the issuer (RFC 9207). */
+            redirect_to: string;
+        };
+        HubConnectionList: {
+            items: components["schemas"]["HubConnectionView"][];
+        };
+        /** @description A change to what an authorized app may do. Unset fields stay as they are. */
+        HubConnectionPatch: {
+            levels?: {
+                [key: string]: string;
+            } | null;
+            places?: components["schemas"]["Place"][] | null;
+        };
+        /** @description An app a person authorized on the hub MCP. Never carries a token. */
+        HubConnectionView: {
+            /** Format: date-time */
+            authorized_at: string;
+            /** @description As the app registered itself; may be empty. */
+            client_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            levels: {
+                [key: string]: string;
+            };
+            places: components["schemas"]["Place"][];
+            user_email?: string | null;
+            /** @description The person it acts for. */
+            user_id: string;
         };
         /** @description How an import went: counts, and a short code when it failed. */
         ImportResult: {
@@ -5831,6 +6025,13 @@ export interface components {
             users: number | null;
             /** Format: int64 */
             workload_identities: number | null;
+        };
+        /** @description The limits as the API shows them. */
+        LimitsView: {
+            /** @description Area to the most it may reach; an area left out has no limit. */
+            levels: Record<string, never>;
+            /** @description The same in production environments. */
+            production_levels: Record<string, never>;
         };
         /**
          * @description Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one
@@ -7665,6 +7866,11 @@ export interface components {
             secret_id: string;
             template: string;
         };
+        /** @description One environment a connection may work in. */
+        Place: {
+            environment_id: string;
+            project_id: string;
+        };
         /** @description A plan of the catalog. */
         Plan: {
             /** @description `free`, `team` or `enterprise`. */
@@ -8019,6 +8225,18 @@ export interface components {
             token_jti: string;
             /** @description The caller's `User-Agent`, as sent; stored without control characters, at most 512. */
             user_agent?: string | null;
+        };
+        /**
+         * @description What an app asked for in its `scope`: `<area>:<level>`, `environment:<id>` and `project:<id>` (a whole project:
+         *     every environment of it). Unknown words are ignored, as OAuth allows.
+         */
+        Requested: {
+            environment_ids: string[];
+            /** @description Area to level, as asked. */
+            levels: {
+                [key: string]: string;
+            };
+            project_ids: string[];
         };
         /**
          * @description An environment's active X-Wing seal key, with its private half still KMS-wrapped. Never the
@@ -18996,6 +19214,274 @@ export interface operations {
             };
         };
     };
+    list_hub_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubConnectionList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HubConnectionPatch"];
+            };
+        };
+        responses: {
+            /** @description The connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubConnectionView"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_hub_access_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits; an area left out has none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitsView"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_tool_settings: {
         parameters: {
             query?: never;
@@ -20882,6 +21368,149 @@ export interface operations {
                 };
             };
             /** @description Not configured, or a secret the person may not use */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_hub_consent: {
+        parameters: {
+            query: {
+                /** @description The app's client id (from registration). */
+                client_id: string;
+                /** @description The app's `resource` (RFC 8707): the hub MCP's URL. Another resource is a `404`. */
+                resource: string;
+                /** @description The app's `scope`, as it sent it. */
+                scope?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page's data */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    authorize_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HubAuthorizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Authorized */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubAuthorizeResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No role in the workspace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not configured, or a place the person cannot open */
             404: {
                 headers: {
                     [name: string]: unknown;

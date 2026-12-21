@@ -1,0 +1,905 @@
+//! Apps authorized on the hub MCP (change m2-hub-authorize): the Authorize page's data and Authorize, the token
+//! grant, the hub refusing what the person did not authorize (the step-up `403`), authorizing again to add access,
+//! and listing, narrowing and removing connections.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::people::{Reply, World};
+use http_body_util::BodyExt as _;
+use ls_control_plane::agent_token::AgentTokenSigner;
+use ls_control_plane::app::{AgentOAuth, AppState};
+use ls_control_plane::auth::human::HumanAuthConfig;
+use ls_control_plane::db::sql;
+use ls_control_plane::mcp_endpoint::McpEndpoint;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+const CONSOLE: &str = "https://console.example.test";
+const RESOURCE: &str = "https://hub.test/mcp";
+const HOST: &str = "hub.test";
+const REDIRECT: &str = "http://localhost:53682/callback";
+
+fn configure(s: AppState) -> AppState {
+    let signer = AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap();
+    // The identity provider's tokens are refused on the hub here, so its keys are never fetched.
+    let idp = HumanAuthConfig {
+        issuer: "https://idp.test/realms/locksmith".to_owned(),
+        audience: "locksmith-api".to_owned(),
+        jwks_url: "http://127.0.0.1:9/jwks".to_owned(),
+    };
+    s.with_agent_signer(signer)
+        .with_agent_oauth(AgentOAuth::new(CONSOLE, None))
+        .with_mcp(McpEndpoint::new(&idp, RESOURCE).unwrap())
+}
+
+struct Place {
+    project: Uuid,
+    env: Uuid,
+    secret: Uuid,
+}
+
+/// A project with one environment and one secret in `org`.
+async fn place(w: &World, org: Uuid, name: &str) -> Place {
+    let mut c = w.pg.admin().await;
+    let project: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(org)
+            .bind(name)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let env: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'dev') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let secret: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(env)
+    .bind(format!("{}_KEY", name.to_uppercase()))
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    Place {
+        project,
+        env,
+        secret,
+    }
+}
+
+async fn register(w: &World) -> String {
+    let body = json!({ "client_name": "Any app", "redirect_uris": [REDIRECT] });
+    let r = w.anonymous().post("/v1/oauth/register", body).await;
+    r.expect(StatusCode::CREATED).body["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn pkce() -> (String, String) {
+    let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// The Authorize button as `who` in `org`; the reply, and the code and verifier when it worked.
+async fn authorize(
+    w: &World,
+    who: &str,
+    org: Uuid,
+    client: &str,
+    levels: Value,
+    places: &[&Place],
+) -> (Reply, Option<(String, String)>) {
+    let (verifier, challenge) = pkce();
+    let places: Vec<Value> = places
+        .iter()
+        .map(|p| json!({"project_id": p.project, "environment_id": p.env}))
+        .collect();
+    let r = w
+        .as_(who)
+        .org(org)
+        .post(
+            "/v1/oauth/hub/authorize",
+            json!({
+                "client_id": client, "redirect_uri": REDIRECT, "resource": RESOURCE, "code_challenge": challenge,
+                "code_challenge_method": "S256", "state": "st", "levels": levels, "places": places,
+            }),
+        )
+        .await;
+    if r.status != StatusCode::OK {
+        return (r, None);
+    }
+    assert_eq!(r.headers["cache-control"], "no-store");
+    let back = url::Url::parse(r.body["redirect_to"].as_str().unwrap()).unwrap();
+    let code = back
+        .query_pairs()
+        .find(|(n, _)| n == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    assert!(code.starts_with("lshc_"), "{code}");
+    (r, Some((code, verifier)))
+}
+
+async fn exchange(w: &World, client: &str, code: &str, verifier: &str) -> Reply {
+    w.anonymous()
+        .post_form(
+            "/v1/oauth/token",
+            form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("code_verifier", verifier),
+                ("redirect_uri", REDIRECT),
+                ("client_id", client),
+            ]),
+        )
+        .await
+}
+
+/// One JSON-RPC request to the hub with `token`: status, `WWW-Authenticate`, and the message.
+async fn mcp(
+    w: &World,
+    token: &str,
+    session: Option<&str>,
+    body: Value,
+) -> (StatusCode, Option<String>, Option<String>, Value) {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(s) = session {
+        b = b.header("mcp-session-id", s);
+    }
+    let resp = w
+        .app
+        .clone()
+        .oneshot(b.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let (parts, body) = resp.into_parts();
+    let text = String::from_utf8_lossy(&body.collect().await.unwrap().to_bytes()).into_owned();
+    let challenge = parts
+        .headers
+        .get(header::WWW_AUTHENTICATE)
+        .map(|v| v.to_str().unwrap().to_owned());
+    let session = parts
+        .headers
+        .get("mcp-session-id")
+        .map(|v| v.to_str().unwrap().to_owned());
+    let message = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("data:"))
+            .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+            .find(|v| v.get("result").is_some() || v.get("error").is_some())
+            .unwrap_or(Value::Null)
+    });
+    (parts.status, challenge, session, message)
+}
+
+/// An initialized session with `token`.
+async fn session(w: &World, token: &str) -> String {
+    let (s, _, session, _) = mcp(
+        w,
+        token,
+        None,
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "any", "version": "1.0"}}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let session = session.unwrap();
+    let (s, _, _, _) = mcp(
+        w,
+        token,
+        Some(&session),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    .await;
+    assert!(s.is_success());
+    session
+}
+
+fn call(tool: &str, args: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+}
+
+#[tokio::test]
+async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up_for_more() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+
+    // The page: an owner sees every area, both projects, and what the app asked for.
+    let consent = w
+        .as_("alice")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource={RESOURCE}&scope=secrets:view%20environment:{}",
+            a.env
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(consent["role"], "owner");
+    let areas: Vec<&str> = consent["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["area"].as_str().unwrap())
+        .collect();
+    assert_eq!(areas, ["projects", "secrets", "agent_access", "audit_log"]);
+    assert_eq!(consent["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(consent["requested"]["levels"]["secrets"], "view");
+    assert_eq!(
+        consent["requested"]["environment_ids"][0],
+        a.env.to_string()
+    );
+    assert!(consent["current"].is_null());
+    assert!(consent.get("lasts_days").is_none());
+    // The gateway's MCP is not the hub: the console shows the agent Connect page for it.
+    w.as_("alice")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource=https://gateway.test/mcp"
+        ))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // Authorize names the hub as its resource; another resource is refused.
+    let (_, challenge_x) = pkce();
+    w.as_("alice")
+        .org(alice.org)
+        .post(
+            "/v1/oauth/hub/authorize",
+            json!({
+                "client_id": client, "redirect_uri": REDIRECT, "resource": "https://gateway.test/mcp",
+                "code_challenge": challenge_x, "levels": {"secrets": "view"},
+                "places": [{"project_id": a.project, "environment_id": a.env}],
+            }),
+        )
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // Authorize: view secrets and projects, in project a only.
+    let (r, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"secrets": "view", "projects": "view"}),
+        &[&a],
+    )
+    .await;
+    let connection = r.body["connection_id"].as_str().unwrap().to_owned();
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let refresh = t["refresh_token"].as_str().unwrap().to_owned();
+    assert!(access.starts_with("lsh_") && refresh.starts_with("lshr_"));
+    assert_eq!(t["expires_in"], 3600);
+    assert!(
+        t["scope"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("environment:{}", a.env))
+    );
+    // A code works once.
+    let again = exchange(&w, &client, &code, &verifier).await;
+    assert_eq!(again.body["error"], "invalid_grant");
+
+    // Only the tools that can be granted are listed; the calls run as the person.
+    let s = session(&w, &access).await;
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    )
+    .await;
+    assert!(m["result"]["tools"].as_array().unwrap().len() >= 10, "{m}");
+    let (st, _, _, m) = mcp(&w, &access, Some(&s), call("list_projects", json!({}))).await;
+    assert_eq!(st, StatusCode::OK);
+    let projects = m["result"]["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let authorized = |p: Uuid| {
+        projects.iter().find(|x| x["id"] == p.to_string()).unwrap()["environments"][0]["authorized"]
+            .clone()
+    };
+    assert_eq!(authorized(a.project), true);
+    assert_eq!(authorized(b.project), false);
+    let (st, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "list_secrets",
+            json!({"project_id": a.project, "environment_id": a.env}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert_eq!(m["result"]["isError"], false, "{m}");
+
+    // Somewhere it was not authorized: a step-up challenge naming what it has and what it needs.
+    let (st, challenge, _, _) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "list_secrets",
+            json!({"project_id": b.project, "environment_id": b.env}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let challenge = challenge.unwrap();
+    assert!(challenge.contains("insufficient_scope"), "{challenge}");
+    assert!(
+        challenge.contains(&format!("environment:{}", b.env)),
+        "{challenge}"
+    );
+    assert!(
+        challenge.contains(&format!("environment:{}", a.env)),
+        "{challenge}"
+    );
+    // A level it was not given: the same.
+    let (st, challenge, _, _) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "create_secret",
+            json!({"project_id": a.project, "environment_id": a.env, "name": "NEW_KEY"}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(challenge.unwrap().contains("secrets:change"));
+
+    // Authorizing again widens the same connection.
+    let (r, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"secrets": "change", "projects": "view"}),
+        &[&a, &b],
+    )
+    .await;
+    assert_eq!(r.body["connection_id"], connection.as_str());
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+    let (st, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "create_secret",
+            json!({"project_id": b.project, "environment_id": b.env, "name": "NEW_KEY"}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    assert_eq!(m["result"]["structuredContent"]["name"], "NEW_KEY");
+
+    // The refresh token gives a new access token while the connection lasts.
+    let r = w
+        .anonymous()
+        .post_form(
+            "/v1/oauth/token",
+            form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert!(r.body["access_token"].as_str().unwrap().starts_with("lsh_"));
+    assert!(r.body.get("refresh_token").is_none());
+
+    // The ledger names the connection, never a token.
+    let ledger = w.ledger(alice.org).await;
+    let kinds: Vec<&str> = ledger.iter().map(|r| r.0.as_str()).collect();
+    assert!(kinds.contains(&"mcp.connection_authorized"), "{kinds:?}");
+    assert!(kinds.contains(&"mcp.connection_changed"), "{kinds:?}");
+    let all = format!("{ledger:?}");
+    assert!(!all.contains(&access) && !all.contains(&refresh));
+
+    // Removing it ends every token on its next use.
+    let list = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/connections")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let public = items[0]["id"].as_str().unwrap().to_owned();
+    w.as_("alice")
+        .org(alice.org)
+        .post(&format!("/v1/mcp/connections/{public}/revoke"), json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let (st, _, _, _) = mcp(&w, &access, Some(&s), call("list_projects", json!({}))).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let r = w
+        .anonymous()
+        .post_form(
+            "/v1/oauth/token",
+            form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]),
+        )
+        .await;
+    assert_eq!(r.body["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn the_identity_providers_own_token_is_refused_where_apps_authorize_through_locksmith() {
+    let w = World::start_with(configure).await;
+    let token = w.token("alice");
+    let (st, challenge, _, _) = mcp(
+        &w,
+        &token,
+        None,
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "any", "version": "1.0"}}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert!(challenge.unwrap().contains("resource_metadata"));
+    // The metadata points apps at Locksmith's own authorization server.
+    let r = w
+        .anonymous()
+        .header("host", HOST)
+        .get("/.well-known/oauth-protected-resource/mcp")
+        .await;
+    if r.status == StatusCode::OK {
+        assert_eq!(
+            r.body["authorization_servers"][0],
+            format!("{CONSOLE}/v1/oauth")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_member_cannot_authorize_more_than_their_role_and_an_admin_only_narrows_someone_elses() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    w.plant(alice.org, bob.id, "member").await;
+    let a = place(&w, alice.org, "a").await;
+    let client = register(&w).await;
+
+    // The page leaves out what the member's role cannot authorize.
+    let consent = w
+        .as_("bob")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource={RESOURCE}"
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(consent["role"], "member");
+    let agent_access = consent["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["area"] == "agent_access")
+        .unwrap();
+    assert_eq!(agent_access["levels"], json!(["none", "view"]));
+
+    // And Authorize refuses it.
+    let (r, _) = authorize(
+        &w,
+        "bob",
+        alice.org,
+        &client,
+        json!({"agent_access": "change"}),
+        &[&a],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    let (r, _) = authorize(
+        &w,
+        "bob",
+        alice.org,
+        &client,
+        json!({"secrets": "view"}),
+        &[&a],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let list = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/connections")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let id = list["items"][0]["id"].as_str().unwrap().to_owned();
+    // The owner cannot give bob's app more.
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{id}"),
+            json!({"levels": {"secrets": "change"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    // Narrowing to view projects only is fine... as long as it keeps something.
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{id}"),
+            json!({"levels": {"secrets": "none"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    // Bob sees only his own; a member cannot see another member's.
+    let mine = w
+        .as_("bob")
+        .org(alice.org)
+        .get("/v1/mcp/connections")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(mine["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn grants_outside_the_apps_places_are_neither_listed_nor_revoked() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let agent = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({"name": "builder"}))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut grants = Vec::new();
+    for secret in [a.secret, b.secret] {
+        let g = w
+            .as_("alice")
+            .org(alice.org)
+            .post(
+                &format!("/v1/agents/{agent}/grants"),
+                json!({"secret_id": secret}),
+            )
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+        grants.push(g["id"].as_str().unwrap().to_owned());
+    }
+    let client = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"agent_access": "change"}),
+        &[&a],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("list_grants", json!({"agent_id": agent})),
+    )
+    .await;
+    let items = m["result"]["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(items.len(), 1, "{m}");
+    assert_eq!(items[0]["grant_id"], grants[0].as_str());
+    assert!(!m.to_string().contains("B_KEY"), "{m}");
+
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("revoke_grant", json!({"grant_id": grants[1]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("revoke_grant", json!({"grant_id": grants[0]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+}
+
+#[tokio::test]
+async fn the_workspaces_limits_hold_on_the_page_on_authorize_and_on_every_call() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+    // As the paid build writes them: secrets at most view; projects at most view in production.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO hub_access_limits (org_id, levels, production_levels) \
+         VALUES ($1, '{\"secrets\": \"view\"}', '{\"projects\": \"view\", \"agent_access\": \"view\"}')",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE environments SET production = true WHERE id = $1")
+        .bind(b.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+
+    let limits = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/limits")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(limits["levels"]["secrets"], "view");
+    assert_eq!(limits["production_levels"]["projects"], "view");
+
+    let consent = w
+        .as_("alice")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource={RESOURCE}"
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let secrets = consent["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["area"] == "secrets")
+        .unwrap();
+    assert_eq!(secrets["levels"], json!(["none", "view"]));
+
+    let (r, _) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"secrets": "change"}),
+        &[&a],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    let (r, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let connection = r.body["connection_id"].as_str().unwrap().to_owned();
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+    let rename = |p: &Place, name: &str| {
+        call(
+            "update_environment",
+            json!({"project_id": p.project, "environment_id": p.env, "name": name}),
+        )
+    };
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev2")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    // Production is held to its own limit, whatever the person authorized; no step-up can lift it.
+    let (st, challenge, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+    // Making a production environment counts too.
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "create_environment",
+            json!({"project_id": a.project, "name": "live", "production": true}),
+        ),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    // So does a new project: it gets the default environments, production among them.
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("create_project", json!({"name": "fresh"})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+
+    // The step-up never asks for a level the production limit would then refuse...
+    let viewer = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &viewer,
+        json!({"projects": "view"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &viewer, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let viewing = t["access_token"].as_str().unwrap().to_owned();
+    let vs = session(&w, &viewing).await;
+    let (st, challenge, _, m) = mcp(&w, &viewing, Some(&vs), rename(&b, "prod3")).await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    // The refusal names the limit, not authorizing again (which would only loop).
+    assert!(m.to_string().contains("production"), "{m}");
+    assert!(!m.to_string().contains("authorize it again"), "{m}");
+    // ...and still asks for it outside production.
+    let (st, challenge, _, _) = mcp(&w, &viewing, Some(&vs), rename(&a, "dev3")).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(challenge.is_some_and(|c| c.contains("projects:change")));
+
+    // Revoking a grant in a production environment is held to the production limit too.
+    let agent = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({"name": "builder"}))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut grants = Vec::new();
+    for secret in [a.secret, b.secret] {
+        let g = w
+            .as_("alice")
+            .org(alice.org)
+            .post(
+                &format!("/v1/agents/{agent}/grants"),
+                json!({"secret_id": secret}),
+            )
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+        grants.push(g["id"].as_str().unwrap().to_owned());
+    }
+    let granter = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &granter,
+        json!({"agent_access": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &granter, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let granting = t["access_token"].as_str().unwrap().to_owned();
+    let gs = session(&w, &granting).await;
+    let (_, _, _, m) = mcp(
+        &w,
+        &granting,
+        Some(&gs),
+        call("revoke_grant", json!({"grant_id": grants[1]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+    let (_, _, _, m) = mcp(
+        &w,
+        &granting,
+        Some(&gs),
+        call("revoke_grant", json!({"grant_id": grants[0]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+
+    // An owner lowers the limit below what the first app has: Change access can still narrow its places.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_access_limits SET levels = '{\"secrets\": \"view\", \"projects\": \"view\"}' \
+         WHERE org_id = $1",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{connection}"),
+            json!({"places": [{"project_id": a.project, "environment_id": a.env}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Raising an area above the limit is still refused.
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{connection}"),
+            json!({"levels": {"projects": "change", "secrets": "change"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+}

@@ -61,7 +61,11 @@ globalThis.fetch = csrfFetch(globalThis.fetch.bind(globalThis), "/v1");
 const session = sessionId();
 const traceCrossOrigin = Boolean(sentryDsn(import.meta.env)) && import.meta.env.VITE_SENTRY_TRACE_API === "1";
 const traceTargets = apiTargets(traceCrossOrigin ? url : undefined);
-await startTelemetry({ env: import.meta.env, propagateTo: traceTargets, tags: { "ls.session_id": session } });
+await startTelemetry({
+  env: import.meta.env,
+  propagateTo: traceTargets,
+  tags: { "ls.session_id": session },
+});
 globalThis.fetch = sessionBaggageFetch(globalThis.fetch.bind(globalThis), traceTargets, session);
 
 /**
@@ -77,7 +81,12 @@ async function previewInvite(base: string, token: string): Promise<InviteInfo | 
       cache: "no-store",
     });
     const body = r.ok
-      ? ((await r.json()) as { email?: unknown; workspace?: unknown; role?: unknown; sign_in?: unknown })
+      ? ((await r.json()) as {
+          email?: unknown;
+          workspace?: unknown;
+          role?: unknown;
+          sign_in?: unknown;
+        })
       : undefined;
     if (typeof body?.email !== "string") return undefined;
     const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -202,7 +211,13 @@ async function open(): Promise<boolean> {
   if (setup) {
     history.replaceState(null, "", `${location.pathname}#/home`);
     try {
-      rememberOrg((await account.send<{ org_id: string }>("POST", "/v1/setup", { token: setup })).org_id);
+      rememberOrg(
+        (
+          await account.send<{ org_id: string }>("POST", "/v1/setup", {
+            token: setup,
+          })
+        ).org_id,
+      );
     } catch {
       throw new Error("This setup link does not work any more. Restart Locksmith and use the new link in its logs.");
     }
@@ -256,7 +271,9 @@ async function open(): Promise<boolean> {
       <FirstWorkspacePage
         suggested={suggestedWorkspaceName(me?.email ?? email)}
         create={async (name) => {
-          const made = await account.send<{ id: string }>("POST", "/v1/orgs", { name });
+          const made = await account.send<{ id: string }>("POST", "/v1/orgs", {
+            name,
+          });
           rememberOrg(made.id);
           location.reload();
         }}
@@ -323,10 +340,56 @@ async function open(): Promise<boolean> {
   // An MCP client signing its agent in (c1-connect-agent): the Connect page instead of the console.
   if (location.pathname === "/connect") {
     const { Connect, readRequest } = await import("./Connect");
+    const request = readRequest(location.search);
+    // An app signing in to the hub MCP (m2-hub-authorize): the Authorize page, when the API says the request's
+    // resource is the hub's. Any other resource (the gateway's MCP) keeps the agent Connect page.
+    if (!("error" in request) && chosen) {
+      const { Authorize, readHubRequest } = await import("./Authorize");
+      const hub = readHubRequest(request, location.search);
+      type ConsentData = import("./Authorize").Consent;
+      const load = async (orgId: string): Promise<ConsentData | null> => {
+        if (!hub) return null;
+        const q = new URLSearchParams({
+          client_id: hub.clientId,
+          resource: hub.resource,
+          scope: hub.scope,
+        });
+        try {
+          return await client(orgId).send<ConsentData>("GET", `/v1/oauth/consent?${q.toString()}`);
+        } catch (e) {
+          if ((e as { status?: number } | null)?.status === 404) return null;
+          throw e;
+        }
+      };
+      if (hub && (await load(chosen.id).catch(() => null))) {
+        root.render(
+          <StrictMode>
+            <Authorize
+              orgs={mine}
+              initialOrg={chosen.id}
+              person={s.user.name ?? s.user.email ?? ""}
+              load={load}
+              authorize={(orgId, body) =>
+                client(orgId).send<{ redirect_to: string }>("POST", "/v1/oauth/hub/authorize", {
+                  client_id: hub.clientId,
+                  redirect_uri: hub.redirectUri,
+                  resource: hub.resource,
+                  code_challenge: hub.codeChallenge,
+                  code_challenge_method: hub.codeChallengeMethod,
+                  ...(hub.state !== undefined ? { state: hub.state } : {}),
+                  ...body,
+                })
+              }
+            />
+          </StrictMode>,
+        );
+        return false;
+      }
+    }
     root.render(
       <StrictMode>
         <Connect
-          request={readRequest(location.search)}
+          request={request}
           orgs={mine}
           initialOrg={chosen?.id}
           approve={(orgId, r) =>

@@ -370,6 +370,14 @@ pub mod kind {
     /// An MCP server was connected, changed (its name, URL, credential, ceiling or on/off) or removed. Targets the
     /// org and records `server_id` and `secret_id` when it has one; never its URL, header or template.
     pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
+    /// A person authorized an app on the hub MCP (Authorize page; again, to add access), changed what it may do, or
+    /// removed it (they or an owner or admin). Targets the org and records `connection_id`; never a token or code.
+    pub const MCP_CONNECTION_AUTHORIZED: Code = Code::new("mcp.connection_authorized");
+    pub const MCP_CONNECTION_CHANGED: Code = Code::new("mcp.connection_changed");
+    pub const MCP_CONNECTION_REMOVED: Code = Code::new("mcp.connection_removed");
+    /// An owner or admin changed the workspace's limits on what authorized hub apps may have (paid
+    /// `mcp_app_limits`). Targets the org; the limits themselves are on the page, not in the event.
+    pub const MCP_LIMITS_CHANGED: Code = Code::new("mcp.limits_changed");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
     /// The gateway tried an MCP server with its credential before it was saved (Connect) or to check it: outcome
@@ -578,6 +586,10 @@ pub mod kind {
         KMS_GRANT_REMOVED,
         KMS_USED,
         MCP_SERVER_ADDED,
+        MCP_CONNECTION_AUTHORIZED,
+        MCP_CONNECTION_CHANGED,
+        MCP_CONNECTION_REMOVED,
+        MCP_LIMITS_CHANGED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
         MCP_SERVER_CHECKED,
@@ -735,7 +747,7 @@ pub mod attr {
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
-    /// A connection to another system (secrets-provider integrations).
+    /// A connection to another system (secrets-provider integrations), or an app a person authorized on the hub MCP.
     pub const CONNECTION_ID: Code = Code::new("connection_id");
     /// A sync of an environment to another system.
     pub const SYNC_ID: Code = Code::new("sync_id");

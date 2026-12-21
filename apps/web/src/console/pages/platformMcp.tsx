@@ -28,6 +28,9 @@ import {
   type Tool,
 } from "./platform-store";
 import { isLive, write } from "../live";
+import { ChangeAccess } from "./ChangeAccess";
+import { paid } from "../paid";
+import { Locked, useLocked } from "../plans";
 import "../settings.css";
 import "./platform.css";
 
@@ -72,6 +75,7 @@ const TABS: [string, string][] = [
   ["agent", "Agent MCP"],
   ["local", "Local MCP"],
   ["clients", "Clients"],
+  ["limits", "Limits"],
 ];
 const isLayer = (s: string | undefined): s is Layer => s === "hub" || s === "agent" || s === "local";
 
@@ -107,6 +111,7 @@ export function Mcp({ sub, say, agents }: PageProps) {
         {at === "" && <Overview />}
         {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
         {at === "clients" && <Clients say={say} />}
+        {at === "limits" && <Limits say={say} />}
       </section>
     </AgentControl.Provider>
   );
@@ -575,11 +580,32 @@ export function AgentTable() {
   );
 }
 
+/* ---------- Limits ---------- */
+
+/**
+ * The workspace's limits on what an authorized app may have, with a separate limit for production. Setting them is
+ * a Team feature and paid code (`paid.pages["mcp/limits"]`); without it, or on a plan without it, the tab is locked.
+ * The limits that exist are enforced by the API either way.
+ */
+function Limits({ say }: { say: PageProps["say"] }) {
+  const locked = useLocked("appLimits");
+  const Page = paid.pages["mcp/limits"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="limits" />
+      {!locked && Page ? <Page say={say} /> : <Locked feature="appLimits" />}
+    </>
+  );
+}
+
 /* ---------- Clients ---------- */
 
 function Clients({ say }: { say: PageProps["say"] }) {
   const [clients, setClients] = useClients();
   const [note, setNote] = useState("");
+  const [changing, setChanging] = useState<string>();
+  const editing = clients.find((c) => c.id === changing);
   const drop = (id: string) => {
     const c = clients.find((x) => x.id === id);
     if (!c) return;
@@ -640,6 +666,17 @@ function Clients({ say }: { say: PageProps["say"] }) {
                   <TableCell>{c.as}</TableCell>
                   <TableCell>{ago(c.last)}</TableCell>
                   <TableCell className="num">
+                    {c.access && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`Change access for ${clientLabel(c)}`}
+                        onClick={() => setChanging(c.id)}
+                      >
+                        Change access
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -656,6 +693,40 @@ function Clients({ say }: { say: PageProps["say"] }) {
             </TableBody>
           </Table>
         </div>
+      )}
+      {editing?.access && (
+        <ChangeAccess
+          label={clientLabel(editing)}
+          access={editing.access}
+          onClose={() => setChanging(undefined)}
+          onSave={(levels, places) =>
+            new Promise<void>((resolve, reject) =>
+              write(
+                (r) => r.changeClientAccess(editing.access!.connection, levels, places),
+                () => {
+                  const keep = new Set(places.map((p) => p.environment));
+                  setClients((cs) =>
+                    cs.map((x) =>
+                      x.id === editing.id && x.access
+                        ? {
+                            ...x,
+                            access: {
+                              ...x.access,
+                              levels,
+                              places: x.access.places.filter((p) => keep.has(p.environment)),
+                            },
+                          }
+                        : x,
+                    ),
+                  );
+                  say(`Changed access for ${clientLabel(editing)}`);
+                  resolve();
+                },
+                (message) => reject(new Error(message)),
+              ),
+            )
+          }
+        />
       )}
     </>
   );

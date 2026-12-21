@@ -118,41 +118,23 @@ async fn tool_settings_default_to_the_registry_and_are_set_per_org() {
     let f = start().await;
     let (s, list) = call(&f.app, "GET", "/v1/mcp/tools", Some(f.a), None).await;
     assert_eq!(s, StatusCode::OK, "{list}");
-    // Defaults come from ls-mcp-server: reads on, state changes off.
+    // Defaults come from ls-mcp-server: every hub tool is on (an app gets only what the person authorizes);
+    // agent tools that hand out a credential are off.
     let t = find(&list, "hub", "list_projects");
     assert_eq!(
         (t["enabled"].as_bool(), t["default_enabled"].as_bool()),
         (Some(true), Some(true))
     );
     assert_eq!(t["overridden"], false);
-    assert_eq!(find(&list, "hub", "revoke_grant")["enabled"], false);
+    assert_eq!(find(&list, "hub", "revoke_grant")["enabled"], true);
     assert_eq!(
         find(&list, "agent", "issue_short_lived_credential")["enabled"],
         false
     );
     assert_eq!(find(&list, "agent", "relay_http_request")["enabled"], true);
 
-    // Turn one on; it is reflected, marked overridden, and only for this org.
+    // Turn one off; it is reflected, marked overridden, and only for this org.
     let (s, t) = call(
-        &f.app,
-        "PUT",
-        "/v1/mcp/tools/hub/revoke_grant",
-        Some(f.a),
-        Some(json!({ "enabled": true })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{t}");
-    assert_eq!(
-        (t["enabled"].as_bool(), t["overridden"].as_bool()),
-        (Some(true), Some(true))
-    );
-    let (_, la) = call(&f.app, "GET", "/v1/mcp/tools", Some(f.a), None).await;
-    assert_eq!(find(&la, "hub", "revoke_grant")["enabled"], true);
-    let (_, lb) = call(&f.app, "GET", "/v1/mcp/tools", Some(f.b), None).await;
-    assert_eq!(find(&lb, "hub", "revoke_grant")["enabled"], false);
-
-    // Setting it back to the default is no longer an override; a second PUT updates, not inserts.
-    let (_, t) = call(
         &f.app,
         "PUT",
         "/v1/mcp/tools/hub/revoke_grant",
@@ -160,9 +142,28 @@ async fn tool_settings_default_to_the_registry_and_are_set_per_org() {
         Some(json!({ "enabled": false })),
     )
     .await;
+    assert_eq!(s, StatusCode::OK, "{t}");
     assert_eq!(
         (t["enabled"].as_bool(), t["overridden"].as_bool()),
-        (Some(false), Some(false))
+        (Some(false), Some(true))
+    );
+    let (_, la) = call(&f.app, "GET", "/v1/mcp/tools", Some(f.a), None).await;
+    assert_eq!(find(&la, "hub", "revoke_grant")["enabled"], false);
+    let (_, lb) = call(&f.app, "GET", "/v1/mcp/tools", Some(f.b), None).await;
+    assert_eq!(find(&lb, "hub", "revoke_grant")["enabled"], true);
+
+    // Setting it back to the default is no longer an override; a second PUT updates, not inserts.
+    let (_, t) = call(
+        &f.app,
+        "PUT",
+        "/v1/mcp/tools/hub/revoke_grant",
+        Some(f.a),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(
+        (t["enabled"].as_bool(), t["overridden"].as_bool()),
+        (Some(true), Some(false))
     );
     let mut c = f.pg.admin().await;
     let rows: i64 = sql::query_scalar("SELECT count(*) FROM mcp_tool_settings")

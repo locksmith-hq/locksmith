@@ -237,6 +237,51 @@ fn assert_problem(r: &Reply, status: StatusCode, slug: &str) {
     assert_no_canary(&r.raw, "problem body");
 }
 
+/// A dynamic secret has no stored value: a write answers `409` and stores nothing, it lists as `dynamic` with no
+/// versions, and the database refuses a row even when no check runs.
+#[tokio::test]
+async fn a_dynamic_secret_takes_no_version() {
+    let api = Api::start(Some(FakeKms::ok())).await;
+    let org = api.org("dynamic").await;
+    let s = api.secret(org).await;
+    let before = api.get(&s, org).await;
+    assert_eq!(before.body["dynamic"], false, "{}", before.raw);
+    let id = api
+        .pg
+        .internal_id(before.body["id"].as_str().unwrap())
+        .await;
+    let mut c = api.pg.admin().await;
+    sqlx_core::query::query("UPDATE secrets SET kind = 'dynamic' WHERE id = $1")
+        .bind(id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+
+    let r = api
+        .post(&format!("{s}/versions"), org, json!({ "value": CANARY }))
+        .await;
+    assert_problem(&r, StatusCode::CONFLICT, "conflict");
+    assert!(api.rows().await.is_empty());
+
+    let after = api.get(&s, org).await;
+    assert_eq!(after.body["dynamic"], true, "{}", after.raw);
+    assert_eq!(after.body["decoy"], false);
+    assert_eq!(after.body["version_count"], 0);
+
+    let e = sqlx_core::query::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 1, '\\x00', '\\x00', 'k')",
+    )
+    .bind(org)
+    .bind(id)
+    .execute(&mut c)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("a dynamic secret has no stored value"), "{e}");
+    c.close().await.unwrap();
+}
+
 /// Scenario: create a version. `201` with metadata only, `version_count` increases, the
 /// stored row holds only ciphertext and a wrapped DEK, and nothing echoes the value.
 #[tokio::test]

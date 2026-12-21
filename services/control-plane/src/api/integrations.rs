@@ -2869,8 +2869,9 @@ pub async fn store_imported(
                     .await?;
                     match have {
                         Some((id, kind, latest)) => {
-                            // A decoy or the connection's own sign-in secret is never replaced from outside.
-                            if id != secret_id || kind == "honey" || sign_in.contains(&id) {
+                            // A decoy, a dynamic secret or the connection's own sign-in secret is never replaced from
+                            // outside.
+                            if id != secret_id || kind != "standard" || sign_in.contains(&id) {
                                 return refuse("a name belongs to another secret of the environment");
                             }
                             if !overwrite {

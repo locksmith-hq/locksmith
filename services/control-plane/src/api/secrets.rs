@@ -44,6 +44,9 @@ pub struct Secret {
     /// admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
     /// who can list secrets can step around it.
     pub decoy: bool,
+    /// A dynamic secret: its credential is made when it is used and removed after, so it has no
+    /// stored value and no versions, and `POST .../versions` answers `409`.
+    pub dynamic: bool,
     /// When an agent last used it through the gateway, to the minute; `null` when never.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -70,7 +73,8 @@ macro_rules! version_count_col {
     () => {
         "(SELECT count(*) FROM secret_versions v \
           WHERE v.org_id = secrets.org_id AND v.secret_id = secrets.id) AS version_count, \
-          secrets.restricted, secrets.kind = 'honey' AS decoy, secrets.last_used_at, "
+          secrets.restricted, secrets.kind = 'honey' AS decoy, \
+          secrets.kind = 'dynamic' AS dynamic, secrets.last_used_at, "
     };
 }
 
@@ -94,6 +98,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
         version_count: u32::try_from(r.try_get::<i64, _>("version_count")?).unwrap_or(u32::MAX),
         restricted: r.try_get("restricted")?,
         decoy: r.try_get("decoy")?,
+        dynamic: r.try_get("dynamic")?,
         last_used_at: super::agents::optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,

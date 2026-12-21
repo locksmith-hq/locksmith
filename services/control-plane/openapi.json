@@ -10152,6 +10152,10 @@
                 "description": {
                   "type": "string"
                 },
+                "dynamic": {
+                  "description": "A dynamic secret: its credential is made when it is used and removed after, so it has no\nstored value and no versions, and `POST .../versions` answers `409`.",
+                  "type": "boolean"
+                },
                 "environment_id": {
                   "type": "string"
                 },
@@ -10201,6 +10205,7 @@
                 "version_count",
                 "restricted",
                 "decoy",
+                "dynamic",
                 "created_at",
                 "updated_at"
               ],
@@ -12119,6 +12124,10 @@
           "description": {
             "type": "string"
           },
+          "dynamic": {
+            "description": "A dynamic secret: its credential is made when it is used and removed after, so it has no\nstored value and no versions, and `POST .../versions` answers `409`.",
+            "type": "boolean"
+          },
           "environment_id": {
             "type": "string"
           },
@@ -12168,6 +12177,7 @@
           "version_count",
           "restricted",
           "decoy",
+          "dynamic",
           "created_at",
           "updated_at"
         ],
@@ -37245,7 +37255,7 @@
                 }
               }
             },
-            "description": "The seal key changed or `version` is not the next one: re-seal"
+            "description": "The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value"
           },
           "413": {
             "content": {
@@ -37596,6 +37606,16 @@
               }
             },
             "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A dynamic secret: it has no stored value"
           },
           "413": {
             "content": {

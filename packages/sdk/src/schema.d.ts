@@ -7736,6 +7736,11 @@ export interface components {
                  */
                 decoy: boolean;
                 description: string;
+                /**
+                 * @description A dynamic secret: its credential is made when it is used and removed after, so it has no
+                 *     stored value and no versions, and `POST .../versions` answers `409`.
+                 */
+                dynamic: boolean;
                 environment_id: string;
                 id: string;
                 /**
@@ -8420,6 +8425,11 @@ export interface components {
              */
             decoy: boolean;
             description: string;
+            /**
+             * @description A dynamic secret: its credential is made when it is used and removed after, so it has no
+             *     stored value and no versions, and `POST .../versions` answers `409`.
+             */
+            dynamic: boolean;
             environment_id: string;
             id: string;
             /**
@@ -26850,7 +26860,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The seal key changed or `version` is not the next one: re-seal */
+            /** @description The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -27083,6 +27093,15 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A dynamic secret: it has no stored value */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

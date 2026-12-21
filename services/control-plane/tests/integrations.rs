@@ -2845,6 +2845,21 @@ async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or
         .await
         .expect(StatusCode::CONFLICT);
 
+    // A dynamic secret has no stored value to replace.
+    let dynamic: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name, kind) \
+         VALUES ($1, $2, $3, 'DYNAMIC_DB', 'dynamic') RETURNING id",
+    )
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    put(s.org, vec![value("DYNAMIC_DB", dynamic, 1, key)])
+        .await
+        .expect(StatusCode::CONFLICT);
+
     // Replacing ours and adding a new key, at once.
     put(
         s.org,

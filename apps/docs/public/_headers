@@ -13,8 +13,12 @@
 https://:worker.:subdomain.workers.dev/*
   X-Robots-Tag: noindex
 
-# The Markdown copies and llms*.txt repeat the pages for agents: search engines index the HTML page only.
+# The Markdown copies, llms*.txt and docs-index.json repeat the pages for agents: search engines index the HTML page
+# only. The Markdown copies say they are Markdown, so agents read them as such.
 /*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+/docs-index.json
   X-Robots-Tag: noindex
 /llms.txt
   X-Robots-Tag: noindex

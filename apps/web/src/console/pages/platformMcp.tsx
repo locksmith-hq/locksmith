@@ -605,17 +605,17 @@ function Limits({ say }: { say: PageProps["say"] }) {
 
 /**
  * Changes by authorized apps that wait for a user to approve them, in production or in the areas the workspace
- * chose. Holding them is in the open build; turning it on and deciding are an Enterprise feature and paid code
- * (`paid.pages["mcp/approvals"]`). Without it the tab is locked.
+ * chose. Holding them is in the open build; the page is paid code (`paid.pages["mcp/approvals"]`). Turning approvals
+ * on is an Enterprise feature, but deciding and turning them off work on any plan, so the page shows whenever the
+ * build has it (it says what the plan allows). Without it the tab shows the upgrade notice.
  */
 function Approvals({ say }: { say: PageProps["say"] }) {
-  const locked = useLocked("changeApprovals");
   const Page = paid.pages["mcp/approvals"];
   return (
     <>
       <Head title="Connect AI tools" />
       <Tabs at="approvals" />
-      {!locked && Page ? <Page say={say} /> : <Locked feature="changeApprovals" />}
+      {Page ? <Page say={say} /> : <Locked feature="changeApprovals" />}
     </>
   );
 }

@@ -8,8 +8,9 @@
 //! (`hap_...`). The user who authorized the app, or an owner or admin, approves or denies it in the console. Approving
 //! lets that exact call (same tool, same arguments: `args_sha256`) through once within an hour, when the app calls
 //! again. The same call while the approval is open is told it is still waiting; after a denial, it is told so for an
-//! hour. An approval nobody decides closes after a day. A row that exists keeps holding when the plan ends: switching
-//! the settings off is the paid part too, so an owner on a lower plan asks support (or the rows' plan is restored).
+//! hour. An approval nobody decides closes after a day. Turning the settings on is the Enterprise feature; deciding,
+//! and turning them off, work on any plan (owner, 2026-12-21), so a workspace that leaves Enterprise is never stuck
+//! with changes nobody can let through.
 
 use ls_audit::{Actor, Code, kind};
 use ls_mcp_server::access::Area;
@@ -311,7 +312,7 @@ pub async fn list(
 }
 
 /// Approve or deny an open approval as the caller: the person who authorized the app, or an owner or admin. Used by
-/// the paid build's decision endpoint (it checks the plan first). Runs in the bound workspace's transaction.
+/// the paid build's decision endpoint, on any plan. Runs in the bound workspace's transaction.
 pub async fn decide(
     c: &mut PgConnection,
     org: &OrgBinding,

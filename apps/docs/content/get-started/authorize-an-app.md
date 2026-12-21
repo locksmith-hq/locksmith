@@ -72,3 +72,6 @@ that nobody decides closes after a day.
 
 The approvals list shows the tool, the area, whether it is in production, and the call's arguments with anything that
 looks like a credential masked. It never shows a secret's value.
+
+Turning approvals on needs Enterprise. Deciding a change, and turning approvals off, work on any plan, so a workspace
+that leaves Enterprise can still let its waiting changes through or stop holding them.

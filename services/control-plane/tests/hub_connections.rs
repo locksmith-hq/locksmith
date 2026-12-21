@@ -961,7 +961,9 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     };
     let hap = |m: &Value| {
         let text = m.to_string();
-        let at = text.find("hap_").expect("names the approval");
+        let at = text
+            .find("hap_")
+            .unwrap_or_else(|| panic!("names the approval: {text}"));
         text[at..at + 18].to_owned()
     };
 
@@ -977,10 +979,11 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     let first = hap(&m);
     let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
     assert_eq!(hap(&m), first);
-    // Two identical calls at once join one approval.
+    // Two identical calls at once (in two sessions of the app) join one approval.
+    let s2 = session(&w, &access).await;
     let ((_, _, _, m1), (_, _, _, m2)) = tokio::join!(
         mcp(&w, &access, Some(&s), rename(&b, "prod-race")),
-        mcp(&w, &access, Some(&s), rename(&b, "prod-race")),
+        mcp(&w, &access, Some(&s2), rename(&b, "prod-race")),
     );
     assert_eq!(hap(&m1), hap(&m2));
     let race = hap(&m1);

@@ -76,6 +76,7 @@ const TABS: [string, string][] = [
   ["local", "Local MCP"],
   ["clients", "Clients"],
   ["limits", "Limits"],
+  ["approvals", "Approvals"],
 ];
 const isLayer = (s: string | undefined): s is Layer => s === "hub" || s === "agent" || s === "local";
 
@@ -112,6 +113,7 @@ export function Mcp({ sub, say, agents }: PageProps) {
         {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
         {at === "clients" && <Clients say={say} />}
         {at === "limits" && <Limits say={say} />}
+        {at === "approvals" && <Approvals say={say} />}
       </section>
     </AgentControl.Provider>
   );
@@ -595,6 +597,25 @@ function Limits({ say }: { say: PageProps["say"] }) {
       <Head title="Connect AI tools" />
       <Tabs at="limits" />
       {!locked && Page ? <Page say={say} /> : <Locked feature="appLimits" />}
+    </>
+  );
+}
+
+/* ---------- Approvals ---------- */
+
+/**
+ * Changes by authorized apps that wait for a user to approve them, in production or in the areas the workspace
+ * chose. Holding them is in the open build; the page is paid code (`paid.pages["mcp/approvals"]`). Turning approvals
+ * on is an Enterprise feature, but deciding and turning them off work on any plan, so the page shows whenever the
+ * build has it (it says what the plan allows). Without it the tab shows the upgrade notice.
+ */
+function Approvals({ say }: { say: PageProps["say"] }) {
+  const Page = paid.pages["mcp/approvals"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="approvals" />
+      {Page ? <Page say={say} /> : <Locked feature="changeApprovals" />}
     </>
   );
 }

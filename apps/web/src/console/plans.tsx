@@ -138,6 +138,12 @@ export const FEATURES = {
     title: "App access limits",
     about: "Set the most any AI app may be authorized to do in this workspace, with a separate limit for production.",
   },
+  changeApprovals: {
+    plan: "Enterprise",
+    key: "mcp_change_approvals",
+    title: "Change approvals",
+    about: "Have changes by AI apps, in production or in the areas you choose, wait until a user approves them.",
+  },
   outsideRoot: {
     plan: "Enterprise",
     key: "external_certificate_authority",

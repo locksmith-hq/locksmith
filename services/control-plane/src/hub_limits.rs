@@ -7,7 +7,7 @@
 //! production limit when the call names a production environment). A workspace without a row has no limit, and a
 //! row that exists stays enforced when the plan ends. Writing the row is the paid part.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ls_mcp_server::access::{Area, Level, Need};
 use serde::Serialize;
@@ -33,6 +33,10 @@ pub fn meet(a: Level, b: Level) -> Level {
 pub struct Limits {
     pub levels: BTreeMap<Area, Level>,
     pub production: BTreeMap<Area, Level>,
+    /// Changes in production wait for a person to approve them (Enterprise, `mcp_change_approvals`).
+    pub approve_production: bool,
+    /// Changes in these areas wait for a person to approve them, anywhere (Enterprise).
+    pub approve_areas: BTreeSet<Area>,
 }
 
 impl Limits {
@@ -52,6 +56,12 @@ impl Limits {
     /// Whether a tool with `area` and `need` may run (in a production environment when `production`).
     pub fn allows(&self, area: Area, need: Need, production: bool) -> bool {
         self.cap(area, production).allows(need)
+    }
+
+    /// Whether a call in `area` that needs `need` waits for a person to approve it (only changes do).
+    pub fn needs_approval(&self, area: Area, need: Need, production: bool) -> bool {
+        need == Need::Change
+            && ((production && self.approve_production) || self.approve_areas.contains(&area))
     }
 
     /// The levels `role` may authorize in `area`, within the workspace limit.
@@ -98,11 +108,43 @@ pub fn from_json(
     Ok(out)
 }
 
+/// Area names as the API and the table hold them: `["secrets", ...]`.
+pub fn areas_to_json(areas: &BTreeSet<Area>) -> serde_json::Value {
+    serde_json::Value::Array(
+        areas
+            .iter()
+            .map(|a| serde_json::Value::from(a.as_str()))
+            .collect(),
+    )
+}
+
+/// Area names from the table or a request. Unknown names are an error for a request (`strict`) and left out when
+/// read back.
+pub fn areas_from_json(
+    value: &serde_json::Value,
+    strict: bool,
+) -> Result<BTreeSet<Area>, ApiError> {
+    let Some(a) = value.as_array() else {
+        return Err(ApiError::validation("areas must be a list of area names"));
+    };
+    let mut out = BTreeSet::new();
+    for v in a {
+        match v.as_str().and_then(Area::parse) {
+            Some(area) => {
+                out.insert(area);
+            }
+            None if strict => return Err(ApiError::validation("unknown area in approve_areas")),
+            None => {}
+        }
+    }
+    Ok(out)
+}
+
 /// The bound workspace's limits (none set: no limit).
 pub async fn load(c: &mut PgConnection) -> Result<Limits, ApiError> {
     let row = sql::query(
-        "SELECT levels::text AS levels, production_levels::text AS production FROM hub_access_limits \
-         WHERE org_id = current_org_id()",
+        "SELECT levels::text AS levels, production_levels::text AS production, approve_production, \
+           approve_areas::text AS approve_areas FROM hub_access_limits WHERE org_id = current_org_id()",
     )
     .fetch_optional(&mut *c)
     .await?;
@@ -113,6 +155,8 @@ pub async fn load(c: &mut PgConnection) -> Result<Limits, ApiError> {
     Ok(Limits {
         levels: from_json(&parse(row.try_get("levels")?), false)?,
         production: from_json(&parse(row.try_get("production")?), false)?,
+        approve_production: row.try_get("approve_production")?,
+        approve_areas: areas_from_json(&parse(row.try_get("approve_areas")?), false)?,
     })
 }
 
@@ -207,6 +251,11 @@ pub struct LimitsView {
     /// The same in production environments.
     #[schema(value_type = Object)]
     pub production_levels: serde_json::Value,
+    /// Changes in production wait for a person to approve them (Enterprise).
+    pub approve_production: bool,
+    /// Areas whose changes wait for a person to approve them, anywhere (Enterprise).
+    #[schema(value_type = Vec<String>)]
+    pub approve_areas: serde_json::Value,
 }
 
 impl From<&Limits> for LimitsView {
@@ -214,6 +263,8 @@ impl From<&Limits> for LimitsView {
         Self {
             levels: to_json(&l.levels),
             production_levels: to_json(&l.production),
+            approve_production: l.approve_production,
+            approve_areas: areas_to_json(&l.approve_areas),
         }
     }
 }
@@ -241,6 +292,24 @@ mod tests {
         assert_eq!(l.cap(Area::Projects, true), Level::View);
         assert!(!l.allows(Area::Projects, Need::Change, true));
         assert!(l.allows(Area::Projects, Need::Change, false));
+    }
+
+    #[test]
+    fn only_changes_in_production_or_chosen_areas_wait() {
+        let mut l = Limits {
+            approve_production: true,
+            ..Limits::default()
+        };
+        l.approve_areas.insert(Area::AgentAccess);
+        assert!(l.needs_approval(Area::Projects, Need::Change, true));
+        assert!(!l.needs_approval(Area::Projects, Need::Change, false));
+        assert!(!l.needs_approval(Area::Projects, Need::View, true));
+        assert!(l.needs_approval(Area::AgentAccess, Need::Change, false));
+        assert!(!l.needs_approval(Area::AgentAccess, Need::View, false));
+        assert!(!Limits::default().needs_approval(Area::Secrets, Need::Change, true));
+        let v = serde_json::json!(["secrets", "nope"]);
+        assert!(areas_from_json(&v, true).is_err());
+        assert_eq!(areas_from_json(&v, false).unwrap().len(), 1);
     }
 
     #[test]

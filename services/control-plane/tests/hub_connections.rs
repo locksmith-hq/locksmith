@@ -903,3 +903,205 @@ async fn the_workspaces_limits_hold_on_the_page_on_authorize_and_on_every_call()
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
 }
+
+#[tokio::test]
+async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+    // As the paid build writes them (Enterprise): changes in production wait.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO hub_access_limits (org_id, levels, production_levels, approve_production) \
+         VALUES ($1, '{}', '{}', true)",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE environments SET production = true WHERE id = $1")
+        .bind(b.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+    let limits = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/limits")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(limits["approve_production"], true);
+    assert_eq!(limits["approve_areas"], json!([]));
+
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+    let rename = |p: &Place, name: &str| {
+        call(
+            "update_environment",
+            json!({"project_id": p.project, "environment_id": p.env, "name": name}),
+        )
+    };
+    let hap = |m: &Value| {
+        let text = m.to_string();
+        let at = text
+            .find("hap_")
+            .unwrap_or_else(|| panic!("names the approval: {text}"));
+        text[at..at + 18].to_owned()
+    };
+
+    // Outside production nothing waits.
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev2")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    // In production the change waits, and the same call again joins the same approval.
+    let (st, challenge, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("waits for approval"), "{m}");
+    let first = hap(&m);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(hap(&m), first);
+    // Two identical calls at once (in two sessions of the app) join one approval.
+    let s2 = session(&w, &access).await;
+    let ((_, _, _, m1), (_, _, _, m2)) = tokio::join!(
+        mcp(&w, &access, Some(&s), rename(&b, "prod-race")),
+        mcp(&w, &access, Some(&s2), rename(&b, "prod-race")),
+    );
+    assert_eq!(hap(&m1), hap(&m2));
+    let race = hap(&m1);
+    // Reading never waits.
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), call("list_projects", json!({}))).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+
+    // Alice sees it, with the arguments' preview.
+    let list = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/call-approvals")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{list}");
+    // Newest first: the race, then the first.
+    let item = Uuid::try_parse(items[1]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(w.public_id("hub_call_approvals", item).await, first);
+    let newest = Uuid::try_parse(items[0]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(w.public_id("hub_call_approvals", newest).await, race);
+    assert_eq!(items[1]["state"], "open");
+    assert_eq!(items[1]["production"], true);
+    assert_eq!(items[1]["tool"], "update_environment");
+    assert_eq!(items[1]["preview"]["name"], "prod2");
+
+    // Approved (as the paid build records it): the same call runs once, then waits again.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_call_approvals SET state = 'approved', decided_at = now(), decided_by = $2 WHERE public_id = $1",
+    )
+    .bind(&first)
+    .bind(alice.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    // A different call is not covered by it.
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod3")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    let other = hap(&m);
+    assert_ne!(other, first);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert_ne!(hap(&m), first);
+
+    // Denied: the same call is told so, and opens nothing new.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_call_approvals SET state = 'denied', decided_at = now(), decided_by = $2 WHERE public_id = $1",
+    )
+    .bind(&other)
+    .bind(alice.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod3")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("denied"), "{m}");
+    assert_eq!(hap(&m), other);
+
+    // An approved call that fails keeps its approval: it can run again once the problem is fixed, then it is used up.
+    let mut c = w.pg.admin().await;
+    let sibling: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'taken') RETURNING id",
+    )
+    .bind(alice.org)
+    .bind(b.project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert!(m.to_string().contains("waits for approval"), "{m}");
+    let clash = hap(&m);
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_call_approvals SET state = 'approved', decided_at = now(), decided_by = $2 WHERE public_id = $1",
+    )
+    .bind(&clash)
+    .bind(alice.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    for _ in 0..2 {
+        let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+        assert_eq!(m["result"]["isError"], true, "{m}");
+        assert!(!m.to_string().contains("hap_"), "runs on the approval: {m}");
+    }
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE environments SET name = 'freed' WHERE id = $1")
+        .bind(sibling)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&b, "taken")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert_ne!(hap(&m), clash);
+
+    // Areas can wait anywhere too.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_access_limits SET approve_production = false, approve_areas = '[\"projects\"]' WHERE org_id = $1",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev3")).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("waits for approval"), "{m}");
+}

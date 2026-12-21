@@ -341,12 +341,16 @@ impl ServerHandler for HubMcp {
         };
         // An authorized app calls only the tools its levels allow. The step-up check answers before this; this keeps a
         // call it let through from going past the levels the person chose.
+        // An approval set aside for this call (its org and id), given back if the call fails.
+        let mut spent: Option<(uuid::Uuid, uuid::Uuid)> = None;
         if let Some(conn) = principal.connection() {
             let access = ls_mcp_server::access::hub_tool_access(def.name);
             let allowed = access.is_some_and(|(area, need)| conn.allows(area, need));
             // The workspace's limits hold whatever the person authorized (the production limit when the call
             // names a production environment, or makes one). They are checked first: a call above the limit gets the
             // refusal that names who can change it, not "authorize it again", which the step-up would not offer.
+            // A change the workspace wants a person to approve (Enterprise): its area and whether it is in production.
+            let mut approval: Option<(ls_mcp_server::access::Area, bool)> = None;
             if let Some((area, need)) = access {
                 let production =
                     match production_of(&self.state, conn, def.name, request.arguments.as_ref())
@@ -375,6 +379,9 @@ impl ServerHandler for HubMcp {
                         mcp_tools::result(Err(crate::hub_limits::over_limit(production))).into(),
                     );
                 }
+                if limits.needs_approval(area, need, production) {
+                    approval = Some((area, production));
+                }
             }
             if !allowed {
                 mcp_tools::record_call(
@@ -394,10 +401,66 @@ impl ServerHandler for HubMcp {
                 )))
                 .into());
             }
+            // Held for a person: it runs only on an approval for this exact call (set aside here, used up once the call
+            // works), otherwise the app is told it waits (or was denied) and the ledger records why.
+            if let Some((area, production)) = approval {
+                let conn_for = conn.clone();
+                let tool = def.name;
+                let args = request.arguments.clone();
+                let held = self
+                    .state
+                    .db()
+                    .with_org(conn.org_id, move |c| {
+                        Box::pin(async move {
+                            crate::hub_approvals::hold(
+                                c,
+                                &conn_for,
+                                tool,
+                                area,
+                                production,
+                                args.as_ref(),
+                            )
+                            .await
+                        })
+                    })
+                    .await;
+                let refusal = match held {
+                    Ok(crate::hub_approvals::Held::Pass(id)) => {
+                        spent = Some((conn.org_id, id));
+                        None
+                    }
+                    Ok(h) => h.refusal(),
+                    Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                };
+                if let Some((error, reason)) = refusal {
+                    mcp_tools::record_call(
+                        &self.state,
+                        &user,
+                        org_id,
+                        layer,
+                        def.name,
+                        outcome::DENIED,
+                        Some(reason),
+                    )
+                    .await
+                    .map_err(internal)?;
+                    return Ok(mcp_tools::result(Err(error)).into());
+                }
+            }
         }
         let result = mcp_tools::call(&self.state, &principal, def.name, request.arguments).await;
         // Fail closed: a call that cannot be recorded is reported as failed.
         let (call_outcome, reason) = mcp_tools::call_outcome(&result);
+        // An approved call that failed gives its approval back, so the person need not approve it again.
+        if let Some((org, id)) = spent.filter(|_| call_outcome != outcome::OK) {
+            self.state
+                .db()
+                .with_org(org, move |c| {
+                    Box::pin(async move { crate::hub_approvals::refund(c, id).await })
+                })
+                .await
+                .map_err(internal)?;
+        }
         mcp_tools::record_call(
             &self.state,
             &user,

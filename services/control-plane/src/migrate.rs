@@ -672,6 +672,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "hub_access_limits",
         include_str!("../migrations/0134_hub_access_limits.sql"),
     ),
+    (
+        135,
+        "hub_call_approvals",
+        include_str!("../migrations/0135_hub_call_approvals.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

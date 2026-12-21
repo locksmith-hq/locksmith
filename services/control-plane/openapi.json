@@ -11716,6 +11716,7 @@
           "denied_address",
           "material_error",
           "decrypt_failed",
+          "credential_unavailable",
           "inject_failed",
           "upstream_unreachable",
           "upstream_timeout",

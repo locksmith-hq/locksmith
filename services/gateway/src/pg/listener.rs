@@ -594,8 +594,10 @@ impl PgListener {
             Ok(c) => c,
             Err(e) => {
                 let (why, answer) = match e {
-                    CredentialError::Stored(DecryptError::Material(_))
-                    | CredentialError::Unavailable => (Outcome::MaterialError, UNREACHABLE),
+                    CredentialError::Stored(DecryptError::Material(_)) => {
+                        (Outcome::MaterialError, UNREACHABLE)
+                    }
+                    CredentialError::Unavailable => (Outcome::CredentialUnavailable, UNREACHABLE),
                     CredentialError::Stored(DecryptError::Unwrap(_) | DecryptError::Open) => {
                         (Outcome::DecryptFailed, UNREACHABLE)
                     }

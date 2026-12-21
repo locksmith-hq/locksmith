@@ -958,7 +958,7 @@ async fn pg_source_login_is_released_when_the_session_never_starts() {
 async fn pg_source_refusal_and_failure_are_recorded_without_the_stored_secret() {
     for (makes, code, outcome) in [
         (Makes::Refused, "28000", Outcome::Denied),
-        (Makes::Unavailable, "08001", Outcome::MaterialError),
+        (Makes::Unavailable, "08001", Outcome::CredentialUnavailable),
     ] {
         let source = TestSource::new(makes);
         let h = sourced(&source, MemoryAudit::default()).await;

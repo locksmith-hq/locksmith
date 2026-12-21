@@ -824,6 +824,17 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     // An agent identity's grant ends by itself (GP-7).
     assert!(used.expires_at.is_some());
     assert_eq!(relay_use(f.b.secret).await, None);
+    // A blocked agent keeps its grants and may use none of them.
+    for (until, usable) in [("infinity", false), ("-infinity", true)] {
+        let mut c = f.pg.admin().await;
+        sql::query("UPDATE agents SET blocked_until = $2::timestamptz WHERE id = $1")
+            .bind(agent)
+            .bind(until)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(relay_use(f.a.secret).await.is_some(), usable);
+    }
     let only_get = json!({"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]});
     let approve_refunds = json!({"v": 1, "rules": [
         {"methods": ["POST"], "paths": ["/v1/refunds*"], "effect": "approve"},

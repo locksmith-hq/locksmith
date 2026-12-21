@@ -26,7 +26,7 @@ Outcomes: `ok`, `refused` (an expected refusal, never alerted on), `failure`, `a
 
 ## Check
 
-1. Split by the relay span's `outcome`: `decrypt_failed` and `material_error` point at secret.read, `upstream_*` at the upstream service or the network, `audit_failed` or `audit_unavailable` at audit.append, `redaction_failed` at the response scanner.
+1. Split by the relay span's `outcome`: `decrypt_failed` and `material_error` point at secret.read, `credential_unavailable` at the source that makes the credential, `upstream_*` at the upstream service or the network, `audit_failed` or `audit_unavailable` at audit.append, `redaction_failed` at the response scanner.
 2. Denials (`no_grant`, `denied`, `denied_address`, `grants_unavailable`) are refusals and never count toward the ratio.
 3. If one upstream host dominates, the problem is probably theirs: check its status page before changing anything here.
 

@@ -18,6 +18,20 @@ use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectAccessSource;
 
+/// SQL that is true for an agent (`a`) the gateway refuses whatever its grants: blocked on its own, past its absolute
+/// end (`agents.expires_at`), of a person whose agents are blocked (a reconnected client is a new agent, and the
+/// person's block covers it too), or of a person who is no longer a member.
+macro_rules! agent_refused {
+    () => {
+        "(a.blocked_until > now() OR a.expires_at <= now() \
+          OR EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id) \
+          OR (a.owner_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)))"
+    };
+}
+pub(super) use agent_refused;
+
 /// One secret an agent may use, and the grant it comes from.
 #[derive(Debug, Clone)]
 pub struct Reached {
@@ -41,8 +55,10 @@ pub struct RelayUse {
     pub limited: bool,
 }
 
-/// Whether the agent may use `secret_id` through the gateway now, by the same grants the gateway reads: for a build
-/// that decides on the server before it makes a credential. `None`: it may not.
+/// Whether the agent may use `secret_id` through the gateway now: by the same grants the gateway reads, and unless the
+/// agent itself is refused ([`agent_refused`]). `None`: it may not. For a build that decides on the server before it
+/// makes a credential. The caller checks what is not the agent's own: the workspace's holds (a pause of its agents is
+/// one, [`crate::holds::active`]) and the session.
 pub async fn relay_use(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,
@@ -58,12 +74,18 @@ pub async fn relay_use(
     if held.is_empty() {
         return Ok(None);
     }
-    let agent_limited: bool = sql::query_scalar(
-        "SELECT coalesce(jsonb_array_length(limits -> 'rules') > 0, false) FROM agents WHERE id = $1",
-    )
+    let agent_limited: Option<bool> = sql::query_scalar(concat!(
+        "SELECT coalesce(jsonb_array_length(a.limits -> 'rules') > 0, false) FROM agents a \
+         WHERE a.id = $1 AND NOT coalesce(",
+        agent_refused!(),
+        ", false)"
+    ))
     .bind(agent_id)
-    .fetch_one(c)
+    .fetch_optional(c)
     .await?;
+    let Some(agent_limited) = agent_limited else {
+        return Ok(None);
+    };
     Ok(Some(RelayUse {
         // `None` (no end) outlasts every date.
         expires_at: held

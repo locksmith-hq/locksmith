@@ -29,6 +29,8 @@ import {
 } from "./platform-store";
 import { isLive, write } from "../live";
 import { ChangeAccess } from "./ChangeAccess";
+import { paid } from "../paid";
+import { Locked, useLocked } from "../plans";
 import "../settings.css";
 import "./platform.css";
 
@@ -73,6 +75,7 @@ const TABS: [string, string][] = [
   ["agent", "Agent MCP"],
   ["local", "Local MCP"],
   ["clients", "Clients"],
+  ["limits", "Limits"],
 ];
 const isLayer = (s: string | undefined): s is Layer => s === "hub" || s === "agent" || s === "local";
 
@@ -108,6 +111,7 @@ export function Mcp({ sub, say, agents }: PageProps) {
         {at === "" && <Overview />}
         {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
         {at === "clients" && <Clients say={say} />}
+        {at === "limits" && <Limits say={say} />}
       </section>
     </AgentControl.Provider>
   );
@@ -572,6 +576,25 @@ export function AgentTable() {
           ? "It may use the Agent MCP and the gateway again right away, before its block would have ended."
           : "Within 10 seconds its live sessions end and the gateway refuses every call it makes. It stays connected and signed in, and works again as soon as someone unblocks it."}
       </ConfirmDialog>
+    </>
+  );
+}
+
+/* ---------- Limits ---------- */
+
+/**
+ * The workspace's limits on what an authorized app may have, with a separate limit for production. Setting them is
+ * a Team feature and paid code (`paid.pages["mcp/limits"]`); without it, or on a plan without it, the tab is locked.
+ * The limits that exist are enforced by the API either way.
+ */
+function Limits({ say }: { say: PageProps["say"] }) {
+  const locked = useLocked("appLimits");
+  const Page = paid.pages["mcp/limits"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="limits" />
+      {!locked && Page ? <Page say={say} /> : <Locked feature="appLimits" />}
     </>
   );
 }

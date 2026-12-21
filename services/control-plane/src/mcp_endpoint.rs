@@ -261,8 +261,13 @@ impl ServerHandler for HubMcp {
         // An app the person authorized sees the tools the person's role could grant it, so it can ask for more
         // (step-up) when it needs a tool it has not been given yet. A tool no role of theirs reaches is not shown.
         let role = match principal.connection() {
-            Some(_) => match mcp_tools::caller(&self.state, &principal).await {
-                Ok((_, org)) => Some(org.role.map(crate::hub_step_up::role_of)),
+            Some(conn) => match mcp_tools::caller(&self.state, &principal).await {
+                Ok((_, org)) => {
+                    let limits = crate::hub_limits::for_org(&self.state, conn.org_id)
+                        .await
+                        .map_err(internal)?;
+                    Some((org.role.map(crate::hub_step_up::role_of), limits))
+                }
                 Err(_) => return Err(McpError::invalid_request("not authorized", None)),
             },
             None => None,
@@ -272,11 +277,12 @@ impl ServerHandler for HubMcp {
             .list(&overrides)
             .into_iter()
             .filter(
-                |def| match (role, ls_mcp_server::access::hub_tool_access(def.name)) {
+                |def| match (&role, ls_mcp_server::access::hub_tool_access(def.name)) {
                     (None, _) => true,
-                    (Some(Some(role)), Some((area, need))) => {
-                        area.levels_for(role).iter().any(|l| l.allows(need))
-                    }
+                    (Some((Some(role), limits)), Some((area, need))) => limits
+                        .levels_for(area, *role)
+                        .iter()
+                        .any(|l| l.allows(need)),
                     // No role in the workspace, or a tool outside the areas a person authorizes: not for an app.
                     _ => false,
                 },
@@ -336,8 +342,40 @@ impl ServerHandler for HubMcp {
         // An authorized app calls only the tools its levels allow. The step-up check answers before this; this keeps a
         // call it let through from going past the levels the person chose.
         if let Some(conn) = principal.connection() {
-            let allowed = ls_mcp_server::access::hub_tool_access(def.name)
-                .is_some_and(|(area, need)| conn.allows(area, need));
+            let access = ls_mcp_server::access::hub_tool_access(def.name);
+            let allowed = access.is_some_and(|(area, need)| conn.allows(area, need));
+            // The workspace's limits hold whatever the person authorized (the production limit when the call
+            // names a production environment, or makes one). They are checked first: a call above the limit gets the
+            // refusal that names who can change it, not "authorize it again", which the step-up would not offer.
+            if let Some((area, need)) = access {
+                let production =
+                    match production_of(&self.state, conn, def.name, request.arguments.as_ref())
+                        .await
+                    {
+                        Ok(p) => p,
+                        Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                    };
+                let limits = match crate::hub_limits::for_org(&self.state, conn.org_id).await {
+                    Ok(l) => l,
+                    Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                };
+                if !limits.allows(area, need, production) {
+                    mcp_tools::record_call(
+                        &self.state,
+                        &user,
+                        org_id,
+                        layer,
+                        def.name,
+                        outcome::DENIED,
+                        Some(Code::new("over_limit")),
+                    )
+                    .await
+                    .map_err(internal)?;
+                    return Ok(
+                        mcp_tools::result(Err(crate::hub_limits::over_limit(production))).into(),
+                    );
+                }
+            }
             if !allowed {
                 mcp_tools::record_call(
                     &self.state,
@@ -384,6 +422,22 @@ pub(crate) fn unauthorized(endpoint: Option<&McpEndpoint>, token_presented: bool
         .headers_mut()
         .insert(header::WWW_AUTHENTICATE, challenge);
     response
+}
+
+/// Whether a hub call acts in production (see `hub_limits::production_of`).
+async fn production_of(
+    state: &AppState,
+    conn: &HubConnection,
+    tool: &'static str,
+    args: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<bool, crate::problem::ApiError> {
+    let args = args.cloned();
+    state
+        .db()
+        .with_org(conn.org_id, move |c| {
+            Box::pin(async move { crate::hub_limits::production_of(c, tool, args.as_ref()).await })
+        })
+        .await
 }
 
 async fn require_token(

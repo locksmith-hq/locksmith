@@ -375,6 +375,9 @@ pub mod kind {
     pub const MCP_CONNECTION_AUTHORIZED: Code = Code::new("mcp.connection_authorized");
     pub const MCP_CONNECTION_CHANGED: Code = Code::new("mcp.connection_changed");
     pub const MCP_CONNECTION_REMOVED: Code = Code::new("mcp.connection_removed");
+    /// An owner or admin changed the workspace's limits on what authorized hub apps may have (paid
+    /// `mcp_app_limits`). Targets the org; the limits themselves are on the page, not in the event.
+    pub const MCP_LIMITS_CHANGED: Code = Code::new("mcp.limits_changed");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
     /// The gateway tried an MCP server with its credential before it was saved (Connect) or to check it: outcome
@@ -586,6 +589,7 @@ pub mod kind {
         MCP_CONNECTION_AUTHORIZED,
         MCP_CONNECTION_CHANGED,
         MCP_CONNECTION_REMOVED,
+        MCP_LIMITS_CHANGED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
         MCP_SERVER_CHECKED,

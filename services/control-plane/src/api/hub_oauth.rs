@@ -299,7 +299,7 @@ pub async fn consent(
     let requested = parse_scope(scope);
     let access = state.access(org);
     let client_id = q.client_id;
-    let (projects, current) = state
+    let (projects, current, limits) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -341,14 +341,16 @@ pub async fn consent(
                     places: conn.places,
                     expires_at: conn.expires_at,
                 });
-                Ok::<_, ApiError>((projects, current))
+                let limits = crate::hub_limits::load(c).await?;
+                Ok::<_, ApiError>((projects, current, limits))
             })
         })
         .await?;
     let areas = Area::ALL
         .iter()
         .filter_map(|a| {
-            let levels = a.levels_for(role);
+            // What the role can authorize, within the workspace's limit.
+            let levels = limits.levels_for(*a, role);
             (levels.len() > 1).then(|| ConsentArea {
                 area: a.as_str(),
                 title: a.title(),
@@ -462,6 +464,13 @@ pub async fn authorize(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let places = check_places(c, &st, org, &input.places).await?;
+                // Nothing above the workspace's limits (an owner or admin sets them).
+                let limits = crate::hub_limits::load(c).await?;
+                if levels.iter().any(|(a, l)| !l.within(limits.cap(*a, false))) {
+                    return Err(ApiError::validation(
+                        "`levels` asks for more than this workspace lets apps have",
+                    ));
+                }
                 let levels_json = connections::levels_json(&levels).to_string();
                 let (id, fresh) = match existing(c, me, &input.client_id).await? {
                     Some(conn) => {
@@ -743,6 +752,33 @@ async fn may_manage(c: &mut PgConnection, org: &OrgBinding, id: Uuid) -> Result<
     }
 }
 
+/// The workspace's limits on what authorized apps may have: what every member's Authorize page and every app's
+/// calls are held to. Setting them is a paid feature.
+#[utoipa::path(
+    get,
+    path = "/v1/mcp/limits",
+    operation_id = "get_hub_access_limits",
+    tag = "mcp",
+    summary = "The workspace's limits on what apps authorized on the hub MCP may do",
+    responses(
+        (status = 200, description = "The limits; an area left out has none", body = crate::hub_limits::LimitsView),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn get_limits(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<crate::hub_limits::LimitsView>, ApiError> {
+    let limits = state
+        .db()
+        .with_org(org, |c| {
+            Box::pin(async move { crate::hub_limits::load(c).await })
+        })
+        .await?;
+    Ok(Json((&limits).into()))
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HubConnectionList {
     pub items: Vec<HubConnectionView>,
@@ -852,6 +888,18 @@ pub async fn update_connection(
                 };
                 if levels.is_empty() {
                     return Err(ApiError::validation("an app keeps at least one area; remove it instead"));
+                }
+                let limits = crate::hub_limits::load(c).await?;
+                // Only a raise is held to the limit: an app authorized before an owner lowered it keeps what it had
+                // here (every call is checked against the limit anyway), so narrowing its places or levels still
+                // works.
+                if levels
+                    .iter()
+                    .any(|(a, l)| !l.within(limits.cap(*a, false)) && !l.within(conn.level(*a)))
+                {
+                    return Err(ApiError::validation(
+                        "`levels` asks for more than this workspace lets apps have",
+                    ));
                 }
                 let places = match &patch.places {
                     Some(p) if own => check_places(c, &st, org, p).await?,

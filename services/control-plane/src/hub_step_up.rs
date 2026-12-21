@@ -78,13 +78,20 @@ fn tool_calls(body: &Value) -> Vec<(&str, Value)> {
 
 /// Whether the person's role can grant every area level in `scopes` (a step-up they cannot grant would only send the
 /// app round in circles: the call is left to fail as a tool error instead).
-fn role_can_grant(role: Role, scopes: &[String]) -> bool {
+/// When `production`, the workspace's production limit counts too: a level it refuses would be refused again after
+/// the person authorized it.
+fn role_can_grant(
+    role: Role,
+    limits: &crate::hub_limits::Limits,
+    scopes: &[String],
+    production: bool,
+) -> bool {
     scopes.iter().all(|s| {
         let Some((area, level)) = s.split_once(':') else {
             return true;
         };
         match (Area::parse(area), Level::parse(level)) {
-            (Some(a), Some(l)) => l.within(a.max_for(role)),
+            (Some(a), Some(l)) => l.within(a.max_for(role)) && l.within(limits.cap(a, production)),
             _ => true,
         }
     })
@@ -143,8 +150,27 @@ pub async fn check(
     };
     if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
         let mut wanted: Vec<String> = Vec::new();
+        let mut production = false;
         for (tool, args) in tool_calls(&json) {
-            for s in missing(&conn, tool, &args) {
+            let more = missing(&conn, tool, &args);
+            if more.is_empty() {
+                continue;
+            }
+            // Whether the call acts in production, the same test the call itself is held to.
+            if !production {
+                let tool = tool.to_owned();
+                let args = args.as_object().cloned();
+                production = state
+                    .db()
+                    .with_org(conn.org_id, move |c| {
+                        Box::pin(async move {
+                            crate::hub_limits::production_of(c, &tool, args.as_ref()).await
+                        })
+                    })
+                    .await
+                    .map_err(IntoResponse::into_response)?;
+            }
+            for s in more {
                 if !wanted.contains(&s) {
                     wanted.push(s);
                 }
@@ -156,8 +182,11 @@ pub async fn check(
                 .map_err(IntoResponse::into_response)?;
             let role = role.as_deref().and_then(OrgRole::parse).map(role_of);
             // Someone no longer in the workspace authorizes nothing: the call fails as theirs does.
+            let limits = crate::hub_limits::for_org(state, conn.org_id)
+                .await
+                .map_err(IntoResponse::into_response)?;
             if let Some(role) = role
-                && role_can_grant(role, &wanted)
+                && role_can_grant(role, &limits, &wanted, production)
             {
                 return Err(challenge(endpoint, &conn, &wanted));
             }
@@ -245,14 +274,48 @@ mod tests {
 
     #[test]
     fn a_role_cannot_be_asked_for_more_than_it_grants() {
+        let none = crate::hub_limits::Limits::default();
         assert!(!role_can_grant(
             Role::Member,
-            &["agent_access:change".to_owned()]
+            &none,
+            &["agent_access:change".to_owned()],
+            false
         ));
         assert!(role_can_grant(
             Role::Admin,
-            &["agent_access:change".to_owned()]
+            &none,
+            &["agent_access:change".to_owned()],
+            false
         ));
-        assert!(role_can_grant(Role::Member, &["environment:x".to_owned()]));
+        assert!(role_can_grant(
+            Role::Member,
+            &none,
+            &["environment:x".to_owned()],
+            false
+        ));
+        // Nor for more than the workspace's limit.
+        let mut limited = crate::hub_limits::Limits::default();
+        limited.levels.insert(Area::AgentAccess, Level::View);
+        assert!(!role_can_grant(
+            Role::Owner,
+            &limited,
+            &["agent_access:change".to_owned()],
+            false
+        ));
+        // Nor, for a call in production, for more than the production limit.
+        let mut prod = crate::hub_limits::Limits::default();
+        prod.production.insert(Area::Projects, Level::View);
+        assert!(role_can_grant(
+            Role::Owner,
+            &prod,
+            &["projects:change".to_owned()],
+            false
+        ));
+        assert!(!role_can_grant(
+            Role::Owner,
+            &prod,
+            &["projects:change".to_owned()],
+            true
+        ));
     }
 }

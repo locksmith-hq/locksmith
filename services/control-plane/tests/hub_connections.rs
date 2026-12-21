@@ -665,3 +665,241 @@ async fn grants_outside_the_apps_places_are_neither_listed_nor_revoked() {
     .await;
     assert_eq!(m["result"]["isError"], false, "{m}");
 }
+
+#[tokio::test]
+async fn the_workspaces_limits_hold_on_the_page_on_authorize_and_on_every_call() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+    // As the paid build writes them: secrets at most view; projects at most view in production.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO hub_access_limits (org_id, levels, production_levels) \
+         VALUES ($1, '{\"secrets\": \"view\"}', '{\"projects\": \"view\", \"agent_access\": \"view\"}')",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query("UPDATE environments SET production = true WHERE id = $1")
+        .bind(b.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+
+    let limits = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/limits")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(limits["levels"]["secrets"], "view");
+    assert_eq!(limits["production_levels"]["projects"], "view");
+
+    let consent = w
+        .as_("alice")
+        .org(alice.org)
+        .get(&format!(
+            "/v1/oauth/consent?client_id={client}&resource={RESOURCE}"
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let secrets = consent["areas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["area"] == "secrets")
+        .unwrap();
+    assert_eq!(secrets["levels"], json!(["none", "view"]));
+
+    let (r, _) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"secrets": "change"}),
+        &[&a],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    let (r, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let connection = r.body["connection_id"].as_str().unwrap().to_owned();
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &client, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let s = session(&w, &access).await;
+    let rename = |p: &Place, name: &str| {
+        call(
+            "update_environment",
+            json!({"project_id": p.project, "environment_id": p.env, "name": name}),
+        )
+    };
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev2")).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    // Production is held to its own limit, whatever the person authorized; no step-up can lift it.
+    let (st, challenge, _, m) = mcp(&w, &access, Some(&s), rename(&b, "prod2")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+    // Making a production environment counts too.
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call(
+            "create_environment",
+            json!({"project_id": a.project, "name": "live", "production": true}),
+        ),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    // So does a new project: it gets the default environments, production among them.
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("create_project", json!({"name": "fresh"})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+
+    // The step-up never asks for a level the production limit would then refuse...
+    let viewer = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &viewer,
+        json!({"projects": "view"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &viewer, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let viewing = t["access_token"].as_str().unwrap().to_owned();
+    let vs = session(&w, &viewing).await;
+    let (st, challenge, _, m) = mcp(&w, &viewing, Some(&vs), rename(&b, "prod3")).await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert!(challenge.is_none());
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    // The refusal names the limit, not authorizing again (which would only loop).
+    assert!(m.to_string().contains("production"), "{m}");
+    assert!(!m.to_string().contains("authorize it again"), "{m}");
+    // ...and still asks for it outside production.
+    let (st, challenge, _, _) = mcp(&w, &viewing, Some(&vs), rename(&a, "dev3")).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(challenge.is_some_and(|c| c.contains("projects:change")));
+
+    // Revoking a grant in a production environment is held to the production limit too.
+    let agent = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({"name": "builder"}))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut grants = Vec::new();
+    for secret in [a.secret, b.secret] {
+        let g = w
+            .as_("alice")
+            .org(alice.org)
+            .post(
+                &format!("/v1/agents/{agent}/grants"),
+                json!({"secret_id": secret}),
+            )
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+        grants.push(g["id"].as_str().unwrap().to_owned());
+    }
+    let granter = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &granter,
+        json!({"agent_access": "change"}),
+        &[&a, &b],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let t = exchange(&w, &granter, &code, &verifier)
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let granting = t["access_token"].as_str().unwrap().to_owned();
+    let gs = session(&w, &granting).await;
+    let (_, _, _, m) = mcp(
+        &w,
+        &granting,
+        Some(&gs),
+        call("revoke_grant", json!({"grant_id": grants[1]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("production"), "{m}");
+    let (_, _, _, m) = mcp(
+        &w,
+        &granting,
+        Some(&gs),
+        call("revoke_grant", json!({"grant_id": grants[0]})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+
+    // An owner lowers the limit below what the first app has: Change access can still narrow its places.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE hub_access_limits SET levels = '{\"secrets\": \"view\", \"projects\": \"view\"}' \
+         WHERE org_id = $1",
+    )
+    .bind(alice.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{connection}"),
+            json!({"places": [{"project_id": a.project, "environment_id": a.env}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Raising an area above the limit is still refused.
+    let r = w
+        .as_("alice")
+        .org(alice.org)
+        .patch(
+            &format!("/v1/mcp/connections/{connection}"),
+            json!({"levels": {"projects": "change", "secrets": "change"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+}

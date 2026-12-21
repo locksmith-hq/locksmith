@@ -347,6 +347,8 @@ impl ServerHandler for HubMcp {
             // The workspace's limits hold whatever the person authorized (the production limit when the call
             // names a production environment, or makes one). They are checked first: a call above the limit gets the
             // refusal that names who can change it, not "authorize it again", which the step-up would not offer.
+            // A change the workspace wants a person to approve (Enterprise): its area and whether it is in production.
+            let mut approval: Option<(ls_mcp_server::access::Area, bool)> = None;
             if let Some((area, need)) = access {
                 let production =
                     match production_of(&self.state, conn, def.name, request.arguments.as_ref())
@@ -375,6 +377,9 @@ impl ServerHandler for HubMcp {
                         mcp_tools::result(Err(crate::hub_limits::over_limit(production))).into(),
                     );
                 }
+                if limits.needs_approval(area, need, production) {
+                    approval = Some((area, production));
+                }
             }
             if !allowed {
                 mcp_tools::record_call(
@@ -393,6 +398,48 @@ impl ServerHandler for HubMcp {
                     "this app is not authorized for that; authorize it again to add the access",
                 )))
                 .into());
+            }
+            // Held for a person: it runs only on an approval for this exact call (used up here), otherwise the app is
+            // told it waits (or was denied) and the ledger records why.
+            if let Some((area, production)) = approval {
+                let conn_for = conn.clone();
+                let tool = def.name;
+                let args = request.arguments.clone();
+                let held = self
+                    .state
+                    .db()
+                    .with_org(conn.org_id, move |c| {
+                        Box::pin(async move {
+                            crate::hub_approvals::hold(
+                                c,
+                                &conn_for,
+                                tool,
+                                area,
+                                production,
+                                args.as_ref(),
+                            )
+                            .await
+                        })
+                    })
+                    .await;
+                let refusal = match held {
+                    Ok(h) => h.refusal(),
+                    Err(e) => return Ok(mcp_tools::result(Err(e)).into()),
+                };
+                if let Some((error, reason)) = refusal {
+                    mcp_tools::record_call(
+                        &self.state,
+                        &user,
+                        org_id,
+                        layer,
+                        def.name,
+                        outcome::DENIED,
+                        Some(reason),
+                    )
+                    .await
+                    .map_err(internal)?;
+                    return Ok(mcp_tools::result(Err(error)).into());
+                }
             }
         }
         let result = mcp_tools::call(&self.state, &principal, def.name, request.arguments).await;

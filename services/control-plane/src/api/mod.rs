@@ -234,6 +234,7 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(hub_oauth::authorize))
         .routes(routes!(hub_oauth::list_connections))
         .routes(routes!(hub_oauth::get_limits))
+        .routes(routes!(hub_oauth::list_call_approvals))
         .routes(routes!(hub_oauth::update_connection))
         .routes(routes!(hub_oauth::revoke_connection))
         .routes(routes!(sealed::key))

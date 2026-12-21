@@ -76,6 +76,7 @@ const TABS: [string, string][] = [
   ["local", "Local MCP"],
   ["clients", "Clients"],
   ["limits", "Limits"],
+  ["approvals", "Approvals"],
 ];
 const isLayer = (s: string | undefined): s is Layer => s === "hub" || s === "agent" || s === "local";
 
@@ -112,6 +113,7 @@ export function Mcp({ sub, say, agents }: PageProps) {
         {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
         {at === "clients" && <Clients say={say} />}
         {at === "limits" && <Limits say={say} />}
+        {at === "approvals" && <Approvals say={say} />}
       </section>
     </AgentControl.Provider>
   );
@@ -595,6 +597,25 @@ function Limits({ say }: { say: PageProps["say"] }) {
       <Head title="Connect AI tools" />
       <Tabs at="limits" />
       {!locked && Page ? <Page say={say} /> : <Locked feature="appLimits" />}
+    </>
+  );
+}
+
+/* ---------- Approvals ---------- */
+
+/**
+ * Changes by authorized apps that wait for a user to approve them, in production or in the areas the workspace
+ * chose. Holding them is in the open build; turning it on and deciding are an Enterprise feature and paid code
+ * (`paid.pages["mcp/approvals"]`). Without it the tab is locked.
+ */
+function Approvals({ say }: { say: PageProps["say"] }) {
+  const locked = useLocked("changeApprovals");
+  const Page = paid.pages["mcp/approvals"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="approvals" />
+      {!locked && Page ? <Page say={say} /> : <Locked feature="changeApprovals" />}
     </>
   );
 }

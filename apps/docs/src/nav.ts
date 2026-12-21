@@ -54,6 +54,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/secrets/run-with-secrets/" },
           { route: "/secrets/share-links/" },
           { route: "/secrets/point-in-time-recovery/" },
+          { route: "/secrets/dynamic-secrets/" },
         ],
       },
     ],

@@ -746,6 +746,26 @@ export const settings = [
       "The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting.",
   },
   {
+    name: "LOCKSMITH_GATEWAY_PG_LISTEN",
+    group: "gateway",
+    default: "unset: no such port",
+    meaning:
+      "The address and port, such as `0.0.0.0:5432`, where agents connect to a [dynamic secret](../secrets/dynamic-secrets.md)'s database with `psql` or another PostgreSQL client. Needs the two settings below; publish the port too.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_PG_TLS_CERT",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "The path, inside the container, of the PEM certificate chain that port presents. It must name the host agents connect to. The port accepts TLS only, because an agent's token crosses it.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_PG_TLS_KEY",
+    group: "gateway",
+    default: "unset",
+    meaning: "The path of that certificate's PEM private key. The container's user must be able to read it.",
+  },
+  {
     name: "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP",
     group: "gateway",
     default: "`1200`",
@@ -916,7 +936,4 @@ export const notForSelfHosting = {
   // The gateway's fixed-workspace mode; the image runs it in token mode.
   LOCKSMITH_GATEWAY_BINDINGS: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
   LOCKSMITH_GATEWAY_BINDINGS_TOML: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
-  LOCKSMITH_GATEWAY_PG_LISTEN: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
-  LOCKSMITH_GATEWAY_PG_TLS_CERT: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
-  LOCKSMITH_GATEWAY_PG_TLS_KEY: "only with `LOCKSMITH_GATEWAY_ORG_MODE=fixed`, which the image does not use",
 };

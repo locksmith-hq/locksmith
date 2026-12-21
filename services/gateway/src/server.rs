@@ -11,8 +11,9 @@ use crate::bindings_publish;
 use crate::config::{self, Config, UnwrapConfig};
 use crate::decrypt::{ControlPlane, Unwrapper};
 use crate::org_app::{self, Shared};
-use crate::pg::{Connector, PgListener, PgListenerOptions, PgRelayUpstream, tls_acceptor};
-use crate::relay::Relay;
+use crate::pg::{
+    Connector, PgListener, PgListenerOptions, PgRelayUpstream, PgRelays, tls_acceptor,
+};
 use crate::ssm_env::SsmEnv;
 use crate::tenants::{self, TenantSettings, Tenants};
 use ls_envelope::{AwsCredentials, AwsKms, BaoToken, OpenBaoTransit, WrapKeyId};
@@ -394,6 +395,9 @@ pub async fn prepare_with(
             let tenants = Arc::new(
                 Tenants::new(shared, verifier, control_plane, TenantSettings::default()).await,
             );
+            if let Some(pg) = &config.pg_listen {
+                pg_task = Some(start_pg(pg, tenants.clone()).await?);
+            }
             (tenants::router(tenants), 0)
         }
         // One org and its bindings from the settings (self-hosted, on-premise).
@@ -404,10 +408,7 @@ pub async fn prepare_with(
             bindings_publish::spawn_publish(control_plane, bindings_publish::summaries(&bindings));
             let app = org_app::build(bindings, &shared).await;
             if let Some(pg) = &config.pg_listen {
-                match start_pg(pg, app.relay.clone()).await {
-                    Ok(task) => pg_task = Some(task),
-                    Err(_) => return Err(StartFailed),
-                }
+                pg_task = Some(start_pg(pg, app.relay.clone()).await?);
             }
             let router = app.router.clone();
             _fixed_app = Some(app);
@@ -521,11 +522,11 @@ pub async fn run_with_lookup_and(
     }
 }
 
-/// Postgres listener (D3), fixed-org only. TLS is required, so it does not start without a
+/// Postgres listener (D3). TLS is required, so it does not start without a
 /// certificate and key.
 async fn start_pg(
     pg: &config::PgListenConfig,
-    relay: Arc<Relay>,
+    relays: impl Into<PgRelays>,
 ) -> Result<tokio::task::JoinHandle<()>, StartFailed> {
     let cert = std::fs::read(&pg.cert_path).ok();
     let key = std::fs::read(&pg.key_path)
@@ -563,15 +564,10 @@ async fn start_pg(
     };
     let upstream = Arc::new(PgRelayUpstream::new(connector));
     let pg_listener = Arc::new(
-        PgListener::new(
-            relay.clone(),
-            tls,
-            upstream.clone(),
-            PgListenerOptions::default(),
-        )
-        .with_cancel_map(upstream.cancel_map()),
+        PgListener::new(relays, tls, upstream.clone(), PgListenerOptions::default())
+            .with_cancel_map(upstream.cancel_map()),
     );
-    tracing::info!(addr = %pg.addr, bindings = relay.bindings().pg.len(), "pg listener started");
+    tracing::info!(addr = %pg.addr, "pg listener started");
     Ok(tokio::spawn(async move {
         if let Err(e) = pg_listener.serve(listener).await {
             tracing::error!(error = %e, "pg listener stopped");

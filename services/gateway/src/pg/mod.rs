@@ -27,7 +27,7 @@ use crate::credential::CredentialHold;
 use crate::decrypt::BoxFuture;
 
 pub use client::{PgClient, PgClientError, PgClients, PgServer, SqlState};
-pub use listener::{PgListener, PgListenerOptions, TlsSetupError, tls_acceptor};
+pub use listener::{PgListener, PgListenerOptions, PgRelays, TlsSetupError, tls_acceptor};
 pub use upstream::{CancelMap, Connector, PgRelayUpstream};
 
 /// The client side of a session after TLS and authentication.

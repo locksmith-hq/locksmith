@@ -82,6 +82,18 @@ pub trait CredentialSource: Send + Sync {
         &'a self,
         request: CredentialRequest<'a>,
     ) -> BoxFuture<'a, Result<Option<Credential>, CredentialError>>;
+
+    /// The database `agent` means by `name`, asked when the org's bindings have none of that name.
+    /// `Ok(None)`: this source has none for this agent. The agent's grant on the binding's secret
+    /// and the address are checked afterwards, as for any binding, and private addresses only by
+    /// the install's internal hosts ([`InternalHosts`]): the binding cannot allow them itself.
+    fn database<'a>(
+        &'a self,
+        _agent: AgentIdentity,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PgBinding>, CredentialError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// What a source works with.

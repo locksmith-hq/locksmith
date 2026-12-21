@@ -63,7 +63,7 @@ pub struct Shared {
 /// One org's router and what it runs in the background.
 pub struct OrgApp {
     pub router: Router,
-    /// The relay, for the Postgres listener of a fixed-org gateway.
+    /// The relay, for the Postgres listener.
     pub relay: Arc<Relay>,
     /// Timers ([`UpkeepMode::Timer`]) and the one-off re-seal sweep; aborted when the app is dropped
     /// from the shared gateway.

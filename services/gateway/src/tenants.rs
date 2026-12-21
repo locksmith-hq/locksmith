@@ -24,7 +24,8 @@
 //!   expired goes to the closed app (`401`); a store that cannot answer is `503`
 //!   `short_lived_unavailable`, the relay's own answer. Without a shared store (one process),
 //!   every credential is unknown here.
-//! - Not served in this mode: the Postgres listener.
+//! - The Postgres listener routes each connection the same way, by the agent token that is its
+//!   password ([`Tenants::app_for_agent`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -38,7 +39,7 @@ use base64::Engine as _;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::auth::AgentAuth;
+use crate::auth::{AgentAuth, AuthError};
 use crate::config::Bindings;
 use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::org_app::{self, OrgApp, Shared};
@@ -78,6 +79,15 @@ impl BindingsSource for ControlPlane {
             Ok(bindings)
         })
     }
+}
+
+/// Why a connection has no org's app.
+#[derive(Debug)]
+pub enum NoApp {
+    /// The agent token did not verify.
+    Token(AuthError),
+    /// The org's bindings could not be read.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -207,6 +217,13 @@ impl Tenants {
         }
     }
 
+    /// The app of the org an agent token names, for a connection that is not an HTTP request.
+    /// The app verifies the token again, with the org's pause and revoked sessions.
+    pub async fn app_for_agent(&self, token: &str) -> Result<Arc<OrgApp>, NoApp> {
+        let agent = self.verifier.verify(token).await.map_err(NoApp::Token)?;
+        self.app(agent.org_id).await.ok_or(NoApp::Unavailable)
+    }
+
     /// The org a short-lived credential was issued in, from the shared store. `Err`: the store
     /// did not answer.
     async fn short_lived_org(&self, token: &str) -> Result<Option<Uuid>, ()> {
@@ -302,7 +319,7 @@ pub fn router(tenants: Arc<Tenants>) -> axum::Router {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::auth::testkit::StubJwks;
     use crate::config::Upkeep as UpkeepMode;
@@ -316,16 +333,16 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use zeroize::Zeroizing;
 
-    const ORG_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
-    const ORG_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b1);
-    const AGENT_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
+    pub(crate) const ORG_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
+    pub(crate) const ORG_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b1);
+    pub(crate) const AGENT_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
     const AGENT_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b2);
 
-    fn signer() -> AgentTokenSigner {
+    pub(crate) fn signer() -> AgentTokenSigner {
         AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()
     }
 
-    fn token(s: &AgentTokenSigner, org: Uuid, agent: Uuid) -> String {
+    pub(crate) fn token(s: &AgentTokenSigner, org: Uuid, agent: Uuid) -> String {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         s.sign(&AgentClaims {
             sub: agent,
@@ -338,7 +355,7 @@ mod tests {
         .unwrap()
     }
 
-    fn shared(cp: &str, jwks: Arc<StubJwks>) -> Shared {
+    pub(crate) fn shared(cp: &str, jwks: Arc<StubJwks>) -> Shared {
         let control_plane = Arc::new(
             ControlPlane::new(cp.parse().unwrap(), Uuid::nil(), "t".repeat(32).into()).unwrap(),
         );
@@ -369,7 +386,7 @@ mod tests {
         }
     }
 
-    fn bindings_json(org: Uuid) -> serde_json::Value {
+    pub(crate) fn bindings_json(org: Uuid) -> serde_json::Value {
         serde_json::json!({ "org_id": org })
     }
 

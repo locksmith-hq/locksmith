@@ -12,7 +12,8 @@ use sqlx_postgres::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::agents::{GrantMode, GrantScope, limits_from_row, optional_utc, scope_from_row};
+pub use super::agents::GrantMode;
+use super::agents::{GrantScope, limits_from_row, optional_utc, scope_from_row};
 use crate::db::sql;
 use crate::policy;
 use crate::problem::ApiError;

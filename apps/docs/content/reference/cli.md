@@ -52,7 +52,7 @@ nav: smith CLI
 | `smith http status / providers / ca` | The relay's state, the provider catalog, and the opt-in local CA for explicit-proxy mode. |
 | `smith git setup / status / teardown` | Route Git for private hosts through Locksmith. |
 | `smith gh -- <args>` | Run the GitHub CLI with a token only it sees; output is redacted. |
-| `smith db connect <name>` | A password-less local database endpoint, or the hosted gateway's Postgres listener with `--gateway`. |
+| `smith db connect <name>` | A password-less local database endpoint, or a database behind the gateway with `--gateway`. |
 | `smith aws creds / setup / credential-process / teardown` | Short-lived AWS credentials, and a keyless AWS CLI profile. |
 
 ## Gateway

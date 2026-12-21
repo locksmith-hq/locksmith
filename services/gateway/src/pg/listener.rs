@@ -11,7 +11,8 @@
 //! 3. `AuthenticationCleartextPassword`; the password message carries the agent token, verified
 //!    with [`crate::auth::AgentAuth`]. A bad token is `28P01`.
 //! 4. Check order (design decision 4): binding (`3D000`) → relay grant (`28000`) → address guard
-//!    (`28000`) → decrypt → [`PgUpstream::serve`]. Nothing before the decrypt fetches material or
+//!    (`28000`) → credential ([`crate::credential`]: the stored password, decrypted, unless a
+//!    source makes one) → [`PgUpstream::serve`]. Nothing before the credential fetches material or
 //!    calls the KMS, and nothing connects upstream before every check passed.
 //!
 //! Every refusal after the binding is known appends one `db.session.denied` event (policy
@@ -48,6 +49,7 @@ use super::{FORWARDED_PARAMETERS, PgSession, PgUpstream};
 use crate::audit::{AuditError, CloseReason, EventKind, Outcome, RelayEvent, SessionClose};
 use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
+use crate::credential::{self, Credential, CredentialError, CredentialRequest};
 use crate::decrypt::DecryptError;
 use crate::egress::{self, EgressError};
 use crate::grants::allows_unlimited_relay;
@@ -310,7 +312,10 @@ impl PgListener {
 
     /// One authorized session: `db.session.opened` before any upstream connect (no event, no
     /// session), the relay raced against the revocation watcher, then `db.session.closed`.
-    async fn run_session(&self, session: PgSession, mut client: Box<dyn super::ClientIo>) {
+    async fn run_session(&self, mut session: PgSession, mut client: Box<dyn super::ClientIo>) {
+        // Kept here, not by the upstream leg: the credential's source hears that the session is over
+        // only once both legs are gone.
+        let _hold = session.hold.take();
         let agent = session.agent;
         let (agent_id, secret_id, version) = (
             agent.agent_id,
@@ -318,7 +323,7 @@ impl PgListener {
             session.binding.version,
         );
         let (host, port) = (session.binding.host.clone(), session.binding.port);
-        let (expires_at, stats) = (session.token_expires_at, session.stats.clone());
+        let (expires_at, stats) = (session.expires_at, session.stats.clone());
         let event = |kind, attempt_id| RelayEvent {
             kind,
             agent_id,
@@ -384,7 +389,7 @@ impl PgListener {
         tracing::warn!(agent.id = %agent_id, "pg: db.session.closed event not recorded");
     }
 
-    /// Returns when the session must end: the token expired, the org's agents were paused or
+    /// Returns when the session must end: the token or the credential expired, the org's agents were paused or
     /// this session revoked (T8), or the grant is gone (or could not be read for three checks in
     /// a row). Dropping the relay future closes both legs. Each check also reports the session
     /// live for the console.
@@ -574,19 +579,30 @@ impl PgListener {
                 return Err(UNREACHABLE);
             }
         };
-        let password = match relay
-            .decryptor()
-            .decrypt(binding.secret_id, binding.version)
-            .await
-        {
-            Ok(v) => v,
+        let request = CredentialRequest {
+            agent,
+            binding,
+            addrs: &addrs,
+        };
+        let made = credential::credential(relay.credentials(), relay.decryptor(), request).await;
+        let Credential {
+            user,
+            password,
+            expires_at,
+            hold,
+        } = match made {
+            Ok(c) => c,
             Err(e) => {
-                let why = match e {
-                    DecryptError::Material(_) => Outcome::MaterialError,
-                    DecryptError::Unwrap(_) | DecryptError::Open => Outcome::DecryptFailed,
+                let (why, answer) = match e {
+                    CredentialError::Stored(DecryptError::Material(_))
+                    | CredentialError::Unavailable => (Outcome::MaterialError, UNREACHABLE),
+                    CredentialError::Stored(DecryptError::Unwrap(_) | DecryptError::Open) => {
+                        (Outcome::DecryptFailed, UNREACHABLE)
+                    }
+                    CredentialError::Refused => (Outcome::Denied, NOT_PERMITTED),
                 };
                 self.deny(agent, binding, why).await;
-                return Err(UNREACHABLE);
+                return Err(answer);
             }
         };
         Ok(PgSession {
@@ -594,8 +610,10 @@ impl PgListener {
             binding: binding.clone(),
             addrs,
             client_parameters,
+            user,
             password,
-            token_expires_at: token_exp,
+            expires_at: expires_at.map_or(token_exp, |end| end.min(token_exp)),
+            hold,
             stats: Arc::default(),
         })
     }

@@ -22,6 +22,7 @@ use crate::audit::{MemoryAudit, RelayEvent};
 use crate::auth::testkit::StubJwks;
 use crate::auth::{AgentAuth, JwksSettings};
 use crate::config::{Bindings, PgTls};
+use crate::credential::{Credential, CredentialHold, CredentialRequest, CredentialSource};
 use crate::decrypt::testkit::{FakeKms, FakeMaterial, seal};
 use crate::decrypt::{BoxFuture, CacheSettings, Decryptor, DekCache};
 use crate::egress::testkit::StubResolver;
@@ -82,6 +83,7 @@ struct RecordingUpstream {
     calls: AtomicUsize,
     /// Whether the password handed over was the stored one (never the value itself).
     password_matched: Mutex<Option<bool>>,
+    user: Mutex<Option<String>>,
     params: Mutex<Option<BTreeMap<String, String>>>,
     addrs: Mutex<Vec<std::net::SocketAddr>>,
     /// Keep the session open (counting bytes) until the client leaves or the listener drops it.
@@ -93,6 +95,7 @@ impl PgUpstream for RecordingUpstream {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             *self.password_matched.lock().unwrap() = Some(session.password.expose() == PASSWORD);
+            *self.user.lock().unwrap() = Some(session.user.clone());
             *self.params.lock().unwrap() = Some(session.client_parameters.clone());
             *self.addrs.lock().unwrap() = session.addrs.clone();
             let _ = write_message(&mut client, &Authentication::Ok).await;
@@ -143,6 +146,17 @@ impl Harness {
         watch_interval: Duration,
         audit: MemoryAudit,
         hold: bool,
+    ) -> Self {
+        Self::start_sourced(tweak, handshake, watch_interval, audit, hold, None).await
+    }
+
+    async fn start_sourced(
+        tweak: impl FnOnce(&mut StubGrants),
+        handshake: Duration,
+        watch_interval: Duration,
+        audit: MemoryAudit,
+        hold: bool,
+        source: Option<Arc<dyn CredentialSource>>,
     ) -> Self {
         let sealed = seal(ORG, APP, 1, PASSWORD);
         let dek = sealed.dek;
@@ -199,7 +213,7 @@ impl Harness {
             mcp_upstreams: Vec::new(),
         };
         let audit = Arc::new(audit);
-        let relay = Arc::new(Relay::new(
+        let relay = Relay::new(
             auth,
             grants.clone(),
             bindings,
@@ -207,7 +221,11 @@ impl Harness {
             resolver.clone(),
             audit.clone(),
             RelayOptions::default(),
-        ));
+        );
+        let relay = Arc::new(match source {
+            Some(s) => relay.with_credentials(s),
+            None => relay,
+        });
 
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let tls = tls_acceptor(
@@ -797,4 +815,173 @@ async fn pg_revoke_expired_agent_token_closes_the_session() {
         closed(&events[1]).reason,
         crate::audit::CloseReason::Expired
     );
+}
+
+/// What the test source answers for the binding `app`.
+#[derive(Clone, Copy)]
+enum Makes {
+    /// A login that ends after this many seconds.
+    Login(i64),
+    Refused,
+    Unavailable,
+}
+
+/// Answers for the binding `app` only, and counts the sessions that ended.
+struct TestSource {
+    makes: Makes,
+    asked: AtomicUsize,
+    ended: Arc<AtomicUsize>,
+}
+
+impl TestSource {
+    fn new(makes: Makes) -> Arc<Self> {
+        Arc::new(Self {
+            makes,
+            asked: AtomicUsize::new(0),
+            ended: Arc::default(),
+        })
+    }
+
+    async fn wait_ended(&self) {
+        for _ in 0..200 {
+            if self.ended.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(self.ended.load(Ordering::SeqCst), 1, "told once");
+    }
+}
+
+impl CredentialSource for TestSource {
+    fn get<'a>(
+        &'a self,
+        r: CredentialRequest<'a>,
+    ) -> BoxFuture<'a, Result<Option<Credential>, CredentialError>> {
+        Box::pin(async move {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(r.agent.agent_id, AGENT);
+            assert!(!r.addrs.is_empty(), "the guarded addresses");
+            if r.binding.name != "app" {
+                return Ok(None);
+            }
+            match self.makes {
+                Makes::Login(seconds) => {
+                    let ended = self.ended.clone();
+                    Ok(Some(Credential {
+                        user: "ls_made".to_owned(),
+                        password: ls_envelope::SecretBytes::new(b"made-password".to_vec()),
+                        expires_at: Some(
+                            time::OffsetDateTime::now_utc().unix_timestamp() + seconds,
+                        ),
+                        hold: Some(CredentialHold::new(move || {
+                            ended.fetch_add(1, Ordering::SeqCst);
+                        })),
+                    }))
+                }
+                Makes::Refused => Err(CredentialError::Refused),
+                Makes::Unavailable => Err(CredentialError::Unavailable),
+            }
+        })
+    }
+}
+
+fn ledger_down() -> MemoryAudit {
+    MemoryAudit {
+        fail: true,
+        ..MemoryAudit::default()
+    }
+}
+
+async fn sourced(source: &Arc<TestSource>, audit: MemoryAudit) -> Harness {
+    Harness::start_sourced(
+        |_| {},
+        Duration::from_secs(5),
+        Duration::from_millis(100),
+        audit,
+        true,
+        Some(source.clone()),
+    )
+    .await
+}
+
+/// A source's login is used in place of the stored secret, which is never read, and the source is
+/// told when the client leaves.
+#[tokio::test]
+async fn pg_source_login_is_used_and_released_when_the_client_leaves() {
+    let source = TestSource::new(Makes::Login(600));
+    let h = sourced(&source, MemoryAudit::default()).await;
+    let s = open_session(&h, &h.valid_token()).await;
+    assert_eq!(h.upstream.user.lock().unwrap().as_deref(), Some("ls_made"));
+    assert_eq!(*h.upstream.password_matched.lock().unwrap(), Some(false));
+    assert_eq!(h.material.fetches.load(Ordering::SeqCst), 0);
+    assert_eq!(h.kms.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(source.ended.load(Ordering::SeqCst), 0, "still in use");
+    drop(s);
+    source.wait_ended().await;
+}
+
+/// The session ends when the login does, though the agent token is still good.
+#[tokio::test]
+async fn pg_source_login_that_expires_closes_the_session() {
+    let source = TestSource::new(Makes::Login(1));
+    let h = sourced(&source, MemoryAudit::default()).await;
+    let mut s = open_session(&h, &h.valid_token()).await;
+    let mut buf = [0u8; 8];
+    let n = tokio::time::timeout(Duration::from_secs(8), s.read(&mut buf))
+        .await
+        .expect("the gateway closed the connection")
+        .unwrap_or(0);
+    assert_eq!(n, 0, "closed");
+    let events = h.wait_events(2).await;
+    assert_eq!(
+        closed(&events[1]).reason,
+        crate::audit::CloseReason::Expired
+    );
+    source.wait_ended().await;
+}
+
+/// A login made for a session the ledger could not record is released too.
+#[tokio::test]
+async fn pg_source_login_is_released_when_the_session_never_starts() {
+    let source = TestSource::new(Makes::Login(600));
+    let h = sourced(&source, ledger_down()).await;
+    let msgs = h.login("app", &h.valid_token()).await;
+    assert_eq!(sqlstate_of(&msgs), "08001");
+    assert_eq!(h.upstream.calls.load(Ordering::SeqCst), 0);
+    source.wait_ended().await;
+}
+
+/// A refusal reads as "not permitted", a failure as "unavailable"; both are recorded, and neither
+/// falls back to the stored secret.
+#[tokio::test]
+async fn pg_source_refusal_and_failure_are_recorded_without_the_stored_secret() {
+    for (makes, code, outcome) in [
+        (Makes::Refused, "28000", Outcome::Denied),
+        (Makes::Unavailable, "08001", Outcome::MaterialError),
+    ] {
+        let source = TestSource::new(makes);
+        let h = sourced(&source, MemoryAudit::default()).await;
+        let msgs = h.login("app", &h.valid_token()).await;
+        assert_eq!(sqlstate_of(&msgs), code);
+        assert_eq!(h.denied(), [(outcome, APP)]);
+        h.assert_untouched();
+    }
+}
+
+/// A source is asked only after the grant and the address passed, and a binding it does not know
+/// uses the stored secret.
+#[tokio::test]
+async fn pg_source_is_asked_last_and_leaves_other_bindings_to_the_stored_secret() {
+    let source = TestSource::new(Makes::Login(600));
+    let h = sourced(&source, MemoryAudit::default()).await;
+    for database in ["nogrant", "internal", "nowhere"] {
+        h.login(database, &h.valid_token()).await;
+    }
+    assert_eq!(source.asked.load(Ordering::SeqCst), 0);
+    h.assert_untouched();
+    let msgs = h.login("nomaterial", &h.valid_token()).await;
+    assert_eq!(sqlstate_of(&msgs), "08001");
+    assert_eq!(source.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(h.material.fetches.load(Ordering::SeqCst), 1);
 }

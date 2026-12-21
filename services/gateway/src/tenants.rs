@@ -365,6 +365,7 @@ mod tests {
             first_use_pins: true,
             internal_hosts: Default::default(),
             short_lived_backend: None,
+            credentials: None,
         }
     }
 

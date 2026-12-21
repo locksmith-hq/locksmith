@@ -132,6 +132,8 @@ pub struct Relay {
     grants: Arc<dyn GrantSource>,
     bindings: Bindings,
     decryptor: Decryptor,
+    /// Credentials made when they are used ([`crate::credential`]); `None`: stored secrets only.
+    credentials: Option<Arc<dyn crate::credential::CredentialSource>>,
     resolver: Arc<dyn Resolver>,
     audit: Arc<dyn AuditSink>,
     options: RelayOptions,
@@ -174,6 +176,7 @@ impl Relay {
             grants,
             bindings,
             decryptor,
+            credentials: None,
             resolver,
             audit,
             options,
@@ -305,6 +308,19 @@ impl Relay {
 
     pub(crate) fn audit(&self) -> &dyn AuditSink {
         self.audit.as_ref()
+    }
+
+    /// Ask `source` for a session's credential before the stored secret ([`crate::credential`]).
+    pub fn with_credentials(
+        mut self,
+        source: Arc<dyn crate::credential::CredentialSource>,
+    ) -> Self {
+        self.credentials = Some(source);
+        self
+    }
+
+    pub(crate) fn credentials(&self) -> Option<&dyn crate::credential::CredentialSource> {
+        self.credentials.as_deref()
     }
 
     pub(crate) fn decryptor(&self) -> &Decryptor {

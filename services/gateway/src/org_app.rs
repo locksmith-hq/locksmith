@@ -56,6 +56,8 @@ pub struct Shared {
     /// The short-lived credential store every instance shares
     /// ([`crate::short_lived_redis`]); `None`: each org's store is this process's memory.
     pub short_lived_backend: Option<Arc<dyn crate::short_lived::TokenBackend>>,
+    /// Credentials made when they are used ([`crate::credential`]); `None`: stored secrets only.
+    pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
 }
 
 /// One org's router and what it runs in the background.
@@ -139,6 +141,10 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
             control_plane.clone(),
             &bindings.mcp_upstreams,
         ));
+    let credentials = shared
+        .credentials
+        .as_ref()
+        .map(|s| s.for_org(control_plane.clone(), decryptor.clone()));
     let audit = Arc::new(HttpAudit::new(control_plane));
     let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
         .with_settings_source(tool_settings)
@@ -172,6 +178,9 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
             None => store,
         }
     });
+    if let Some(source) = credentials {
+        relay = relay.with_credentials(source);
+    }
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);
     }

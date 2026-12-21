@@ -18,6 +18,7 @@ pub mod aws_sign;
 pub mod bindings_publish;
 pub mod client_meta;
 pub mod config;
+pub mod credential;
 pub mod decrypt;
 pub mod delivery;
 pub mod egress;

@@ -24,6 +24,7 @@ use std::sync::Arc;
 use crate::keys;
 use crate::self_hosted::{Lookup, Mode};
 use ls_control_plane::app::AppState;
+use ls_gateway::server::Extensions;
 
 /// The default readiness URL of `locksmith serve api`.
 pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/readyz";
@@ -150,17 +151,21 @@ fn settings() -> Result<Lookup, ExitCode> {
     }
 }
 
-async fn serve(part: Part, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
+async fn serve(
+    part: Part,
+    build: impl FnOnce(AppState) -> axum::Router,
+    gateway: Extensions,
+) -> ExitCode {
     let lookup = match settings() {
         Ok(l) => l,
         Err(code) => return code,
     };
     match part {
-        Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build).await,
-        Part::All => crate::self_hosted::serve(Mode::All, lookup, build).await,
+        Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build, gateway).await,
+        Part::All => crate::self_hosted::serve(Mode::All, lookup, build, gateway).await,
         Part::Gateway => {
             let lookup = crate::self_hosted::gateway_defaults(lookup);
-            ls_gateway::server::run_with_lookup(move |k| lookup(k)).await
+            ls_gateway::server::run_with_lookup_and(move |k| lookup(k), gateway).await
         }
     }
 }
@@ -173,8 +178,17 @@ pub async fn run(command: Command) -> ExitCode {
 /// [`run`], with `build` turning the API's state into its router: the seam a private build of the same
 /// `locksmith` command uses to pass its own implementation (AGENTS.md, "Open and paid").
 pub async fn run_with(command: Command, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
+    run_extended(command, build, Extensions::default()).await
+}
+
+/// [`run_with`], with what a private build adds to the gateway ([`Extensions`]).
+pub async fn run_extended(
+    command: Command,
+    build: impl FnOnce(AppState) -> axum::Router,
+    gateway: Extensions,
+) -> ExitCode {
     match command {
-        Command::Serve(part) => serve(part, build).await,
+        Command::Serve(part) => serve(part, build, gateway).await,
         Command::Migrate => migrate().await,
         Command::SignInRulesReset => sign_in_rules_reset().await,
         Command::PasswordResetLink(email) => password_reset_link(&email).await,

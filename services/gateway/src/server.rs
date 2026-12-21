@@ -96,8 +96,23 @@ pub fn config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Con
     })
 }
 
+/// What a private build adds to the gateway. The default adds nothing.
+#[derive(Clone, Default)]
+pub struct Extensions {
+    /// Credentials made when they are used ([`crate::credential`]).
+    pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
+}
+
 /// Build the gateway from its configuration and bind its listener. Telemetry must already be up.
-pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
+pub async fn prepare(config: Config) -> Result<Prepared, StartFailed> {
+    prepare_with(config, Extensions::default()).await
+}
+
+/// As [`prepare`], with a private build's [`Extensions`].
+pub async fn prepare_with(
+    mut config: Config,
+    extensions: Extensions,
+) -> Result<Prepared, StartFailed> {
     let rate_limits = config.rate_limits;
     // The gateway has no database (AR-3): material, grants, audit and sessions all go through the
     // control plane's internal API. It is ready while it serves.
@@ -251,6 +266,7 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
                 }
             },
         },
+        credentials: extensions.credentials,
     };
     if !shared.internal_hosts.is_empty() {
         tracing::info!(
@@ -408,6 +424,11 @@ pub async fn prepare(mut config: Config) -> Result<Prepared, StartFailed> {
 /// The whole `locksmith-gateway` process: settings (SSM, then the environment), telemetry, the
 /// gateway, and a graceful shutdown on Ctrl-C or SIGTERM.
 pub async fn run() -> ExitCode {
+    run_with(Extensions::default()).await
+}
+
+/// As [`run`], with a private build's [`Extensions`].
+pub async fn run_with(extensions: Extensions) -> ExitCode {
     // Settings that live in SSM (Lambda): read once, before the configuration loads.
     let ssm = match SsmEnv::load_from_env().await {
         Ok(v) => v,
@@ -420,12 +441,24 @@ pub async fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    run_with_lookup(move |k| ssm.get(k).or_else(|| std::env::var(k).ok())).await
+    run_with_lookup_and(
+        move |k| ssm.get(k).or_else(|| std::env::var(k).ok()),
+        extensions,
+    )
+    .await
 }
 
 /// As [`run`], with every setting answered by `lookup` (no SSM step): the self-hosted
 /// `locksmith serve gateway`, whose keys are made on first start.
 pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCode {
+    run_with_lookup_and(lookup, Extensions::default()).await
+}
+
+/// As [`run_with_lookup`], with a private build's [`Extensions`].
+pub async fn run_with_lookup_and(
+    lookup: impl Fn(&str) -> Option<String>,
+    extensions: Extensions,
+) -> ExitCode {
     let config = match Config::from_lookup(lookup, |path| std::fs::read_to_string(path).ok()) {
         Ok(c) => c,
         Err(e) => {
@@ -450,7 +483,7 @@ pub async fn run_with_lookup(lookup: impl Fn(&str) -> Option<String>) -> ExitCod
         Ok(t) => t,
         Err(_) => return ExitCode::FAILURE,
     };
-    let served = match prepare(config).await {
+    let served = match prepare_with(config, extensions).await {
         Ok(p) => p.serve(ls_service::shutdown::signal()).await,
         Err(StartFailed) => {
             let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;

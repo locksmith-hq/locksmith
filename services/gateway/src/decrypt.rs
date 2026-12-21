@@ -586,7 +586,9 @@ impl std::fmt::Display for DecryptError {
 
 impl std::error::Error for DecryptError {}
 
-/// Fetch, unwrap (through the cache) and open one secret version for the gateway's org.
+/// Fetch, unwrap (through the cache) and open one secret version for the gateway's org. A clone shares
+/// the cache.
+#[derive(Clone)]
 pub struct Decryptor {
     org_id: Uuid,
     material: Arc<dyn MaterialSource>,

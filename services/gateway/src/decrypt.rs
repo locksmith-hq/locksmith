@@ -269,7 +269,8 @@ impl ControlPlane {
     /// `POST` a JSON body to an `/internal/v1` path with the service token and the org header.
     /// Returns the status and the body read up to `max` bytes; `Err` only when no answer
     /// arrived. Callers map the status; no error carries a response body.
-    pub(crate) async fn internal_post_json(
+    /// Public for a build's own [`crate::credential::CredentialSource`].
+    pub async fn internal_post_json(
         &self,
         path: &str,
         body: Vec<u8>,

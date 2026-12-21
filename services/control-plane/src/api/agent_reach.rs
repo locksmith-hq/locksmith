@@ -32,6 +32,52 @@ pub struct Reached {
     pub limits: Option<ls_agent_token::limits::Limits>,
 }
 
+/// An agent's use of one secret through the gateway, now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayUse {
+    /// When its longest-running grant ends; `None`: it has no end.
+    pub expires_at: Option<OffsetDateTime>,
+    /// The grant or the agent has rules on its calls. A way of using a secret that cannot check them must refuse.
+    pub limited: bool,
+}
+
+/// Whether the agent may use `secret_id` through the gateway now, by the same grants the gateway reads: for a build
+/// that decides on the server before it makes a credential. `None`: it may not.
+pub async fn relay_use(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    secret_id: Uuid,
+) -> Result<Option<RelayUse>, ApiError> {
+    let held: Vec<Reached> = reached(&mut *c, source, org_id, agent_id)
+        .await?
+        .into_iter()
+        .filter(|g| g.secret_id == secret_id && g.mode == GrantMode::Relay)
+        .collect();
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let agent_limited: bool = sql::query_scalar(
+        "SELECT coalesce(jsonb_array_length(limits -> 'rules') > 0, false) FROM agents WHERE id = $1",
+    )
+    .bind(agent_id)
+    .fetch_one(c)
+    .await?;
+    Ok(Some(RelayUse {
+        // `None` (no end) outlasts every date.
+        expires_at: held
+            .iter()
+            .map(|g| g.expires_at)
+            .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
+            .flatten(),
+        limited: agent_limited
+            || held
+                .iter()
+                .any(|g| g.limits.as_ref().is_some_and(|l| !l.rules.is_empty())),
+    }))
+}
+
 /// The agent's unexpired uses, one per secret and mode, ordered by grant then secret. Runs in the caller's tenant
 /// transaction.
 pub async fn reached(

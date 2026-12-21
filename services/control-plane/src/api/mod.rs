@@ -13,7 +13,7 @@ mod account_log;
 pub(crate) mod agent_approvals;
 mod agent_control;
 mod agent_profiles;
-mod agent_reach;
+pub mod agent_reach;
 mod agent_sessions;
 pub(crate) mod agent_sign_in;
 pub(crate) mod agents;

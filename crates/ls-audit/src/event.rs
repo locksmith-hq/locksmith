@@ -450,6 +450,19 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// A dynamic secret (one whose credential is made when it is used) was set up, changed or deleted. Targets the
+    /// secret and records `project_id` and `environment_id`; never the connection it uses.
+    pub const DYNAMIC_SECRET_CREATED: Code = Code::new("dynamic_secret.created");
+    pub const DYNAMIC_SECRET_CHANGED: Code = Code::new("dynamic_secret.changed");
+    pub const DYNAMIC_SECRET_DELETED: Code = Code::new("dynamic_secret.deleted");
+    /// A dynamic secret's credential was made for an agent. The actor is the agent; targets the secret and records
+    /// `lease_id`, `session_id` and `expires_at`. Never the credential.
+    pub const LEASE_STARTED: Code = Code::new("lease.started");
+    /// That credential is confirmed removed: `lease_id` and `reason` (why it ended).
+    pub const LEASE_ENDED: Code = Code::new("lease.ended");
+    /// That credential could not be removed after several tries, and removing it is still tried: `lease_id` and
+    /// `reason` (a short error code).
+    pub const LEASE_CLEANUP_FAILED: Code = Code::new("lease.cleanup_failed");
     /// Diagnostics: an owner or admin exported operational logs from the Diagnostics page or the export API.
     /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
     /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
@@ -627,6 +640,12 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        DYNAMIC_SECRET_CREATED,
+        DYNAMIC_SECRET_CHANGED,
+        DYNAMIC_SECRET_DELETED,
+        LEASE_STARTED,
+        LEASE_ENDED,
+        LEASE_CLEANUP_FAILED,
         DIAGNOSTICS_LOGS_EXPORTED,
         DIAGNOSTICS_LOGS_VIEWED,
     ];
@@ -668,6 +687,8 @@ pub mod attr {
     pub const RESTORE_AT: Code = Code::new("restore_at");
     /// The restore a change belongs to, so Activity groups its events.
     pub const RESTORE_ID: Code = Code::new("restore_id");
+    /// One use of a dynamic secret, from making its credential to removing it.
+    pub const LEASE_ID: Code = Code::new("lease_id");
     /// How many changes a restore makes, or would make.
     pub const CHANGES: Code = Code::new("changes");
     pub const MODE: Code = Code::new("mode");
@@ -921,6 +942,7 @@ pub mod attr {
         COPIED_FROM,
         RESTORE_AT,
         RESTORE_ID,
+        LEASE_ID,
         CHANGES,
         EFFECT,
         RISK,

@@ -205,6 +205,12 @@ const KIND_LABEL: Record<string, string> = {
   "audit_stream.failing": "Audit stream failing",
   "audit_stream.paused": "Audit stream paused",
   "audit_stream.recovered": "Audit stream working again",
+  "dynamic_secret.created": "Dynamic secret added",
+  "dynamic_secret.changed": "Dynamic secret changed",
+  "dynamic_secret.deleted": "Dynamic secret deleted",
+  "lease.started": "Dynamic secret lease started",
+  "lease.ended": "Dynamic secret lease ended",
+  "lease.cleanup_failed": "Dynamic secret lease cleanup failed",
   "diagnostics.logs_exported": "Logs exported",
   "diagnostics.logs_viewed": "Logs viewed",
 };
@@ -214,10 +220,10 @@ const KIND_LABEL: Record<string, string> = {
  * `relay.`. Which area a code is in is the server's call (`category`); these groups only narrow inside one.
  */
 const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
-  ["Secret changes", ["secret.*"], "secrets"],
+  ["Secret changes", ["secret.*", "dynamic_secret.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
   ["Share links", ["share.*"], "secrets"],
-  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*"], "gateway"],
+  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "lease.*"], "gateway"],
   ["MCP servers and tool calls", ["mcp.*"], "gateway"],
   ["Grants", ["grant.*"], "gateway"],
   ["Agents", ["agent.*", "agents.*", "member.agents_blocked", "member.agents_unblocked"], "gateway"],

@@ -806,6 +806,24 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
         async |uri: String, body: Value| call(&f.app, "PUT", &uri, Some(f.a.org), Some(body)).await;
     let agent_uri = format!("/v1/agents/{agent}/limits");
     let grant_uri = format!("/v1/agents/{agent}/grants/{grant}/limits");
+    // What a build that decides on the server sees: the same grants, and whether rules apply.
+    let relay_use = async |secret: Uuid| {
+        let mut c = f.pg.admin().await;
+        ls_control_plane::api::agent_reach::relay_use(
+            &mut c,
+            std::sync::Arc::new(ls_control_plane::project_access::OpenAccess),
+            f.a.org,
+            agent,
+            secret,
+        )
+        .await
+        .unwrap()
+    };
+    let used = relay_use(f.a.secret).await.expect("a grant");
+    assert!(!used.limited);
+    // An agent identity's grant ends by itself (GP-7).
+    assert!(used.expires_at.is_some());
+    assert_eq!(relay_use(f.b.secret).await, None);
     let only_get = json!({"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]});
     let approve_refunds = json!({"v": 1, "rules": [
         {"methods": ["POST"], "paths": ["/v1/refunds*"], "effect": "approve"},
@@ -826,6 +844,7 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     let r = put(agent_uri.clone(), json!({ "limits": only_get })).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body["limits"], only_get);
+    assert!(relay_use(f.a.secret).await.unwrap().limited);
     let r = put(grant_uri.clone(), json!({ "limits": approve_refunds })).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body["limits"], approve_refunds);
@@ -861,6 +880,7 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     )
     .await;
     assert_eq!(lookup.body["items"][0]["limits"], json!([approve_refunds]));
+    assert!(relay_use(f.a.secret).await.unwrap().limited);
     let mut c = f.pg.admin().await;
     let kinds: Vec<String> = sql::query_scalar(
         "SELECT kind FROM audit_events WHERE org_id = $1 AND kind IN ('agent.limited', 'grant.limited') ORDER BY seq",

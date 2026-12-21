@@ -141,10 +141,13 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
             control_plane.clone(),
             &bindings.mcp_upstreams,
         ));
-    let credentials = shared
-        .credentials
-        .as_ref()
-        .map(|s| s.for_org(control_plane.clone(), decryptor.clone()));
+    let credentials = shared.credentials.as_ref().map(|s| {
+        s.for_org(crate::credential::SourceParts {
+            control_plane: control_plane.clone(),
+            decryptor: decryptor.clone(),
+            internal_hosts: shared.internal_hosts.clone(),
+        })
+    });
     let audit = Arc::new(HttpAudit::new(control_plane));
     let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
         .with_settings_source(tool_settings)

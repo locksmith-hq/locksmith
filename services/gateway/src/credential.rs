@@ -17,6 +17,7 @@ use ls_envelope::SecretBytes;
 use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
 use crate::decrypt::{BoxFuture, ControlPlane, DecryptError, Decryptor};
+use crate::internal_hosts::InternalHosts;
 
 /// One authorized session that needs a credential.
 pub struct CredentialRequest<'a> {
@@ -83,15 +84,21 @@ pub trait CredentialSource: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Credential>, CredentialError>>;
 }
 
+/// What a source works with.
+pub struct SourceParts {
+    /// The org's own control-plane client.
+    pub control_plane: Arc<ControlPlane>,
+    /// The org's own decryptor.
+    pub decryptor: Decryptor,
+    /// The internal hosts this install may reach, for a source that connects on its own
+    /// ([`crate::pg::PgClients`]).
+    pub internal_hosts: Arc<InternalHosts>,
+}
+
 /// Builds each org's [`CredentialSource`] when the org's app is built, so no state is shared
 /// between orgs.
 pub trait CredentialSources: Send + Sync {
-    /// `control_plane` and `decryptor` are the org's own.
-    fn for_org(
-        &self,
-        control_plane: Arc<ControlPlane>,
-        decryptor: Decryptor,
-    ) -> Arc<dyn CredentialSource>;
+    fn for_org(&self, parts: SourceParts) -> Arc<dyn CredentialSource>;
 }
 
 /// The credential for a session: `source`'s when it answers for the binding, else the stored secret.

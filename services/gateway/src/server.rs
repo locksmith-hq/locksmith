@@ -101,6 +101,18 @@ pub fn config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Con
 pub struct Extensions {
     /// Credentials made when they are used ([`crate::credential`]).
     pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
+    /// Internal routes of the build's own, next to the gateway's (`/internal/v1/...`). Each admits a call itself, with
+    /// [`ControlPlane::admit_internal`].
+    pub routes: Option<Arc<dyn Fn(RouteParts) -> axum::Router + Send + Sync>>,
+}
+
+/// What a private build's routes work with.
+pub struct RouteParts {
+    pub control_plane: Arc<ControlPlane>,
+    pub unwrapper: Arc<dyn Unwrapper>,
+    /// A fixed-org gateway serves only its own org; the shared gateway serves every org.
+    pub fixed_org: Option<uuid::Uuid>,
+    pub internal_hosts: Arc<crate::internal_hosts::InternalHosts>,
 }
 
 /// Build the gateway from its configuration and bind its listener. Telemetry must already be up.
@@ -364,6 +376,14 @@ pub async fn prepare_with(
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
         local_test_upstream: false,
     });
+    let added = extensions.routes.map_or_else(axum::Router::new, |routes| {
+        routes(RouteParts {
+            control_plane: control_plane.clone(),
+            unwrapper: shared.unwrapper.clone(),
+            fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+            internal_hosts: shared.internal_hosts.clone(),
+        })
+    });
     let mut pg_task = None;
     let mut _fixed_app = None;
     let (router, binding_count) = match config.bindings {
@@ -413,7 +433,8 @@ pub async fn prepare_with(
                 .merge(deliveries)
                 .merge(mcp_checks)
                 .merge(oauth)
-                .merge(github_app_setup),
+                .merge(github_app_setup)
+                .merge(added),
             rate_limits,
         ),
         pg_task,

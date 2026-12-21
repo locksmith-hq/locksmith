@@ -46,9 +46,19 @@ impl Delivered {
 
 pub type DeliverFuture<'a> = Pin<Box<dyn Future<Output = Delivered> + Send + 'a>>;
 
+/// The gateway's status and body, or `None` when it did not answer in time.
+pub type CallFuture<'a> = Pin<Box<dyn Future<Output = Option<(u16, Vec<u8>)>> + Send + 'a>>;
+
 /// Sends one body through the gateway.
 pub trait Deliverer: Send + Sync {
     fn deliver(&self, d: Delivery) -> DeliverFuture<'_>;
+
+    /// `POST /internal/v1/{path}` for `org_id`: for a route that a private build added to its gateway. The gateway
+    /// reads what the call is about back from this API, so the call only names it.
+    fn call<'a>(&'a self, org_id: Uuid, path: &'a [&'a str], within: Duration) -> CallFuture<'a> {
+        let _ = (org_id, path, within);
+        Box::pin(async { None })
+    }
 }
 
 #[derive(Deserialize)]
@@ -107,15 +117,13 @@ impl GatewayDeliverer {
         })
     }
 
-    fn url(&self, delivery_id: Uuid) -> Option<Url> {
+    fn url(&self, path: &[&str]) -> Option<Url> {
         let mut url = self.base.clone();
-        url.path_segments_mut().ok()?.pop_if_empty().extend([
-            "internal",
-            "v1",
-            "deliveries",
-            &delivery_id.to_string(),
-            "send",
-        ]);
+        url.path_segments_mut()
+            .ok()?
+            .pop_if_empty()
+            .extend(["internal", "v1"])
+            .extend(path);
         Some(url)
     }
 }
@@ -124,7 +132,8 @@ impl Deliverer for GatewayDeliverer {
     fn deliver(&self, d: Delivery) -> DeliverFuture<'_> {
         Box::pin(async move {
             let unavailable = || Delivered::Failed("gateway_unavailable".into());
-            let Some(url) = self.url(d.delivery_id) else {
+            let id = d.delivery_id.to_string();
+            let Some(url) = self.url(&["deliveries", &id, "send"]) else {
                 return unavailable();
             };
             let mut call = self
@@ -142,20 +151,41 @@ impl Deliverer for GatewayDeliverer {
             if resp.status() != StatusCode::OK {
                 return unavailable();
             }
-            let mut body = Vec::new();
-            loop {
-                match resp.chunk().await {
-                    Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_ANSWER => {
-                        body.extend_from_slice(&chunk)
-                    }
-                    Ok(Some(_)) => return Delivered::Failed("gateway_malformed".into()),
-                    Ok(None) => break,
-                    Err(_) => return unavailable(),
-                }
+            match read(&mut resp).await {
+                Ok(Some(body)) => parse(&body, d.delivery_id),
+                Ok(None) => Delivered::Failed("gateway_malformed".into()),
+                Err(_) => unavailable(),
             }
-            parse(&body, d.delivery_id)
         })
     }
+
+    fn call<'a>(&'a self, org_id: Uuid, path: &'a [&'a str], within: Duration) -> CallFuture<'a> {
+        Box::pin(async move {
+            let mut resp = self
+                .client
+                .post(self.url(path)?)
+                .timeout(within)
+                .bearer_auth(self.token.expose_secret())
+                .header(ORG_HEADER, org_id.to_string())
+                .send()
+                .await
+                .ok()?;
+            let body = read(&mut resp).await.ok()??;
+            Some((resp.status().as_u16(), body))
+        })
+    }
+}
+
+/// The answer's body, or `None` when it is longer than any answer of ours.
+async fn read(resp: &mut reqwest::Response) -> reqwest::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
 }
 
 #[cfg(test)]
@@ -188,11 +218,36 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_call_carries_the_token_and_the_org() {
+        use wiremock::matchers::{header, method, path};
+        let gateway = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/internal/v1/things/a%2Fb/run"))
+            .and(header("authorization", "Bearer t"))
+            .and(header(ORG_HEADER, ID.to_string()))
+            .respond_with(wiremock::ResponseTemplate::new(409).set_body_string("{}"))
+            .mount(&gateway)
+            .await;
+        let g = GatewayDeliverer::new(&gateway.uri(), &SecretString::from("t")).unwrap();
+        let within = Duration::from_secs(2);
+        // An id is one segment whatever it holds.
+        assert_eq!(
+            g.call(ID, &["things", "a/b", "run"], within).await,
+            Some((409, b"{}".to_vec()))
+        );
+        drop(gateway);
+        let gone = GatewayDeliverer::new("http://127.0.0.1:1", &SecretString::from("t")).unwrap();
+        assert_eq!(gone.call(ID, &["things"], within).await, None);
+    }
+
     #[test]
     fn the_url_names_the_delivery() {
         let g = GatewayDeliverer::new("http://gw:8080/", &SecretString::from("t")).unwrap();
         assert_eq!(
-            g.url(ID).unwrap().as_str(),
+            g.url(&["deliveries", &ID.to_string(), "send"])
+                .unwrap()
+                .as_str(),
             format!("http://gw:8080/internal/v1/deliveries/{ID}/send")
         );
     }

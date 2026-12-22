@@ -21,8 +21,8 @@ export function ShareConnection({
   onShared,
 }: {
   connection: Connection;
-  /** The connection's own project, by the console's name. */
-  home: string;
+  /** The connection's own project, by the console's name; none for one that belongs to the workspace. */
+  home?: string;
   /** The API ids of the projects it is shared with now. */
   shared: string[];
   /** The projects the viewer manages, by name: the ones they may add or take off. */
@@ -69,8 +69,10 @@ export function ShareConnection({
         <ModalHeader icon={companyIcon(connection.provider)}>
           <ModalTitle>Share {connection.name}</ModalTitle>
           <ModalDescription>
-            The syncs of the projects you pick can use this connection. It stays in {home}, and only {home}'s admins
-            change or remove it.
+            The syncs of the projects you pick can use this connection.{" "}
+            {home
+              ? `It stays in ${home}, and only ${home}'s admins change or remove it.`
+              : "It belongs to the workspace: only owners and admins change or remove it."}
           </ModalDescription>
         </ModalHeader>
         <ModalBody className="grid content-start gap-2">

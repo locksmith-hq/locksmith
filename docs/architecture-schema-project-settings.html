@@ -106,7 +106,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-project-settings-title architecture-schema-project-settings-desc">
         <title id="architecture-schema-project-settings-title">Locksmith schema: project settings</title>
-        <desc id="architecture-schema-project-settings-desc">Database schema diagram of default_environments and environment_seal_keys with column types, constraints and their foreign keys to orgs and environments.</desc>
+        <desc id="architecture-schema-project-settings-desc">Database schema diagram of default_environments and environment_seal_keys with column types, constraints and their foreign keys to orgs and environments. An environment_seal_keys row with no project_id and no environment_id is the workspace's own seal key, one active per org: what connections with no project sign in with is sealed to it.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -175,12 +175,8 @@
         <text x="492" y="164" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">environment_id</text>
         <rect x="628" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="638" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
-        <rect x="652" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="662" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="788" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → environments</text>
         <text x="492" y="188" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">project_id</text>
-        <rect x="628" y="180" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="638" y="189" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="788" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
         <rect x="480" y="196" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
         <text x="492" y="212" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">public_key</text>

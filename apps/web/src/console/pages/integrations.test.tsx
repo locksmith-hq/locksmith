@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 const connection = (id: string, name: string, config: Record<string, string>) => ({
   id,
@@ -18,8 +18,24 @@ const connection = (id: string, name: string, config: Record<string, string>) =>
   updated_at: "2026-12-10T08:00:00Z",
 });
 
+const access = vi.hoisted(() => ({ admin: false, projects: ["acme-api", "billing", "acme-web"] }));
+vi.mock("../permissions", () => ({ can: () => access.admin }));
+vi.mock("../data", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../data")>();
+  return {
+    ...real,
+    get projects() {
+      return access.projects.map((id) => ({ ...real.projects[0]!, id }));
+    },
+  };
+});
+
 const fake = {
-  listIntegrationProviders: vi.fn(async () => [{ id: "gitlab", name: "GitLab" }]),
+  listWorkspaceConnections: vi.fn(async (): Promise<unknown[]> => []),
+  deleteConnection: vi.fn(async () => {}),
+  listIntegrationProviders: vi.fn(async () => [
+    { id: "gitlab", name: "GitLab", auth: [], config: [], scope: [], capabilities: {}, available: true },
+  ]),
   listConnections: vi.fn(async (project: string) => {
     if (project === "acme-web") throw new Error("Forbidden");
     if (project === "acme-api")
@@ -48,13 +64,18 @@ vi.mock("../live", () => ({
 
 const { LiveIntegrations } = await import("./integrations");
 
+beforeEach(() => {
+  access.admin = false;
+  access.projects = ["acme-api", "billing", "acme-web"];
+});
+
 test("every managed project's connections are listed with their address and a link to its syncs", async () => {
   render(<LiveIntegrations />);
   expect(await screen.findByText("Company GitLab")).toBeTruthy();
   expect(screen.getByText("https://git.corp.example")).toBeTruthy();
   expect(screen.getByText("2 syncs")).toBeTruthy();
-  const open = screen.getByRole("link", { name: "Open Company GitLab in acme-api's syncs" });
-  expect(open.getAttribute("href")).toBe("#/secrets/acme-api/syncs");
+  const open = screen.getByRole("link", { name: "Open Company GitLab in acme-api's integrations" });
+  expect(open.getAttribute("href")).toBe("#/projects/acme-api/integrations");
   expect(screen.queryByText(/No connections yet/)).toBeNull();
 });
 
@@ -88,9 +109,8 @@ test("a connection shared with another project is listed once, and Share sets th
 test("a connection for every project reads All projects, and an admin opens one to every project", async () => {
   const every = { ...connection("c1", "Company GitLab", {}), shared_with: [], all_projects: true };
   const own = { ...connection("c2", "Team GitLab", {}), shared_with: [], all_projects: false };
-  fake.listConnections.mockImplementation(async (project: string) =>
-    project === "acme-api" ? [every, own] : project === "billing" ? [every] : [],
-  );
+  access.admin = true;
+  fake.listWorkspaceConnections.mockResolvedValueOnce([every, own]);
   render(<LiveIntegrations />);
   expect(await screen.findAllByText("Company GitLab")).toHaveLength(1);
   expect(screen.getByText("All projects")).toBeTruthy();
@@ -120,4 +140,49 @@ test("a failure that is not a refusal does not claim the viewer lacks access", a
   render(<LiveIntegrations />);
   expect(await screen.findByText(/No connections yet/)).toBeTruthy();
   expect(screen.queryByText("Only a project's admins see its connections")).toBeNull();
+});
+
+test("an owner or admin connects and manages the workspace's connections with no project at all", async () => {
+  access.admin = true;
+  access.projects = [];
+  const global = { ...connection("c7", "Acme GitHub", {}), project_id: null, all_projects: true, shared_with: [] };
+  fake.listWorkspaceConnections.mockResolvedValueOnce([global]);
+  render(<LiveIntegrations />);
+  expect(await screen.findByText("Acme GitHub")).toBeTruthy();
+  expect(screen.getByText("All projects")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add connection" })).toBeTruthy();
+  // No project: nothing to open and nothing to sync yet.
+  expect(screen.queryByRole("link", { name: /Open Acme GitHub/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add a sync to Acme GitHub" })).toBeNull();
+});
+
+test("a sync to a workspace connection asks which project it is for", async () => {
+  access.admin = true;
+  const global = { ...connection("c7", "Acme GitHub", {}), project_id: null, all_projects: false, shared_with: ["p2"] };
+  const every = { ...global, id: "c8", name: "Acme GitLab", all_projects: true };
+  fake.listWorkspaceConnections.mockResolvedValueOnce([global, every]);
+  render(<LiveIntegrations />);
+  // Limited to one project, it reads that project's name and offers no other.
+  expect(await screen.findByText("billing")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add a sync to Acme GitHub" }));
+  expect(await screen.findByRole("combobox", { name: "Environment" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a sync to Acme GitLab" }));
+  expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("acme-api");
+});
+
+test("a workspace connection is removed here, after a confirmation", async () => {
+  access.admin = true;
+  const global = { ...connection("c7", "Acme GitHub", {}), project_id: null, all_projects: true, shared_with: [] };
+  fake.listWorkspaceConnections.mockResolvedValueOnce([global]);
+  render(<LiveIntegrations />);
+  await screen.findByText("Acme GitHub");
+  const more = screen.getByRole("button", { name: /actions.*Acme GitHub|Acme GitHub.*actions/i });
+  fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  expect(await screen.findByText(/Its 2 syncs stop too/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(fake.deleteConnection).toHaveBeenCalledWith("c7"));
+  await waitFor(() => expect(screen.queryByText("Acme GitHub")).toBeNull());
 });

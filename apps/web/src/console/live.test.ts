@@ -14,12 +14,14 @@ import {
   pollingAllowed,
   POLL_IDLE_MS,
   rememberOrg,
+  send,
   startWorkspace,
   write,
 } from "./live";
 
 // The WebAssembly sealer is exercised in packages/seal; here it is a stand-in that shows what it was given.
 vi.mock("@locksmith/seal", () => ({
+  newBindRef: () => "bind-1",
   sealValue: vi.fn(async (i: { value: string; secretRef: string; version: number }) => {
     if (i.value === "refuse") throw new Error("the environment key is not signed by this workspace's gateway");
     return { ciphertext: `ct:${i.secretRef}:${i.version}`, wrapped_dek: "wd" };
@@ -1246,4 +1248,63 @@ test("targetName keeps free-text targets as they are", () => {
   expect(targetName("acme-api/production/OPENAI_API_KEY → api.openai.com")).toBe(
     "acme-api/production/OPENAI_API_KEY → api.openai.com",
   );
+});
+
+test("a token for a workspace connection is sealed to the workspace's own key, with no project", async () => {
+  const key = {
+    key_ref: "wk1",
+    org_ref: "org_1",
+    environment_id: "o1",
+    environment_ref: "org_1",
+    public_key: "pk",
+    signature: "sig",
+  };
+  const calls: unknown[][] = [];
+  const api = {
+    getOrg: async () => ({ id: "o1", name: "Org", region: "eu", ...stamp }),
+    listProjects: async () => [],
+    listAgents: async () => [],
+    listGrants: async () => [],
+    listAuditEvents: async () => ({ items: [] }),
+    listMembers: async () => [],
+    listWorkloadIdentities: async () => [],
+    listDefaultEnvironments: async () => [],
+    listAgentSessions: async () => [],
+    getAgentPause: async () => false,
+    getOrgIcon: async () => null,
+    projectRoles: async () => ({ everywhere: "admin" as const, projects: [] }),
+    listBindings: async () => [],
+    listInvites: async () => [],
+    listMcpTools: async () => [],
+    listMcpClients: async () => [],
+    getWorkspaceSealKey: async () => key,
+    createWorkspaceIntegrationCredential: async (body: { credential_ref: string }) => (
+      calls.push(["credential", body]),
+      body.credential_ref
+    ),
+    createConnection: async (body: unknown) => (calls.push(["connection", body]), body),
+    startWorkspaceOAuthFlow: async (provider: string) => (calls.push(["oauth", provider]), {}),
+  } as unknown as Client;
+  await load(api, "o1");
+  vi.stubEnv("VITE_SEAL_VERIFYING_KEY", "dmsta2V5");
+  const ref = await send((r) => r.sealConnectionToken(null, "plain-token"));
+  expect(calls).toEqual([
+    ["credential", { credential_ref: ref, key_ref: "wk1", ciphertext: `ct:${ref}:1`, wrapped_dek: "wd" }],
+  ]);
+  expect(JSON.stringify(calls)).not.toContain("plain-token");
+
+  // Neither the connection nor a sign-in names a project.
+  calls.length = 0;
+  await send((r) => r.createConnection(null, { name: "GitHub", provider: "github", auth_method: "oauth" }));
+  await send((r) => r.startOAuthSignIn(null, "github"));
+  expect(calls).toEqual([
+    ["connection", { name: "GitHub", provider: "github", auth_method: "oauth" }],
+    ["oauth", "github"],
+  ]);
+
+  // An environment's key offered in its place is refused, and nothing is stored.
+  calls.length = 0;
+  key.environment_ref = "env_1";
+  await expect(send((r) => r.sealConnectionToken(null, "plain-token"))).rejects.toThrow(/not the workspace's/);
+  expect(calls).toEqual([]);
 });

@@ -1,12 +1,15 @@
-// Integrations (its own sidebar item, under Notifications) on a real workspace: every project's connections to other systems in one list. A
-// connection belongs to its project (its sign-in secret is one of the project's secrets), so it is made and changed on
-// that project's Syncs page; this page shows them all and links there. Projects the viewer does not manage are left
-// out: the API refuses their connections. A connection shared with other projects is listed once, under its own
-// project, and Share sets the list. A connection an owner or admin makes is for every project of the workspace, those
-// made later included, and reads "All projects". Each row shows whether its sign-in last worked, with Check now.
+// Integrations (its own sidebar item, under Notifications) on a real workspace: its connections to other systems in one
+// list. One that an owner or admin makes belongs to the workspace: it needs no project, serves every project, those made
+// later included, and is shared, checked and removed here. One that a project's admin makes belongs to that project and
+// links to its Integrations tab. Projects the viewer does not manage are left out: the API refuses their connections. A
+// connection shared with other projects is listed once, and Share sets the list. Each row shows whether its sign-in
+// last worked, with Check now.
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import type { Connection, IntegrationProvider } from "@locksmith/control-plane-client";
 import { useEffect, useState } from "react";
@@ -14,6 +17,7 @@ import { toast } from "sonner";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 import { ShareConnection } from "../ShareConnection";
 import { projects } from "../data";
+import { part } from "../page-key";
 import { can } from "../permissions";
 import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
@@ -48,27 +52,29 @@ export function ConnectionMark({ provider, icon }: { provider: string; icon: Ico
   );
 }
 
-/** A connection with its own project's name (`project`) and the names of the projects it is shared with. */
-type Row = Connection & { project: string; sharedNames: string[] };
+/** A connection with its own project's name (none: it is the workspace's) and those of the projects it is shared with. */
+type Row = Connection & { project?: string; sharedNames: string[] };
+
+const byPlace = (a: Row, b: Row) => (a.project ?? "").localeCompare(b.project ?? "") || a.name.localeCompare(b.name);
 
 /** One row per connection, though a shared one is listed by every project it serves. */
-const rowsOf = (lists: { project: string; items: Connection[] }[]): Row[] => {
+const rowsOf = (lists: { project?: string; items: Connection[] }[]): Row[] => {
   const byId = new Map<string, Row>();
   for (const l of lists)
     for (const c of l.items) {
       if (byId.has(c.id)) continue;
       byId.set(c.id, withNames(c, l.project));
     }
-  return [...byId.values()].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  return [...byId.values()].sort(byPlace);
 };
 
-const withNames = (c: Connection, listedIn: string): Row => ({
+const withNames = (c: Connection, listedIn?: string): Row => ({
   ...c,
-  project: projectNameOf(c.project_id) ?? listedIn,
+  project: c.project_id ? (projectNameOf(c.project_id) ?? listedIn) : undefined,
   sharedNames: (c.shared_with ?? []).map((id) => projectNameOf(id) ?? "a project you cannot open"),
 });
 
-/** A workspace owner or admin: connects every project at once, and opens or closes a connection to all of them. */
+/** A workspace owner or admin: connects the workspace itself, and manages the connections that belong to it. */
 const workspaceAdmin = () => can("connections.manage");
 
 /** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
@@ -81,43 +87,66 @@ export function LiveIntegrations() {
   const [managed, setManaged] = useState<string[]>([]);
   // Set when the API refused a project's connections (403): the viewer is not that project's admin.
   const [refused, setRefused] = useState(false);
+  const [failed, setFailed] = useState("");
   const [adding, setAdding] = useState(false);
-  // The connection just made: its sync is set up next, in the same flow.
-  const [syncTo, setSyncTo] = useState<Row>();
+  // The connection a sync is being added to, and the sync's project; `fresh` right after connecting, in the same flow.
+  const [syncTo, setSyncTo] = useState<{ row: Row; project: string; fresh: boolean }>();
   const [sharing, setSharing] = useState<Row>();
+  const [removing, setRemoving] = useState<Row>();
+  const admin = workspaceAdmin();
 
   useEffect(() => {
     let live = true;
-    const each = projects.map((p) =>
+    // An owner or admin manages every project and the workspace's own connections: one read lists them all.
+    const all = async () => {
+      const items = (await send((r) => r.listWorkspaceConnections())) ?? [];
+      return { managed: projects.map((p) => p.id), rows: rowsOf([{ items }]) };
+    };
+    const each = async () => {
+      const lists = await Promise.all(projects.map(one));
+      const mine = lists.filter((l): l is { project: string; items: Connection[] } => l !== null);
+      return { managed: mine.map((l) => l.project), rows: rowsOf(mine) };
+    };
+    const one = (p: { id: string }) =>
       send((r) => r.listConnections(p.id)).then(
         (cs) => ({ project: p.id, items: cs ?? [] }),
         (e: unknown) => {
           if ((e as { status?: number } | null)?.status === 403) setRefused(true);
           return null;
         },
-      ),
-    );
-    Promise.all([send((r) => r.listIntegrationProviders()).catch(() => []), Promise.all(each)]).then(([pr, lists]) => {
+      );
+    Promise.all([
+      send((r) => r.listIntegrationProviders()).catch(() => []),
+      (admin ? all() : each()).catch((e: Error) => {
+        if (live) setFailed(e.message);
+        return { managed: [], rows: [] };
+      }),
+    ]).then(([pr, got]) => {
       if (!live) return;
       setProviders(pr ?? []);
-      const mine = lists.filter((l): l is { project: string; items: Connection[] } => l !== null);
-      setManaged(mine.map((l) => l.project));
-      setRows(rowsOf(mine));
+      setManaged(got.managed);
+      setRows(got.rows);
       setLoaded(true);
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [admin]);
 
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
-  const admin = workspaceAdmin();
-  const first = managed[0];
+  /** The projects the viewer manages whose syncs may use `c`. */
+  const usableIn = (c: Row) => managed.filter((p) => c.all_projects || p === c.project || c.sharedNames.includes(p));
+  const addSync = (row: Row, fresh: boolean, from?: string) => {
+    const project = from ?? usableIn(row)[0];
+    if (project) setSyncTo({ row, project, fresh });
+    // No project yet: the connection stands on its own, ready for the first one.
+    else toast(`Connected ${row.name}. Every project you create can sync to it.`);
+  };
 
   return (
     <section>
       <Head title="Integrations">
-        {first && (
+        {(admin || managed.length > 0) && (
           <Button type="button" onClick={() => setAdding(true)}>
             <Icon name="plus" />
             Add connection
@@ -133,11 +162,9 @@ export function LiveIntegrations() {
           onConnect={async ({ project, body }) => {
             const c = await send((r) => r.createConnection(project, body));
             if (c) {
-              const row = withNames(c, project);
-              setRows((rs) =>
-                [...rs, row].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name)),
-              );
-              setSyncTo(row);
+              const row = withNames(c, project ?? undefined);
+              setRows((rs) => [...rs, row].sort(byPlace));
+              addSync(row, true, project ?? undefined);
             }
           }}
         />
@@ -145,15 +172,17 @@ export function LiveIntegrations() {
       {syncTo && (
         <SyncModal
           project={syncTo.project}
-          connections={[syncTo]}
+          projects={usableIn(syncTo.row)}
+          onProject={(project) => setSyncTo({ ...syncTo, project })}
+          connections={[syncTo.row]}
           providers={providers}
-          connectionId={syncTo.id}
-          fresh
+          connectionId={syncTo.row.id}
+          fresh={syncTo.fresh}
           onClose={() => setSyncTo(undefined)}
           onMade={(y) => {
             setRows((rs) => rs.map((c) => (c.id === y.connection_id ? { ...c, syncs: c.syncs + 1 } : c)));
             setSyncTo(undefined);
-            // Its first run starts now, as on the project's Syncs page.
+            // Its first run starts now, as on the project's Integrations tab.
             send((r) => r.runSync(syncTo.project, y.id)).catch(() => {});
           }}
         />
@@ -179,10 +208,39 @@ export function LiveIntegrations() {
           }}
         />
       )}
-      {loaded && managed.length === 0 && refused ? (
+      {removing && (
+        <ConfirmDialog
+          danger
+          open
+          onClose={() => setRemoving(undefined)}
+          title={`Remove ${removing.name}?`}
+          confirmLabel="Remove"
+          onConfirm={() => {
+            const { id } = removing;
+            setRemoving(undefined);
+            send((r) => r.deleteConnection(id)).then(
+              () => {
+                setRows((rs) => rs.filter((c) => c.id !== id));
+                toast("Removed the connection");
+              },
+              (e: Error) => toast.error(e.message),
+            );
+          }}
+        >
+          {removing.syncs
+            ? `Its ${plural(removing.syncs, "sync")} stop too. What they wrote stays there; nothing is deleted.`
+            : "No sync uses it."}
+        </ConfirmDialog>
+      )}
+      {failed && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{failed}</AlertDescription>
+        </Alert>
+      )}
+      {failed ? null : loaded && managed.length === 0 && refused ? (
         // The API refused every project's connections: say so, never "none yet", which would read as a fact.
         <EmptyState kind="no-access" size="compact" title="Only a project's admins see its connections">
-          Ask an admin of the project to add you as one, or to make the connection on the project's Syncs page.
+          Ask an admin of the project to add you as one, or to make the connection on the project's Integrations tab.
         </EmptyState>
       ) : loaded && rows.length === 0 ? (
         <Empty icon="relay">
@@ -217,8 +275,10 @@ export function LiveIntegrations() {
                 </TableCell>
                 <TableCell>
                   <div className="grid gap-0.5">
-                    <span>{c.all_projects ? "All projects" : c.project}</span>
-                    {!c.all_projects && c.sharedNames.length > 0 && (
+                    <span>
+                      {c.all_projects ? "All projects" : (c.project ?? (c.sharedNames.join(", ") || "No project yet"))}
+                    </span>
+                    {!c.all_projects && c.project && c.sharedNames.length > 0 && (
                       <span className="text-xs text-muted-foreground">Shared with {c.sharedNames.join(", ")}</span>
                     )}
                   </div>
@@ -233,15 +293,13 @@ export function LiveIntegrations() {
                       <CheckNow
                         c={c}
                         onChecked={(got) => {
-                          setRows((rs) =>
-                            rs.map((x) => (x.id === got.id ? { ...got, sharedNames: x.sharedNames } : x)),
-                          );
+                          setRows((rs) => rs.map((x) => (x.id === got.id ? { ...x, ...got } : x)));
                           toast(got.status === "ok" ? `${got.name} signed in` : `${got.name}: sign-in failing`);
                         }}
                         onError={(m) => toast.error(m)}
                       />
                     )}
-                    {((managed.includes(c.project) && managed.length > 1) || admin) && (
+                    {((c.project && managed.includes(c.project) && managed.length > 1) || admin) && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -252,11 +310,34 @@ export function LiveIntegrations() {
                         Share
                       </Button>
                     )}
-                    <Button variant="outline" size="sm" asChild>
-                      <a href={`#/secrets/${c.project}/syncs`} aria-label={`Open ${c.name} in ${c.project}'s syncs`}>
-                        Open syncs
-                      </a>
-                    </Button>
+                    {c.project ? (
+                      <Button variant="outline" size="sm" asChild>
+                        <a
+                          href={`#/projects/${part(c.project)}/integrations`}
+                          aria-label={`Open ${c.name} in ${c.project}'s integrations`}
+                        >
+                          Open syncs
+                        </a>
+                      </Button>
+                    ) : (
+                      usableIn(c).length > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          type="button"
+                          aria-label={`Add a sync to ${c.name}`}
+                          onClick={() => addSync(c, false)}
+                        >
+                          Add sync
+                        </Button>
+                      )
+                    )}
+                    {!c.project && admin && (
+                      <RowActions
+                        name={c.name}
+                        actions={[{ label: "Remove", run: () => setRemoving(c), danger: true }]}
+                      />
+                    )}
                   </span>
                 </TableCell>
               </TableRow>

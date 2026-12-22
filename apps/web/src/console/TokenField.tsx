@@ -13,9 +13,10 @@ type AuthField = IntegrationProvider["auth"][number]["fields"][number];
 
 /**
  * A connection's secret sign-in field (an API token): typed in here and encrypted in this browser before it is sent,
- * or a secret the project already keeps. Either way the API never sees the value.
+ * or a secret the project already keeps (a connection of the workspace, `project` null, has none to pick). Either way the
+ * API never sees the value.
  */
-export function TokenField({ f, project, error }: { f: AuthField; project: string; error?: string }) {
+export function TokenField({ f, project, error }: { f: AuthField; project: string | null; error?: string }) {
   const own = secrets.filter((s) => s.project === project);
   const [fromSecret, setFromSecret] = useState(false);
   const toggle = (label: string) => (
@@ -78,7 +79,7 @@ type OAuthState = { at: "idle" } | { at: "waiting" } | { at: "done"; ref: string
 
 /**
  * A connection's OAuth sign-in: a button that opens the provider's sign-in in a popup through the gateway. The gateway
- * swaps the code for a token set and seals it to the project's key; this dialog only learns the ref that names it, and
+ * swaps the code for a token set and seals it to the project's key (the workspace's, with no project); this dialog only learns the ref that names it, and
  * sends that with the connection. The popup's last page tells this window it is done; the API says how it went.
  */
 export function OAuthSignIn({
@@ -89,7 +90,7 @@ export function OAuthSignIn({
   install = false,
 }: {
   f: AuthField;
-  project: string;
+  project: string | null;
   provider: string;
   name: string;
   /** The sign-in installs the provider's app (a GitHub App) instead of asking for consent. */
@@ -231,7 +232,7 @@ export function OAuthSignIn({
           ? state.why
           : install
             ? `Opens ${name} in a new window to install the app on an organization or account. Each sync uses a short-lived token for that installation only.`
-            : `Opens ${name} in a new window. The token is encrypted for this project; Locksmith's API cannot read it.`}
+            : `Opens ${name} in a new window. The token is encrypted for this ${project === null ? "workspace" : "project"}; Locksmith's API cannot read it.`}
       </FieldDescription>
     </Field>
   );
@@ -243,7 +244,7 @@ export type SignIn = Record<string, { secret_id?: string; credential_ref?: strin
  * A connect form's sign-in fields as the API takes them. A typed token is encrypted in this browser and stored for
  * the project first, and only its ref is sent with the connection.
  */
-export async function signInOf(form: FormData, fields: AuthField[], project: string): Promise<SignIn> {
+export async function signInOf(form: FormData, fields: AuthField[], project: string | null): Promise<SignIn> {
   const out: SignIn = {};
   for (const f of fields) {
     // An OAuth sign-in: the gateway already sealed the token set; the ref names it.

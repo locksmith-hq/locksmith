@@ -1001,21 +1001,43 @@ export const remote = {
   listConnections(project: string): Promise<Connection[]> {
     return api!.listConnections(id("project", project));
   },
-  createConnection(project: string, body: Omit<NewConnection, "project_id">): Promise<Connection> {
-    return api!.createConnection({
-      ...body,
-      project_id: id("project", project),
-    });
+  /** Every connection of the workspace, with a project or without (owners and admins). */
+  listWorkspaceConnections(): Promise<Connection[]> {
+    return api!.listWorkspaceConnections();
+  },
+  /** `project` is null for a connection that belongs to the workspace (owners and admins). */
+  createConnection(project: string | null, body: Omit<NewConnection, "project_id">): Promise<Connection> {
+    return api!.createConnection(project === null ? body : { ...body, project_id: id("project", project) });
   },
   /**
    * Seals a token typed in a connect dialog in this browser and stores it for the project. Returns the ref a
    * connection's secret sign-in field names it with (`{ credential_ref }`). It is sealed like a secret's first version,
    * to the key of the project's first environment that is not production (anyone who manages the project can fetch
-   * that key), and bound to a fresh ref, so only the gateway opens it, and only for this project's connections.
+   * that key), and bound to a fresh ref, so only the gateway opens it, and only for this project's connections. With no
+   * project (null) it is sealed to the workspace's own key, for a connection that belongs to the workspace.
    */
-  async sealConnectionToken(project: string, value: string): Promise<string> {
-    const { pid, eid } = tokenEnv(project);
+  async sealConnectionToken(project: string | null, value: string): Promise<string> {
     const verifyingKey = pinnedSealKey();
+    if (project === null) {
+      const [{ sealValue, newBindRef }, key] = await Promise.all([loadSealer(), api!.getWorkspaceSealKey()]);
+      // The key's signature covers both refs: the workspace's own key names the workspace twice, never an environment.
+      if (key.environment_ref !== key.org_ref) throw new Error("This is not the workspace's seal key.");
+      const credentialRef = newBindRef();
+      const sealed = await sealValue({
+        value,
+        verifyingKey,
+        key,
+        environmentId: key.environment_id,
+        secretRef: credentialRef,
+        version: 1,
+      });
+      return api!.createWorkspaceIntegrationCredential({
+        credential_ref: credentialRef,
+        key_ref: key.key_ref,
+        ...sealed,
+      });
+    }
+    const { pid, eid } = tokenEnv(project);
     const [{ sealValue, newBindRef }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
     const credentialRef = newBindRef();
     try {
@@ -1042,10 +1064,11 @@ export const remote = {
     return api!.listOAuthApps();
   },
   /**
-   * Starts an OAuth sign-in for a connection of this project. The gateway seals the token set it gets to the same
-   * environment key a typed token is sealed to, so the API and this browser never see it.
+   * Starts an OAuth sign-in for a connection of this project (null: of the workspace). The gateway seals the token set
+   * it gets to the same key a typed token is sealed to, so the API and this browser never see it.
    */
-  async startOAuthSignIn(project: string, provider: string): Promise<OAuthFlowStarted> {
+  async startOAuthSignIn(project: string | null, provider: string): Promise<OAuthFlowStarted> {
+    if (project === null) return api!.startWorkspaceOAuthFlow(provider);
     const { pid, eid } = tokenEnv(project);
     return api!.startOAuthFlow(pid, provider, eid);
   },

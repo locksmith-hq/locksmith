@@ -71,12 +71,14 @@ export function importSummary(r: { created: number; updated: number; unchanged: 
 }
 
 /**
- * The project a connection listed here belongs to, when it is another one that shared it with this project; its
+ * Whose a connection listed here is, when it is not this project's own: the workspace's (owners and admins manage it
+ * on the Integrations page), or another project's that shared it; its
  * sign-in and settings are that project's, and only its admins change or remove it.
  */
 const sharedFrom = (c: Pick<Connection, "project_id">, project: string) => {
   const mine = projectIdOf(project);
   if (!mine || c.project_id === mine) return undefined;
+  if (!c.project_id) return "the workspace";
   return projectNameOf(c.project_id) ?? "a project you cannot open";
 };
 
@@ -313,6 +315,8 @@ function ImportModal({
 /** Add a sync. `connectionId` picks the connection, as right after connecting one; `fresh` says it was just made. */
 export function SyncModal({
   project,
+  projects = [],
+  onProject,
   connections,
   providers,
   connectionId,
@@ -322,6 +326,9 @@ export function SyncModal({
   onMade,
 }: {
   project: string;
+  /** Set where no project is open (the Integrations page): the projects to pick the sync's from. */
+  projects?: string[];
+  onProject?: (project: string) => void;
   connections: Connection[];
   providers: IntegrationProvider[];
   connectionId?: string;
@@ -382,9 +389,19 @@ export function SyncModal({
           <DocsLink topic="integrations" />
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          {onProject && projects.length > 1 && (
+            <Field>
+              <FieldLabel>Project</FieldLabel>
+              <Dropdown value={project} onChange={onProject} aria-label="Project">
+                {projects.map((x) => (
+                  <Option key={x}>{x}</Option>
+                ))}
+              </Dropdown>
+            </Field>
+          )}
           <Field>
             <FieldLabel>Environment</FieldLabel>
-            <Dropdown name="env" aria-label="Environment">
+            <Dropdown key={project} name="env" aria-label="Environment">
               {envs.map((e) => (
                 <Option key={e}>{e}</Option>
               ))}
@@ -824,8 +841,8 @@ export function LiveSyncs({ project, say }: PageProps) {
           project={p}
           workspace={workspaceAdmin()}
           onClose={() => setSheet((s) => (s === "connect" ? null : s))}
-          onConnect={async ({ body }) => {
-            const c = await send((r) => r.createConnection(p, body));
+          onConnect={async ({ project: home, body }) => {
+            const c = await send((r) => r.createConnection(home, body));
             if (!c) return;
             setConnections((all) => [...all, c].sort((a, b) => a.name.localeCompare(b.name)));
             say(`Connected ${c.name}`);

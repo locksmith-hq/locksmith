@@ -526,6 +526,9 @@ export interface Client {
   listIntegrationProviders(): Promise<IntegrationProvider[]>;
   /** A project's connections (those who manage the project). */
   listConnections(projectId: string): Promise<Connection[]>;
+  /** Every connection of the workspace, with a project or without (owners and admins). */
+  listWorkspaceConnections(): Promise<Connection[]>;
+  /** Without a `project_id` the connection belongs to the workspace (owners and admins). */
   createConnection(body: NewConnection): Promise<Connection>;
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
   /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
@@ -542,10 +545,15 @@ export interface Client {
    * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
    */
   createIntegrationCredential(projectId: string, envId: string, body: NewIntegrationCredential): Promise<string>;
+  /** The workspace's own seal key: what is sealed to it signs in for connections with no project. */
+  getWorkspaceSealKey(): Promise<SealKey>;
+  createWorkspaceIntegrationCredential(body: NewIntegrationCredential): Promise<string>;
   /** The providers this install can sign in to with OAuth (an OAuth app is set up on its gateway). */
   listOAuthApps(): Promise<string[]>;
   /** Starts an OAuth sign-in for a connection; its token set is sealed to this environment's key. */
   startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
+  /** The same for a connection with no project; its token set is sealed to the workspace's own key. */
+  startWorkspaceOAuthFlow(provider: string): Promise<OAuthFlowStarted>;
   /** How a sign-in this user started went. */
   getOAuthFlow(flowId: string): Promise<OAuthFlow>;
   /** What a role for an AWS connection must trust (the gateway's identity, this workspace as external id). */
@@ -1134,6 +1142,11 @@ export function createClient(
           }),
         )
       ).items,
+    listWorkspaceConnections: async () => (await run(c.GET("/v1/connections"))).items,
+    getWorkspaceSealKey: () => run(c.GET("/v1/integrations/seal-key")),
+    createWorkspaceIntegrationCredential: async (body) =>
+      (await run(c.POST("/v1/integrations/credentials", { body }))).credential_ref,
+    startWorkspaceOAuthFlow: (provider) => run(c.POST("/v1/integrations/oauth-flows", { body: { provider } })),
     createConnection: (body) => run(c.POST("/v1/connections", { body })),
     updateConnection: (connection_id, body) =>
       run(

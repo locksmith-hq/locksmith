@@ -34,12 +34,9 @@ const brokered = (method: string) => BROKERED.has(method);
 /** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
 const keyless = (method: string) => brokered(method) || method === "aws-role";
 
-/**
- * What the dialog sends: the project the connection belongs to (for a connection of the whole workspace, the one that
- * keeps its typed-in token) and the API's body for it.
- */
+/** What the dialog sends: the project the connection belongs to (null: the workspace) and the API's body for it. */
 export type ConnectionDraft = {
-  project: string;
+  project: string | null;
   body: Omit<NewConnection, "project_id">;
   provider: IntegrationProvider;
 };
@@ -101,7 +98,7 @@ export function AddConnection({
   projects: string[];
   /** The project to preselect, when the page is scoped to one. */
   project?: string;
-  /** The viewer is a workspace owner or admin: the connection is for every project, so no project is asked. */
+  /** The viewer is a workspace owner or admin: the connection belongs to the workspace, with no project at all. */
   workspace?: boolean;
   onClose: () => void;
   /** Makes the connection; rejects with a message to show in the dialog. */
@@ -328,6 +325,8 @@ function ConnectDialog({
 }) {
   const p = entry.provider;
   const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
+  // Where the connection belongs: the workspace, or the project picked.
+  const home = workspace ? null : project;
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
   const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
@@ -413,10 +412,10 @@ function ConnectDialog({
     }
     setBusy(true);
     setError("");
-    signInOf(form, auth.fields, project)
+    signInOf(form, auth.fields, home)
       .then((credentials) =>
         onConnect({
-          project,
+          project: home,
           provider: p,
           body: {
             name: String(form.get("name") ?? "").trim(),
@@ -477,10 +476,10 @@ function ConnectDialog({
             {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
             {auth.fields.map((f) =>
               brokered(auth.method) && f.sealed ? (
-                <div key={`${project}.${method}.${f.name}`} className="grid gap-2">
+                <div key={`${home}.${method}.${f.name}`} className="grid gap-2">
                   <OAuthSignIn
                     f={f}
-                    project={project}
+                    project={home}
                     provider={p.id}
                     name={entry.name}
                     install={auth.method === "github-app"}
@@ -498,9 +497,9 @@ function ConnectDialog({
                 </div>
               ) : f.sealed ? (
                 <TokenField
-                  key={`${project}.${method}.${f.name}`}
+                  key={`${home}.${method}.${f.name}`}
                   f={f}
-                  project={project}
+                  project={home}
                   error={problems[`auth.${f.name}.typed`]}
                 />
               ) : (
@@ -589,7 +588,7 @@ function ConnectDialog({
             Back
           </Button>
           {p && (
-            <Button type="submit" disabled={busy || !project}>
+            <Button type="submit" disabled={busy || (!workspace && !project)}>
               {busy ? "Checking…" : "Connect"}
             </Button>
           )}

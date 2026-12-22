@@ -3153,6 +3153,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/current/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the caller may do in the bound workspace */
+        get: operations["get_my_permissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/current/project-roles": {
         parameters: {
             query?: never;
@@ -4953,6 +4970,15 @@ export interface components {
             method: string;
             /** @description The path only: no query. */
             path: string;
+        };
+        /** @description What the caller may do across the workspace. */
+        CallerPermissions: {
+            /**
+             * @description The keys of the permissions the caller holds, such as `audit.view`, by their role and what their token allows.
+             *     What they may do in a project, and with what is their own, is not in the list.
+             */
+            permissions: string[];
+            role: components["schemas"]["OrgRole"] | null;
         };
         /**
          * @description The directory's groups, in the order the console lists them.
@@ -23661,6 +23687,62 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_my_permissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallerPermissions"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

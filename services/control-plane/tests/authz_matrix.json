@@ -108,6 +108,7 @@
   "get_me missing": [200,200,200,401],
   "get_member missing": [404,404,404,404],
   "get_member real": [200,200,403,200],
+  "get_my_permissions missing": [200,200,200,200],
   "get_my_setup missing": [200,200,200,401],
   "get_notification_channels missing": [200,200,403,200],
   "get_oauth_flow missing": [404,404,404,404],

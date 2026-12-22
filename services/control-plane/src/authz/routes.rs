@@ -158,6 +158,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_kms_defaults",
             "get_mcp_server",
             "get_member",
+            "get_my_permissions",
             "get_my_setup",
             "get_org",
             "get_org_icon",

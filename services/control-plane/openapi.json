@@ -2449,6 +2449,34 @@
         ],
         "type": "object"
       },
+      "CallerPermissions": {
+        "description": "What the caller may do across the workspace.",
+        "properties": {
+          "permissions": {
+            "description": "The keys of the permissions the caller holds, such as `audit.view`, by their role and what their token allows.\nWhat they may do in a project, and with what is their own, is not in the list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole",
+                "description": "The caller's built-in role; `null` for the development caller."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "role",
+          "permissions"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "The directory's groups, in the order the console lists them.",
         "enum": [
@@ -32955,6 +32983,75 @@
         "summary": "Let a member sign in without a code for 24 hours",
         "tags": [
           "members"
+        ]
+      }
+    },
+    "/v1/orgs/current/permissions": {
+      "get": {
+        "operationId": "get_my_permissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallerPermissions"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What the caller may do in the bound workspace",
+        "tags": [
+          "orgs"
         ]
       }
     },

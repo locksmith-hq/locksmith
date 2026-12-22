@@ -89,6 +89,7 @@ agents.view (Grantable)
   check api/hub_oauth.rs 1
   check api/mcp_servers.rs 5
   check hub_approvals.rs 1
+  check hub_connections.rs 1
 
 agents.stop (Grantable)
   includes agents.view
@@ -101,6 +102,7 @@ agents.stop (Grantable)
   check api/grant_batch.rs 1
   check api/hub_oauth.rs 1
   check api/mcp.rs 1
+  check hub_connections.rs 1
 
 agents.manage (Grantable)
   includes agents.view
@@ -170,6 +172,8 @@ decoys.view (Reserved)
 audit.view (Grantable)
   route get_audit_ledger
   check api/audit.rs 3
+  check hub_connections.rs 1
 
 projects.all (Reserved)
+  check hub_connections.rs 1
   check policy.rs 1

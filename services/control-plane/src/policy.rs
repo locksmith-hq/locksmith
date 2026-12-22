@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::audit;
 use crate::auth::OrgRole;
 use crate::authz::Permission;
+use crate::authz::roles::Held;
 use crate::db::sql;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{
@@ -452,6 +453,7 @@ pub async fn person_caller(
             user: Some(user),
             org_role: OrgRole::parse(&role),
             dev: false,
+            held: Held::NONE,
         }));
     }
     Ok(None)
@@ -635,6 +637,7 @@ mod tests {
             user: user.then(Uuid::now_v7),
             org_role: role,
             dev: !user,
+            held: Held::NONE,
         }
     }
 

@@ -21,6 +21,10 @@ const ROLE_FILES: &[(&str, &str)] = &[
         "an admin never blocks an owner's agents",
     ),
     (
+        "api/permissions.rs",
+        "tells the caller their role, gives no access",
+    ),
+    (
         "api/me_setup.rs",
         "picks the setup guide's steps, gives no access",
     ),

@@ -491,6 +491,7 @@ pub async fn read(
                     user: Some(target),
                     org_role: Some(member.role),
                     dev: false,
+                    held: crate::authz::roles::Held::NONE,
                 };
                 let reach = Access::for_caller(source, them).reach(c).await?;
                 let all_projects: Vec<(Uuid, String)> =

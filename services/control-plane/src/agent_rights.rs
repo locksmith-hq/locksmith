@@ -293,6 +293,7 @@ mod tests {
             member: None,
             user: user.then(Uuid::now_v7),
             dev: false,
+            held: crate::authz::roles::Held::NONE,
         }
     }
 

@@ -192,6 +192,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "mcp_server_tools",
             "mcp_servers",
             "mcp_tool_settings",
+            "member_roles",
             "memberships",
             "notification_cursors",
             "notification_deliveries",
@@ -236,7 +237,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 89);
+    assert_eq!(policies, 90);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -917,6 +918,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "mcp_server_checks",
             "mcp_server_tools",
             "mcp_servers",
+            "member_roles",
             "memberships",
             "notification_rules",
             "oauth_connection_grants",

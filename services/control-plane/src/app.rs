@@ -187,6 +187,7 @@ pub struct AppState {
     issuer_admin: Option<Arc<IssuerAdmin>>,
     web_origins: Vec<HeaderValue>,
     project_access: Arc<dyn ProjectAccessSource>,
+    roles: crate::authz::roles::Roles,
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
@@ -232,6 +233,7 @@ impl AppState {
             issuer_admin: None,
             web_origins: Vec::new(),
             project_access: Arc::new(OpenAccess),
+            roles: crate::authz::roles::Roles::default(),
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
@@ -422,6 +424,21 @@ impl AppState {
     pub fn with_project_access(mut self, source: Arc<dyn ProjectAccessSource>) -> Self {
         self.project_access = source;
         self
+    }
+
+    /// Take the roles members can hold beside the built-in ones, and the permissions the build adds, from `source`.
+    /// Without one, only the built-in roles exist.
+    ///
+    /// # Panics
+    /// When the source names a permission that exists already.
+    pub fn with_role_source(mut self, source: Arc<dyn crate::authz::roles::RoleSource>) -> Self {
+        self.roles = crate::authz::roles::Roles::new(source);
+        self
+    }
+
+    /// The permissions there are, and what a member's role gives.
+    pub fn roles(&self) -> &crate::authz::roles::Roles {
+        &self.roles
     }
 
     /// Take paid sign-in rules (single sign-on connections) from `policy`. Without one, a workspace's own sign-in

@@ -22,6 +22,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::authz::Permission;
+use crate::authz::roles::PermissionSet;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::oauth_clients::sha256_hex;
 use crate::problem::ApiError;
@@ -93,6 +95,27 @@ impl HubConnection {
     /// Whether a tool with this area and need may be listed and called.
     pub fn allows(&self, area: Area, need: Need) -> bool {
         self.level(area).allows(need)
+    }
+
+    /// The most the app may use of what its user holds, by the levels they gave it. A new permission joins a level here
+    /// only if it opens nothing the Authorize page did not already say; a wider one needs an area of its own, so that
+    /// the user authorizes the app again.
+    pub fn permissions(&self) -> PermissionSet {
+        let mut allowed = Vec::new();
+        // Owners and admins open every project; which ones the app may touch is `places`.
+        if self.level(Area::Projects) != Level::None || self.level(Area::Secrets) != Level::None {
+            allowed.push(Permission::ProjectsAll);
+        }
+        if self.allows(Area::AgentAccess, Need::View) {
+            allowed.push(Permission::AgentsView);
+        }
+        if self.allows(Area::AgentAccess, Need::Change) {
+            allowed.push(Permission::AgentsStop);
+        }
+        if self.allows(Area::AuditLog, Need::View) {
+            allowed.push(Permission::AuditView);
+        }
+        PermissionSet::of(allowed)
     }
 
     pub fn covers_environment(&self, project_id: Uuid, environment_id: Uuid) -> bool {

@@ -761,6 +761,50 @@ export function diagnosticQuery(filter: DiagnosticLogFilter): Record<string, str
   return out;
 }
 
+/**
+ * Requests in flight at once, over every client on the page. The cloud API runs on Lambda, where each open request
+ * takes one of the account's few runs; opening the console asks for more than that together.
+ */
+const MAX_IN_FLIGHT = 6;
+/** Waits before asking again when the platform had no free run, in milliseconds. */
+const BUSY_WAITS = [250, 500, 1000, 2000];
+
+let inFlight = 0;
+const queue: (() => void)[] = [];
+
+/** Runs `fn` once one of the `MAX_IN_FLIGHT` slots is free, first come, first served. */
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  // A finished request hands its slot to the next in the queue, so `inFlight` does not change then.
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((free) => queue.push(free));
+  else inFlight++;
+  try {
+    return await fn();
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else inFlight--;
+  }
+}
+
+/**
+ * True for a 429 from the platform in front of the API: the API never saw the request, so sending it again is safe
+ * for any method. The API's own refusals are problem documents, and those stand.
+ */
+const refusedBeforeApi = (res: Response) =>
+  res.status === 429 && !res.headers.get("content-type")?.startsWith("application/problem+json");
+
+/** `send`, in a slot, and again after a short wait (with jitter) while the platform has no free run. */
+const sendWhenFree = (send: () => Promise<Response>) =>
+  withSlot(async () => {
+    let res = await send();
+    for (const wait of BUSY_WAITS) {
+      if (!refusedBeforeApi(res)) break;
+      await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random() / 2)));
+      res = await send();
+    }
+    return res;
+  });
+
 /** How a client signed in by the console's session cookie behaves (see `createClient`). */
 export interface CookieSession {
   /** Called when the API answers 401: the session ended. */
@@ -790,13 +834,15 @@ export function createClient(
     fetch: async (input) => {
       const r = input as Request; // openapi-fetch always passes a Request
       const body = (await r.text()) || undefined;
-      const res = await globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
-        method: r.method,
-        headers: Object.fromEntries(r.headers),
-        body,
-        signal: r.signal,
-        cache: "no-store",
-      });
+      const res = await sendWhenFree(() =>
+        globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
+          method: r.method,
+          headers: Object.fromEntries(r.headers),
+          body,
+          signal: r.signal,
+          cache: "no-store",
+        }),
+      );
       if (cookie && res.status === 401) cookie.onUnauthorized?.();
       return res;
     },

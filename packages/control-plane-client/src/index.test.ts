@@ -14,6 +14,68 @@ function stub(...responses: Response[]) {
   return f;
 }
 
+describe("a platform with few request slots", () => {
+  /** What AWS Lambda answers when every run its account allows is taken: the API never saw the request. */
+  const throttled = () => json({ Reason: "ConcurrentInvocationLimitExceeded", message: "Rate Exceeded." }, 429);
+  afterEach(() => vi.useRealTimers());
+
+  it("sends at most six requests at a time, over all clients", async () => {
+    let open = 0;
+    let most = 0;
+    vi.stubGlobal("fetch", async () => {
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 5));
+      open--;
+      return json({ items: [] });
+    });
+    const clients = [createClient("", "http://x", () => "tok"), createClient("org", "http://x", () => "tok")];
+    await Promise.all(Array.from({ length: 13 }, (_, i) => clients[i % 2]!.listProjects()));
+    expect(most).toBe(6);
+  });
+
+  it("sends a request again when the platform refused it before the API", async () => {
+    vi.useFakeTimers();
+    const f = stub(throttled(), throttled(), json({ id: "org_1", name: "New" }));
+    const renamed = createClient("org", "http://x", () => "tok").renameOrg("org_1", "New");
+    await vi.runAllTimersAsync();
+    expect(await renamed).toMatchObject({ name: "New" });
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(f.mock.calls[2]).toEqual(f.mock.calls[0]);
+  });
+
+  it("gives up after a few tries", async () => {
+    vi.useFakeTimers();
+    const f = vi.fn(async () => throttled());
+    vi.stubGlobal("fetch", f);
+    const failed = expect(createClient("org", "http://x", () => "tok").listProjects()).rejects.toMatchObject({
+      status: 429,
+    });
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(f).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not repeat a request the API itself refused with 429", async () => {
+    const f = stub(
+      new Response(JSON.stringify({ detail: "Too many codes. Wait and try again." }), {
+        status: 429,
+        headers: { "content-type": "application/problem+json" },
+      }),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    await expect(c.listProjects()).rejects.toThrow("Too many codes. Wait and try again.");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("frees its slot when a request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const c = createClient("org", "http://x", () => "tok");
+    await Promise.allSettled(Array.from({ length: 7 }, () => c.listProjects()));
+    stub(json({ items: [{ id: "p1" }] }));
+    expect(await c.listProjects()).toHaveLength(1);
+  });
+});
+
 describe("console client", () => {
   it("lists projects across pages with the bearer token", async () => {
     const f = stub(json({ items: [{ id: "p1" }], next: "c2" }), json({ items: [{ id: "p2" }], next: null }));

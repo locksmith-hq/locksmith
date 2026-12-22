@@ -32,6 +32,7 @@ mod mcp_bridge;
 mod precommit;
 mod run_cmd;
 mod scan_cmd;
+mod server_cmd;
 mod session;
 mod support_bundle;
 mod user_login;
@@ -189,6 +190,10 @@ enum Cmd {
     Logout(whoami::LogoutArgs),
     /// Show who this machine is signed in as, and to which server.
     Whoami,
+    /// List a server workspace's projects, secret names and agent sessions, and revoke sessions.
+    ///
+    /// Works as the user signed in with `smith login --user`. Secret values are never shown.
+    Server(server_cmd::ServerArgs),
     /// List the secrets this agent may use through the gateway (names and hosts, never values).
     Grants,
     /// Use the gateway's MCP servers with no credential in the agent's MCP file.
@@ -303,6 +308,7 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Login(a)) => connector::login(cli.json, a),
         Some(Cmd::Logout(a)) => whoami::logout(cli.json, &a),
         Some(Cmd::Whoami) => whoami::whoami(cli.json),
+        Some(Cmd::Server(a)) => server_cmd::run(cli.json, a),
         Some(Cmd::Grants) => connector::grants(cli.json),
         Some(Cmd::Relay(a)) => connector::relay(cli.json, a),
         Some(Cmd::Kms(a)) => connector::kms(a),

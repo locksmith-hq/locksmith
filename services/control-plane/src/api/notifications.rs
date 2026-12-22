@@ -348,6 +348,9 @@ async fn rules_of(c: &mut PgConnection) -> Result<Vec<NotificationRule>, sql::Er
         ) else {
             continue;
         };
+        if kind.always_told() {
+            continue;
+        }
         rules.push(NotificationRule {
             kind,
             channel,
@@ -412,6 +415,12 @@ pub async fn set_rules(
         return Err(ApiError::new(
             Problem::Unprocessable,
             "Slack is not available yet",
+        ));
+    }
+    if body.rules.iter().any(|r| r.kind.always_told()) {
+        return Err(ApiError::new(
+            Problem::Unprocessable,
+            "owners are always told of changes to custom roles",
         ));
     }
     let (org_id, actor) = (org.org_id, org.actor());

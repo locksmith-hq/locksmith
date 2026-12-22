@@ -11,7 +11,8 @@ import type { Plan, PlanId } from "./plans";
 
 export interface Paid {
   /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
-   * group's page, given its `id`), "projects/members" and "notifications/channels". */
+   * group's page, given its `id`), "members/roles" (the Roles tab, given the workspace's `users`; it shows on every
+   * plan and says itself what a plan adds), "projects/members" and "notifications/channels". */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */
@@ -29,6 +30,8 @@ export interface Paid {
    * invite gives a workspace role only, as the open build gives every member every project.
    */
   inviteGroups?: () => Promise<{ id: string; name: string }[]>;
+  /** Roles this build adds to owner, admin and member: the Users list shows who holds one and offers them. */
+  memberRoles?: MemberRoles;
   /**
    * Moves the workspace on screen to a plan through the API and answers its new entitlements. A dev build registers it
    * while no billing is connected; without it a real workspace's plan cannot be changed from the open console.
@@ -72,6 +75,22 @@ export interface ProjectAccess {
   apply: (project: string, picks: AccessPick[]) => Promise<void>;
 }
 
+/** A role a build adds, by the API's id for it. */
+export interface RoleChoice {
+  id: string;
+  name: string;
+}
+/** The added role a user was given. One that has ended gives nothing. */
+export interface HeldRole extends RoleChoice {
+  ended?: boolean;
+}
+export interface MemberRoles {
+  /** The roles that can be given, and who holds one, by email. */
+  load: () => Promise<{ roles: RoleChoice[]; held: Map<string, HeldRole> }>;
+  /** Gives a member the role with this id, or takes theirs away. */
+  give: (email: string, role: string | null) => Promise<void>;
+}
+
 export const paid: Paid = { pages: {} };
 
 /**
@@ -90,6 +109,7 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;
   if (more.inviteGroups) paid.inviteGroups = more.inviteGroups;
+  if (more.memberRoles) paid.memberRoles = more.memberRoles;
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
   if (more.Gate) paid.Gate = more.Gate;

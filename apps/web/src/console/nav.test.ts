@@ -249,8 +249,8 @@ test("Certificates and Administration have icons of their own", () => {
   expect(new Set([...icons, n.workspace.icon]).size).toBe(icons.length + 1);
 });
 
-test("Administration > Settings: one tab each for General, Authentication (with single sign-on and SCIM) and Holds", () => {
-  expect(tabs("workspace", "Settings")).toEqual(["#/settings", "#/settings/sign-in", "#/settings/holds"]);
+test("Administration > Settings: one tab each for General, Authentication (with single sign-on and SCIM) and Workspace controls", () => {
+  expect(tabs("workspace", "Settings")).toEqual(["#/settings", "#/settings/sign-in", "#/settings/controls"]);
   expect(where("settings")).toEqual(["Administration", "Settings", "General"]);
   expect(where("settings/sign-in")).toEqual(["Administration", "Settings", "Authentication"]);
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
@@ -335,6 +335,7 @@ test("every page sits in exactly one tree: one sidebar item or one menu, never t
 
 test("old addresses of settings that moved open the page they act on, with their card in view", async () => {
   const { movedSetting } = await import("./nav");
+  expect(movedSetting(["settings", "holds"])).toEqual({ href: "#/settings/controls" });
   expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
   expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
   expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
@@ -354,7 +355,7 @@ test("a member with a role of their own sees the pages their permissions open, a
   expect(ids("diagnostics.export")).toEqual(["mcp", "diagnostics"]);
   // Settings holds only the tabs they can use, and opens on the first of them.
   const settings = pages("sign_in.rules", "holds.manage").find((p) => p.id === "settings");
-  expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in", "#/settings/holds"]);
+  expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in", "#/settings/controls"]);
   expect(navModel(input({ ...member, can: (p) => p === "projects.all" })).top.map((t) => t.id)).toContain("projects");
 });
 

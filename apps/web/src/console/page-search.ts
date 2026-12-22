@@ -47,7 +47,11 @@ const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string;
     title: "SCIM provisioning",
     keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
   },
-  { tab: "holds", title: "Holds", keywords: ["pause", "hold", "stop", "quarantine", "freeze"] },
+  {
+    tab: "controls",
+    title: "Workspace controls",
+    keywords: ["pause", "resume", "hold", "stop", "quarantine", "freeze"],
+  },
 ];
 
 /** Settings that sit on a page of their own rather than on a Settings tab, by that page's address. */

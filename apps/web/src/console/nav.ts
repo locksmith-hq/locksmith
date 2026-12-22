@@ -64,18 +64,19 @@ const SETTINGS_TABS: [id: string, label: string, needs: PermissionKey][] = [
   ["general", "General", "workspace.settings"],
   ["sign-in", "Authentication", "sign_in.rules"],
   ["github-app", "GitHub App", "github_app.manage"],
-  ["holds", "Holds", "holds.manage"],
+  ["controls", "Workspace controls", "holds.manage"],
 ];
 
 /**
  * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
  * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
- * Authentication, in the card with id "sso"; audit export and streaming sit on Activity.
+ * Authentication, in the card with id "sso"; audit export and streaming sit on Activity; Workspace controls was Holds.
  */
 export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
   if (route[0] !== "settings") return undefined;
   if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
   if (route[1] === "audit") return { href: "#/activity" };
+  if (route[1] === "holds") return { href: "#/settings/controls" };
   return undefined;
 }
 

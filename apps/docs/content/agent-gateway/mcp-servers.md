@@ -63,7 +63,7 @@ Each server shows a status in the list and on its page:
 
 The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
 counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page to update
-its status. Each check is in the audit log. While the workspace is on hold (agents paused, for example), the daily
+its status. Each check is in the audit log. While agents or changes are paused in the workspace, the daily
 check waits and sends no credential.
 
 When agents that have access to a server keep failing to reach it, the server is **disconnected**: its page says

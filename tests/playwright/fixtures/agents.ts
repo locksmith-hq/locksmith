@@ -86,9 +86,8 @@ export const test = apiTest.extend<
   bound: [
     async ({ workspace, upstream, gateways }, use) => {
       const value = `e2e-canary-${randomBytes(16).toString("hex")}`;
-      const secret = await workspace.secret("BOUND_KEY", value);
-      await workspace.httpBinding(secret, upstream.origin);
-      const agent = await workspace.agent(secret);
+      const { secret, agents } = await workspace.agentsOnKey(upstream.origin, "BOUND_KEY", value);
+      const agent = agents[0]!;
       const clients: AgentClient[] = [];
       const on = (g: Gateway) => {
         const c = new AgentClient(g, agent.token);

@@ -1,18 +1,19 @@
 ---
 name: run-e2e
-description: Runs Locksmith's end-to-end tests and product review with ready-made commands, presets, page walks and a report template, spending few tokens. Load when asked to run or re-run e2e tests, check main features in a sandbox, look for UI or backend issues across the product, or score the design from 0 to 10. To write a test, use e2e-playwright instead.
-argument-hint: "[quick | full | review | <feature>]"
+description: Runs Locksmith's end-to-end tests and product review with ready-made commands, presets, page walks, an explore mode that builds new setups with Locksmith's MCP tools, and a report template, spending few tokens. Load when asked to run or re-run e2e tests, check main features in a sandbox, look for UI or backend issues across the product, try a new setup or a "what if", or score the design from 0 to 10. To write a test, use e2e-playwright instead.
+argument-hint: "[quick | full | review | explore <what to try> | <feature>]"
 ---
 
 # Run the end-to-end tests
 
-Everything is scripted. Do not write a script, a crawler or a browser driver for a run: if a preset can't answer
-something, use `--look`, and if you need the same look twice, add it to `tests/playwright/ui/review/`.
+The repeated work is scripted, so do not write a script, a crawler or a browser driver for a run. The thinking is
+yours: `--explore` gives you Locksmith's MCP tools, agents and fake outside services, and you decide what to build with
+them and what to try. A setup worth keeping goes in the shared library (`ui/review/setups.ts`) for later sessions.
 
 ## Presets
 
-Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6 s); without a hint, "run the e2e tests" is `quick`, and "find issues", "judge" or "score" is
-`review`. The commands need no `just` (cloud sandboxes don't have it) and start the stack themselves.
+Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6 s, an exploration 10 s); without a hint, "run the e2e tests" is `quick`, and "find issues", "judge" or "score" is
+`review`, and "try", "what if" or a new kind of setup is `explore`. The commands need no `just` (cloud sandboxes don't have it) and start the stack themselves.
 
 | Preset | Command (`bash scripts/e2e-dev.sh …`) | What it runs |
 | --- | --- | --- |
@@ -21,6 +22,7 @@ Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6
 | review | `--review` | Every console page on a light, dark and phone screen, and checks of known weak spots |
 | one feature | `--full -g "<word>"` | The tests and checks whose title has the word (`-g "invite"`) |
 | one look | `--look '<code>'` | A few lines of Playwright on the running console, signed in, workspace filled |
+| explore | `--explore '<code>'` | A setup you make up, tried as an owner, an agent and a user; no code: lists the MCP tools |
 
 `selfhost`, `upgrade` and `docs` are other stacks: see `tests/playwright/README.md`.
 
@@ -37,7 +39,7 @@ Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6
    `target/e2e-dev/failures.md` at that test only, then one `--look`.
 4. **For a review, look at the contact sheets**: `target/e2e-dev/pages/<light|dark|phone>-<n>.png`, 12 pages on each.
    Open a single page (`pages/<screen>/<page>.jpg`) only to confirm something you saw.
-5. **Use the features the walk can't judge** (below) with `--look`.
+5. **Use the features the walk can't judge** (below) with `--look` and `--explore`.
 6. **Report**, then `bash scripts/e2e-dev.sh --down`.
 
 ## Spend few tokens
@@ -62,9 +64,70 @@ bash scripts/e2e-dev.sh --look '
 The user stays the same between looks, so what one look makes, the next one finds. Never `say` a secret's value or a
 token.
 
-To set up more data, use the fixtures (`fixtures/workspace.ts`: secrets, bindings, agents, grants, MCP servers through
-the API) rather than clicking. The API's own MCP server (`/mcp`) can make projects, environments and secret names, but
-no values, agents or grants.
+## Explore: build a new setup and try it
+
+Use it when asked for something no preset covers, and after a `review` for the features the walk can't judge.
+
+1. **Pick what to find out.** Write three to six questions worth an answer, such as "what does an agent see when its key
+   moves to another environment?". Prefer what changed lately (`git log --oneline -20 origin/main`), what no test covers,
+   and mixes: two projects, two agents on one key, a second MCP server, a name with odd characters, a revoke mid-way.
+2. **Start from what is saved.** Run `--explore` alone once: it prints the saved setups, then each tool of the hub MCP
+   and the agent MCP with its arguments. Use a saved setup when one fits (`await setups.agentsOnKey({ agents: 2 })`),
+   and build only what is missing. Choose the ones the questions need. Build with the MCP tools first, because that also tests them, and use
+   the API (`w.call`) for what they can't make.
+3. **Build and try in one go**, one `--explore` for each setup, printing only the answers.
+4. **Follow what surprises you** with a second setup. Stop when the questions are answered, or after about eight runs.
+5. **Report** the setup, what you expected and what happened.
+6. **Save what is worth keeping** (below).
+
+On top of the names of a look:
+
+| Name | Is |
+| --- | --- |
+| `setups.<name>({ … })` | The saved setups |
+| `hub` | The API's MCP server, authorized for every environment: `hub.catalog()`, `hub.call("create_project", { name })` |
+| `await at("project", "environment")` | That environment, to fill: `secret(name, value())`, `httpBinding(secret, origin)`, `agent(...secrets)`, `mcpServer(url, secret)`, `toolRisk(id, tool, risk)`, `call(method, path, body)` for any API route |
+| `as(agent)`, `as(agent, server.slug)` | The agent's MCP client: on the gateway's own tools, or on a connected server (Smith MCP) |
+| `relay(agent, secret, url)` | A request through the gateway with the newest version of that secret (or its name): `{ status, body }` |
+| `upstream`, `mcpUpstream` | A fake outside service (`origin`, `received(path)`) and a fake MCP server (`url`, `calls(tool)`), for this run only |
+
+```sh
+bash scripts/e2e-dev.sh --explore '
+  const { payload: { project_id } } = await hub.call("create_project", { name: "shop" });
+  const { payload: { environment_id } } = await hub.call("create_environment", { project_id, name: "qa" });
+  await hub.call("create_secret", { project_id, environment_id, name: "PAY_KEY" });
+  const w = await at("shop", "qa");
+  const pay = await w.secret("PAY_KEY", value());        // the hub makes names only; this sets the value
+  await w.httpBinding(pay, upstream.origin);
+  const agent = await w.agent(pay);
+  say((await relay(agent, "PAY_KEY", upstream.origin + "/charge")).status);   // 200
+  say((await relay(agent, "PAY_KEY", "https://example.com/")).status);        // 403: not its host
+  await go("#/access/bindings"); await shot("bindings")'
+```
+
+A new binding, grant, server or secret version reaches the gateway within about 15 seconds: wait with `expect.poll`
+before calling a refusal a finding. A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
+own lists. Projects stay for the next run, so give each a new name, or start clean
+with `E2E_LOOK_AS=<name>`. Explore only the local stack, never a deployed one.
+
+### Save a setup for later sessions
+
+Save a setup without being asked when it found a problem, when it took more than a couple of steps to get right, or when
+you would want it again. Leave out one-offs. Setups live in one file, `tests/playwright/ui/review/setups.ts`. Read it
+first, then take the first of these that works:
+
+1. **Reuse:** a saved setup already does it. Save nothing.
+2. **Extend:** one is almost right. Give it an option, with a default that keeps what it does today.
+3. **Combine:** yours contains one. Call it and add only your steps, as `connectedServer` does with `agentsOnKey`.
+4. **Add:** nothing fits. Write a new setup of the parts above, with an `about` line that says what it is for and names
+   its options.
+
+Never copy steps from another setup or fixture: a step two of them need moves to `fixtures/workspace.ts`. Keep no secret
+values, tokens or ids in a setup. A problem the setup found becomes a check in `flows.spec.ts` that starts from it (the
+`kit` fixture of `explore.ts`: `const s = await setups.connectedServer(kit)`).
+
+Then run `bash scripts/e2e-dev.sh --review -g "saved setup"`, which builds every saved setup, and open a pull request:
+the sandbox is thrown away, so a setup is saved only once it is merged. Say in the report what you saved.
 
 ## Judge the design
 

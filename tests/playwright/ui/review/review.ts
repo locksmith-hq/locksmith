@@ -28,9 +28,8 @@ export async function owner(page: Page): Promise<{ email: string; password: stri
 export async function fill(browser: Browser, org: string, origin = "https://api.example.com") {
   const context = await browser.newContext({ baseURL: DEV.api });
   const w = await Workspace.create(context.request, org);
-  const [stripe] = await Promise.all([w.secret("STRIPE_API_KEY", value()), w.secret("DATABASE_URL", value())]);
-  await w.httpBinding(stripe, origin);
-  await w.agent(stripe);
+  await w.secret("DATABASE_URL", value());
+  await w.agentsOnKey(origin, "STRIPE_API_KEY", value());
   await context.close();
 }
 

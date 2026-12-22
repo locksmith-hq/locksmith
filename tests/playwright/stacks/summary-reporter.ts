@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import type { FullConfig, FullResult, Reporter, Suite, TestCase } from "@playwright/test/reporter";
 
 const out = new URL("../../../target/e2e-dev/", import.meta.url).pathname;
+const one = Boolean(process.env.E2E_LOOK || process.env.E2E_EXPLORE);
 // oxlint-disable-next-line no-control-regex -- strips the terminal colours of Playwright's messages.
 const plain = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
 
@@ -17,7 +18,7 @@ export default class SummaryReporter implements Reporter {
 
   /** What a `--look` says is its result; other tests print nothing a reader needs. */
   onStdOut(chunk: string | Buffer) {
-    if (process.env.E2E_LOOK) process.stdout.write(chunk);
+    if (one) process.stdout.write(chunk);
   }
 
   onEnd(result: FullResult) {
@@ -53,7 +54,7 @@ export default class SummaryReporter implements Reporter {
       for (const e of shown.slice(0, 15)) lines.push(`  - ${e}`);
       if (shown.length > 15) lines.push(`  - and ${shown.length - 15} more in target/e2e-dev/failures.md`);
     }
-    if (process.env.E2E_LOOK && result.status === "passed") return;
+    if (one && result.status === "passed") return;
     lines.push(`${result.status} in ${(result.duration / 1000).toFixed(0)} s`);
     mkdirSync(out, { recursive: true });
     writeFileSync(`${out}summary.md`, `${lines.join("\n")}\n`);

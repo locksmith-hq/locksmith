@@ -13,6 +13,8 @@
 #        scripts/e2e-dev.sh --quick | --full | --review [playwright args...]   (`just e2e quick`, ...: the presets of the
 #        run-e2e skill, with a short summary: the fast tier; every suite and the review walk; the walk alone)
 #        scripts/e2e-dev.sh --look '<code>'        (`just e2e look`: a few lines of Playwright, see ui/review/look.spec.ts)
+#        scripts/e2e-dev.sh --explore ['<code>']   (`just e2e explore`: the same, with Locksmith's MCP servers, agents and
+#        fake outside services to build and try a new setup; without code, the tools of the MCP servers)
 # While a kept stack is up, a run uses it as it is and starts in seconds. After changing Rust code: --down, then --up.
 # After one --prepare (or one run) online, a run needs no network: each compose image is rebuilt only when its own
 # inputs change (a hash of them is the image's dev.locksmith.inputs label), and every download is cached.
@@ -23,6 +25,7 @@ case "${1:-}" in
   --quick) shift; set -- --project=web --project=mobile --project=api --grep-invert @slow "$@"; export E2E_SUMMARY=1 ;;
   --full) shift; export E2E_SUMMARY=1 E2E_REVIEW=1 ;;
   --review) shift; set -- --project=review "$@"; export E2E_SUMMARY=1 E2E_REVIEW=1 ;;
+  --explore) export E2E_LOOK="${2:-}" E2E_EXPLORE=1 E2E_SUMMARY=1 E2E_REVIEW=1; set -- --project=review ;;
   --look) export E2E_LOOK="${2:?--look needs the code to run}" E2E_SUMMARY=1 E2E_REVIEW=1; set -- --project=review ;;
 esac
 root="$(cd "$(dirname "$0")/.." && pwd)"

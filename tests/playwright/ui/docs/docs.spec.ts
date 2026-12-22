@@ -81,9 +81,9 @@ test("a code block copies its code", async ({ page, context }) => {
 
 test("code tabs switch, and the choice is kept for the next page", async ({ page }) => {
   await page.goto("/get-started/install-the-cli/");
-  const tabs = page.getByRole("tablist", { name: "Choose one" });
+  const tabs = page.getByRole("tablist", { name: "Show this code for" });
   await tabs.getByRole("tab", { name: "Linux (Arm)" }).click();
-  await expect(page.getByRole("tabpanel")).toContainText("smith-aarch64-unknown-linux-gnu");
+  await expect(page.getByRole("tabpanel")).toContainText("$b-aarch64-unknown-linux-gnu");
   await page.reload();
   await expect(page.getByRole("tab", { name: "Linux (Arm)" })).toHaveAttribute("aria-selected", "true");
 });
@@ -108,7 +108,7 @@ test("the theme toggle switches light and dark, and stays chosen", async ({ page
 test("an address with no page answers 404 with the not-found page", async ({ page }) => {
   const res = await page.goto("/no/such/page/");
   expect(res?.status()).toBe(404);
-  await expect(page.getByRole("heading", { level: 1, name: "This page does not exist" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Self-hosting" }).click();
   await expect(page).toHaveURL(/\/self-hosting\/$/);
 });
@@ -126,7 +126,12 @@ test("every page has a Markdown copy, and the site has a sitemap and llms.txt", 
   const md = await page.getByRole("link", { name: "View as Markdown" }).getAttribute("href");
   const copy = await request.get(md!);
   expect(copy.ok()).toBe(true);
-  expect(await copy.text()).toMatch(/^# Upgrade\n/);
+  const text = await copy.text();
+  // Front matter with the page's facts for agents, then the page.
+  expect(text).toMatch(
+    /^---\ntitle: "Upgrade"\n[\s\S]*\nplans: \[free, team, enterprise\]\n[\s\S]*\n---\n\n# Upgrade\n/,
+  );
+  expect(await page.locator('link[rel="alternate"][type="text/markdown"]').getAttribute("href")).toContain(md!);
   const sitemap = await (await request.get("/sitemap.xml")).text();
   expect(sitemap).toContain("/self-hosting/upgrade/</loc>");
   const llms = await (await request.get("/llms.txt")).text();
@@ -149,7 +154,7 @@ test.describe("on a phone", () => {
   test("the menu opens the sections and the section's pages", async ({ page }) => {
     await page.goto("/secrets/share-links/");
     await expect(page.getByRole("complementary", { name: "Pages in this section" })).toBeHidden();
-    await page.getByRole("button", { name: "Open the menu" }).click();
+    await page.getByRole("button", { name: "Open navigation" }).click();
     const menu = page.getByRole("dialog");
     await menu.getByRole("link", { name: "Run with secrets" }).click();
     await expect(page).toHaveURL(/\/secrets\/run-with-secrets\/$/);

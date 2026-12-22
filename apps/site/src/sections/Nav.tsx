@@ -12,6 +12,7 @@ import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger 
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle } from "../appearance";
 import { ACTION, DOCS, PRODUCTS } from "../content";
+import { path } from "../path";
 
 // Sections of the home page, then the pages of their own. Every link starts at the root so it works from any page.
 const LINKS = [
@@ -53,11 +54,7 @@ export function Nav() {
               // Products opens a menu: every product with a page of its own, then the page that lists them all.
               <DropdownMenu key={href}>
                 <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-current={window.location.pathname.startsWith(href) ? "page" : undefined}
-                  >
+                  <Button variant="ghost" size="sm" aria-current={path().startsWith(href) ? "page" : undefined}>
                     {label}
                     <ChevronDown />
                   </Button>
@@ -73,7 +70,10 @@ export function Nav() {
                       asChild
                       className="nav-product grid h-auto cursor-pointer items-start gap-0.5 p-3"
                     >
-                      <a href={`/products/${p.id}/`}>
+                      <a
+                        href={`/products/${p.id}/`}
+                        aria-current={path() === `/products/${p.id}/` ? "page" : undefined}
+                      >
                         <strong>{p.name}</strong>
                         <span>{p.text}</span>
                       </a>
@@ -93,7 +93,7 @@ export function Nav() {
                 <a
                   href={href}
                   aria-current={
-                    href === `/#${here}` ? "location" : href === window.location.pathname ? "page" : undefined
+                    href === `/#${here}` && path() === "/" ? "location" : href === path() ? "page" : undefined
                   }
                 >
                   {label}
@@ -115,6 +115,14 @@ export function Nav() {
               <SheetHeader>
                 <SheetTitle>Menu</SheetTitle>
               </SheetHeader>
+              <SheetClose asChild>
+                <Button asChild className="btn nav-sheet-action">
+                  <a href="#join">
+                    {ACTION}
+                    <ArrowRight />
+                  </a>
+                </Button>
+              </SheetClose>
               <nav aria-label="Sections">
                 {LINKS.map(([label, href]) => (
                   <SheetClose key={href} asChild>
@@ -122,6 +130,9 @@ export function Nav() {
                   </SheetClose>
                 ))}
               </nav>
+              <p className="nav-sheet-label" aria-hidden="true">
+                Products
+              </p>
               <nav aria-label="Products" className="nav-sheet-products">
                 {PRODUCTS.items.map((p) => (
                   <a key={p.id} href={`/products/${p.id}/`}>

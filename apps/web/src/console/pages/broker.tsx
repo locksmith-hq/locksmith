@@ -1,7 +1,6 @@
 // Access Broker: databases and servers reached through brokered, recorded sessions. Sample data only.
 // All five pages and their detail views read one shared store, so a change on one page shows on the others.
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -10,8 +9,11 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Dropdown, Option } from "../../Dropdown";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { Check } from "lucide-react";
 import { useState } from "react";
 import {
   Crumbs,
@@ -32,6 +34,7 @@ import {
   type Pages,
   SectionHead,
 } from "../kit";
+import { isoUtc, localDateTime, timeTitle } from "../time";
 import "../settings.css";
 import "./broker.css";
 
@@ -440,7 +443,7 @@ const lastUsed = (w: World, a: Acct) => {
     ? "In use now"
     : ss.length
       ? ago(Math.max(...ss.map((s) => s.ended!)))
-      : "never";
+      : "Never";
 };
 /** A line is blocked when it contains a blocked command; otherwise it may carry its own flag. */
 const flagOf = (l: Line, blocked: string[]): { text: string; hard: boolean } | null => {
@@ -609,15 +612,32 @@ const WhoEditor = ({
 }) => (
   <fieldset className="br-fs">
     <legend className="strong">{label}</legend>
-    <div className="br-edit">
-      {people.map((p) => (
-        <label key={p}>
-          <Checkbox
-            checked={draft.includes(p)}
-            onCheckedChange={(on) => setDraft((d) => (on === true ? [...d, p] : d.filter((x) => x !== p)))}
-          />
-          {p}
-        </label>
+    {/* Grouped by kind, so a long list reads at a glance. The stored value keeps its "Group: " or "Agent: " prefix. */}
+    <div className="br-kinds">
+      {(
+        [
+          ["Users", ""],
+          ["Groups", "Group: "],
+          ["Agents", "Agent: "],
+        ] as const
+      ).map(([kind, prefix]) => (
+        <div key={kind} role="group" aria-label={kind} className="br-kind">
+          <p className="br-kind-h">{kind}</p>
+          <div className="br-edit">
+            {people
+              .filter((p) => (prefix ? p.startsWith(prefix) : !/^(Group|Agent): /.test(p)))
+              .map((p) => (
+                <label key={p}>
+                  <Checkbox
+                    aria-label={p}
+                    checked={draft.includes(p)}
+                    onCheckedChange={(on) => setDraft((d) => (on === true ? [...d, p] : d.filter((x) => x !== p)))}
+                  />
+                  {prefix ? p.slice(prefix.length) : p}
+                </label>
+              ))}
+          </div>
+        </div>
       ))}
     </div>
     {draft.length === 0 && <p className="hint">With nobody selected, no one can open a session with this account.</p>}
@@ -662,120 +682,128 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
   };
   if (done) {
     return (
-      <Card variant="panel" className="panel form mb-4" role="status">
+      <Modal onClose={onClose} label={done.kind === "open" ? `Session ${done.id} is open` : "Waiting for approval"}>
         {done.kind === "open" ? (
           <>
-            <h2>Session {done.id} is open</h2>
-            <p className="text-muted-foreground small">
-              Run this in a terminal to connect. The password is never shown: the broker types it in for you.
-            </p>
-            <CommandBox cmd={done.cmd} say={say} />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button asChild size="sm">
-                <a href={sl(done.id)}>Open session</a>
-              </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={onClose}>
+            <ModalHeader icon={<Check />} iconTone="success">
+              <ModalTitle>Session {done.id} is open</ModalTitle>
+              <ModalDescription>
+                Run this in a terminal to connect. The password is never shown: the broker types it in for you.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody>
+              <CommandBox cmd={done.cmd} say={say} />
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={onClose}>
                 Close
               </Button>
-            </div>
+              <Button asChild>
+                <a href={sl(done.id)}>Open session</a>
+              </Button>
+            </ModalFooter>
           </>
         ) : (
           <>
-            <h2>Waiting for approval</h2>
-            <p className="text-muted-foreground small">
-              Your request is in the “Waiting for approval” list on Sessions. A second user approves it, and then the
-              session opens.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button asChild size="sm">
-                <a href={`${H}/sessions`}>See requests</a>
+            <ModalHeader>
+              <ModalTitle>Waiting for approval</ModalTitle>
+              <ModalDescription>
+                Your request is in the “Approval requests” list on Sessions. A second user approves it, and then the
+                session opens.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalFooter>
+              <Button type="button" onClick={onClose}>
+                See the request
               </Button>
-              <Button variant="ghost" size="sm" type="button" onClick={onClose}>
-                Close
-              </Button>
-            </div>
+            </ModalFooter>
           </>
         )}
-      </Card>
+      </Modal>
     );
   }
   return (
-    <Card variant="panel" className="panel form mb-4">
+    <Modal wide onClose={onClose} label="Start a session">
       <form className="contents" onSubmit={submit} aria-label="Start a session">
-        <h2>Start a session</h2>
-        <div className="br-start">
-          <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-            Who
-            <Dropdown value={who} onChange={(e) => setWho(e)}>
-              {whoOptions.map((p) => (
-                <Option key={p}>{p}</Option>
-              ))}
-            </Dropdown>
-          </Label>
-          <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-            Resource
-            <Dropdown value={res} onChange={(e) => setRes(e)}>
-              {w.res.map((x) => (
-                <Option key={x.name}>{x.name}</Option>
-              ))}
-            </Dropdown>
-          </Label>
-          <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-            Account
-            <Dropdown value={chosen?.id ?? ""} disabled={options.length === 0} onChange={(e) => setPick(e)}>
-              {options.map((a) => (
-                <Option key={a.id} value={a.id}>
-                  {a.name} ({LEVEL[a.level].toLowerCase()})
-                </Option>
-              ))}
-            </Dropdown>
-          </Label>
-          <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full br-reason">
-            Reason
-            <Input
-              value={reason}
-              required
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Why this session is needed"
-              autoComplete="off"
-            />
-          </Label>
-        </div>
-        {!r && <p className="hint">Add a resource first, so there is something to connect to.</p>}
-        {r && options.length === 0 && (
-          <p className="hint">
-            {who} has no account on {res}. Ask an admin to add {who} to one of its accounts under{" "}
-            <a
-              className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-              href={`${H}/accounts`}
-            >
-              Accounts
-            </a>
-            , or pick another resource.
-          </p>
-        )}
-        {r?.problem && (
-          <p className="hint !text-(--warning-text)">
-            {res} cannot be reached right now ({r.problem}), so a session cannot open. Fix the connection first.
-          </p>
-        )}
-        {chosen && !r?.problem && (
-          <p className="hint">
-            {ask
-              ? `${res} needs approval (${w.cfg.approval.toLowerCase()}). This sends a request and nothing connects until a second user approves.`
-              : "No approval is needed. The session opens at once and is recorded."}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
+        <ModalHeader>
+          <ModalTitle>Start a session</ModalTitle>
+          <ModalDescription>Every session is recorded. The account's password is typed in for you.</ModalDescription>
+        </ModalHeader>
+        <ModalBody className="grid content-start gap-3">
+          <div className="br-start !mt-0">
+            <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+              Who
+              <Dropdown value={who} onChange={(e) => setWho(e)}>
+                {whoOptions.map((p) => (
+                  <Option key={p}>{p}</Option>
+                ))}
+              </Dropdown>
+            </Label>
+            <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+              Resource
+              <Dropdown value={res} onChange={(e) => setRes(e)}>
+                {w.res.map((x) => (
+                  <Option key={x.name}>{x.name}</Option>
+                ))}
+              </Dropdown>
+            </Label>
+            <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+              Account
+              <Dropdown value={chosen?.id ?? ""} disabled={options.length === 0} onChange={(e) => setPick(e)}>
+                {options.map((a) => (
+                  <Option key={a.id} value={a.id}>
+                    {a.name} ({LEVEL[a.level].toLowerCase()})
+                  </Option>
+                ))}
+              </Dropdown>
+            </Label>
+            <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full br-reason">
+              Reason
+              <Input
+                value={reason}
+                required
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Why this session is needed"
+                autoComplete="off"
+              />
+            </Label>
+          </div>
+          {!r && <p className="hint">Add a resource first, so there is something to connect to.</p>}
+          {r && options.length === 0 && (
+            <p className="hint">
+              {who} has no account on {res}. Ask an admin to add {who} to one of its accounts under{" "}
+              <a
+                className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
+                href={`${H}/accounts`}
+              >
+                Accounts
+              </a>
+              , or pick another resource.
+            </p>
+          )}
+          {r?.problem && (
+            <p className="hint !text-(--warning-text)">
+              {res} cannot be reached right now ({r.problem}), so a session cannot open. Fix the connection first.
+            </p>
+          )}
+          {chosen && !r?.problem && (
+            <p className="hint">
+              {ask
+                ? `${res} needs approval (${w.cfg.approval.toLowerCase()}). This sends a request and nothing connects until a second user approves.`
+                : "No approval is needed. The session opens at once and is recorded."}
+            </p>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
           <Button type="submit" disabled={!chosen || !r || !!r.problem}>
             {ask ? "Ask for approval" : "Start session"}
           </Button>
-          <Button variant="ghost" type="button" onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
+        </ModalFooter>
       </form>
-    </Card>
+    </Modal>
   );
 }
 
@@ -800,25 +828,30 @@ function Resources({ say }: PageProps) {
       res: [...x.res, { name, kind: String(f.get("kind")) as Kind, where: String(f.get("where")).trim() }],
     }));
     say(`Added ${name}`);
+    close();
+  };
+  const close = () => {
     setAdding(false);
     setErr("");
   };
   return (
     <section>
-      <Head
-        title="Resources"
-        sub="The databases and servers users and agents can reach through the broker, without ever holding a password."
-      >
+      <Head title="Resources">
         <Button type="button" disabled={adding} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add resource
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={close} label="Add a resource">
           <form className="contents" onSubmit={add} aria-label="Add resource">
-            <h2>Add a resource</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
+            <ModalHeader>
+              <ModalTitle>Add a resource</ModalTitle>
+              <ModalDescription>
+                The broker connects from inside your network, so the resource needs no public address.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                 Name
                 <Input
@@ -827,9 +860,16 @@ function Resources({ say }: PageProps) {
                   autoFocus
                   placeholder="reports-db"
                   autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={err ? true : undefined}
                   onChange={() => setErr("")}
                 />
               </Label>
+              {err && (
+                <p className="hint !mt-0 !text-(--destructive-text)" role="alert">
+                  {err}
+                </p>
+              )}
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                 Kind
                 <Dropdown name="kind">
@@ -842,29 +882,19 @@ function Resources({ say }: PageProps) {
                 Where it is
                 <Input name="where" required placeholder="Production · eu-west-1" autoComplete="off" />
               </Label>
-              <Button type="submit">Add resource</Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
+              <p className="hint !mt-0">
+                Start the place with “Production” or “Staging” so approval rules apply. Add an account next, so someone
+                can connect.
+              </p>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={close}>
                 Cancel
               </Button>
-            </div>
-            {err && (
-              <p className="hint !text-(--warning-text)" role="alert">
-                {err}
-              </p>
-            )}
-            <p className="hint">
-              The broker connects from inside your network, so the resource needs no public address. Start the place
-              with “Production” or “Staging” so approval rules apply. Add an account next, so someone can connect.
-            </p>
+              <Button type="submit">Add resource</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(kind)} aria-label="Kind">
@@ -883,14 +913,13 @@ function Resources({ say }: PageProps) {
         </Empty>
       ) : (
         <div className="table-wrap">
-          <Table>
+          <Table className="br-res">
             <TableHeader>
               <TableRow>
                 <TableHead>Resource</TableHead>
                 <TableHead>Kind</TableHead>
-                <TableHead>Where</TableHead>
-                <TableHead>Accounts</TableHead>
-                <TableHead>Live now</TableHead>
+                <TableHead className="num">Accounts</TableHead>
+                <TableHead className="num">Live now</TableHead>
                 <TableHead>Health</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -903,11 +932,13 @@ function Resources({ say }: PageProps) {
                 const n = live(w).filter((s) => s.res === r.name).length;
                 return (
                   <TableRow key={r.name}>
-                    <TableCell className="strong">{r.name}</TableCell>
-                    <TableCell>{r.kind}</TableCell>
-                    <TableCell className="text-muted-foreground">{r.where}</TableCell>
-                    <TableCell>{accts}</TableCell>
                     <TableCell>
+                      <span className="strong">{r.name}</span>
+                      <span className="br-sub">{r.where}</span>
+                    </TableCell>
+                    <TableCell>{r.kind}</TableCell>
+                    <TableCell className="num">{accts}</TableCell>
+                    <TableCell className="num">
                       {n > 0 ? (
                         <span className="br-live">
                           <i />
@@ -919,11 +950,7 @@ function Resources({ say }: PageProps) {
                     </TableCell>
                     <TableCell>
                       <Health r={r} />
-                      {r.fix && (
-                        <p className="text-muted-foreground small" style={{ margin: "2px 0 0" }}>
-                          {r.fix}
-                        </p>
-                      )}
+                      {r.fix && <p className="br-fix text-muted-foreground small">{r.fix}</p>}
                     </TableCell>
                     <TableCell className="num">
                       <RowActions
@@ -986,6 +1013,9 @@ function Accounts({ say }: PageProps) {
       accts: [...x.accts, { id: `${name}@${res}`, name, res, level: String(f.get("level")) as Level, who: draft }],
     }));
     say(`Added ${name} on ${res}`);
+    closeAdd();
+  };
+  const closeAdd = () => {
     setAdding(false);
     setDraft([]);
     setErr("");
@@ -999,72 +1029,136 @@ function Accounts({ say }: PageProps) {
   const dropped = edited ? live(w).filter((s) => idOf(s) === editing && !allowed({ ...edited, who }, s.who)) : [];
   return (
     <section>
-      <Head
-        title="Accounts"
-        sub="The privileged logins the broker holds on each resource. Users and agents borrow them for a session; nobody is ever shown the password."
-      >
+      <Head title="Accounts">
         <Button type="button" disabled={adding || w.res.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add account
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal wide onClose={closeAdd} label="Add an account">
           <form className="contents" onSubmit={add} aria-label="Add account">
-            <h2>Add an account</h2>
-            <div className="br-start">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Resource
-                <Dropdown name="res">
-                  {w.res.map((r) => (
-                    <Option key={r.name}>{r.name}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input
-                  name="name"
-                  required
-                  autoFocus
-                  placeholder="readonly"
-                  autoComplete="off"
-                  onChange={() => setErr("")}
-                />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                What it can do
-                <Dropdown name="level" defaultValue="read">
-                  {(Object.keys(LEVEL) as Level[]).map((l) => (
-                    <Option key={l} value={l}>
-                      {LEVEL[l]}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
-            </div>
-            <WhoEditor label="Who may use it" draft={draft} setDraft={setDraft} />
-            {err && (
-              <p className="hint !text-(--warning-text)" role="alert">
-                {err}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit">Add account</Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
+            <ModalHeader>
+              <ModalTitle>Add an account</ModalTitle>
+              <ModalDescription>
+                The broker generates the password and changes it after every session. Nobody is ever shown it.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <div className="br-start !mt-0">
+                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+                  Resource
+                  <Dropdown name="res">
+                    {w.res.map((r) => (
+                      <Option key={r.name}>{r.name}</Option>
+                    ))}
+                  </Dropdown>
+                </Label>
+                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+                  Name
+                  <Input
+                    name="name"
+                    required
+                    autoFocus
+                    placeholder="readonly"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={err ? true : undefined}
+                    onChange={() => setErr("")}
+                  />
+                </Label>
+                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
+                  What it can do
+                  <Dropdown name="level" defaultValue="read">
+                    {(Object.keys(LEVEL) as Level[]).map((l) => (
+                      <Option key={l} value={l}>
+                        {LEVEL[l]}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                </Label>
+              </div>
+              {err && (
+                <p className="hint !mt-0 !text-(--destructive-text)" role="alert">
+                  {err}
+                </p>
+              )}
+              <WhoEditor label="Who may use it" draft={draft} setDraft={setDraft} />
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={closeAdd}>
                 Cancel
               </Button>
-            </div>
+              <Button type="submit">Add account</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
+      {edited && (
+        <Modal wide onClose={() => setEditing(null)} label={`Change access for ${edited.id}`}>
+          <form
+            className="contents"
+            aria-label={`Change access for ${edited.id}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              set((x) => setWho(x, edited.id, who));
+              say(
+                dropped.length
+                  ? `Saved. Ended ${plural(dropped.length, "session")} for users who lost access.`
+                  : `Updated ${edited.id}`,
+              );
+              setEditing(null);
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle>
+                Change access to <span className="mono">{edited.name}</span> on {edited.res}
+              </ModalTitle>
+              <ModalDescription>
+                {LEVEL[edited.level]}. Whoever loses access is disconnected when you save.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-3">
+              <WhoEditor label="Users, groups and agents" draft={who} setDraft={setWhoDraft} />
+              {dropped.length > 0 && (
+                <p className="hint !mt-0 !text-(--warning-text)" role="status">
+                  Saving ends {plural(dropped.length, "live session")}: {dropped.map((s) => s.who).join(", ")}.
+                </p>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                variant="ghost"
+                className="mr-auto text-(--destructive-text)"
+                type="button"
+                onClick={() => setRemoving(true)}
+              >
+                Remove account
+              </Button>
+              <Button variant="outline" type="button" onClick={() => setEditing(null)}>
+                Cancel
+              </Button>
+              <Button type="submit">Save</Button>
+            </ModalFooter>
+          </form>
+        </Modal>
+      )}
+      <ConfirmDialog
+        danger
+        open={removing && !!edited}
+        onClose={() => setRemoving(false)}
+        onConfirm={() => {
+          if (!edited) return;
+          set((x) => removeAcct(x, edited.id));
+          say(`Removed ${edited.id}`);
+          setEditing(null);
+        }}
+        title={edited ? `Remove ${edited.id}?` : ""}
+        confirmLabel="Remove account"
+      >
+        {edited &&
+          `Ends ${plural(live(w).filter((s) => idOf(s) === edited.id).length, "live session")} and nobody can use ${edited.id} again. Recordings stay.`}
+      </ConfirmDialog>
       {w.accts.length === 0 ? (
         <Empty icon="sessions">
           <b>No accounts.</b> Add an account to a resource so someone can connect to it.
@@ -1084,7 +1178,7 @@ function Accounts({ say }: PageProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {w.accts.flatMap((a) => [
+              {w.accts.map((a) => (
                 <TableRow key={a.id}>
                   <TableCell>
                     <span className="strong mono">{a.name}</span>
@@ -1103,89 +1197,25 @@ function Accounts({ say }: PageProps) {
                       variant="ghost"
                       size="sm"
                       type="button"
-                      aria-expanded={editing === a.id}
+                      aria-haspopup="dialog"
                       aria-label={`Change access for ${a.id}`}
-                      onClick={() => (editing === a.id ? setEditing(null) : open(a))}
+                      onClick={() => open(a)}
                     >
                       Change access
                     </Button>
                   </TableCell>
-                </TableRow>,
-                editing === a.id && (
-                  <TableRow key={`${a.id}-x`} className="detail">
-                    <TableCell colSpan={5}>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          set((x) => setWho(x, a.id, who));
-                          say(
-                            dropped.length
-                              ? `Saved. Ended ${plural(dropped.length, "session")} for users who lost access.`
-                              : `Updated ${a.id}`,
-                          );
-                          setEditing(null);
-                        }}
-                      >
-                        <WhoEditor label="Users, groups and agents" draft={who} setDraft={setWhoDraft} />
-                        {dropped.length > 0 && (
-                          <p className="hint !text-(--warning-text)" role="status">
-                            Saving ends {plural(dropped.length, "live session")}: {dropped.map((s) => s.who).join(", ")}
-                            .
-                          </p>
-                        )}
-                        <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
-                          <Button size="sm" type="submit">
-                            Save
-                          </Button>
-                          <Button variant="ghost" size="sm" type="button" onClick={() => setEditing(null)}>
-                            Cancel
-                          </Button>
-                          {removing ? (
-                            <Alert variant="destructive">
-                              <AlertDescription>
-                                Ends {plural(live(w).filter((s) => idOf(s) === a.id).length, "live session")} and nobody
-                                can use {a.id} again. Recordings stay.
-                                <Button
-                                  variant="destructive"
-                                  size="sm"
-                                  type="button"
-                                  onClick={() => {
-                                    set((x) => removeAcct(x, a.id));
-                                    say(`Removed ${a.id}`);
-                                    setEditing(null);
-                                  }}
-                                >
-                                  Remove anyway
-                                </Button>
-                                <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(false)}>
-                                  Keep
-                                </Button>
-                              </AlertDescription>
-                            </Alert>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-(--destructive-text)"
-                              type="button"
-                              onClick={() => setRemoving(true)}
-                            >
-                              Remove account
-                            </Button>
-                          )}
-                        </div>
-                      </form>
-                    </TableCell>
-                  </TableRow>
-                ),
-              ])}
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </div>
       )}
-      <p className="hint">
-        <Icon name="lock" /> Passwords are generated by the broker, stored encrypted and changed after every session.
-        They are typed into the connection for you and never appear on screen, in recordings or in logs.
+      <p className="hint br-note">
+        <Icon name="lock" />
+        <span>
+          Passwords are generated by the broker, stored encrypted and changed after every session. They are typed into
+          the connection for you and never appear on screen, in recordings or in logs.
+        </span>
       </p>
     </section>
   );
@@ -1225,11 +1255,8 @@ function SessionList({ say }: { say: PageProps["say"] }) {
   };
   return (
     <section>
-      <Head
-        title="Sessions"
-        sub="Who is connected through the broker right now, and the sessions that have ended. Terminate cuts a connection at once."
-      >
-        <Button type="button" aria-expanded={starting} disabled={starting} onClick={() => setStarting(true)}>
+      <Head title="Sessions">
+        <Button type="button" aria-haspopup="dialog" onClick={() => setStarting(true)}>
           <Icon name="plus" />
           Start a session
         </Button>
@@ -1238,8 +1265,8 @@ function SessionList({ say }: { say: PageProps["say"] }) {
       {w.reqs.length > 0 && (
         <div className="br-sec">
           <SectionHead>
-            <h2>Waiting for approval</h2>
-            <span className="n">{w.reqs.filter((r) => r.status === "waiting").length}</span>
+            <h2>Approval requests</h2>
+            <span className="n">{w.reqs.length}</span>
           </SectionHead>
           <div className="table-wrap">
             <Table>
@@ -1336,7 +1363,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
         </Empty>
       ) : (
         <div className="table-wrap">
-          <Table>
+          <Table className="br-sess">
             <TableHeader>
               <TableRow>
                 <TableHead>Who</TableHead>
@@ -1361,7 +1388,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                     <span className="mono">{s.acct}</span> <span className="text-muted-foreground">on {s.res}</span>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{ago(s.started)}</TableCell>
-                  <TableCell className="mono">{dur((s.ended ?? NOW) - s.started)}</TableCell>
+                  <TableCell className="br-dur">{dur((s.ended ?? NOW) - s.started)}</TableCell>
                   <TableCell>
                     {s.ended === null ? (
                       <span className="br-live">
@@ -1386,13 +1413,11 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                         Terminate
                       </Button>
                     ) : (
-                      <a
-                        className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                        href={cl(s.id)}
-                        aria-label={`Open recording of ${s.id}`}
-                      >
-                        Recording
-                      </a>
+                      <Button asChild variant="ghost" size="sm">
+                        <a href={cl(s.id)} aria-label={`Open recording of ${s.id}`}>
+                          Recording
+                        </a>
+                      </Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -1411,53 +1436,80 @@ function SessionDetail({ id, say }: { id: string; say: PageProps["say"] }) {
   if (!s) return <NotFound what="session" id={id} back={["Sessions", `${H}/sessions`]} />;
   const isLive = s.ended === null;
   const lines = isLive ? liveLines(s) : (w.recs[s.id] ?? []);
+  const at = (t: number) => (
+    <time dateTime={isoUtc(t)} title={timeTitle(t)}>
+      {localDateTime(t)} <span className="text-muted-foreground">· {ago(t)}</span>
+    </time>
+  );
   return (
     <section>
       <Crumbs trail={[["Sessions", `${H}/sessions`], [s.id]]} />
-      <Head
-        title={`${s.who} on ${s.res}`}
-        sub={
-          isLive
-            ? `Connected now. It ends in ${dur(left(w, s))}, or sooner if someone terminates it.`
-            : `${s.how}. The recording is kept.`
-        }
-      >
-        {isLive && (
+      <Head title={`${s.who} on ${s.res}`}>
+        {isLive ? (
           <Button variant="destructive" type="button" onClick={() => terminate(set, s, say)}>
             Terminate session
           </Button>
+        ) : (
+          w.recs[s.id] && (
+            <Button asChild variant="outline">
+              <a href={cl(s.id)}>Open recording</a>
+            </Button>
+          )
         )}
       </Head>
-      <Card variant="panel" className="panel br-sec block">
-        <h2>Details</h2>
-        <Facts
-          rows={[
-            ["Who", s.who],
-            ["Account", `${s.acct} on ${s.res}`],
-            ["Reason given", s.reason || "None given"],
-            ["Approved by", s.by],
-            ["Started", ago(s.started)],
-            [isLive ? "Open for" : "Lasted", dur((s.ended ?? NOW) - s.started)],
-            ["How it ended", isLive ? `Still live. Cut off automatically after ${w.cfg.maxLen}.` : s.how],
-          ]}
-        />
-      </Card>
-      {isLive && (
-        <Card variant="panel" className="panel br-sec block">
-          <h2>Connect</h2>
-          <p className="text-muted-foreground small">
-            Run this in a terminal. The password is never shown: the broker types it in for you.
-          </p>
-          <CommandBox cmd={cmdOf(s)} say={say} />
+      <div className="br-detail">
+        <div className="br-detail-side">
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-facts">
+            <h2 id="br-d-facts">Details</h2>
+            <Facts
+              rows={[
+                [
+                  "Status",
+                  isLive ? (
+                    <span className="br-live">
+                      <i />
+                      Live
+                    </span>
+                  ) : (
+                    s.how
+                  ),
+                ],
+                ["Who", s.who],
+                [
+                  "Account",
+                  <>
+                    <span className="mono">{s.acct}</span>
+                    <span className="br-sub">on {s.res}</span>
+                  </>,
+                ],
+                ["Reason given", s.reason || "None given"],
+                ["Approved by", s.by],
+                ["Started", at(s.started)],
+                [isLive ? "Open for" : "Lasted", dur((s.ended ?? NOW) - s.started)],
+                ...(isLive
+                  ? ([["Ends", `In ${dur(left(w, s))}, at the ${w.cfg.maxLen} limit`]] as [string, React.ReactNode][])
+                  : ([["Ended", at(s.ended!)]] as [string, React.ReactNode][])),
+              ]}
+            />
+          </Card>
+          {isLive && (
+            <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-connect">
+              <h2 id="br-d-connect">Connect</h2>
+              <p className="text-muted-foreground small">
+                Run this in a terminal. The password is never shown: the broker types it in for you.
+              </p>
+              <CommandBox cmd={cmdOf(s)} say={say} />
+            </Card>
+          )}
+        </div>
+        <Card variant="panel" className="panel block" role="region" aria-labelledby="br-d-tx">
+          <SectionHead>
+            <h2 id="br-d-tx">{isLive ? "Transcript so far" : "Transcript"}</h2>
+            <span className="n">{plural(lines.length, "line")}</span>
+          </SectionHead>
+          <Tx lines={lines} blocked={w.cfg.blocked} />
         </Card>
-      )}
-      <Card variant="panel" className="panel br-sec block">
-        <SectionHead>
-          <h2>{isLive ? "Transcript so far" : "Transcript"}</h2>
-          <span className="n">{plural(lines.length, "line")}</span>
-        </SectionHead>
-        <Tx lines={lines} blocked={w.cfg.blocked} />
-      </Card>
+      </div>
     </section>
   );
 }
@@ -1495,10 +1547,7 @@ function Recordings({ sub, say }: PageProps) {
   const shown = lines.filter((l) => l[1].toLowerCase().includes(ui.q.trim().toLowerCase())).length;
   return (
     <section>
-      <Head
-        title="Recordings"
-        sub="Every session is recorded as the commands and queries that were run. Open one to read exactly what happened."
-      />
+      <Head title="Recordings" />
       {all.length === 0 ? (
         <Empty icon="s_window">
           <b>No recordings yet.</b> They appear here after the first session ends.
@@ -1506,16 +1555,22 @@ function Recordings({ sub, say }: PageProps) {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-            <label className="br-check">
-              <Checkbox checked={ui.flagged} onCheckedChange={(on) => setUiState({ flagged: on === true })} />
-              Flagged only
-            </label>
+            <ToggleGroup type="single" value={ui.flagged ? "flagged" : "all"} aria-label="Show">
+              <ToggleGroupItem size="sm" value="all" onClick={() => setUiState({ flagged: false })}>
+                All<span className="n">{all.length}</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem size="sm" value="flagged" onClick={() => setUiState({ flagged: true })}>
+                Flagged<span className="n">{all.filter(flagged).length}</span>
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
           <div className="br-split">
             {list.length === 0 ? (
-              <Empty icon="search">
-                <b>No flagged recording.</b> Turn off “Flagged only” to see them all.
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="search">
+                  <b>No flagged recording.</b> Choose “All” to see every recording.
+                </Empty>
+              </Card>
             ) : (
               <ul
                 className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs br-list"
@@ -1524,23 +1579,30 @@ function Recordings({ sub, say }: PageProps) {
                 {list.map((s) => (
                   <li key={s.id}>
                     <a
-                      className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
+                      className="row grid items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
                       href={cl(s.id)}
                       aria-current={sel?.id === s.id ? "true" : undefined}
                     >
                       <div>
-                        <b>{s.who}</b> <span className="text-muted-foreground small">{ago(s.ended)}</span>
+                        <span className="br-rec-top">
+                          <b>{s.who}</b>
+                          <span className="text-muted-foreground small">{ago(s.ended)}</span>
+                        </span>
                         <p>
-                          <span className="mono">
+                          <span className="mono small">
                             {s.acct}@{s.res}
                           </span>
                         </p>
-                        <p>
+                        <p className="text-muted-foreground small">
                           {dur(s.ended! - s.started)} · {plural((w.recs[s.id] ?? []).length - 1, "command")}
                           {flagged(s) && (
                             <>
                               {" "}
-                              · <span className="text-(--warning-text)">flagged</span>
+                              ·{" "}
+                              <span className="br-flagged">
+                                <Icon name="alert" />
+                                Flagged
+                              </span>
                             </>
                           )}
                         </p>
@@ -1552,63 +1614,73 @@ function Recordings({ sub, say }: PageProps) {
             )}
             {sel ? (
               <Card variant="panel" className="panel block" aria-label="Transcript">
-                <h2>
-                  {sel.who} on {sel.res}
-                </h2>
-                <p className="text-muted-foreground small">
-                  {sel.acct}@{sel.res} · {ago(sel.started)} · {dur(sel.ended! - sel.started)} ·{" "}
-                  {plural(flags, "flagged line")}. Sensitive values are replaced with [redacted] before the recording is
-                  stored.{" "}
-                  <a
-                    className="cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                    href={sl(sel.id)}
-                  >
-                    View session
-                  </a>
-                </p>
-                <div className="flex flex-wrap items-center gap-2" style={{ margin: "10px 0" }}>
-                  <Label
-                    className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full"
-                    style={{ flexDirection: "row", alignItems: "center" }}
-                  >
-                    Search this transcript
-                    <Input
+                <div className="br-rec-head">
+                  <div>
+                    <h2>
+                      {sel.who} on {sel.res}
+                    </h2>
+                    <p className="text-muted-foreground small">
+                      <span className="mono">
+                        {sel.acct}@{sel.res}
+                      </span>{" "}
+                      · {ago(sel.started)} · {dur(sel.ended! - sel.started)} ·{" "}
+                      <span className={flags ? "br-flagged" : undefined}>{plural(flags, "flagged line")}</span>
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm">
+                    <a href={sl(sel.id)}>View session</a>
+                  </Button>
+                </div>
+                <div className="br-txhead">
+                  <InputGroup className="h-8 w-full sm:w-64">
+                    <InputGroupAddon>
+                      <Icon name="search" />
+                    </InputGroupAddon>
+                    <InputGroupInput
                       type="search"
+                      aria-label="Search this transcript"
                       value={ui.q}
                       onChange={(e) => setUiState({ q: e.target.value })}
                       placeholder="DROP, invoices…"
                     />
-                  </Label>
-                  <span className="text-muted-foreground small">
-                    {shown} of {lines.length} lines
+                  </InputGroup>
+                  <span className="text-muted-foreground small" aria-live="polite">
+                    {shown} of {plural(lines.length, "line")}
                   </span>
-                </div>
-                <Tx lines={lines} blocked={blocked} q={ui.q} />
-                <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 12 }}>
                   <Button
                     variant="outline"
                     size="sm"
                     type="button"
+                    className="ml-auto"
                     onClick={() => saveText(`${sel.id}-${sel.res}.txt`, transcriptText(sel, lines, blocked), say)}
                   >
                     Download transcript
                   </Button>
                 </div>
+                <Tx lines={lines} blocked={blocked} q={ui.q} />
+                <p className="hint br-note br-redact">
+                  <Icon name="lock" />
+                  <span>Sensitive values are replaced with [redacted] before the recording is stored.</span>
+                </p>
               </Card>
             ) : sub ? (
-              <Empty icon="search">
-                <b>No recording called “{dec(sub)}”.</b> It may still be live, or the id is wrong.{" "}
-                <a
-                  className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-                  href={`${H}/recordings`}
-                >
-                  Back to recordings
-                </a>
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="search">
+                  <b>No recording called “{dec(sub)}”.</b> It may still be live, or the id is wrong.{" "}
+                  <a
+                    className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
+                    href={`${H}/recordings`}
+                  >
+                    Back to recordings
+                  </a>
+                </Empty>
+              </Card>
             ) : (
-              <Empty icon="s_window">
-                <b>Pick a recording.</b> Its commands appear here, with risky lines marked.
-              </Empty>
+              <Card variant="panel" className="panel block br-pane">
+                <Empty icon="s_window">
+                  <b>Pick a recording.</b> Its commands appear here, with risky lines marked.
+                </Empty>
+              </Card>
             )}
           </div>
         </>
@@ -1653,7 +1725,7 @@ function BrokerSettings({ say }: PageProps) {
   };
   return (
     <form className="settings" onSubmit={save}>
-      <Head title="Settings" sub="Limits and rules that apply to every session opened through the broker." />
+      <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="br-limits">
         <h2 id="br-limits">Session limits</h2>
         <SettingRow
@@ -1682,7 +1754,7 @@ function BrokerSettings({ say }: PageProps) {
           about="Always on. A session nobody can look back on cannot be audited, so this cannot be turned off."
         >
           <span className="set-fixed">
-            <Switch label="Record every session (always on)" checked onChange={() => {}} />
+            <Switch label="Record every session (always on)" checked disabled onChange={() => {}} />
           </span>
         </SettingRow>
         <SettingRow
@@ -1698,14 +1770,13 @@ function BrokerSettings({ say }: PageProps) {
           A command that contains one of these is stopped before it runs, for everyone including admins. Transcript
           lines that match are marked “Blocked: never ran”.
         </p>
-        <ul className="br-block" aria-label="Blocked commands" style={{ margin: "12px 0" }}>
+        <ul className="br-block" aria-label="Blocked commands">
           {s.blocked.map((b) => (
             <li key={b}>
               <code>{b}</code>
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-(--destructive-text)"
                 type="button"
                 aria-label={`Stop blocking ${b}`}
                 onClick={() => setS((x) => ({ ...x, blocked: x.blocked.filter((y) => y !== b) }))}
@@ -1718,7 +1789,7 @@ function BrokerSettings({ say }: PageProps) {
             <li className="text-muted-foreground">Nothing is blocked. Every command is allowed and recorded.</li>
           )}
         </ul>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="br-addrow flex flex-wrap items-center gap-2">
           <Input
             aria-label="Command to block"
             placeholder="DROP TABLE"
@@ -1732,7 +1803,7 @@ function BrokerSettings({ say }: PageProps) {
             }}
             autoComplete="off"
           />
-          <Button variant="outline" size="sm" type="button" onClick={addCmd} disabled={!cmd.trim()}>
+          <Button variant="outline" type="button" onClick={addCmd} disabled={!cmd.trim()}>
             Block command
           </Button>
         </div>

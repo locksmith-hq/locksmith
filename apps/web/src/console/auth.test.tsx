@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { refusedSignInPage, SignIn } from "./SignIn";
-import { createAuth, safeReturnTo, type AuthService } from "./auth";
+import { createAuth, NOT_STARTED, safeReturnTo, WAKE_WAIT_MS, type AuthService } from "./auth";
 
 const ISS = "http://localhost:8180/realms/locksmith";
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
@@ -108,6 +108,79 @@ test("a rejected sign-in call leaves the user signed out", async () => {
   await auth.start();
   expect(auth.getState()).toEqual({ status: "signed-out", notice: "Verify your email address, then sign in again." });
   expect(auth.token()).toBeUndefined();
+});
+
+/** A sign-in whose waits move a fake clock instead of the real one. */
+function waking(answers: (Response | Error)[]) {
+  let clock = 0;
+  const waits: number[] = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/v1/auth/sign-in" && init?.method === "POST") {
+      const a = (answers.length > 1 ? answers.shift() : answers[0])!;
+      if (a instanceof Error) throw a;
+      return a.clone();
+    }
+    const now = Math.floor(Date.now() / 1000);
+    return json({
+      access_token: TOKEN,
+      token_type: "Bearer",
+      expires_in: 300,
+      id_token: jwt({ iss: ISS, aud: "locksmith-web", sub: "u1", exp: now + 300, iat: now }),
+    });
+  });
+  const auth = createAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    navigate: (u) => nav.push(u),
+    now: () => clock,
+    sleep: async (ms) => {
+      waits.push(ms);
+      clock += ms;
+    },
+  });
+  return { auth, waits, elapsed: () => clock };
+}
+
+test("a sign-in waits while the API's database wakes, then signs in", async () => {
+  const starting = new Response(null, { status: 503 });
+  const { auth, elapsed } = waking([starting, starting, starting, new Response(null, { status: 204 })]);
+  await roundTrip(auth, "email");
+  await auth.start();
+  expect(auth.getState().status).toBe("signed-in");
+  expect(signIns()).toBe(4);
+  expect(elapsed()).toBeLessThan(WAKE_WAIT_MS);
+});
+
+test("a sign-in keeps waiting at least a minute before it says Locksmith did not start", async () => {
+  const { auth, elapsed, waits } = waking([new Response(null, { status: 503 })]);
+  await roundTrip(auth, "email");
+  await auth.start();
+  expect(auth.getState()).toEqual({ status: "signed-out", notice: NOT_STARTED });
+  expect(auth.token()).toBeUndefined();
+  expect(elapsed()).toBeGreaterThanOrEqual(60_000);
+  expect(elapsed()).toBeGreaterThanOrEqual(WAKE_WAIT_MS);
+  expect(Math.max(...waits)).toBeLessThanOrEqual(5000);
+});
+
+test("an answer that may have recorded the sign-in already is not asked again", async () => {
+  // A 502 or 504 from the CDN, or a 500, may come after the API wrote auth.sign_in: a second try would record it twice.
+  for (const status of [500, 502, 504]) {
+    fetchMock.mockClear();
+    const { auth } = waking([new Response(null, { status })]);
+    await roundTrip(auth, "email");
+    await auth.start();
+    expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in was rejected. Try again." });
+    expect(signIns()).toBe(1);
+  }
+});
+
+test("a dropped connection is not asked again", async () => {
+  const { auth } = waking([new TypeError("network")]);
+  await roundTrip(auth, "email");
+  await auth.start();
+  expect(auth.getState()).toEqual({ status: "signed-out", notice: "Sign-in failed. Try again." });
+  expect(signIns()).toBe(1);
 });
 
 test("an invite-only install's refusal shows its own words", async () => {
@@ -418,6 +491,22 @@ test("the sign-in page of a Cognito deployment offers Google and email only", ()
   expect(screen.getByText("Access is invite-only.")).toBeInTheDocument();
 });
 
+test("a Cognito deployment that adds its GitHub bridge offers GitHub and sends it through identity_provider", async () => {
+  const HOST = "https://x.auth.us-east-1.amazoncognito.com";
+  const auth = createAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    hostedDomain: HOST,
+    providers: ["github", "google", "email"],
+    navigate: (u) => nav.push(u),
+  });
+  expect(auth.providers).toEqual(["github", "google", "email"]);
+  const url = await roundTrip(auth, "github");
+  expect(url.origin + url.pathname).toBe(`${HOST}/oauth2/authorize`);
+  expect(url.searchParams.get("identity_provider")).toBe("GitHub");
+});
+
 test("a self-hosted install's sign-in page is invite-only, but its links still lead with Create an account", () => {
   vi.stubEnv("VITE_SINGLE_WORKSPACE", "1");
   try {
@@ -477,13 +566,13 @@ const withSso = (connection: string | null) => {
 
 test("the open build offers no single sign-on", () => {
   render(<SignIn auth={mk()} />);
-  expect(screen.queryByRole("button", { name: "Continue with single sign-on" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Continue with SSO" })).toBeNull();
 });
 
 test("single sign-on asks for a work email and goes to the issuer through the company's connection", async () => {
   render(<SignIn auth={withSso("ws-org_abc-1")} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(nav).toHaveLength(1));
   const url = new URL(nav[0]!);
@@ -495,8 +584,8 @@ test("single sign-on asks for a work email and goes to the issuer through the co
 
 test("single sign-on for an address no connection serves says so and stays on the page", async () => {
   render(<SignIn auth={withSso(null)} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@elsewhere.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@elsewhere.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/Single sign-on isn't set up for this address/)).toBeInTheDocument();
   expect(nav).toHaveLength(0);
@@ -516,8 +605,8 @@ test("single sign-on says when Locksmith can't be reached, rather than that it i
   const auth = withSso(null);
   fetchMock.mockImplementation(async () => json({}, 503));
   render(<SignIn auth={auth} />);
-  fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
-  fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "dana@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
+  fireEvent.change(screen.getByLabelText("Organization email"), { target: { value: "dana@acme.test" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByText("Locksmith couldn't be reached. Try again.")).toBeInTheDocument();
   expect(nav).toHaveLength(0);

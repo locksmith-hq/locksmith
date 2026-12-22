@@ -11,6 +11,7 @@ import { pages as certs } from "./certs";
 import { pages as kms } from "./kms";
 import { pages as platform } from "./platform";
 import { paid } from "../paid";
+import { isLive } from "../live";
 
 /**
  * Pages that run on sample data only and show a product of a paid plan (Access Broker, Security): loaded when one is
@@ -40,8 +41,13 @@ const PAGES: Pages = {
   ...platform,
 };
 
-/** The page for a key, open or paid. A paid page exists only in a build that has it (see ../paid.ts). */
-export const pageFor = (key: string) => PAGES[key] ?? paid.pages[key];
+/**
+ * The page for a key, open or paid. A paid page exists only in a build that has it (see ../paid.ts). On a workspace
+ * connected to the API, a paid page with the key of an open page that runs on sample data only (History) takes its
+ * place, since it reads the real data; on sample data the open page stays.
+ */
+export const pageFor = (key: string) =>
+  (isLive() && !LIVE.has(key) ? paid.pages[key] : undefined) ?? PAGES[key] ?? paid.pages[key];
 
 // The open pages that read the control plane when the console is connected to one (see ../live.ts). Every other open
 // page still runs on example data, which must never appear in a real workspace, where it would read as the

@@ -1,5 +1,5 @@
 // The stacks the projects run against. A stack is what a script brings up before Playwright runs: the local
-// development stack (scripts/e2e-web.sh), the self-hosted bundle (scripts/bundle-smoke.sh --e2e), the same bundle
+// development stack (scripts/e2e-dev.sh), the self-hosted bundle (scripts/bundle-smoke.sh --e2e), the same bundle
 // upgraded from the previous release (scripts/upgrade-smoke.sh), the docs site (built and served by Playwright), and
 // later the desktop app. E2E_STACK picks one; the
 // config then runs only the projects that need it.
@@ -16,11 +16,11 @@ export function currentStack(): Stack {
   return s as Stack;
 }
 
-/** Where each part of the local development stack listens (scripts/e2e-web.sh, infra/compose/compose.yaml). */
+/** Where each part of the local development stack listens (scripts/e2e-dev.sh, infra/compose/compose.yaml). */
 export const DEV = {
   /** The console's dev server, started by Playwright. The Keycloak client allows localhost:5173 only. */
   console: "http://localhost:5173",
-  /** The Rust API (`locksmith-api`), started by scripts/e2e-web.sh. */
+  /** The Rust API (`locksmith-api`), started by scripts/e2e-dev.sh. */
   api: process.env.E2E_API_URL ?? "http://127.0.0.1:8080",
   /** The agent gateway (`locksmith-gateway`, its default bind), when a run starts one. */
   gateway: process.env.E2E_GATEWAY_URL ?? "http://127.0.0.1:8090",
@@ -29,7 +29,29 @@ export const DEV = {
   /** Mailpit's API, where Keycloak's emails land. */
   mail: "http://127.0.0.1:8025/api/v1",
   issuer: process.env.LOCKSMITH_OIDC_ISSUER ?? "http://localhost:5173/realms/locksmith",
+  /** Valkey from compose: the gateways' shared short-lived credential store. */
+  valkey: { host: "127.0.0.1", port: Number(process.env.E2E_VALKEY_PORT) || 6379 },
 } as const;
+
+/**
+ * What a gateway a test starts itself needs (fixtures/gateways.ts): the compose services it talks to and the dev-only
+ * values of infra/compose/.env.example.
+ */
+export const GATEWAY_ENV = {
+  bin:
+    process.env.LOCKSMITH_GATEWAY_BIN ??
+    `${process.env.CARGO_TARGET_DIR ?? new URL("../../../target", import.meta.url).pathname}/debug/locksmith-gateway`,
+  DATABASE_URL: "postgres://locksmith_app:locksmith-app-dev-only@127.0.0.1:5432/locksmith",
+  LOCKSMITH_GATEWAY_SERVICE_TOKEN: "dev-only-gateway-service-token-0123456789",
+  OPENBAO_ADDR: "http://127.0.0.1:8200",
+  OPENBAO_GATEWAY_TOKEN: "dev-only-gateway",
+} as const;
+
+/**
+ * The local certificate authority the HTTPS mocks use (stacks/mock-tls.sh makes it; it may sign only 127.0.0.1). The
+ * gateway checks upstream certificates against the system's trust store, so the CA is trusted there once.
+ */
+export const MOCK_TLS = process.env.LOCKSMITH_DEV_MOCK_TLS ?? `${process.env.HOME}/.locksmith-dev/mock-tls`;
 
 /** The self-hosted bundle (infra/docker/compose.yaml) as the bundle-smoke and upgrade-smoke scripts run it. */
 export const SELFHOST = {

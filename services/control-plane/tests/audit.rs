@@ -570,6 +570,7 @@ async fn upstream_calls_append_pairs_denials_and_idempotent_outcomes() {
         "upstream_unreachable",
         "secret_unavailable",
         "secret_unusable",
+        "secret_too_short",
         "upstream_error",
         "upstream_unsupported",
         "redaction_failed",
@@ -689,7 +690,7 @@ async fn upstream_calls_append_pairs_denials_and_idempotent_outcomes() {
         ("mcp.upstream_call", "pending"),
         ("mcp.upstream_outcome", "error"),
     ];
-    for _ in 0..9 {
+    for _ in 0..10 {
         expected.push(("mcp.upstream_call", "pending"));
         expected.push(("mcp.upstream_outcome", "error"));
     }
@@ -1253,8 +1254,9 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         .iter()
         .map(|r| (&*r.kind, &*r.actor, r.target.as_deref(), &*r.outcome))
         .collect();
-    let (ws, ag, g1, g2) = (
+    let (ws, se, ag, g1, g2) = (
         format!("org:{org}"),
+        format!("secret:{secret}"),
         format!("agent:{agent}"),
         format!("grant:{grant1}"),
         format!("grant:{grant2}"),
@@ -1263,6 +1265,7 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         summary,
         [
             ("environment.created", actor, Some(&*ws), "ok"),
+            ("secret.created", actor, Some(&*se), "ok"),
             ("agent.created", actor, Some(&*ag), "ok"),
             ("grant.created", actor, Some(&*g1), "ok"),
             ("agent.rotated", actor, Some(&*ag), "ok"),
@@ -1272,17 +1275,17 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         ]
     );
     let attrs = |i: usize| rows[i].attrs.as_ref().unwrap().to_json();
-    // A service agent's grant that names no expiry gets the six-month default (GP-7).
-    let mut first = attrs(2);
+    // An agent identity's grant that names no expiry gets the six-month default (GP-7).
+    let mut first = attrs(3);
     assert!(first["expires_at"]["int"].is_i64(), "{first}");
     first.as_object_mut().unwrap().remove("expires_at");
     assert_eq!(
         first,
         json!({"agent_id": {"id": agent}, "mode": {"code": "relay"}, "secret_id": {"id": secret}})
     );
-    assert_eq!(attrs(4), json!({"agent_id": {"id": agent}}));
-    assert_eq!(attrs(5)["expires_at"], json!({"int": 4_070_908_800_i64}));
-    assert_eq!(attrs(6), json!({"grants_revoked": {"int": 1}}));
+    assert_eq!(attrs(5), json!({"agent_id": {"id": agent}}));
+    assert_eq!(attrs(6)["expires_at"], json!({"int": 4_070_908_800_i64}));
+    assert_eq!(attrs(7), json!({"grants_revoked": {"int": 1}}));
 
     // Canary and enrollment secrets appear in no stored event, of any org.
     let text = f.ledger_text().await;
@@ -1500,8 +1503,8 @@ async fn audit_read_api_filters() {
     };
     post(attempt(agent, stripe)).await;
     post(json!({"kind": "relay.denied", "outcome": "no_grant", "agent_id": agent, "secret_id": other})).await;
-    // A person's sign-in, appended as the sign-in route does.
-    let event = ls_control_plane::audit::auth_sign_in(user, a, "idp.example");
+    // A sign-in event in the workspace ledger, as workspaces hold from before the account log.
+    let event = ls_control_plane::audit::auth_sign_in(user, "idp.example");
     f.pg.app_db(PoolSettings::default())
         .with_org(a, move |c| {
             Box::pin(async move { ls_control_plane::audit::append(c, a, &event).await })
@@ -1765,8 +1768,8 @@ async fn gateway_records_agent_mcp_clients_and_reads_the_revoked_ones() {
     assert_eq!(no_token.status, StatusCode::UNAUTHORIZED);
 }
 
-/// T8 tasks 2.1 and 2.2: the gateway reports sessions (opened once, then heartbeaten; a revoked
-/// one is never revived) and reads the org's pause flag and revoked token ids, org-scoped,
+/// T8 tasks 2.1 and 2.2: the gateway reports sessions (one per token, whatever it is used for, opened once, then
+/// heartbeaten; a revoked one is never revived) and reads the org's pause flag and revoked token ids, org-scoped,
 /// service token only, never echoing a token.
 #[tokio::test]
 async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
@@ -1816,9 +1819,9 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
         let pg = &f.pg;
         async move {
             let mut c = pg.admin().await;
-            let n: Vec<(Uuid, String, String, bool)> = sqlx_core::query_as::query_as(
-                "SELECT token_jti, kind, slug, revoked_at IS NOT NULL FROM agent_sessions \
-                 WHERE org_id = $1 ORDER BY kind",
+            let n: Vec<(Uuid, Vec<String>, bool)> = sqlx_core::query_as::query_as(
+                "SELECT token_jti, used, revoked_at IS NOT NULL FROM agent_sessions \
+                 WHERE org_id = $1 ORDER BY started_at",
             )
             .bind(org)
             .fetch_all(&mut c)
@@ -1843,7 +1846,10 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     }
     let r = report(b, Some(&auth), json!({"items": [item(other, "mcp")]})).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
-    assert_eq!(rows(a).await.len(), 2);
+    // One session for the token, noting each use once.
+    let opened = rows(a).await;
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(opened[0].1, ["mcp:agent", "http:agent"]);
     assert!(rows(b).await.is_empty());
 
     // Refusals: no token, unknown fields, labels that are not lowercase, too many items.
@@ -1872,13 +1878,11 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
 
     // A revoked session is listed by its jti and stays revoked across heartbeats; a pause shows.
     let mut c = f.pg.admin().await;
-    sqlx_core::query::query(
-        "UPDATE agent_sessions SET revoked_at = now() WHERE org_id = $1 AND kind = 'mcp'",
-    )
-    .bind(a)
-    .execute(&mut c)
-    .await
-    .unwrap();
+    sqlx_core::query::query("UPDATE agent_sessions SET revoked_at = now() WHERE org_id = $1")
+        .bind(a)
+        .execute(&mut c)
+        .await
+        .unwrap();
     // The owners' pause is the workspace's `admin.agents` hold.
     sqlx_core::query::query(
         "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
@@ -1897,12 +1901,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     c.close().await.unwrap();
     let r = report(a, Some(&auth), json!({"items": [item(jti, "mcp")]})).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    assert!(
-        rows(a)
-            .await
-            .iter()
-            .any(|(_, k, _, revoked)| k == "mcp" && *revoked)
-    );
+    assert!(rows(a).await.iter().all(|(_, _, revoked)| *revoked));
     let r = access(a).await;
     assert_eq!(r.body["agents_paused"], true, "{}", r.raw);
     assert_eq!(r.body["revoked_jtis"], json!([jti.to_string()]));
@@ -2058,7 +2057,8 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
         }),
     )
     .await);
-    // The same token on the agent MCP endpoint is another session; another token another still.
+    // The same token on the agent MCP endpoint is the same connection, so the same session; another token is
+    // another.
     let mcp = id(&post(
         "/internal/v1/mcp/agent-calls",
         json!({"agent_id": agent, "tool": "list_my_keys", "outcome": "ok", "token_jti": jti}),
@@ -2074,10 +2074,10 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     )
     .await);
 
-    let sessions: Vec<(Uuid, Uuid, String, String, i64)> = {
+    let sessions: Vec<(Uuid, Uuid, Vec<String>, i64)> = {
         let mut c = f.pg.admin().await;
         sqlx_core::query_as::query_as(
-            "SELECT id, token_jti, kind, slug, calls FROM agent_sessions WHERE org_id = $1 \
+            "SELECT id, token_jti, used, calls FROM agent_sessions WHERE org_id = $1 \
              ORDER BY started_at, id",
         )
         .bind(a)
@@ -2085,17 +2085,19 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
         .await
         .unwrap()
     };
-    assert_eq!(sessions.len(), 3, "{sessions:?}");
-    let find = |j: Uuid, kind: &str| {
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+    let find = |j: Uuid| {
         sessions
             .iter()
-            .find(|s| s.1 == j && s.2 == kind)
-            .unwrap_or_else(|| panic!("{kind} session of {j}"))
+            .find(|s| s.1 == j)
+            .unwrap_or_else(|| panic!("session of {j}"))
     };
-    let http = find(jti, "http");
-    assert_eq!((http.3.as_str(), http.4), (secret.to_string().as_str(), 1));
-    let (http, mcp_session, other_session) =
-        (http.0, find(jti, "mcp").0, find(other_jti, "http").0);
+    let http = find(jti);
+    assert_eq!(
+        (http.2.clone(), http.3),
+        (vec![format!("http:{secret}"), "mcp:agent".to_owned()], 1)
+    );
+    let (http, mcp_session, other_session) = (http.0, http.0, find(other_jti).0);
 
     let tagged = |e: Uuid| {
         let rows = f.records(a);
@@ -2126,7 +2128,11 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(r.body["kind"], "http");
+    // The secret is a made-up id that names no row.
+    assert_eq!(
+        r.body["used"],
+        json!([{"kind": "http", "slug": "unknown"}, {"kind": "mcp", "slug": "agent"}])
+    );
     let r = dev(
         &f.app,
         "GET",
@@ -2142,7 +2148,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
         assert_eq!(e["attrs"]["session_id"]["id"], json!(http_p));
         listed.push(f.pg.internal_id(e["id"].as_str().unwrap()).await);
     }
-    assert_eq!(listed, vec![outcome, first]);
+    assert_eq!(listed, vec![mcp, outcome, first]);
     for j in [jti, other_jti] {
         assert!(
             !r.raw.contains(&j.to_string()),

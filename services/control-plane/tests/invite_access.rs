@@ -81,7 +81,7 @@ impl ProjectAccessSource for JoiningAccess {
     }
 }
 
-/// Alice's personal workspace on Team (when `team`), with two groups and two projects; dave signed in elsewhere.
+/// Alice's first workspace on Team (when `team`), with two groups and two projects; dave signed in elsewhere.
 struct Shop {
     w: World,
     org: Uuid,

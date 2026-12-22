@@ -238,8 +238,8 @@ async fn usages_find_every_kind_and_skip_what_no_longer_works() {
             ("old-agent", "now() - interval '1 day'"),
         ] {
             run(&format!(
-                "WITH a AS (INSERT INTO agents (org_id, name, enrollment_hash) \
-                   SELECT $1, '{name}', '$argon2id$x' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL \
+                "WITH a AS (INSERT INTO agents (org_id, name) \
+                   SELECT $1, '{name}' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL \
                    AND $5::uuid IS NOT NULL RETURNING id) \
                  INSERT INTO agent_grants (org_id, agent_id, secret_id, expires_at) SELECT $1, id, $4, {expires} FROM a"
             ))
@@ -254,13 +254,31 @@ async fn usages_find_every_kind_and_skip_what_no_longer_works() {
              VALUES ($1, $2, $3, $4, $5)",
         )
         .await;
-        for (label, revoked) in [("For the auditor", "NULL"), ("Revoked link", "now()")] {
+        // Listed: a live link, and one with no expiration or view limit. Not listed: revoked, used up.
+        for (label, views, max_views, expires, revoked) in [
+            (
+                "For the auditor",
+                "0",
+                "1",
+                "now() + interval '1 day'",
+                "NULL",
+            ),
+            ("Lasting link", "7", "NULL", "NULL", "NULL"),
+            (
+                "Revoked link",
+                "0",
+                "1",
+                "now() + interval '1 day'",
+                "now()",
+            ),
+            ("Used-up link", "2", "2", "NULL", "NULL"),
+        ] {
             run(&format!(
                 "INSERT INTO secret_shares (org_id, project_id, environment_id, secret_id, bind_id, lookup_hash, label, \
-                   version, link_public_key, ciphertext, max_views, expires_at, revoked_at) \
+                   version, link_public_key, ciphertext, views, max_views, expires_at, revoked_at) \
                  SELECT $1, $2, $3, $4, $4, sha256(convert_to('{label}', 'UTF8')), '{label}', 1, \
-                   decode(repeat('00', 1216), 'hex'), decode(repeat('00', 48), 'hex'), 1, \
-                   now() + interval '1 day', {revoked} WHERE $5::uuid IS NOT NULL"
+                   decode(repeat('00', 1216), 'hex'), decode(repeat('00', 48), 'hex'), {views}, {max_views}, \
+                   {expires}, {revoked} WHERE $5::uuid IS NOT NULL"
             ))
             .await;
         }
@@ -288,6 +306,7 @@ async fn usages_find_every_kind_and_skip_what_no_longer_works() {
         ("agent_grant", "live-agent", false),
         ("access_grant", "A user", false),
         ("share", "For the auditor", false),
+        ("share", "Lasting link", false),
     ];
     assert_eq!(got.len(), want.len(), "{seen}");
     for (k, n, b) in want {

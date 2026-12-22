@@ -21,6 +21,36 @@ pub const KMS_ROTATION_ACTOR: Actor = Actor::Service(Code::new("kms_rotation"));
 /// The actor that places and lifts the workspace hold for the monthly KMS operations limit.
 pub const KMS_LIMIT_ACTOR: Actor = Actor::Service(Code::new("kms_limit"));
 
+/// Append `event` to `user`'s own account log (migration 0122, decision WA-2) inside the caller's transaction, which
+/// must have the account bound ([`crate::db::Database::with_account`] or [`crate::db::bind_account`]). Holds the
+/// account's head row lock until that transaction ends.
+pub async fn append_account(
+    c: &mut PgConnection,
+    user: Uuid,
+    event: &Event,
+) -> Result<Appended, sql::Error> {
+    let span = tracing::info_span!(
+        "audit.append_account",
+        audit.kind = event.kind.as_str(),
+        audit.outcome = event.outcome.as_str(),
+    );
+    let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
+    match ls_audit::pg::append_account_in_tx(c, user, event)
+        .instrument(flow.span().clone())
+        .instrument(span)
+        .await
+    {
+        Ok(a) => {
+            flow.ok();
+            Ok(a)
+        }
+        Err(e) => {
+            crate::flows::fail_sql(&flow, &e);
+            Err(e)
+        }
+    }
+}
+
 /// Append `event` to `org_id`'s chain inside the caller's transaction (already bound to
 /// `org_id`). Holds the org's head row lock until that transaction ends.
 pub async fn append(
@@ -35,9 +65,22 @@ pub async fn append(
         audit.outcome = event.outcome.as_str(),
         audit.seq = tracing::field::Empty,
     );
-    let appended = append_in_tx(c, org_id, event)
+    // audit.append (ls-flows): every failed append alerts.
+    let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
+    let appended = match append_in_tx(c, org_id, event)
+        .instrument(flow.span().clone())
         .instrument(span.clone())
-        .await?;
+        .await
+    {
+        Ok(a) => {
+            flow.ok();
+            a
+        }
+        Err(e) => {
+            crate::flows::fail_sql(&flow, &e);
+            return Err(e);
+        }
+    };
     // u64 seq as i64 for OTel (exported as an int); seqs stay far below i64::MAX.
     span.record("audit.seq", i64::try_from(appended.seq).unwrap_or(i64::MAX));
     Ok(appended)
@@ -113,6 +156,46 @@ pub fn project_deleted(actor: Actor, org_id: Uuid, project_id: Uuid) -> Event {
         actor,
         Target::Org(org_id),
         Attrs::new().id(attr::PROJECT_ID, project_id),
+    )
+}
+
+/// `project.restore_previewed`: the project, the moment (Unix seconds) and how many changes a restore would make.
+pub fn project_restore_previewed(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    restore_at: i64,
+    changes: i64,
+) -> Event {
+    admin(
+        kind::PROJECT_RESTORE_PREVIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .int(attr::RESTORE_AT, restore_at)
+            .int(attr::CHANGES, changes),
+    )
+}
+
+/// `project.restored`: the project, the restore's id, the moment (Unix seconds) and how many changes it made.
+pub fn project_restored(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    restore_id: Uuid,
+    restore_at: i64,
+    changes: i64,
+) -> Event {
+    admin(
+        kind::PROJECT_RESTORED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::RESTORE_ID, restore_id)
+            .int(attr::RESTORE_AT, restore_at)
+            .int(attr::CHANGES, changes),
     )
 }
 
@@ -214,6 +297,24 @@ pub fn agent_deleted(actor: Actor, agent_id: Uuid, grants_revoked: i64) -> Event
     )
 }
 
+/// `agent.deleted` for a person's agent deleted because the person's membership ended: also names
+/// the member (`member_id`).
+pub fn member_agent_deleted(
+    actor: Actor,
+    agent_id: Uuid,
+    grants_revoked: i64,
+    member: Uuid,
+) -> Event {
+    admin(
+        kind::AGENT_DELETED,
+        actor,
+        Target::Agent(agent_id),
+        Attrs::new()
+            .int(attr::GRANTS_REVOKED, grants_revoked)
+            .id(attr::MEMBER_ID, member),
+    )
+}
+
 /// `session.revoked` for one session: the agent, and the session's id (never its token id).
 pub fn session_revoked(actor: Actor, agent_id: Uuid, session_id: Uuid) -> Event {
     admin(
@@ -297,6 +398,56 @@ pub fn secret_version_created(actor: Actor, secret_id: Uuid, version: u32) -> Ev
         actor,
         Target::Secret(secret_id),
         Attrs::new().int(attr::VERSION, i64::from(version)),
+    )
+}
+
+/// `secret.created`: who created which secret, and where. Ids only; never its name.
+pub fn secret_created(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
+    )
+}
+
+/// `secret.version_created` for a restore: who brought an older version's value back as `version`. Ids and
+/// version numbers only, never the material.
+pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from: u32) -> Event {
+    admin(
+        kind::SECRET_VERSION_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .int(attr::VERSION, i64::from(version))
+            .int(attr::RESTORED_FROM, i64::from(from)),
+    )
+}
+
+/// `secret.version_created` by a copy: version `from` of `source` brought into `secret_id` as `version` (restore
+/// into a new project). Ids and numbers only.
+pub fn secret_version_copied(
+    actor: Actor,
+    secret_id: Uuid,
+    version: u32,
+    source: Uuid,
+    from: u32,
+) -> Event {
+    admin(
+        kind::SECRET_VERSION_CREATED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .int(attr::VERSION, i64::from(version))
+            .id(attr::COPIED_FROM, source)
+            .int(attr::RESTORED_FROM, i64::from(from)),
     )
 }
 
@@ -397,17 +548,67 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
+/// An authorized hub app (`mcp.connection_authorized`, `_changed`, `_removed`, `_token_reused`): the
+/// org and the connection's id. Never a token, code or the app's redirect.
+pub fn mcp_connection(kind: Code, actor: Actor, org_id: Uuid, connection_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::CONNECTION_ID, connection_id),
+    )
+}
+
+/// A change by an authorized hub app that waits for a person (`mcp.call_held`), or their decision
+/// (`mcp.call_approved`, `mcp.call_denied`): the org, the approval's id as `request_id`, the connection and the tool.
+/// Never the call's arguments.
+pub fn mcp_call_approval(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    approval_id: Uuid,
+    connection_id: Uuid,
+    tool: &str,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, approval_id)
+            .id(attr::CONNECTION_ID, connection_id)
+            .code(
+                attr::TOOL,
+                ls_mcp_server::access::HUB_TOOL_ACCESS
+                    .iter()
+                    .find(|(n, _, _)| *n == tool)
+                    .and_then(|(n, _, _)| Code::try_new(n).ok())
+                    .unwrap_or(Code::new("unknown")),
+            ),
+    )
+}
+
 /// `mcp.server_needs_attention`: agents with access kept failing to reach the server, so it is disconnected.
 pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {
+    mcp_server_needs_attention(actor, org_id, server_id, "disconnected")
+}
+
+/// `mcp.server_needs_attention` with why (`reason`): `disconnected` (agents could not reach it) or
+/// `credential_refused` (it refused the credential Locksmith holds for it: its own sign-in ended at its vendor).
+pub fn mcp_server_needs_attention(
+    actor: Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    reason: &'static str,
+) -> Event {
     Event {
         kind: kind::MCP_SERVER_NEEDS_ATTENTION,
         actor,
         target: Some(Target::Org(org_id)),
         outcome: outcome::OK,
-        attrs: Attrs::new().id(attr::SERVER_ID, server_id).text(
-            attr::REASON,
-            Text::parse("disconnected").expect("a fixed reason"),
-        ),
+        attrs: Attrs::new()
+            .id(attr::SERVER_ID, server_id)
+            .text(attr::REASON, Text::parse(reason).expect("a fixed reason")),
     }
 }
 
@@ -446,7 +647,19 @@ pub async fn mcp_server_link_changed(
             if told.rows_affected() == 0 {
                 return Ok(());
             }
-            mcp_server_disconnected(actor, org_id, server_id)
+            // A server that refuses its own credential is reachable: its sign-in at its vendor ended.
+            let outcome: Option<String> =
+                sql::query_scalar("SELECT check_outcome FROM mcp_servers WHERE id = $1")
+                    .bind(server_id)
+                    .fetch_optional(&mut *c)
+                    .await?
+                    .flatten();
+            match outcome.as_deref() {
+                Some("upstream_unauthorized" | "upstream_oauth_required") => {
+                    mcp_server_needs_attention(actor, org_id, server_id, "credential_refused")
+                }
+                _ => mcp_server_disconnected(actor, org_id, server_id),
+            }
         }
         (Some(since), None) => {
             let told: Option<bool> = sql::query_scalar(
@@ -524,6 +737,64 @@ pub fn mcp_request_changed(
         attrs = attrs.id(attr::SERVER_ID, server_id);
     }
     admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// `mcp.request_decided` with what became of the request (`decision`: `approved`, `denied`, `withdrawn`,
+/// `expired` or `connected`), so the fan-out tells the people who asked what happened, not what the row says later.
+pub fn mcp_request_decided(
+    actor: Actor,
+    org_id: Uuid,
+    request_id: Uuid,
+    server_id: Option<Uuid>,
+    decision: &'static str,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::REQUEST_ID, request_id)
+        .code(attr::DECISION, ls_audit::Code::new(decision));
+    if let Some(server_id) = server_id {
+        attrs = attrs.id(attr::SERVER_ID, server_id);
+    }
+    admin(kind::MCP_REQUEST_DECIDED, actor, Target::Org(org_id), attrs)
+}
+
+/// `agent.sign_in_ending`: an MCP client's sign-in for the agent ends in `days_left` days.
+pub fn agent_sign_in_ending(agent_id: Uuid, days_left: i64) -> Event {
+    admin(
+        kind::AGENT_SIGN_IN_ENDING,
+        Actor::Service(ls_audit::service::CONTROL_PLANE),
+        Target::Agent(agent_id),
+        Attrs::new().int(attr::DAYS_LEFT, days_left),
+    )
+}
+
+/// `org.agent_sign_in_changed`: how many days an MCP client's agent sign-in lasts.
+pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_AGENT_SIGN_IN_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
+}
+
+/// `org.agent_idle_changed`: after how many idle days an MCP client's agent sign-in ends (0: never).
+pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_AGENT_IDLE_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
+}
+
+/// `org.credential_days_changed`: how many days an agent identity's enrollment secret lasts.
+pub fn org_credential_days_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
+    admin(
+        kind::ORG_CREDENTIAL_DAYS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::DAYS, days),
+    )
 }
 
 /// `binding.pinned`: the gateway pinned a secret to the host an agent first relayed it to.
@@ -707,6 +978,63 @@ pub fn scope_grant_created(
     admin(kind::GRANT_CREATED, actor, Target::Grant(grant_id), attrs)
 }
 
+/// `agent.limited`: limits were set on an agent, changed or (`rules` 0 and `cleared`) taken off. The rule count only,
+/// never the patterns.
+pub fn agent_limited(actor: Actor, agent_id: Uuid, rules: Option<usize>) -> Event {
+    let attrs = match rules {
+        Some(n) => Attrs::new().int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
+        None => Attrs::new().code(attr::REASON, Code::new("cleared")),
+    };
+    admin(kind::AGENT_LIMITED, actor, Target::Agent(agent_id), attrs)
+}
+
+/// `grant.limited`: limits were set on one of an agent's grants, changed or taken off.
+pub fn grant_limited(actor: Actor, grant_id: Uuid, agent_id: Uuid, rules: Option<usize>) -> Event {
+    let mut attrs = Attrs::new().id(attr::AGENT_ID, agent_id);
+    attrs = match rules {
+        Some(n) => attrs.int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
+        None => attrs.code(attr::REASON, Code::new("cleared")),
+    };
+    admin(kind::GRANT_LIMITED, actor, Target::Grant(grant_id), attrs)
+}
+
+/// `agent.approval_requested`: an agent's call waits for a person's yes. The approval and the key it is about, never
+/// the call itself.
+pub fn agent_approval_requested(
+    agent_id: Uuid,
+    approval_id: Uuid,
+    secret_id: Option<Uuid>,
+) -> Event {
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, approval_id);
+    if let Some(secret_id) = secret_id {
+        attrs = attrs.id(attr::SECRET_ID, secret_id);
+    }
+    admin(
+        kind::AGENT_APPROVAL_REQUESTED,
+        Actor::Agent(agent_id),
+        Target::Agent(agent_id),
+        attrs,
+    )
+}
+
+/// `agent.approval_decided` with what became of it (`decision`: `approved`, `denied` or `expired`), so the fan-out
+/// tells the person who asked what happened, not what the row says later.
+pub fn agent_approval_decided(
+    actor: Actor,
+    agent_id: Uuid,
+    approval_id: Uuid,
+    decision: &'static str,
+) -> Event {
+    admin(
+        kind::AGENT_APPROVAL_DECIDED,
+        actor,
+        Target::Agent(agent_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, approval_id)
+            .code(attr::DECISION, Code::new(decision)),
+    )
+}
+
 /// `grant.revoked`.
 pub fn grant_revoked(actor: Actor, grant_id: Uuid, agent_id: Uuid) -> Event {
     admin(
@@ -770,7 +1098,7 @@ fn issuer_host(issuer: &str) -> Option<Host> {
 fn auth(
     kind: Code,
     user: Uuid,
-    org_id: Uuid,
+    target: Option<Target>,
     outcome: Code,
     issuer: &str,
     reason: Option<Code>,
@@ -785,31 +1113,33 @@ fn auth(
     Event {
         kind,
         actor: Actor::User(user),
-        target: Some(Target::Org(org_id)),
+        target,
         outcome,
         attrs,
     }
 }
 
+// The account events below (`auth.*`) go to the user's own account log ([`append_account`], decision WA-2): the
+// chain is the user's, so they name no workspace.
+
 /// `auth.sign_in`: a verified human started a session.
-pub fn auth_sign_in(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(kind::AUTH_SIGN_IN, user, org_id, outcome::OK, issuer, None)
+pub fn auth_sign_in(user: Uuid, issuer: &str) -> Event {
+    auth(kind::AUTH_SIGN_IN, user, None, outcome::OK, issuer, None)
 }
 
 /// `auth.sign_out`: the human ended the session (the client discards its tokens).
-pub fn auth_sign_out(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(kind::AUTH_SIGN_OUT, user, org_id, outcome::OK, issuer, None)
+pub fn auth_sign_out(user: Uuid, issuer: &str) -> Event {
+    auth(kind::AUTH_SIGN_OUT, user, None, outcome::OK, issuer, None)
 }
 
-/// `auth.email_code.sent|passed|failed`: the second step of a sign-in, in the user's personal org.
-/// Never records the code.
-pub fn auth_email_code(kind: Code, user: Uuid, org_id: Uuid, issuer: &str) -> Event {
+/// `auth.email_code.sent|passed|failed`: the second step of a sign-in. Never records the code.
+pub fn auth_email_code(kind: Code, user: Uuid, issuer: &str) -> Event {
     let outcome = if kind == kind::AUTH_EMAIL_CODE_FAILED {
         outcome::DENIED
     } else {
         outcome::OK
     };
-    auth(kind, user, org_id, outcome, issuer, None)
+    auth(kind, user, None, outcome, issuer, None)
 }
 
 fn on_off(on: bool) -> Code {
@@ -821,11 +1151,11 @@ fn on_off(on: bool) -> Code {
 }
 
 /// `auth.email_code.switched`: the user turned asking for a code at every sign-in on or off.
-pub fn auth_email_code_switched(user: Uuid, org_id: Uuid, on: bool) -> Event {
+pub fn auth_email_code_switched(user: Uuid, on: bool) -> Event {
     Event {
         kind: kind::AUTH_EMAIL_CODE_SWITCHED,
         actor: Actor::User(user),
-        target: Some(Target::Org(org_id)),
+        target: None,
         outcome: outcome::OK,
         attrs: Attrs::new().code(attr::ENABLED, on_off(on)),
     }
@@ -868,6 +1198,46 @@ pub fn password_reset_done(user: Uuid, org_id: Uuid) -> Event {
     membership(kind::AUTH_PASSWORD_RESET_DONE, user, org_id, Attrs::new())
 }
 
+/// What a diagnostics export held, for its `diagnostics.logs_exported` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogExport {
+    /// `ndjson`, `otlp_json` or `csv`.
+    pub format: Code,
+    /// The time range, Unix seconds.
+    pub from: i64,
+    pub to: i64,
+    pub records: i64,
+    pub bytes: i64,
+    /// Values the export's second redaction scan changed.
+    pub redacted: i64,
+}
+
+/// `diagnostics.logs_exported`: `actor` exported operational logs (never a log line, only the size and range).
+pub fn diagnostics_logs_exported(actor: Actor, org_id: Uuid, export: LogExport) -> Event {
+    admin(
+        kind::DIAGNOSTICS_LOGS_EXPORTED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .code(attr::FORMAT, export.format)
+            .int(attr::FROM_TIME, export.from)
+            .int(attr::TO_TIME, export.to)
+            .int(attr::RECORDS, export.records)
+            .int(attr::BYTES, export.bytes)
+            .int(attr::REDACTED, export.redacted),
+    )
+}
+
+/// `diagnostics.logs_viewed`: `actor` read operational logs (never a log line, only how many came back).
+pub fn diagnostics_logs_viewed(actor: Actor, org_id: Uuid, records: i64) -> Event {
+    admin(
+        kind::DIAGNOSTICS_LOGS_VIEWED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().int(attr::RECORDS, records),
+    )
+}
+
 /// `org.sign_in_rules_reset`: `locksmith sign-in-rules reset` turned every method back on and stopped requiring a
 /// code.
 pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {
@@ -879,12 +1249,12 @@ pub fn org_sign_in_rules_reset(org_id: Uuid) -> Event {
     )
 }
 
-/// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's personal org.
-pub fn email_code_switched_by_server(user: Uuid, org_id: Uuid) -> Event {
+/// `auth.email_code.switched` (off) by `locksmith sign-in-rules reset`, in the user's account log.
+pub fn email_code_switched_by_server(user: Uuid) -> Event {
     Event {
         kind: kind::AUTH_EMAIL_CODE_SWITCHED,
         actor: Actor::Service(ls_audit::service::SERVER_COMMAND),
-        target: Some(Target::Org(org_id)),
+        target: None,
         outcome: outcome::OK,
         attrs: Attrs::new()
             .id(attr::MEMBER_ID, user)
@@ -919,27 +1289,36 @@ pub fn org_sign_in_rules_changed(
 }
 
 /// `auth.verify_failed`: a known user's identity was refused; `reason` is a static code.
-pub fn auth_verify_failed(user: Uuid, org_id: Uuid, issuer: &str, reason: Code) -> Event {
+pub fn auth_verify_failed(user: Uuid, issuer: &str, reason: Code) -> Event {
     auth(
         kind::AUTH_VERIFY_FAILED,
         user,
-        org_id,
+        None,
         outcome::DENIED,
         issuer,
         Some(reason),
     )
 }
 
-/// `org.personal_created`: a first sign-in created the user's personal org.
-pub fn org_personal_created(user: Uuid, org_id: Uuid, issuer: &str) -> Event {
-    auth(
-        kind::ORG_PERSONAL_CREATED,
+/// `auth.identity_linked`: a new identity was added to the user by its verified email.
+pub fn auth_identity_linked(user: Uuid, issuer: &str, method: crate::auth::SignInMethod) -> Event {
+    use crate::auth::SignInMethod;
+    let mut event = auth(
+        kind::AUTH_IDENTITY_LINKED,
         user,
-        org_id,
+        None,
         outcome::OK,
         issuer,
         None,
-    )
+    );
+    let method = match method {
+        SignInMethod::Password => Code::new("password"),
+        SignInMethod::Google => Code::new("google"),
+        SignInMethod::Github => Code::new("github"),
+        SignInMethod::Other => Code::new("other"),
+    };
+    event.attrs = event.attrs.code(attr::METHOD, method);
+    event
 }
 
 /// `notification.rules_changed`: an owner changed the org's notification rules or turned email
@@ -1153,8 +1532,12 @@ fn share(kind: Code, actor: Actor, f: &ShareFacts, attrs: Attrs) -> Event {
 }
 
 /// `share.created`: a share link was made. Never the label, the link or its key.
-pub fn share_created(actor: Actor, f: &ShareFacts, expires_at: OffsetDateTime) -> Event {
-    let attrs = Attrs::new().int(attr::EXPIRES_AT, expires_at.unix_timestamp());
+/// A link with no expiration carries no `expires_at`.
+pub fn share_created(actor: Actor, f: &ShareFacts, expires_at: Option<OffsetDateTime>) -> Event {
+    let mut attrs = Attrs::new();
+    if let Some(t) = expires_at {
+        attrs = attrs.int(attr::EXPIRES_AT, t.unix_timestamp());
+    }
     share(kind::SHARE_CREATED, actor, f, attrs)
 }
 
@@ -1202,6 +1585,16 @@ fn integration_attrs(f: &IntegrationFacts) -> Attrs {
 }
 
 /// `integration.connection_*` or `integration.sync_*` (`kind`) for an add, change or removal.
+/// `integration.github_app_setup_started`: the person and the org, nothing else.
+pub fn github_app_setup_started(actor: Actor, org_id: Uuid) -> Event {
+    admin(
+        ls_audit::kind::GITHUB_APP_SETUP,
+        actor,
+        Target::Org(org_id),
+        Attrs::new(),
+    )
+}
+
 pub fn integration_event(kind: Code, actor: Actor, f: &IntegrationFacts) -> Event {
     admin(kind, actor, Target::Org(f.org_id), integration_attrs(f))
 }
@@ -1269,6 +1662,45 @@ pub fn integration_sync_ran(
             outcome::OK
         },
         attrs,
+    }
+}
+
+/// `integration.sync_imported`: outcome `ok`, or `error` with a static `reason`.
+pub fn integration_sync_imported(
+    actor: Actor,
+    f: &IntegrationFacts,
+    counts: RunCounts,
+    failure: Option<Code>,
+) -> Event {
+    let mut attrs = integration_attrs(f)
+        .int(attr::CREATED, counts.created)
+        .int(attr::UPDATED, counts.updated)
+        .int(attr::FAILED, counts.failed);
+    if let Some(r) = failure {
+        attrs = attrs.code(attr::REASON, r);
+    }
+    Event {
+        kind: kind::INTEGRATION_SYNC_IMPORTED,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: if failure.is_some() {
+            outcome::ERROR
+        } else {
+            outcome::OK
+        },
+        attrs,
+    }
+}
+
+/// `integration.sync_failing`: a sync failed and no automatic try is left (outcome `error`, a static `reason`). Its
+/// owners and admins are told; written once until a run works again.
+pub fn integration_sync_failing(actor: Actor, f: &IntegrationFacts, reason: Code) -> Event {
+    Event {
+        kind: kind::INTEGRATION_SYNC_FAILING,
+        actor,
+        target: Some(Target::Org(f.org_id)),
+        outcome: outcome::ERROR,
+        attrs: integration_attrs(f).code(attr::REASON, reason),
     }
 }
 

@@ -21,26 +21,35 @@ const ICONS = [
 ] as const;
 
 export function AppearanceToggle({ className }: { className?: string }) {
-  const [pref, setPref] = useState<Appearance>(saved);
-  useLayoutEffect(() => {
+  // Dark first, as the prerendered page has it; the saved choice is read before the first paint.
+  const [pref, setPref] = useState<Appearance>("dark");
+  useLayoutEffect(() => setPref(saved()), []);
+  const choose = (next: Appearance) => {
     try {
-      localStorage.setItem(KEY, pref);
+      localStorage.setItem(KEY, next);
     } catch {
       // Storage is blocked: the choice still holds for this visit.
     }
+    setPref(next);
+  };
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = pref;
+    // The browser's own chrome follows the page (the colours are --background, as in index.html).
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", pref === "light" ? "#f4f4f2" : "#1b1a18");
   }, [pref]);
   // The new theme spreads as a circle from where the toggle was pressed (site.css), where the browser can.
   const from = useRef<[number, number] | null>(null);
   const pick = (next: Appearance) => {
     const root = document.documentElement;
-    if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return setPref(next);
+    if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return choose(next);
     const [x, y] = from.current ?? [innerWidth - 96, 36];
     root.style.setProperty("--wipe-x", `${x}px`);
     root.style.setProperty("--wipe-y", `${y}px`);
     root.dataset.wipe = "";
     document
-      .startViewTransition(() => flushSync(() => setPref(next)))
+      .startViewTransition(() => flushSync(() => choose(next)))
       .finished.catch(() => {})
       .finally(() => delete root.dataset.wipe);
   };

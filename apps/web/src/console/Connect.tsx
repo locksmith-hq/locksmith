@@ -15,7 +15,6 @@ import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 export interface ConnectOrg {
   id: string;
   name: string;
-  personal: boolean;
 }
 
 export interface ConnectRequest {
@@ -76,11 +75,7 @@ export function readRequest(search: string): ConnectRequest | { error: string } 
 }
 
 /** Sends the approval as the person, in the workspace they chose, and returns where to go next. */
-export type Approve = (
-  orgId: string,
-  personal: boolean,
-  req: ConnectRequest,
-) => Promise<{ redirect_to: string; granted: number }>;
+export type Approve = (orgId: string, req: ConnectRequest) => Promise<{ redirect_to: string; granted: number }>;
 
 type Phase = { at: "ask" } | { at: "sending" } | { at: "done"; granted: number } | { at: "cancelled" };
 
@@ -108,7 +103,7 @@ export function Connect({
     setFailure(undefined);
     setPhase({ at: "sending" });
     try {
-      const out = await approve(chosen.id, chosen.personal, request);
+      const out = await approve(chosen.id, request);
       setPhase({ at: "done", granted: out.granted });
       navigate(out.redirect_to);
     } catch (e) {
@@ -162,7 +157,7 @@ export function Connect({
                   <SelectContent>
                     {orgs.map((o) => (
                       <SelectItem key={o.id} value={o.id}>
-                        {o.personal ? `${o.name} (personal)` : o.name}
+                        {o.name}
                       </SelectItem>
                     ))}
                   </SelectContent>

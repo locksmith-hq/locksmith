@@ -5,7 +5,7 @@ import { render, screen } from "@testing-library/react";
 import * as seed from "./data";
 import { ActivityLog, auditFilterOf, eventLabel, matchesSample, type Lookup } from "./Activity";
 
-const agent = (name: string, type: "person" | "service", email?: string, product?: string): Agent => ({
+const agent = (name: string, type: "person" | "agent_identity", email?: string, product?: string): Agent => ({
   name,
   description: "",
   icon: type === "person" ? "s_claude" : "run",
@@ -35,7 +35,7 @@ const l: Lookup = {
   agents: [
     agent("Claude Code", "person", "dana@acme.example", "Claude Code"),
     agent("Cursor", "person", "ravi@acme.example", "Cursor"),
-    agent("ci-deploy", "service"),
+    agent("ci-deploy", "agent_identity"),
   ],
   members: [member("dana@acme.example"), member("ravi@acme.example")],
   secrets: [
@@ -93,7 +93,7 @@ describe("auditFilterOf", () => {
       now,
     );
     expect(f).toEqual({
-      kind: ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "grant.*"],
+      kind: ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "lease.*", "grant.*"],
       result: ["failed"],
       actor_type: ["agent"],
       project: ["p1"],
@@ -154,7 +154,9 @@ describe("matchesSample", () => {
     expect(matchesSample(e, { f: {}, q: "" }, l, 1000)).toBe(true);
     expect(matchesSample(e, { f: { project: ["pay"], env: ["production"] }, q: "" }, l, 1000)).toBe(true);
     expect(matchesSample(e, { f: { project: ["web"] }, q: "" }, l, 1000)).toBe(false);
-    expect(matchesSample(e, { f: { secret: ["STRIPE_KEY"], agentType: ["Service"] }, q: "" }, l, 1000)).toBe(true);
+    expect(matchesSample(e, { f: { secret: ["STRIPE_KEY"], agentType: ["Agent identity"] }, q: "" }, l, 1000)).toBe(
+      true,
+    );
     expect(matchesSample(e, { f: { outcome: ["Refused or failed"] }, q: "" }, l, 1000)).toBe(false);
     expect(matchesSample(e, { f: { event: ["Grants"] }, q: "" }, l, 1000)).toBe(false);
     expect(matchesSample(e, { f: { when: ["Last hour"] }, q: "" }, l, 1000 + 7200)).toBe(false);

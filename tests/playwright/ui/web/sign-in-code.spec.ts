@@ -4,9 +4,9 @@ import {
   freshUser,
   home,
   keycloakSignIn,
+  newWorkspace,
   open,
   signIn,
-  signInAgain,
   signOut,
   stamp,
   test,
@@ -70,12 +70,7 @@ test("a workspace that requires a code refuses its console until the code is ent
   const name = `Codes ${stamp}`;
   await signIn(page, user);
 
-  await open(page, "#/welcome");
-  await page.getByRole("radio", { name: "Organization" }).click();
-  await page.getByLabel("Organization name").fill(name);
-  await page.getByRole("button", { name: "Create workspace" }).click();
-  await signInAgain(page);
-  await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
+  await newWorkspace(page, name);
 
   // Requiring the code asks the owner for one first, so they cannot shut themselves out.
   await open(page, "#/settings/sign-in");

@@ -1,7 +1,7 @@
 //! What reaches the exporters (design decision 12): server spans named by route template with
-//! method, route, status code and org id; the `locksmith-api` service resource; and no header
-//! values or request bodies in spans, logs or the console. Runs in its own process because it
-//! installs the global tracing subscriber.
+//! method, route, status code and org id, continuing the caller's W3C trace with its session id;
+//! the `locksmith-api` service resource; and no header values or request bodies in spans, logs
+//! or the console. Runs in its own process because it installs the global tracing subscriber.
 
 mod common;
 
@@ -72,12 +72,20 @@ async fn spans_carry_route_status_and_org_but_no_request_data() {
     let auth_marker = format!("AUTHMARKER{}", Uuid::new_v4().simple());
     let header_marker = format!("HEADERMARKER{}", Uuid::new_v4().simple());
     let body_marker = format!("BODYMARKER{}", Uuid::new_v4().simple());
+    let baggage_marker = format!("BAGGAGEMARKER{}", Uuid::new_v4().simple());
+    let trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let session = Uuid::new_v4();
     let res = app
         .clone()
         .oneshot(
             Request::patch(format!("/v1/projects/{project}"))
                 .header("x-locksmith-dev-org", org.to_string())
                 .header("x-extra", &header_marker)
+                .header("traceparent", format!("00-{trace_id}-00f067aa0ba902b7-01"))
+                .header(
+                    "baggage",
+                    format!("ls.session_id={session},other={baggage_marker}"),
+                )
                 .header("content-type", "application/json")
                 .body(Body::from(format!(r#"{{"description":"{body_marker}"}}"#)))
                 .unwrap(),
@@ -136,6 +144,13 @@ async fn spans_carry_route_status_and_org_but_no_request_data() {
         attr(span, "org.id").map(Value::as_str).as_deref(),
         Some(org.to_string().as_str())
     );
+    // The browser's trace continues here, with its session id and nothing else from baggage.
+    assert_eq!(span.span_context.trace_id().to_string(), trace_id);
+    assert!(span.parent_span_is_remote);
+    assert_eq!(
+        attr(span, "session_id").map(Value::as_str).as_deref(),
+        Some(session.to_string().as_str())
+    );
 
     let resource = spans
         .resource
@@ -167,7 +182,7 @@ async fn spans_carry_route_status_and_org_but_no_request_data() {
     let exported = format!("{finished:?}\n{emitted:?}");
     let console = capture.contents();
     for (what, text) in [("exported telemetry", &exported), ("console", &console)] {
-        for marker in [&auth_marker, &header_marker, &body_marker] {
+        for marker in [&auth_marker, &header_marker, &body_marker, &baggage_marker] {
             assert!(!text.contains(marker.as_str()), "{marker} in {what}");
         }
         assert!(

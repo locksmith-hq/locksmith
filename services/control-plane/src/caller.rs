@@ -1,5 +1,8 @@
 //! Who sent a request, as far as the API can tell, for the agent profiles on the Agents page
-//! (shown to workspace admins only). Informational: never used to authorize anything.
+//! (shown to workspace admins only). One use narrows access: an agent credential's IP allow-list
+//! (`agent_credentials.allowed_cidrs`) is checked against this address at token mint. A forged
+//! forwarding header counts only from a private peer, so it can get past an allow-list only from
+//! inside the network the API runs in; it never widens anything.
 //!
 //! The address is the socket peer, unless the peer is a loopback or private address: then a
 //! proxy in front of the API passed the request on (on Lambda: CloudFront, the function URL and

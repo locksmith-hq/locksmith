@@ -30,6 +30,17 @@ example = "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com"
 [scope]
 fields = [{ name = "secret_scope", label = "Secret scope", pattern = "[A-Za-z0-9_.-]{1,128}", example = "app" }]
 
+# The workspace's secret scopes: proves the token and the workspace URL.
+[ops.check]
+request = { path = "/secrets/scopes/list" }
+
+# The workspace's secret scopes, for the Secret scope picker (https://docs.databricks.com/api/workspace/secrets/listscopes).
+[[ops.options]]
+field = "secret_scope"
+request = { path = "/secrets/scopes/list" }
+items = "$.scopes[*]"
+value = "$.name"
+
 [ops.list]
 request = { path = "/secrets/list", query = { scope = "{{scope.secret_scope}}" } }
 items = "$.secrets[*]"

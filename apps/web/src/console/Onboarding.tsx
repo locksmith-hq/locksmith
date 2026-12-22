@@ -83,6 +83,12 @@ export function onboardingState(workspace: string): OnboardingState {
   if (hidden.includes(workspace)) return "off";
   return read<Record<string, OnboardingState>>(KEY, {})[workspace] ?? "open";
 }
+/** On a phone the open panel would cover the page, so it starts as its pill there; tapping the pill opens it. */
+function shownState(workspace: string): OnboardingState {
+  const s = onboardingState(workspace);
+  const phone = typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
+  return s === "open" && phone ? "folded" : s;
+}
 function setOnboardingState(workspace: string, state: OnboardingState) {
   keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: state });
   saveSetup({ panel: state });
@@ -99,7 +105,6 @@ export function useOnboardingSteps(i: {
   agents: Agent[];
   sessions: number;
   members: Member[];
-  org: boolean;
 }) {
   const [clients] = useClients();
   const noSso = useLocked("sso");
@@ -130,7 +135,6 @@ export function useOnboardingSteps(i: {
     connections: seed.connections.length,
     members: i.members,
     scopeGrants: seed.agentScopeGrants.length,
-    org: i.org && !seed.signInRules.personal,
     requireCode: seed.signInRules.require_email_code,
     canSend: seed.signInRules.canSend,
     sso: !noSso,
@@ -253,6 +257,9 @@ const two = (n: number) => String(n).padStart(2, "0");
 // The page's header (what it is) and its main actions (what to do), the same on every page.
 const HEAD = 'main [data-slot="page-header"]';
 const ACT = 'main [data-tour="actions"]';
+const REQUIRE_2FA = 'main [role="switch"][aria-label="Require 2FA"]';
+/** The targets that are the button to press. The others are whole areas, whose filters and row actions are not it. */
+const PRESSED = new Set([ACT, REQUIRE_2FA]);
 const at = (target: string, title: string, body: string): TourStep => ({ target, title, body });
 
 /** What each step's tour points at on its page, in a few words each. */
@@ -291,7 +298,7 @@ const TOURS: Record<string, TourStep[]> = {
   ],
   "sign-in": [
     at(HEAD, "Authentication", "Sign-in methods and 2FA for everyone in this workspace."),
-    at('main [role="switch"][aria-label="Require 2FA"]', "Require 2FA", "Turn it on here."),
+    at(REQUIRE_2FA, "Require 2FA", "Turn it on here."),
   ],
   audit: [
     at(HEAD, "Audit log", "Every change and every agent call. Any edit to the log shows."),
@@ -341,7 +348,7 @@ export function Onboarding({
 }) {
   const [state, setState] = useState<OnboardingState>(() => {
     hydrate(workspace, track);
-    return onboardingState(workspace);
+    return shownState(workspace);
   });
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
@@ -381,7 +388,7 @@ export function Onboarding({
 
   useEffect(() => {
     hydrate(workspace, track);
-    setState(onboardingState(workspace));
+    setState(shownState(workspace));
     setPicked(read<Record<string, number>>(CHAPTER, {})[workspace]);
     seen.current = new Set(read<Record<string, string[]>>(SEEN, {})[workspace] ?? []);
   }, [workspace]);
@@ -424,6 +431,24 @@ export function Onboarding({
   const ended = (e: AnimationEvent) => {
     if (e.target === e.currentTarget && leaving) go(leaving);
   };
+
+  // A spotlit button is there to be used: pressing it ends the tour, so its dimmed layer never covers what the button
+  // opened (a dialog, a panel, another page).
+  useEffect(() => {
+    if (!touring) return;
+    const pressed = (e: MouseEvent) => {
+      const control = e.target instanceof Element ? e.target.closest("button, a, [role=switch]") : null;
+      if (
+        !control ||
+        !touring.steps.some((s) => PRESSED.has(s.target) && document.querySelector(s.target)?.contains(control))
+      )
+        return;
+      saveSetup({ tours: [touring.id] });
+      setTouring(null);
+    };
+    document.addEventListener("click", pressed, true);
+    return () => document.removeEventListener("click", pressed, true);
+  }, [touring]);
 
   const tour = (
     <Tour
@@ -483,13 +508,11 @@ export function Onboarding({
         data-tone={chapter.tone}
         data-all={all || undefined}
         aria-label={`Open Locksmith Setup, ${label}`}
+        title={all ? "All set" : `${chapter.name}: ${inChapter}/${chapter.steps.length}`}
         onClick={() => go("open")}
       >
-        {ring(18)}
-        <span className="onb-pill-name">{all ? "All set" : chapter.name}</span>
-        <span className="onb-count">
-          {inChapter}/{chapter.steps.length}
-        </span>
+        {/* Folded, the setup is only its ring; the name and count are in its tooltip and label. */}
+        {ring(22)}
       </Button>
     );
 

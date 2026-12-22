@@ -39,6 +39,9 @@ const fake = {
 vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
+  // "p2" is the API id of another project, acme-api, that shared a connection with this one.
+  projectNameOf: (id: string) => (id === "p2" ? "acme-api" : undefined),
+  projectIdOf: () => "p1",
   pollingAllowed: () => false,
 }));
 
@@ -67,4 +70,13 @@ test("a member who manages the project is not offered it", async () => {
   render(<LiveSyncs project="billing" say={vi.fn()} />);
   expect(await screen.findByText("Corp GitLab")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Save Corp GitLab again" })).toBeNull();
+});
+
+test("a connection shared from another project is used here but changed only there", async () => {
+  members[0]!.role = "Owner";
+  fake.listConnections.mockImplementationOnce(async () => [{ ...corp, project_id: "p2" }]);
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText("Shared from acme-api")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save Corp GitLab again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for Corp GitLab" })).toBeNull();
 });

@@ -2,7 +2,7 @@
 // (`GET /v1/audit/events`), so a filter reaches the whole ledger and not only the page loaded. On sample data the same
 // picks filter the sample events in the browser.
 import { AGENT_TYPE } from "./agentName";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { History, Search } from "lucide-react";
 import type { AuditCategory, AuditFilter } from "@locksmith/control-plane-client";
 import { Button } from "@locksmith-hq/ui/button";
@@ -12,9 +12,13 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import type { Agent, Event, Member, Secret } from "./data";
 import * as seed from "./data";
 import { Head, warn } from "./kit";
+import { PaidAction } from "./PaidAction";
+import { saveFile } from "./audit-export";
+import { write } from "./live";
+import { toast } from "sonner";
 import { auditIds, isLive, refName, remote, targetName } from "./live";
 import { personOf } from "./Sessions";
-import { NOW, isoUtc, shortWhen } from "./time";
+import { NOW, isoUtc, localDay, localDayStart, localTime, shortWhen } from "./time";
 import { useScope } from "./scope";
 
 /** What a ledger code means, in words. A code missing here is shown as it is. */
@@ -34,6 +38,10 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.call": "MCP tool called",
   "mcp.upstream_call": "Upstream MCP tool called",
   "mcp.upstream_outcome": "Upstream MCP tool answered",
+  "mcp.input_required": "Upstream MCP tool asked the user",
+  "mcp.input_answered": "User answered an upstream MCP tool",
+  "mcp.skill_load": "Upstream MCP skill loaded",
+  "mcp.skill_file_read": "Upstream MCP skill file read",
   "mcp.server_added": "MCP server added",
   "mcp.server_changed": "MCP server changed",
   "mcp.server_removed": "MCP server removed",
@@ -46,11 +54,20 @@ const KIND_LABEL: Record<string, string> = {
   "mcp.steward_changed": "MCP server stewards changed",
   "mcp.request_opened": "MCP access requested",
   "mcp.request_decided": "MCP access request decided",
+  "agent.sign_in_ending": "Agent sign-in ends soon",
+  "org.agent_sign_in_changed": "Agent sign-in length changed",
+  "org.agent_idle_changed": "Agent idle sign-out changed",
+  "org.credential_days_changed": "Agent identity credential length changed",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
+  "secret.created": "Secret created",
   "secret.version_created": "Secret value saved",
   "secret.deleted": "Secret deleted",
   "grant.created": "Access granted",
   "grant.revoked": "Access revoked",
+  "agent.limited": "Agent limits changed",
+  "agent.approval_requested": "Agent asked for approval",
+  "agent.approval_decided": "Agent approval decided",
+  "grant.limited": "Access limits changed",
   "agent.created": "Agent created",
   "agent.deleted": "Agent deleted",
   "agent.rotated": "Agent credential rotated",
@@ -58,12 +75,11 @@ const KIND_LABEL: Record<string, string> = {
   "agent.unblocked": "Agent unblocked",
   "agent.refused": "Agent refused while paused",
   "agent.quarantined": "Agent blocked by a security alert",
-  "agents.paused": "Agents paused",
-  "agents.resumed": "Agents resumed",
   "session.revoked": "Session ended",
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
   "auth.verify_failed": "Sign-in refused",
+  "auth.identity_linked": "Sign-in method added",
   "auth.email_code.sent": "2FA code sent",
   "auth.email_code.passed": "2FA code entered",
   "auth.email_code.failed": "2FA code used up by wrong tries",
@@ -74,6 +90,7 @@ const KIND_LABEL: Record<string, string> = {
   "auth.password_reset.done": "Password reset",
   "member.invited": "Member invited",
   "member.role_changed": "Member role changed",
+  "member.custom_role_changed": "Custom role of a member changed",
   "member.removed": "Member removed",
   "member.agents_blocked": "Member's agents blocked",
   "member.agents_unblocked": "Member's agents unblocked",
@@ -91,17 +108,23 @@ const KIND_LABEL: Record<string, string> = {
   "certificate.expiring": "Certificate expires soon",
   "integration.connection_created": "Connection added",
   "integration.connection_changed": "Connection changed",
+  "integration.connection_shared": "Connection shared with a project",
+  "integration.connection_unshared": "Connection no longer shared with a project",
   "integration.connection_deleted": "Connection removed",
+  "integration.github_app_setup_started": "GitHub App setup started",
   "integration.sync_created": "Sync added",
   "integration.sync_changed": "Sync changed",
   "integration.sync_deleted": "Sync removed",
   "integration.sync_ran": "Sync ran",
+  "integration.sync_imported": "Keys imported from a sync",
+  "integration.sync_failing": "Sync failing",
   "secret.synced": "Secret sent by a sync",
   "kms.key_created": "Key created",
   "kms.key_changed": "Key changed",
   "kms.key_rotated": "Key rotated",
   "kms.key_deletion_scheduled": "Key deletion scheduled",
   "kms.key_deletion_cancelled": "Key deletion cancelled",
+  "kms.defaults_changed": "KMS defaults changed",
   "kms.grant_given": "Key given to an agent",
   "kms.grant_changed": "Agent's key access changed",
   "kms.grant_removed": "Agent's key access removed",
@@ -111,7 +134,6 @@ const KIND_LABEL: Record<string, string> = {
   "org.sign_in_rules_changed": "Sign-in rules changed",
   "org.sign_in_rules_reset": "Sign-in rules reset on the server",
   "org.deleted": "Workspace deleted",
-  "org.personal_created": "Personal workspace created",
   "org.domain_added": "Domain added",
   "org.domain_verified": "Domain verified",
   "org.domain_unverified": "Domain no longer verified",
@@ -142,6 +164,8 @@ const KIND_LABEL: Record<string, string> = {
   "project.created": "Project created",
   "project.renamed": "Project renamed",
   "project.deleted": "Project deleted",
+  "project.restore_previewed": "Project restore previewed",
+  "project.restored": "Project restored",
   "environment.created": "Environment added",
   "environment.changed": "Environment changed",
   "environment.tagged_production": "Environment tagged production",
@@ -151,6 +175,8 @@ const KIND_LABEL: Record<string, string> = {
   "binding.updated": "Binding changed",
   "binding.deleted": "Binding removed",
   "binding.pinned": "Binding set on first use",
+  "agents.paused": "Agents paused",
+  "agents.resumed": "Agents resumed",
   "workspace.held": "Workspace put on hold",
   "workspace.released": "Workspace hold lifted",
   "workload.login": "Machine signed in",
@@ -164,8 +190,14 @@ const KIND_LABEL: Record<string, string> = {
   "group.created": "Group created",
   "group.changed": "Group changed",
   "group.deleted": "Group deleted",
+  "role.created": "Custom role created",
+  "role.changed": "Custom role changed",
+  "role.deleted": "Custom role deleted",
   "group.member_added": "User added to group",
   "group.member_removed": "User removed from group",
+  "group.member_role_changed": "Group role changed",
+  "group.archived": "Group archived",
+  "group.restored": "Group restored",
   "project_role.set": "Project role set",
   "project_role.removed": "Project role removed",
   "notification.rules_changed": "Notification rules changed",
@@ -177,6 +209,14 @@ const KIND_LABEL: Record<string, string> = {
   "audit_stream.failing": "Audit stream failing",
   "audit_stream.paused": "Audit stream paused",
   "audit_stream.recovered": "Audit stream working again",
+  "dynamic_secret.created": "Dynamic secret added",
+  "dynamic_secret.changed": "Dynamic secret changed",
+  "dynamic_secret.deleted": "Dynamic secret deleted",
+  "lease.started": "Dynamic secret lease started",
+  "lease.ended": "Dynamic secret lease ended",
+  "lease.cleanup_failed": "Dynamic secret lease cleanup failed",
+  "diagnostics.logs_exported": "Logs exported",
+  "diagnostics.logs_viewed": "Logs viewed",
 };
 
 /**
@@ -184,10 +224,10 @@ const KIND_LABEL: Record<string, string> = {
  * `relay.`. Which area a code is in is the server's call (`category`); these groups only narrow inside one.
  */
 const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
-  ["Secret changes", ["secret.*"], "secrets"],
+  ["Secret changes", ["secret.*", "dynamic_secret.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
   ["Share links", ["share.*"], "secrets"],
-  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*"], "gateway"],
+  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "lease.*"], "gateway"],
   ["MCP servers and tool calls", ["mcp.*"], "gateway"],
   ["Grants", ["grant.*"], "gateway"],
   ["Agents", ["agent.*", "agents.*", "member.agents_blocked", "member.agents_unblocked"], "gateway"],
@@ -202,11 +242,15 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     ["member.invited", "member.role_changed", "member.removed", "member.left", "invite.*"],
     "workspace",
   ],
-  ["Groups and roles", ["group.*", "project_role.*"], "workspace"],
+  ["Groups and roles", ["group.*", "project_role.*", "role.*", "member.custom_role_changed"], "workspace"],
   ["Single sign-on and directory sync", ["sso.*", "scim.*", "org.member_joined_by_sso"], "workspace"],
   ["Security watch", ["decoy.*", "honey.*", "security.*"], "workspace"],
   ["Licence", ["licence.*"], "workspace"],
-  ["Workspace", ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*"], "workspace"],
+  [
+    "Workspace",
+    ["org.*", "project.*", "environment.*", "notification.*", "audit_stream.*", "diagnostics.*"],
+    "workspace",
+  ],
 ];
 
 const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [
@@ -249,7 +293,7 @@ export interface Picks {
   area?: AuditCategory;
 }
 
-const typeOf = (a: Agent) => a.profile?.type ?? (a.icon === "s_claude" ? "person" : "service");
+const typeOf = (a: Agent) => a.profile?.type ?? (a.icon === "s_claude" ? "person" : "agent_identity");
 const clientOf = (a: Agent) => a.profile?.product || "Unknown";
 const pick = (f: FilterValue, k: string) => f[k] ?? [];
 const intersect = (a: Set<string> | null, b: Set<string>) => (a ? new Set([...a].filter((x) => b.has(x))) : b);
@@ -393,29 +437,55 @@ const LOG_KIND = {
 /** The time of an event: the clock today, with the date before that, in the zone the viewer chose. */
 const when = (ts: number) => shortWhen(ts);
 
-/** The ledger rows, newest first, with the names the console knows in place of ids. */
-const Log = ({ events }: { events: Event[] }) => (
-  <ol className="m-0 list-none p-0" aria-label="Activity">
-    {events.map((e) => {
-      const label = eventLabel(e.label, e.outcome);
-      const kind =
-        e.outcome === "pending"
-          ? "pending"
-          : e.outcome === "ok"
-            ? /revoked|removed|deleted|blocked/i.test(label)
-              ? "revoked"
-              : "allowed"
-            : "blocked";
-      const k = LOG_KIND[kind];
-      const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
-      return (
+/** The ledger's columns: when, the mark, what happened, what it was about and who did it. */
+const LOG_COLS =
+  "grid grid-cols-[112px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 max-[1100px]:grid-cols-[112px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[112px_8px_minmax(0,1fr)]";
+
+/** The day a row falls on, said the way a reader thinks of it: today, yesterday, then the date. */
+const dayName = (ts: number) => {
+  const start = localDayStart(Date.now() / 1000);
+  if (ts >= start) return "Today";
+  if (ts >= localDayStart(Date.now() / 1000, 1)) return "Yesterday";
+  return localDay(ts);
+};
+
+/**
+ * The ledger rows, newest first, with the names the console knows in place of ids. `framed` sets them in a card with
+ * a header row and a line for each day, the way the gateway's other lists look; without it they stay bare lines.
+ */
+const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
+  const pad = framed ? "px-4" : "px-2.5";
+  const rows = events.map((e, i) => {
+    const label = eventLabel(e.label, e.outcome);
+    const kind =
+      e.outcome === "pending"
+        ? "pending"
+        : e.outcome === "ok"
+          ? /revoked|removed|deleted|blocked/i.test(label)
+            ? "revoked"
+            : "allowed"
+          : "blocked";
+    const k = LOG_KIND[kind];
+    const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+    const day = dayName(e.at);
+    const prev = events[i - 1];
+    const newDay = framed && (!prev || dayName(prev.at) !== day);
+    return (
+      <Fragment key={e.seq}>
+        {newDay && (
+          <li
+            aria-hidden="true"
+            className={`border-t border-border bg-muted/40 ${pad} py-1.5 text-xs font-medium text-muted-foreground`}
+          >
+            {day}
+          </li>
+        )}
         <li
-          key={e.seq}
           data-kind={kind}
-          className="grid min-h-[34px] grid-cols-[92px_8px_190px_minmax(0,1fr)_minmax(0,190px)] items-center gap-x-3 border-t border-border px-2.5 text-[13px] last:border-b hover:bg-accent max-[1100px]:grid-cols-[92px_8px_170px_minmax(0,1fr)_minmax(0,150px)] max-[860px]:grid-cols-[92px_8px_minmax(0,1fr)] max-[860px]:py-1.5"
+          className={`${LOG_COLS} min-h-[34px] border-t border-border ${pad} text-[13px] hover:bg-accent max-[860px]:py-1.5 ${framed ? "min-h-[38px]" : "last:border-b"}`}
         >
-          <time className="mono text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
-            {when(e.at)}
+          <time className="mono whitespace-nowrap text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
+            {framed ? localTime(e.at) : when(e.at)}
           </time>
           <span className={k.mk} aria-hidden="true" />
           <span className={`truncate ${k.what}`} title={e.label}>
@@ -435,10 +505,34 @@ const Log = ({ events }: { events: Event[] }) => (
             {refName(e.actor)}
           </span>
         </li>
-      );
-    })}
-  </ol>
-);
+      </Fragment>
+    );
+  });
+  if (!framed)
+    return (
+      <ol className="m-0 list-none p-0" aria-label="Activity">
+        {rows}
+      </ol>
+    );
+  return (
+    <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-card">
+      <div
+        aria-hidden="true"
+        className={`${LOG_COLS} ${pad} py-2.5 text-xs font-medium text-muted-foreground max-[860px]:hidden`}
+      >
+        <span>Time</span>
+        <span />
+        <span>Event</span>
+        <span>Details</span>
+        <span className="text-right">By</span>
+      </div>
+      {/* The header row is only drawn on wide screens; a phone shows the first day's line at the top instead. */}
+      <ol className="m-0 list-none p-0 max-[860px]:[&>li:first-child]:border-t-0" aria-label="Activity">
+        {rows}
+      </ol>
+    </div>
+  );
+};
 
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
@@ -451,7 +545,7 @@ const EMPTY: Record<AuditCategory | "all", [title: string, body: string]> = {
   ],
   workspace: [
     "No workspace activity yet",
-    "Sign-ins, users and invites, groups and roles, and workspace settings show here as they happen.",
+    "The next sign-in, invite or settings change is recorded here, with who did it and when.",
   ],
   all: ["No activity yet", "Everything that happens in this workspace shows here as it happens."],
 };
@@ -478,6 +572,7 @@ export function ActivityLog({
   session,
   start,
   startEmpty,
+  framed,
 }: {
   area?: AuditCategory;
   scope?: string[];
@@ -485,6 +580,8 @@ export function ActivityLog({
   start?: FilterValue;
   /** What the page says when nothing matches the filters it opened with (`start`), untouched. */
   startEmpty?: [string, string];
+  /** Set the rows in a card with a header row and a line for each day. */
+  framed?: boolean;
 }) {
   const [f, setF] = useState<FilterValue>(start ?? {});
   const [text, setText] = useState("");
@@ -558,7 +655,7 @@ export function ActivityLog({
     ...(agents
       ? [
           { key: "agent", label: "Agent", options: uniq(l.agents.map((a) => a.name)) },
-          { key: "agentType", label: "Agent type", options: [AGENT_TYPES.person, AGENT_TYPES.service] },
+          { key: "agentType", label: "Agent type", options: [AGENT_TYPES.person, AGENT_TYPES.agent_identity] },
           { key: "client", label: "Client", options: uniq(l.agents.map(clientOf)) },
         ]
       : []),
@@ -639,7 +736,7 @@ export function ActivityLog({
           {emptyBody}
         </EmptyState>
       ) : (
-        <Log events={events} />
+        <Log events={events} framed={framed} />
       )}
       {live && rows?.key === key && rows.next && (
         <Button variant="outline" size="sm" type="button" className="mt-3" disabled={busy} onClick={older}>
@@ -666,13 +763,11 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
   const { project } = useScope();
   return (
     <section>
-      <Head
-        title="Activity"
-        sub="What agents did through the gateway, and changes to agents, sessions, grants and bindings. Filters search the whole ledger."
-      />
+      <Head title="Activity" />
       <ActivityLog
         key={`${session ?? ""}${blocked ? ":blocked" : ""}`}
         area="gateway"
+        framed
         {...(project ? { scope: [project] } : {})}
         {...(session ? { session } : {})}
         {...(blocked ? { start: BLOCKED, startEmpty: BLOCKED_EMPTY } : {})}
@@ -682,14 +777,48 @@ export function Activity({ session, blocked }: { session?: string; blocked?: boo
 }
 
 /** Administration's Activity page: sign-ins, users, invites, groups, roles and workspace settings. */
+/**
+ * The workspace's audit log, with what an admin does with it: export the ledger as a file (every plan) and stream it
+ * to their own SIEM (Enterprise). Both used to sit on a Settings tab of their own, apart from the log they act on.
+ */
 export function WorkspaceActivity() {
   return (
     <section>
-      <Head
-        title="Activity"
-        sub="Sign-ins, users and invites, groups and roles, and workspace settings. Secrets and the agent gateway each have their own Activity."
-      />
+      <Head title="Activity">
+        <AuditExport />
+        <PaidAction feature="streaming" label="Audit streaming" />
+      </Head>
       <ActivityLog area="workspace" />
     </section>
+  );
+}
+
+/** Export the audit ledger as a file, with its proof that nothing was changed. In every plan. */
+function AuditExport() {
+  const [exporting, setExporting] = useState(false);
+  const run = () => {
+    setExporting(true);
+    write(
+      (r) => r.exportAudit(),
+      (file) => {
+        setExporting(false);
+        if (!file) return toast("The sample workspace has no audit ledger to export.");
+        saveFile(file.name, file.text);
+        toast.success(
+          file.broken === null
+            ? `Exported ${file.events} audit events. Every event links to the one before it.`
+            : `Exported ${file.events} audit events, but the chain does not link at event ${file.broken}. Tell your security team.`,
+        );
+      },
+      (m) => {
+        setExporting(false);
+        warn(m);
+      },
+    );
+  };
+  return (
+    <Button variant="outline" size="sm" type="button" onClick={run} disabled={exporting}>
+      {exporting ? "Exporting…" : "Export"}
+    </Button>
   );
 }

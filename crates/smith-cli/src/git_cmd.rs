@@ -92,6 +92,17 @@ fn installed(flag: &str, include: &Path) -> bool {
     })
 }
 
+/// A `--host` value in the form the config files hold: lowercase, optionally with a port.
+fn host_name(raw: &str) -> Result<String, Fail> {
+    let h = raw.trim().to_lowercase();
+    let ok = !h.is_empty()
+        && h.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
+    ok.then_some(())
+        .ok_or_else(|| fail(ExitCode::Usage, format!("invalid host {h:?}")))?;
+    Ok(h)
+}
+
 fn add_hosts(hosts: &[String]) -> Result<(), Fail> {
     if hosts.is_empty() {
         return Ok(());
@@ -107,13 +118,7 @@ fn add_hosts(hosts: &[String]) -> Result<(), Fail> {
         .open(&path)
         .map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
     for h in hosts {
-        let h = h.trim().to_lowercase();
-        let ok = !h.is_empty()
-            && h.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
-        if !ok {
-            return Err(fail(ExitCode::Usage, format!("invalid host {h:?}")));
-        }
+        let h = host_name(h)?;
         if !have.lines().any(|l| l.trim() == h) {
             writeln!(f, "{h}").map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
         }
@@ -175,12 +180,14 @@ pub fn run(json: bool, cmd: GitCmd) -> Result<ExitCode, Fail> {
             if left.stdout.is_empty() {
                 let _ = git(&["config", flag, "--remove-section", "include"]);
             }
-            if !json {
-                println!(
+            crate::util::answer(
+                json,
+                &format!(
                     "Removed the Locksmith Git include from {} config.",
                     &flag[2..]
-                );
-            }
+                ),
+                json!({ "scope": &flag[2..], "removed": true }),
+            );
             Ok(ExitCode::Ok)
         }
         GitCmd::Status => {
@@ -227,13 +234,7 @@ pub fn gateway_include_path() -> PathBuf {
 fn gateway_hosts(extra: &[String]) -> Result<Vec<String>, Fail> {
     let mut hosts = vec!["github.com".to_string()];
     for h in extra {
-        let h = h.trim().to_lowercase();
-        let ok = !h.is_empty()
-            && h.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
-        if !ok {
-            return Err(fail(ExitCode::Usage, format!("invalid host {h:?}")));
-        }
+        let h = host_name(h)?;
         if !hosts.contains(&h) {
             hosts.push(h);
         }

@@ -55,3 +55,6 @@ dist_keycloak/
 # Dev-stack presets and overrides that are yours or the private repository's (see docs/dev-stack.md).
 scripts/dev-presets.d
 .dev-stack.local.env
+
+# wrangler dev state (apps/docs)
+.wrangler/

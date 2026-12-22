@@ -3,14 +3,14 @@
 //!
 //! A policy is a built-in rule with a stable key. Every policy ships on; a workspace owner can
 //! turn one off for the workspace (`policy_settings`). The answers here are the one place the API
-//! decides them, for people, their agents and service agents alike:
+//! decides them, for people, their agents and agent identities alike:
 //!
 //! * `protect_production`: people and their agents do not use or write secrets in
 //!   production-tagged environments. The workspace's owners and admins and the project's admins
 //!   are exempt; anyone else needs production access on the project (`production_access`), given
 //!   by one of them, to them or to one of their groups. A person's access applies to all of that
 //!   person's agents.
-//! * `service_grants_expire`: a grant to a service agent that names no expiry expires after six
+//! * `agent_identity_grants_expire`: a grant to an agent identity that names no expiry expires after six
 //!   months.
 //!
 //! Locked rules are not policies and cannot be turned off: agents never receive values, an agent
@@ -27,6 +27,8 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::OrgRole;
+use crate::authz::Permission;
+use crate::authz::roles::Held;
 use crate::db::sql;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{
@@ -36,7 +38,7 @@ use crate::project_access::{
 /// Who the ledger names for a grant the policies added or removed.
 pub const POLICY_ACTOR: Actor = Actor::Service(Code::new("policy"));
 
-/// How long a service agent's grant lasts when it names no expiry (GP-7).
+/// How long an agent identity's grant lasts when it names no expiry (GP-7).
 pub const SERVICE_GRANT_LIFETIME: &str = "6 months";
 
 /// A built-in policy.
@@ -44,16 +46,19 @@ pub const SERVICE_GRANT_LIFETIME: &str = "6 months";
 #[serde(rename_all = "snake_case")]
 pub enum PolicyKey {
     ProtectProduction,
-    ServiceGrantsExpire,
+    AgentIdentityGrantsExpire,
 }
 
 impl PolicyKey {
-    pub const ALL: [PolicyKey; 2] = [PolicyKey::ProtectProduction, PolicyKey::ServiceGrantsExpire];
+    pub const ALL: [PolicyKey; 2] = [
+        PolicyKey::ProtectProduction,
+        PolicyKey::AgentIdentityGrantsExpire,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             PolicyKey::ProtectProduction => "protect_production",
-            PolicyKey::ServiceGrantsExpire => "service_grants_expire",
+            PolicyKey::AgentIdentityGrantsExpire => "agent_identity_grants_expire",
         }
     }
 
@@ -65,7 +70,7 @@ impl PolicyKey {
     pub fn code(self) -> Code {
         match self {
             PolicyKey::ProtectProduction => Code::new("protect_production"),
-            PolicyKey::ServiceGrantsExpire => Code::new("service_grants_expire"),
+            PolicyKey::AgentIdentityGrantsExpire => Code::new("agent_identity_grants_expire"),
         }
     }
 }
@@ -94,21 +99,13 @@ pub async fn all(c: &mut PgConnection) -> Result<Vec<(PolicyKey, bool)>, ApiErro
 }
 
 /// Who manages production on a project and is exempt from `protect_production` (GP-1, GP-2): a
-/// workspace owner or admin, the owner of a personal workspace, the project's admin by a role
+/// workspace owner or admin, the project's admin by a role
 /// given on that project (directly or through a group), and the dev org header (no person). A
 /// role every member holds on every project (the open build's) does not count: there,
 /// production is the workspace owners' and admins'.
 pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uuid) -> bool {
-    if caller.user.is_none() {
-        return true;
-    }
-    match caller.org_role {
-        Some(OrgRole::Owner | OrgRole::Admin) => true,
-        // A signed-in person with no role is in their own personal workspace (the binding
-        // refuses any other org without a membership).
-        None => true,
-        Some(OrgRole::Member) => scope.projects.get(&project_id) == Some(&ProjectRole::Admin),
-    }
+    caller.has(Permission::ProjectsAll)
+        || (caller.user.is_some() && scope.projects.get(&project_id) == Some(&ProjectRole::Admin))
 }
 
 /// `404` unless the caller may open the project; `refuse(scope)` unless they manage it
@@ -155,7 +152,7 @@ pub async fn reaches_production(
         return Ok(true);
     }
     let Some(user) = caller.user else {
-        return Ok(true);
+        return Ok(false);
     };
     let given: bool = sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM production_access \
@@ -423,15 +420,13 @@ pub async fn usable_secrets(c: &mut PgConnection, access: &Access) -> Result<Vec
 }
 
 /// The person behind an agent and whether the agent follows that person's access: `None` for a
-/// service agent (enrolled, not connected by a person).
+/// agent identity (enrolled, not connected by a person).
 pub async fn agent_person(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<Option<(Uuid, bool)>, ApiError> {
     let row: Option<(Option<Uuid>, bool)> = sql::query_as(
-        "SELECT coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)), \
-         coalesce(p.follows_person, true) \
+        "SELECT a.owner_user_id, coalesce(p.follows_person, true) \
          FROM agents a LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
          WHERE a.id = $1",
     )
@@ -441,8 +436,8 @@ pub async fn agent_person(
     Ok(row.and_then(|(person, follows)| person.map(|p| (p, follows))))
 }
 
-/// A person as a caller in the bound workspace: their membership role, or the owner of their
-/// personal workspace. `None` when they are no longer in it.
+/// A person as a caller in the bound workspace: their membership role. `None` when they are no longer in it (every
+/// workspace has its owner as a member).
 pub async fn person_caller(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -457,88 +452,97 @@ pub async fn person_caller(
             org_id,
             user: Some(user),
             org_role: OrgRole::parse(&role),
+            dev: false,
+            held: Held::NONE,
         }));
     }
-    let personal: bool = sql::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND personal_org_id = $2)",
-    )
-    .bind(user)
-    .bind(org_id)
-    .fetch_one(c)
-    .await?;
-    Ok(personal.then_some(Caller {
-        org_id,
-        user: Some(user),
-        org_role: None,
-    }))
+    Ok(None)
 }
 
-/// Bring a person's agent's grants in line with what its person may use now (GP-2): grants the
-/// person no longer reaches are revoked, and an agent that follows its person gets relay grants
-/// for every secret it does not hold yet. Each change is a ledger event by the `policy` service.
-/// A service agent is left alone. Runs in the caller's tenant transaction.
-pub async fn sync_agent(
+/// What a user's agent may reach now (GP-2, agent data model v2 DM-3): `None` for an agent identity, whose own grants
+/// decide. For a user's agent, the secrets its user may use now (none once the user has left) and whether it follows
+/// its user: an agent that follows gets relay use of every one of them, computed when it is read and never copied; an
+/// agent narrowed to some keys keeps only its own grants, and those too only while its user may use them.
+pub async fn person_reach(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,
     org_id: Uuid,
     agent_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<Option<(Vec<Uuid>, bool)>, ApiError> {
     let Some((user, follows)) = agent_person(c, agent_id).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let reach = match person_caller(c, org_id, user).await? {
         Some(caller) => usable_secrets(c, &Access::for_caller(source, caller)).await?,
         None => Vec::new(),
     };
-    let gone: Vec<Uuid> = sql::query_scalar(
-        "DELETE FROM agent_grants WHERE agent_id = $1 AND NOT (secret_id = ANY($2)) RETURNING id",
+    Ok(Some((reach, follows)))
+}
+
+/// The id of the relay use of `secret_id` a user's agent that follows its user gets from its user's access. It is no
+/// row of its own, so it is named by the key itself: the console shows it and revokes it by the key's id.
+pub fn computed_grant_id(_agent_id: Uuid, secret_id: Uuid) -> Uuid {
+    secret_id
+}
+
+/// Narrow a user's agent that follows its user to its own grants: it gets a relay grant of its own for every secret
+/// its user may use now except `except`, and stops following. Run when one of its grants is revoked, so it keeps the
+/// rest instead of getting that one back (also when `except` is a key its user can no longer use: the rest still
+/// becomes its own). A key it already holds a relay grant on, even one that has ended, keeps that grant. Each grant
+/// made is a ledger event by the `policy` service. Answers whether it was narrowed: `false` for an agent that does
+/// not follow its user (everything is left as it was).
+pub async fn narrow_to_own_grants(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    except: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let Some((reach, true)) = person_reach(c, source, org_id, agent_id).await? else {
+        return Ok(false);
+    };
+    let added: Vec<(Uuid, Uuid)> = sql::query_as(
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode) \
+         SELECT $1, $2, s.project_id, s.environment_id, s.id, 'relay' FROM secrets s \
+         WHERE s.id = ANY($3) AND s.id IS DISTINCT FROM $4 \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING \
+         RETURNING id, secret_id",
     )
+    .bind(org_id)
     .bind(agent_id)
     .bind(&reach)
+    .bind(except)
     .fetch_all(&mut *c)
     .await?;
-    for grant_id in gone {
-        audit::append(
-            c,
-            org_id,
-            &audit::grant_revoked(POLICY_ACTOR, grant_id, agent_id),
-        )
-        .await?;
+    for (grant_id, secret_id) in added {
+        let event = audit::grant_created(
+            POLICY_ACTOR,
+            grant_id,
+            agent_id,
+            secret_id,
+            crate::api::agents::GrantMode::Relay.audit_code(),
+            None,
+        );
+        audit::append(c, org_id, &event).await?;
     }
-    if follows && !reach.is_empty() {
-        let added: Vec<(Uuid, Uuid)> = sql::query_as(
-            "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode) \
-             SELECT $1, $2, s, 'relay' FROM unnest($3::uuid[]) AS s \
-             ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING \
-             RETURNING id, secret_id",
-        )
-        .bind(org_id)
-        .bind(agent_id)
-        .bind(&reach)
-        .fetch_all(&mut *c)
-        .await?;
-        for (grant_id, secret_id) in added {
-            let event = audit::grant_created(
-                POLICY_ACTOR,
-                grant_id,
-                agent_id,
-                secret_id,
-                crate::api::agents::GrantMode::Relay.audit_code(),
-                None,
-            );
-            audit::append(c, org_id, &event).await?;
-        }
-    }
-    Ok(())
+    sql::query(
+        "INSERT INTO agent_profiles (org_id, agent_id, follows_person) VALUES ($1, $2, false) \
+         ON CONFLICT (org_id, agent_id) DO UPDATE SET follows_person = false",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .execute(&mut *c)
+    .await?;
+    Ok(true)
 }
 
 /// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
-/// Someone who does not manage a project may give a service agent keys, or a whole environment, that are not in
+/// Someone who does not manage a project may give an agent identity keys, or a whole environment, that are not in
 /// production; once the environment is tagged production, or `protect_production` is switched on, those grants would
 /// keep relaying production values. Runs when either happens: `environment` names the newly tagged environment, or
 /// `None` covers every production environment. Only while `protect_production` is on; a grant whose giver is unknown
 /// (made by this policy service, or before givers were recorded with no person in the ledger) stays. A person's agent
-/// is left to [`sync_agent`]. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
+/// is left to [`person_reach`]: it never reaches more than its person. Each revoke is a ledger event by the `policy` service. Answers how many were revoked.
 ///
 /// The giver is judged by their role *now*, as the owner chose ("revoke grants from people who don't manage the
 /// project now"): a grant a manager gave stays only while they still manage the project or are still in the
@@ -553,29 +557,20 @@ pub async fn revoke_unmanaged_production_grants(
     if !enabled(c, PolicyKey::ProtectProduction).await? {
         return Ok(0);
     }
-    // (grant, agent, project, giver, is a scope grant) into production environments, service agents only: an agent
-    // with no person, by the same rule as [`agent_person`], read here for every grant at once.
-    let rows: Vec<(Uuid, Uuid, Uuid, Uuid, bool)> = sql::query_as(
-        "SELECT x.* FROM ( \
-         SELECT g.id, g.agent_id, s.project_id, g.created_by, false AS scope_grant FROM agent_grants g \
-         JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
-         UNION ALL \
-         SELECT g.id, g.agent_id, g.project_id, g.created_by, true FROM agent_scope_grants g \
+    // (grant, agent, project, giver) into production environments (a key there, or a whole environment there), service
+    // agents only: an agent with no person, by the same rule as [`agent_person`], read here for every grant at once.
+    let rows: Vec<(Uuid, Uuid, Uuid, Uuid)> = sql::query_as(
+        "SELECT g.id, g.agent_id, g.project_id, g.created_by FROM agent_grants g \
          JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL) x \
-         WHERE coalesce( \
-           (SELECT p.connected_by FROM agent_profiles p WHERE p.agent_id = x.agent_id), \
-           (SELECT o.created_by FROM agent_oauth_codes o \
-            WHERE o.agent_id = x.agent_id ORDER BY o.created_at LIMIT 1)) IS NULL",
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
+           AND (SELECT a.owner_user_id FROM agents a WHERE a.id = g.agent_id) IS NULL",
     )
     .bind(environment)
     .fetch_all(&mut *c)
     .await?;
     let mut scopes: BTreeMap<Uuid, Option<(Caller, ProjectScope)>> = BTreeMap::new();
     let mut revoked = 0;
-    for (grant_id, agent_id, project_id, giver, scope_grant) in rows {
+    for (grant_id, agent_id, project_id, giver) in rows {
         if let std::collections::btree_map::Entry::Vacant(e) = scopes.entry(giver) {
             let found = match person_caller(c, org_id, giver).await? {
                 Some(caller) => {
@@ -592,12 +587,10 @@ pub async fn revoke_unmanaged_production_grants(
         if manages {
             continue;
         }
-        let delete = if scope_grant {
-            sql::query("DELETE FROM agent_scope_grants WHERE id = $1")
-        } else {
-            sql::query("DELETE FROM agent_grants WHERE id = $1")
-        };
-        delete.bind(grant_id).execute(&mut *c).await?;
+        sql::query("DELETE FROM agent_grants WHERE id = $1")
+            .bind(grant_id)
+            .execute(&mut *c)
+            .await?;
         audit::append(
             c,
             org_id,
@@ -643,11 +636,13 @@ mod tests {
             org_id: Uuid::now_v7(),
             user: user.then(Uuid::now_v7),
             org_role: role,
+            dev: !user,
+            held: Held::NONE,
         }
     }
 
     #[test]
-    fn owners_admins_personal_owners_and_project_admins_manage_production() {
+    fn owners_admins_and_project_admins_manage_production() {
         let p = Uuid::now_v7();
         let none = ProjectScope::default();
         assert!(manages_production(&caller(false, None), &none, p));
@@ -661,7 +656,7 @@ mod tests {
             &none,
             p
         ));
-        assert!(manages_production(&caller(true, None), &none, p));
+        assert!(!manages_production(&caller(true, None), &none, p));
         let member = caller(true, Some(OrgRole::Member));
         assert!(!manages_production(&member, &none, p));
         let project_admin = ProjectScope {

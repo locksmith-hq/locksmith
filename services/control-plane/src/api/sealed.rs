@@ -15,6 +15,7 @@ use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -97,16 +98,16 @@ fn header(blob: &[u8], alg: u8) -> Option<[u8; 16]> {
 }
 
 /// What a request body can be checked for without any key.
-struct Checked {
+pub(crate) struct Checked {
     version: i32,
     number: u32,
-    key_id: Uuid,
-    ciphertext: Vec<u8>,
-    wrapped_dek: Vec<u8>,
+    pub(crate) key_id: Uuid,
+    pub(crate) ciphertext: Vec<u8>,
+    pub(crate) wrapped_dek: Vec<u8>,
     service: Option<&'static service_catalog::Service>,
 }
 
-fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
+pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
     let number = u32::try_from(input.version)
         .ok()
         .filter(|v| *v >= 1)
@@ -152,8 +153,8 @@ fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
 }
 
 /// The active seal key, and whether it is an X25519 key made before X-Wing (to be replaced).
-struct Active {
-    key: SealKey,
+pub(crate) struct Active {
+    pub(crate) key: SealKey,
     x25519: bool,
 }
 
@@ -179,7 +180,10 @@ fn seal_key(r: &PgRow) -> Result<Active, ApiError> {
 }
 
 /// The environment's active seal key, if it has one.
-async fn active(c: &mut PgConnection, environment_id: Uuid) -> Result<Option<Active>, ApiError> {
+pub(crate) async fn active(
+    c: &mut PgConnection,
+    environment_id: Uuid,
+) -> Result<Option<Active>, ApiError> {
     sql::query(
         "SELECT id, org_id, environment_id, public_key, signature, signing_key_id \
          FROM environment_seal_keys WHERE environment_id = $1 AND status = 'active'",
@@ -340,7 +344,7 @@ pub(crate) async fn store_provisioned(
     responses(
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
-        (status = 409, description = "The seal key changed or `version` is not the next one: re-seal", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value", body = Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
@@ -353,6 +357,8 @@ pub async fn create(
     let input = check(input)?;
     let org_id = org.org_id;
     let access = state.access(org);
+    // secret.write (ls-flows): a server error is a failure, a caller error a refusal.
+    let flow = ls_flows::catalog::SECRET_WRITE.start();
     let version = state
         .db()
         .with_org(org, move |c| {
@@ -372,6 +378,7 @@ pub async fn create(
                     .bind(environment_id),
                 )
                 .await?;
+                versions::refuse_dynamic(c, secret_id).await?;
                 let key = active(c, environment_id).await?;
                 let active_ref = key.map(|a| a.key.key_ref);
                 if active_ref.as_deref() != Some(crate::public_id::to_ref(input.key_id).as_str()) {
@@ -417,7 +424,10 @@ pub async fn create(
                 Ok::<_, ApiError>(version)
             })
         })
-        .await?;
+        .instrument(flow.span().clone())
+        .await;
+    crate::flows::end_api(flow, &version);
+    let version = version?;
     tracing::info!(
         secret.id = %secret_id,
         secret.version = version.version,

@@ -8,6 +8,18 @@
 /.github/workflows/aws-*.yml @tomer555
 /infra/ @tomer555
 
+# Release and signing: what builds, signs, verifies and installs a release, and the key users trust (gap H-25;
+# docs/release-signing-key.md).
+/.github/workflows/release.yml @tomer555
+/.github/workflows/release-retry.yml @tomer555
+/.github/workflows/cut-release.yml @tomer555
+/install.sh @tomer555
+/scripts/make-manifest.sh @tomer555
+/scripts/verify-release.sh @tomer555
+/scripts/release-install-smoke.sh @tomer555
+/crates/ls-update/ @tomer555
+/docs/release-signing-key.md @tomer555
+
 /LICENSING.md @tomer555
 /crates/ls-license/ @tomer555
 /crates/ls-entitlements/ @tomer555
@@ -19,6 +31,11 @@
 /services/control-plane/src/project_access.rs @tomer555
 /services/control-plane/src/sign_in_policy.rs @tomer555
 /services/control-plane/src/server.rs @tomer555
+
+# Who may do what: the permissions, what each route asks for, and the generated list of what each permission opens.
+/services/control-plane/src/authz.rs @tomer555
+/services/control-plane/src/authz/ @tomer555
+/services/control-plane/authz.lock @tomer555
 /apps/web/src/console/paid.ts @tomer555
 
 # Design system: the published component kit (@locksmith-hq/ui), its docs site and its release.

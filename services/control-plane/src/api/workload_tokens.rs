@@ -135,6 +135,8 @@ enum Denial {
     Replay,
     /// A workspace hold stops agents ([`crate::holds`]).
     Held,
+    /// The mapped agent passed its absolute end (`agents.expires_at`).
+    AgentExpired,
     Database(Kind),
     Internal,
 }
@@ -150,6 +152,7 @@ impl Denial {
             Self::RateLimited(label) => label,
             Self::Replay => "replay",
             Self::Held => "workspace_held",
+            Self::AgentExpired => "agent_expired",
             Self::Database(_) => "database_error",
             Self::Internal => "internal_error",
         }
@@ -166,7 +169,8 @@ impl Denial {
             | Self::Token(_)
             | Self::Claims
             | Self::RateLimited(_)
-            | Self::Replay => ApiError::unauthenticated(),
+            | Self::Replay
+            | Self::AgentExpired => ApiError::unauthenticated(),
             Self::Held => super::agents::held_error(),
             Self::Database(kind) => ApiError::bare(kind),
             Self::Internal => ApiError::bare(Kind::Internal),
@@ -180,6 +184,8 @@ struct Policy {
     audience: String,
     agent_id: Uuid,
     conditions: Vec<Condition>,
+    /// The mapped agent passed its absolute end; refused only once the token verified.
+    agent_expired: bool,
 }
 
 fn db_denial(e: sql::Error) -> Denial {
@@ -244,6 +250,8 @@ async fn run(
             );
             if is_replay(abuse, &policy.issuer, &claims.0) {
                 Err(Denial::Replay)
+            } else if policy.agent_expired {
+                Err(Denial::AgentExpired)
             } else {
                 signer
                     .mint(policy.agent_id, org_id, OffsetDateTime::now_utc())
@@ -258,7 +266,7 @@ async fn run(
     match outcome {
         Ok(minted) => {
             // The token is only returned once the exchange is on the ledger (fail closed).
-            record_exchanged(state, org_id, policy_id, &policy, &recorded).await?;
+            record_exchanged(state, org_id, policy_id, &policy, &recorded, &minted).await?;
             Ok(minted)
         }
         Err(denial) => {
@@ -282,8 +290,15 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 sql::query(
-                    "SELECT issuer, audience, agent_id, conditions::text AS conditions \
-                     FROM workload_identities WHERE id = $1 AND issuer_kind <> 'wag'",
+                    // The trust from the policy, the mapping from its live `workload` credential (agent data
+                    // model v2): no live credential, no exchange.
+                    "SELECT w.issuer, w.audience, cr.agent_id, cr.conditions::text AS conditions, \
+                       coalesce((SELECT a.expires_at <= now() FROM agents a WHERE a.id = cr.agent_id), false) \
+                         OR coalesce(cr.expires_at <= now(), false) AS agent_expired \
+                     FROM workload_identities w \
+                     JOIN agent_credentials cr ON cr.workload_identity_id = w.id AND cr.kind = 'workload' \
+                       AND cr.revoked_at IS NULL \
+                     WHERE w.id = $1 AND w.issuer_kind <> 'wag'",
                 )
                 .bind(policy_id)
                 .fetch_optional(c)
@@ -301,6 +316,7 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
             audience: r.try_get("audience")?,
             agent_id: r.try_get("agent_id")?,
             conditions: stored,
+            agent_expired: r.try_get("agent_expired")?,
         })
     };
     parse(&row).map_err(|_| Denial::Internal)
@@ -312,9 +328,11 @@ async fn record_exchanged(
     policy_id: Uuid,
     policy: &Policy,
     claims: &[(String, String)],
+    minted: &ls_agent_token::MintedToken,
 ) -> Result<(), Denial> {
     let event =
         audit::workload_identity_exchanged(policy_id, policy.agent_id, &policy.issuer, claims);
+    let (agent_id, jti, expires_at) = (policy.agent_id, minted.jti, minted.expires_at);
     state
         .db()
         .with_org(org_id, move |c| {
@@ -328,6 +346,19 @@ async fn record_exchanged(
                 .bind(policy_id)
                 .bind(LAST_USED_THROTTLE_SECS as f64)
                 .execute(&mut *c)
+                .await?;
+                // Every run is a connection of its own: a new session on the mapping's
+                // `workload` credential.
+                let credential: Option<Uuid> = sql::query_scalar(
+                    "SELECT id FROM agent_credentials WHERE workload_identity_id = $1 \
+                       AND kind = 'workload' AND revoked_at IS NULL",
+                )
+                .bind(policy_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                super::agent_sessions::open_for_token(
+                    &mut *c, org_id, agent_id, credential, false, jti, expires_at,
+                )
                 .await?;
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>(())

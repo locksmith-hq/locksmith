@@ -34,8 +34,13 @@ pub enum Kind {
     /// The workspace, or the user, asks for a code sent by email and this sign-in has not entered
     /// one yet.
     SecondStepRequired,
+    /// The change asks for a code by email entered in the last few minutes (a step-up), and this sign-in has not
+    /// entered one that recently.
+    StepUpRequired,
     /// The workspace does not accept the way this user signed in (Google, GitHub, password).
     SignInMethodNotAllowed,
+    /// The request names no workspace and the user belongs to none (decision WA-2): they create one first.
+    NoWorkspace,
     NotFound,
     Conflict,
     PayloadTooLarge,
@@ -59,10 +64,11 @@ impl Kind {
             | Kind::PlanLimit
             | Kind::PolicyDenied
             | Kind::SecondStepRequired
+            | Kind::StepUpRequired
             | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
-            Kind::Conflict => StatusCode::CONFLICT,
+            Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
             Kind::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Kind::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Kind::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -86,7 +92,9 @@ impl Kind {
             Kind::PolicyDenied => "policy-denied",
             Kind::WorkspaceHeld => "workspace-held",
             Kind::SecondStepRequired => "second-step-required",
+            Kind::StepUpRequired => "step-up-required",
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
+            Kind::NoWorkspace => "no-workspace",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
@@ -111,7 +119,9 @@ impl Kind {
             Kind::PolicyDenied => "Refused by a workspace policy",
             Kind::WorkspaceHeld => "Workspace on hold",
             Kind::SecondStepRequired => "Two-factor authentication required",
+            Kind::StepUpRequired => "Recent two-factor authentication required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
+            Kind::NoWorkspace => "No workspace",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
@@ -160,6 +170,11 @@ impl ApiError {
         Self { kind, detail: None }
     }
 
+    /// Whether the request was refused, rather than the server failing to answer it.
+    pub fn is_refusal(&self) -> bool {
+        self.kind.status().is_client_error()
+    }
+
     pub fn validation(detail: impl Into<String>) -> Self {
         Self::new(Kind::Validation, detail)
     }
@@ -202,12 +217,29 @@ impl ApiError {
         )
     }
 
+    /// `409` no-workspace: the request names no workspace and the user is a member of none. They create one
+    /// (`POST /v1/orgs`) or accept an invite.
+    pub fn no_workspace() -> Self {
+        Self::new(
+            Kind::NoWorkspace,
+            "You are not in a workspace yet. Create one, or accept an invite to join one.",
+        )
+    }
+
     /// `403`: the person is in the org, but their role does not allow this.
     /// `403`: enter the code sent by email first (`POST /v1/me/sign-in-code`).
     pub fn second_step_required() -> Self {
         Self::new(
             Kind::SecondStepRequired,
             "Enter the code we send to your email address to continue.",
+        )
+    }
+
+    /// `403` step-up-required: enter a new code to confirm this change.
+    pub fn step_up_required() -> Self {
+        Self::new(
+            Kind::StepUpRequired,
+            "Enter the code we send to your email address to confirm this change.",
         )
     }
 

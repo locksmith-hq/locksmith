@@ -5,14 +5,18 @@ import { describe, expect, it } from "vitest";
 import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Title, brand } from "./brand.js";
 
 const tokens = readFileSync(new URL("../../../design-system/ui/styles/tokens.css", import.meta.url), "utf8");
-// The first block is light (:root), the [data-theme="dark"] block is dark.
-const block = (start: string) => tokens.slice(tokens.indexOf(start), tokens.indexOf("}", tokens.indexOf(start)));
+// The first block is light (`:root, [data-theme]`), the `:root[data-theme="dark"]` block is dark.
+const block = (start: string) => {
+  const at = tokens.indexOf(start);
+  if (at < 0) throw new Error(`tokens.css has no block starting "${start}"`);
+  return tokens.slice(at, tokens.indexOf("}", at));
+};
 const css = (from: string, name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(from)?.[1]?.trim();
 const kebab = (k: string) => k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 
 describe("brand", () => {
   it("uses the design system's colours, light and dark", () => {
-    const light = block(":root {");
+    const light = block(":root, [data-theme] {");
     const dark = block(':root[data-theme="dark"]');
     for (const [k, v] of Object.entries(brand.light)) expect([k, css(light, kebab(k))]).toEqual([k, v]);
     for (const [k, v] of Object.entries(brand.dark)) expect([k, css(dark, kebab(k))]).toEqual([k, v]);

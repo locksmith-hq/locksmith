@@ -53,6 +53,18 @@ pub struct Grant {
     /// version numbers; `None` from a control plane that does not report it, or with no version.
     #[serde(default)]
     pub current_version: Option<u32>,
+    /// Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+    /// grant's. Empty from a control plane that does not report them, or when none are set.
+    #[serde(default)]
+    pub limits: Vec<ls_agent_token::limits::Limits>,
+    /// How many of `limits`, from the front, are the agent's own (0 or 1), so its rates count by agent and not
+    /// by grant.
+    #[serde(default)]
+    pub agent_docs: usize,
+    /// The grant each of the other `limits` is on, in the same order: this one, or one on the whole environment or
+    /// project whose limits hold here too. Empty from a control plane that does not report them: this grant's.
+    #[serde(default)]
+    pub limit_grants: Vec<Uuid>,
 }
 
 impl Grant {
@@ -73,6 +85,184 @@ pub fn delegate_grant(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) ->
     grants
         .iter()
         .find(|g| g.secret_id == secret_id && g.mode == MODE_DELEGATE && g.active_at(now))
+}
+
+/// Why the limits on a grant refused a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LimitRefusal {
+    /// A rule denies it, or no rule allows it.
+    Denied,
+    /// A rule wants a person's approval first: the SHA-256 (lowercase hex) of that rule as read, so an approval of
+    /// the rule lets through the calls it holds, and no other.
+    ApprovalRequired { rule_sha256: String },
+    /// An allowing rule's rate is used up for this window.
+    RateLimited,
+}
+
+impl LimitRefusal {
+    /// The error slug the agent sees.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Denied => "limit_denied",
+            Self::ApprovalRequired { .. } => "approval_required",
+            Self::RateLimited => "rate_limited",
+        }
+    }
+}
+
+/// Calls counted against the rates of allowing rules, in fixed windows. An agent's own document is counted by agent
+/// (whichever key it reaches), a grant's by agent and grant. Each gateway counts on its own, so with several
+/// gateways an agent may make up to that many times the rate.
+#[derive(Default)]
+pub struct LimitCounter {
+    windows: std::sync::Mutex<std::collections::HashMap<LimitKey, Window>>,
+}
+
+/// Agent, grant (nil for the agent's own document), document and rule.
+pub type LimitKey = (Uuid, Uuid, usize, usize);
+
+#[derive(Clone, Copy)]
+struct Window {
+    /// When this window ends, in Unix seconds.
+    ends: u64,
+    calls: u32,
+}
+
+/// Most windows kept; past it the ended ones are dropped, then the ones that end soonest.
+const MAX_WINDOWS: usize = 100_000;
+
+impl LimitCounter {
+    /// Count one call against every rate, or against none: `false` when any of them is used up for its window.
+    pub fn take_all(
+        &self,
+        rates: &[(LimitKey, ls_agent_token::limits::Rate)],
+        now_secs: u64,
+    ) -> bool {
+        let mut w = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fresh = |rate: ls_agent_token::limits::Rate| {
+            let per = rate.per.seconds();
+            (now_secs / per + 1) * per
+        };
+        let room = rates.iter().all(|(key, rate)| match w.get(key) {
+            Some(win) if win.ends == fresh(*rate) => win.calls < rate.max,
+            _ => true,
+        });
+        if !room {
+            return false;
+        }
+        if w.len() + rates.len() > MAX_WINDOWS {
+            w.retain(|_, win| win.ends > now_secs);
+            if w.len() + rates.len() > MAX_WINDOWS {
+                // Every window is live: drop the half that ends soonest, so the map stays bounded.
+                let mut ends: Vec<u64> = w.values().map(|win| win.ends).collect();
+                let mid = ends.len() / 2;
+                let (_, cut, _) = ends.select_nth_unstable(mid);
+                let cut = *cut;
+                w.retain(|_, win| win.ends > cut);
+            }
+        }
+        for (key, rate) in rates {
+            let ends = fresh(*rate);
+            let win = w.entry(*key).or_insert(Window { ends, calls: 0 });
+            if win.ends != ends {
+                *win = Window { ends, calls: 0 };
+            }
+            win.calls += 1;
+        }
+        true
+    }
+}
+
+/// The counter every relay of this process shares.
+pub fn limit_counter() -> &'static LimitCounter {
+    static COUNTER: std::sync::OnceLock<LimitCounter> = std::sync::OnceLock::new();
+    COUNTER.get_or_init(LimitCounter::default)
+}
+
+/// Check the limits on the agent's relay grants for every secret one call uses (the agent's own and each grant's).
+/// `None` lets it through, and counts it once against every rate that allowed it; a refused call counts nothing.
+pub fn limit_refusal(
+    counter: &LimitCounter,
+    agent_id: Uuid,
+    grants: &[Grant],
+    secret_ids: &[Uuid],
+    now: OffsetDateTime,
+    call: ls_agent_token::limits::Call<'_>,
+) -> Option<LimitRefusal> {
+    use ls_agent_token::limits::{Combined, decide_all};
+    let mut rates: Vec<(LimitKey, ls_agent_token::limits::Rate)> = Vec::new();
+    // The first rule that holds the call for approval, by its SHA-256 as read (lowercase hex), so an approval of
+    // that rule lets through the calls it holds, and no other.
+    let mut approve: Option<String> = None;
+    for &secret_id in secret_ids {
+        let Some(grant) = grants
+            .iter()
+            .find(|g| g.secret_id == secret_id && g.mode == MODE_RELAY && g.active_at(now))
+        else {
+            continue;
+        };
+        match decide_all(&grant.limits, call) {
+            Combined::Deny => return Some(LimitRefusal::Denied),
+            Combined::Approve { doc, rule } => {
+                if approve.is_none() {
+                    use sha2::Digest as _;
+                    let json = grant
+                        .limits
+                        .get(doc)
+                        .and_then(|d| d.rules.get(rule))
+                        .and_then(|r| serde_json::to_vec(r).ok())
+                        .unwrap_or_default();
+                    let digest = sha2::Sha256::digest(&json);
+                    approve = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+                }
+            }
+            Combined::Allow { rates: allowed } => {
+                for (doc, rule, rate) in allowed {
+                    // A grant's rate is one budget across every key it holds for, so its place in this key's list
+                    // is no part of the counter's name.
+                    let (owner, doc) = match doc.checked_sub(grant.agent_docs) {
+                        None => (Uuid::nil(), doc),
+                        Some(i) => match grant.limit_grants.get(i) {
+                            Some(on) => (*on, 0),
+                            None => (grant.grant_id, i),
+                        },
+                    };
+                    let key = (agent_id, owner, doc, rule);
+                    if !rates.iter().any(|(k, _)| *k == key) {
+                        rates.push((key, rate));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(rule_sha256) = approve {
+        return Some(LimitRefusal::ApprovalRequired { rule_sha256 });
+    }
+    if rates.is_empty() {
+        return None;
+    }
+    let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+    (!counter.take_all(&rates, secs)).then_some(LimitRefusal::RateLimited)
+}
+
+/// Whether the agent's relay grant for `secret_id` carries any limits (its own or its agent's). Only `/v1/relay`
+/// reads a call's method, host and path, so every other way of using a key (MCP upstreams, the Postgres and git
+/// relays, AWS delegation) refuses a key whose grant has limits, rather than letting it through unchecked.
+pub fn limited(grants: &[Grant], secret_id: Uuid, mode: &str, now: OffsetDateTime) -> bool {
+    grants.iter().any(|g| {
+        g.secret_id == secret_id
+            && g.mode == mode
+            && g.active_at(now)
+            && g.limits.iter().any(|l| !l.rules.is_empty())
+    })
+}
+
+/// [`allows_relay`] for the ways of using a key that don't check limits: a limited grant doesn't count.
+pub fn allows_unlimited_relay(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> bool {
+    allows_relay(grants, secret_id, now) && !limited(grants, secret_id, MODE_RELAY, now)
 }
 
 /// Whether `grants` hold an unexpired relay grant for `secret_id` at `now`.
@@ -499,7 +689,121 @@ mod tests {
             scope: None,
             expires_at,
             current_version: None,
+            limits: Vec::new(),
+            agent_docs: 0,
+            limit_grants: Vec::new(),
         }
+    }
+
+    fn limited_grant(secret_id: Uuid, docs: serde_json::Value, agent_docs: usize) -> Grant {
+        Grant {
+            limits: serde_json::from_value(docs).unwrap(),
+            agent_docs,
+            ..grant(secret_id, MODE_RELAY, None)
+        }
+    }
+
+    fn get(path: &str) -> ls_agent_token::limits::Call<'_> {
+        ls_agent_token::limits::Call {
+            method: "GET",
+            host: "api.example.com",
+            path,
+        }
+    }
+
+    /// Review of V5: the agent's own rate is one budget across every key it reaches, a refused call counts
+    /// nothing, and a call that uses two keys is counted once.
+    #[test]
+    fn an_agents_own_rate_counts_by_agent_and_a_refusal_counts_nothing() {
+        let counter = LimitCounter::default();
+        let agent = Uuid::now_v7();
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let mine = serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 2, "per": "hour"}}]});
+        let tight = serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 1, "per": "hour"}}]});
+        let grants = vec![
+            limited_grant(a, serde_json::json!([mine.clone()]), 1),
+            limited_grant(b, serde_json::json!([mine, tight]), 1),
+        ];
+        let now = OffsetDateTime::now_utc();
+        let take = |ids: &[Uuid]| limit_refusal(&counter, agent, &grants, ids, now, get("/x"));
+        // One call using both keys counts once against the agent's rate and once against b's own.
+        assert_eq!(take(&[a, b]), None);
+        // b's own rate is used up: refused, and the agent's rate isn't counted for it.
+        assert_eq!(take(&[b]), Some(LimitRefusal::RateLimited));
+        assert_eq!(take(&[a]), None, "the agent had one call left");
+        assert_eq!(
+            take(&[a]),
+            Some(LimitRefusal::RateLimited),
+            "shared across keys"
+        );
+    }
+
+    /// A project's rate, set by an admin, holds for a key with a grant of its own out of the same budget.
+    #[test]
+    fn a_scope_grants_rate_is_shared_with_a_key_granted_on_its_own() {
+        let counter = LimitCounter::default();
+        let agent = Uuid::now_v7();
+        let (a, b, project) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let own = serde_json::json!({"v": 1, "rules": [{"effect": "allow"}]});
+        let rate = serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 1, "per": "hour"}}]});
+        let mut through_project = limited_grant(a, serde_json::json!([rate.clone()]), 0);
+        through_project.limit_grants = vec![project];
+        let mut on_its_own = limited_grant(b, serde_json::json!([own, rate]), 0);
+        on_its_own.limit_grants = vec![on_its_own.grant_id, project];
+        let grants = vec![through_project, on_its_own];
+        let now = OffsetDateTime::now_utc();
+        let take = |id: Uuid| limit_refusal(&counter, agent, &grants, &[id], now, get("/x"));
+        assert_eq!(take(a), None);
+        assert_eq!(take(b), Some(LimitRefusal::RateLimited));
+    }
+
+    #[test]
+    fn windows_are_evicted_by_their_own_length() {
+        use ls_agent_token::limits::{Per, Rate};
+        let counter = LimitCounter::default();
+        let hour = Rate {
+            max: 1,
+            per: Per::Hour,
+        };
+        let second = Rate {
+            max: 1,
+            per: Per::Second,
+        };
+        let key = |n: u128| (Uuid::from_u128(n), Uuid::nil(), 0, 0);
+        let now = 1_000_000;
+        assert!(counter.take_all(&[(key(0), hour)], now));
+        // Fill the map with per-second windows that end at once.
+        for n in 1..MAX_WINDOWS as u128 {
+            assert!(counter.take_all(&[(key(n), second)], now));
+        }
+        // A second later the map is full; the ended per-second windows go, the live hour window stays.
+        assert!(counter.take_all(&[(key(u128::MAX), second)], now + 1));
+        assert!(
+            !counter.take_all(&[(key(0), hour)], now + 1),
+            "the hour's call is still counted"
+        );
+        assert!(counter.windows.lock().unwrap().len() < 10);
+    }
+
+    #[test]
+    fn a_limited_grant_is_no_grant_where_limits_cant_be_read() {
+        let secret = Uuid::now_v7();
+        let now = OffsetDateTime::now_utc();
+        let none = vec![grant(secret, MODE_RELAY, None)];
+        let empty = vec![limited_grant(
+            secret,
+            serde_json::json!([{"v": 1, "rules": []}]),
+            0,
+        )];
+        let some = vec![limited_grant(
+            secret,
+            serde_json::json!([{"v": 1, "rules": [{"effect": "allow"}]}]),
+            1,
+        )];
+        assert!(allows_unlimited_relay(&none, secret, now));
+        assert!(allows_unlimited_relay(&empty, secret, now));
+        assert!(allows_relay(&some, secret, now));
+        assert!(!allows_unlimited_relay(&some, secret, now));
     }
 
     #[test]

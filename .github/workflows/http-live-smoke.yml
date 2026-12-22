@@ -33,7 +33,7 @@ jobs:
           fi
           exit "$status"
       - name: Install SQLCipher build deps and curl
-        run: sudo apt-get update -q && sudo apt-get install -y -q libssl-dev pkg-config curl
+        run: bash scripts/apt-install.sh libssl-dev pkg-config curl
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Debug build: the e2e harness uses the debug-only fast-KDF switch for its throwaway vault.

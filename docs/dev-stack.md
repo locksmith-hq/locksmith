@@ -6,6 +6,7 @@
 |---|---|
 | `web` (default) | Postgres, OpenBao, core, Rust control plane on dev auth, web console on :5173 |
 | `web-auth` | `web` plus Keycloak and the mail catcher: real sign-up and sign-in |
+| `agents` | `web-auth` plus the gateway on :8090 and local HTTPS mocks: an MCP server and an echo API (see below) |
 | `backend` | Infrastructure and the Rust control plane, no frontend |
 | `site` | The marketing site on :5174, no Docker |
 
@@ -31,6 +32,8 @@ A preset is a sourced shell file, `scripts/dev-presets/<name>.preset`. Keys, all
 | `DESCRIPTION` | One line for `list` |
 | `INFRA` | `none`, `lite` (Postgres, OpenBao, core) or `auth` (adds Keycloak and mail catcher) |
 | `RUST`, `WEB`, `SITE`, `AUTH` | `1` runs it. `AUTH=1` turns dev auth off so the real issuer is used |
+| `GATEWAY` | `1` runs the gateway on :8090 (one gateway for every workspace, as hosted), restarting on save |
+| `MOCKS` | `1` runs `scripts/dev-mocks.sh`: the fixture MCP server on https://127.0.0.1:9443/mcp and an echo API on https://127.0.0.1:9444, and lets the gateway reach 127.0.0.1 |
 | `API_PROXY`, `KEYCLOAK_PROXY` | Where the console's `/v1` and `/realms` go. Default is the local servers |
 | `COMPOSE_FILES` | Extra compose override files, relative to the preset's directory |
 | `ENV_FILES` | Env files sourced after `infra/compose/.env.example`, relative to the preset's directory |
@@ -38,6 +41,19 @@ A preset is a sourced shell file, `scripts/dev-presets/<name>.preset`. Keys, all
 | `CHECK_URLS` | URLs that must answer before anything starts |
 
 Precedence, lowest first: `infra/compose/.env.example`, the preset's `ENV_FILES`, then `.dev-stack.local.env` at the repository root (git-ignored, yours alone). A preset with `RUST=0` and `API_PROXY` set runs only the frontend against a server that is already running elsewhere.
+
+When the preset runs the local infrastructure, the console gets the dev seal key the local core signs with (`tests/playwright/stacks/dev-seal-verifying-key.b64`), so it can save secrets. With `AUTH=1` it signs in on the local Keycloak (alice@ or bob@locksmith.test, passwords in `infra/compose/keycloak/locksmith-realm.json`), and with `GATEWAY=1` its agent commands name the local gateway. An env file or `.dev-stack.local.env` can set any of these `VITE_*` values instead.
+
+## Testing agents and Smith MCP locally (`agents`)
+
+The console, the API and the gateway accept only `https://` servers, and the gateway checks certificates against the system trust store, as a deployed one does. `scripts/dev-mocks.sh` makes a local CA that may sign only `127.0.0.1` (a name constraint), keeps it in `~/.locksmith-dev/mock-tls` (so `cargo clean` keeps it), and on macOS prints the one command that trusts it in your login keychain, with its undo. Run that command yourself once; it asks for your password. `scripts/dev-mocks.sh --certs` only makes the certificates and checks the trust.
+
+Then, in the console:
+
+- **Smith MCP:** add `https://127.0.0.1:9443/mcp` as an MCP server. Its tools are `list_issues` (read-only), `create_issue`, `delete_repository` (destructive) and `echo`. Agents reach it at `http://127.0.0.1:8090/mcp/upstream/<slug>`, signing in with OAuth as Claude Code does.
+- **Agent gateway:** save a key, add a binding for it (HTTP API, `https://127.0.0.1:9444`), and an agent connected to `http://127.0.0.1:8090/mcp` can `list_my_keys` and `relay_http_request` to the echo API. The echo answers with the `Authorization` it got, so the agent sees it redacted, and `target/dev-stack/mocks.log` logs only its length. A key bound on an agent's first use never reaches `127.0.0.1`; only a person's binding does.
+
+The gateway may reach `127.0.0.1` only with these mocks on: it runs as a single-workspace install (`LOCKSMITH_INSTALL=single`, `LOCKSMITH_GATEWAY_INTERNAL_HOSTS=127.0.0.1`).
 
 ## Running against a remote environment
 

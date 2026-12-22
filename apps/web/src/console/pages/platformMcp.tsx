@@ -6,23 +6,31 @@ import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useState } from "react";
-import { agents } from "../data";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Fragment, createContext, useContext, useState } from "react";
+import type { Agent } from "../data";
+import { blockOf, blockedUntil, type Block } from "../AgentBlock";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { mcpAddresses } from "../agentLogin";
-import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
+import { Empty, Head, Icon, Switch, ago, plural, type PageProps, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
 import {
   KIND_LABEL,
   clientLabel,
-  useAgentAccess,
   useClients,
   useServers,
   useTools,
+  type Client,
+  type Kind,
   type Layer,
   type Tool,
 } from "./platform-store";
-import { write } from "../live";
+import { isLive, write } from "../live";
+import { ChangeAccess } from "./ChangeAccess";
+import { paid } from "../paid";
+import { Locked, useLocked } from "../plans";
 import "../settings.css";
 import "./platform.css";
 
@@ -48,13 +56,6 @@ function ConnectGallery({ layer }: { layer: Layer }) {
     );
   return <Gallery where={layer === "agent" ? "cloud" : layer} url={url ?? "smith mcp"} />;
 }
-const LEDE: Record<Layer, string> = {
-  hub: "Lets a user's AI assistant read and manage Locksmith with that user's own permissions. It never returns a secret value.",
-  agent:
-    "What a coding agent uses to do its job: use keys through the gateway, run commands through relays, ask for access. It never receives a stored secret value.",
-  local:
-    "The same agent tools on a developer's own machine, talking to the Locksmith desktop app. No cloud and no network address.",
-};
 const SIGNIN: Record<Layer, string> = {
   hub: "A user signs in with their Locksmith account in the browser the first time; the assistant then acts with that user's permissions and nothing more.",
   agent: "Each agent signs in with the token it was given when it was enrolled. The token names the agent, not a user.",
@@ -74,6 +75,8 @@ const TABS: [string, string][] = [
   ["agent", "Agent MCP"],
   ["local", "Local MCP"],
   ["clients", "Clients"],
+  ["limits", "Limits"],
+  ["approvals", "Approvals"],
 ];
 const isLayer = (s: string | undefined): s is Layer => s === "hub" || s === "agent" || s === "local";
 
@@ -96,19 +99,22 @@ function Tabs({ at }: { at: string }) {
           ),
         }))}
       />
-      <TabLoader />
     </>
   );
 }
 
-export function Mcp({ sub, say }: PageProps) {
+export function Mcp({ sub, say, agents }: PageProps) {
   const at = sub && TABS.some(([k]) => k === sub) ? sub : "";
   return (
-    <section>
-      {at === "" && <Overview />}
-      {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
-      {at === "clients" && <Clients say={say} />}
-    </section>
+    <AgentControl.Provider value={agents}>
+      <section>
+        {at === "" && <Overview />}
+        {isLayer(at) && <LayerTab key={at} layer={at} say={say} />}
+        {at === "clients" && <Clients say={say} />}
+        {at === "limits" && <Limits say={say} />}
+        {at === "approvals" && <Approvals say={say} />}
+      </section>
+    </AgentControl.Provider>
   );
 }
 
@@ -128,61 +134,81 @@ function Overview() {
   const onCount = (l: Layer) => tools.filter((t) => t.layer === l && t.on).length;
   return (
     <>
-      <Head
-        title="Connect AI tools"
-        sub="Connect your AI tools to Locksmith. They use your secrets through Locksmith and never see the values."
-      />
+      <Head title="Connect AI tools" />
       <Tabs at="" />
 
-      <h2 className="pf-h">Connect an AI tool</h2>
-      <p className="pf-lead">
-        Pick your tool. Coding tools and chat apps sign in as you and can use only the secrets you can.
-      </p>
-      <ConnectGallery layer="agent" />
+      {address("agent") !== undefined && <ConnectGallery layer="agent" />}
+
+      <OverviewCharts tools={tools} clients={clients} />
 
       <h2 className="pf-h">
         Connected now <span className="n">{clients.length}</span>
       </h2>
       {clients.length === 0 ? (
-        <p className="pf-lead">Nothing is connected yet. Pick a tool above.</p>
+        <p className="pf-lead">
+          {address("agent") !== undefined
+            ? "Nothing is connected yet. Pick a tool above."
+            : "Nothing is connected yet."}
+        </p>
       ) : (
-        <Card variant="panel" className="panel mc-list">
-          <ul>
+        // One row per client: the tool and its machine, the layer it uses, who it signed in as, and its last call. The
+        // layer tells apart the same tool on the same machine reaching two layers.
+        <Card variant="panel" className="overflow-hidden p-0">
+          <ul className="m-0 list-none p-0" aria-label="Connected tools">
             {clients.slice(0, 5).map((c) => (
-              <li key={c.id}>
+              <li
+                key={c.id}
+                className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-3 px-5 py-2.5 text-[14px] [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[24px_minmax(0,1fr)_120px_minmax(0,180px)_88px]"
+              >
                 <Logo id={integrationFor(c.app)} size={24} />
-                <span className="mc-who">
-                  <b>{c.name ?? c.app}</b>
+                <span className="min-w-0 truncate">
+                  <b className="font-semibold">{c.name ?? c.app}</b>
                   {c.host ? <span className="text-muted-foreground"> on {c.host}</span> : null}
                 </span>
-                <span className="text-muted-foreground">{c.as}</span>
-                <span className="text-muted-foreground">{ago(c.last)}</span>
+                <span className="hidden text-[13px] text-muted-foreground min-[761px]:block">{NAME[c.layer]}</span>
+                <span className="hidden truncate text-[13px] min-[761px]:block">{c.as}</span>
+                <span className="text-right text-[13px] whitespace-nowrap text-muted-foreground">{ago(c.last)}</span>
               </li>
             ))}
           </ul>
-          <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          <div className="border-t border-border px-5 py-2.5 text-[13px]">
+            <a href="#/mcp/clients">{clients.length > 5 ? `See all ${clients.length}` : "Manage connected tools"}</a>
+          </div>
         </Card>
       )}
 
       <h2 className="pf-h">Where tools connect</h2>
-      <ul className="mc-layers">
-        {LAYERS.map((l) => (
-          <li key={l}>
-            <Card variant="panel" className="panel mc-layer">
-              <div className="mc-layer-top">
-                <h3>{PLAIN[l]}</h3>
-                <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+      {/* Three layers of one kind: rows of one list, each with its state, its numbers and the way in. */}
+      <Card variant="panel" className="overflow-hidden p-0">
+        <ul className="m-0 list-none p-0" aria-label="Where tools connect">
+          {LAYERS.map((l) => (
+            <li
+              key={l}
+              // mc-layer sizes the name and the line under it (platform.css).
+              className="mc-layer grid items-center gap-x-6 gap-y-2 px-5 py-3.5 [&+&]:border-t [&+&]:border-border min-[761px]:grid-cols-[minmax(0,1fr)_auto]"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3>{PLAIN[l]}</h3>
+                  <span className="text-[13px] text-muted-foreground">{NAME[l]}</span>
+                  <Pill tone={servers[l] ? "live" : undefined}>{servers[l] ? "On" : "Off"}</Pill>
+                </div>
+                <p className="mb-0 max-w-[72ch] text-muted-foreground">{WHAT[l]}</p>
               </div>
-              <p>{WHAT[l]}</p>
-              <p className="pf-when">
-                {NAME[l]} · {plural(onCount(l), "tool")} on ·{" "}
-                {plural(clients.filter((c) => c.layer === l).length, "client")}
-              </p>
-              <a href={`#/mcp/${l}`}>Manage {NAME[l]}</a>
-            </Card>
-          </li>
-        ))}
-      </ul>
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+                  {plural(onCount(l), "tool")} on · {plural(clients.filter((c) => c.layer === l).length, "client")}
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <a href={`#/mcp/${l}`} aria-label={`Manage ${NAME[l]}`}>
+                    Manage
+                  </a>
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <Card variant="panel" className="panel pf-rule block">
         <h2>
@@ -195,6 +221,102 @@ function Overview() {
         </p>
       </Card>
     </>
+  );
+}
+
+/* ---------- Overview charts ---------- */
+
+const KINDS: Kind[] = ["read", "act", "change", "credential"];
+/** One colour per kind of tool, in the order of risk: the riskier kinds take the warning and the danger colour. */
+const KIND_COLOR: Record<Kind, string> = {
+  read: "var(--chart-1)",
+  act: "var(--chart-2)",
+  change: "var(--chart-4)",
+  credential: "var(--chart-5)",
+};
+const kindConfig = Object.fromEntries(
+  KINDS.map((k) => [k, { label: KIND_LABEL[k], color: KIND_COLOR[k] }]),
+) satisfies ChartConfig;
+const recentConfig = { count: { label: "Clients", color: "var(--chart-1)" } } satisfies ChartConfig;
+const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
+/** How long ago a client last called, in four steps (unix seconds). */
+const RECENT: [string, number, number][] = [
+  ["Last hour", 0, 3600],
+  ["Today", 3600, 86400],
+  ["This week", 86400, 7 * 86400],
+  ["Older", 7 * 86400, Infinity],
+];
+
+/**
+ * Two charts from what the page already holds: which kinds of tool each layer has on (what a connected tool may do),
+ * and how recently each connected client last called (what is in use and what sits idle).
+ */
+function OverviewCharts({ tools, clients }: { tools: Tool[]; clients: Client[] }) {
+  const byLayer = LAYERS.map((l) => ({
+    layer: NAME[l],
+    ...Object.fromEntries(KINDS.map((k) => [k, tools.filter((t) => t.layer === l && t.on && t.kind === k).length])),
+  }));
+  const used = KINDS.filter((k) => byLayer.some((r) => (r as unknown as Record<Kind, number>)[k] > 0));
+  const now = Date.now() / 1000;
+  const recent = RECENT.map(([label, from, upTo]) => ({
+    label,
+    count: clients.filter((c) => now - c.last > from && now - c.last <= upTo).length,
+  }));
+  return (
+    <div className="mt-5 grid gap-4 min-[1000px]:grid-cols-2">
+      <Card variant="panel" className="block p-5" role="region" aria-labelledby="mc-kinds">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="mc-kinds" className="m-0 text-[15px] font-semibold">
+            Tools on, by what they do
+          </h2>
+          <span className="inline-flex flex-wrap gap-x-3.5 gap-y-1 text-[12px] text-muted-foreground">
+            {used.map((k) => (
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <i
+                  aria-hidden="true"
+                  className="inline-block size-2.5 rounded-[2px]"
+                  style={{ background: KIND_COLOR[k] }}
+                />
+                {KIND_LABEL[k]}
+              </span>
+            ))}
+          </span>
+        </div>
+        <ChartContainer config={kindConfig} className="mt-3 aspect-auto h-[168px] w-full">
+          <BarChart data={byLayer} layout="vertical" margin={{ left: 0, right: 12, top: 4 }}>
+            <CartesianGrid horizontal={false} />
+            <XAxis type="number" allowDecimals={false} {...axis} />
+            <YAxis type="category" dataKey="layer" width={84} {...axis} />
+            <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
+            {used.map((k) => (
+              <Bar
+                key={k}
+                dataKey={k}
+                stackId="on"
+                fill={`var(--color-${k})`}
+                stroke="var(--card)"
+                strokeWidth={2}
+                maxBarSize={22}
+              />
+            ))}
+          </BarChart>
+        </ChartContainer>
+      </Card>
+      <Card variant="panel" className="block p-5" role="region" aria-labelledby="mc-recent">
+        <h2 id="mc-recent" className="m-0 text-[15px] font-semibold">
+          Connected clients, by last call
+        </h2>
+        <ChartContainer config={recentConfig} className="mt-3 aspect-auto h-[168px] w-full">
+          <BarChart data={recent} margin={{ left: 0, right: 8, top: 4 }}>
+            <CartesianGrid vertical={false} />
+            <XAxis dataKey="label" {...axis} />
+            <YAxis allowDecimals={false} width={28} {...axis} />
+            <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
+            <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={40} />
+          </BarChart>
+        </ChartContainer>
+      </Card>
+    </div>
   );
 }
 
@@ -235,7 +357,8 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
     );
   return (
     <>
-      <Head title={NAME[layer]} sub={LEDE[layer]} />
+      {/* One title for the page; the tab under it says which layer this is. */}
+      <Head title="Connect AI tools" />
       <Tabs at={layer} />
 
       <Card variant="panel" className="panel pf-block block">
@@ -262,16 +385,21 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
         <SettingRow
           title={`${NAME[layer]} is ${on ? "on" : "off"}`}
           about={
-            on
-              ? `Turning it off: ${OFFING[layer]}`
-              : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
+            isLive()
+              ? "The console cannot turn the whole server off yet. Turn off its tools below instead."
+              : on
+                ? `Turning it off: ${OFFING[layer]}`
+                : "Nothing can connect. Tool settings below are kept. Clients have to connect again after you turn it on."
           }
         >
-          <Switch
-            label={`${NAME[layer]} server`}
-            checked={on}
-            onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
-          />
+          {/* No endpoint turns a whole layer on or off: connected, the console offers no switch it cannot keep. */}
+          {!isLive() && (
+            <Switch
+              label={`${NAME[layer]} server`}
+              checked={on}
+              onChange={(v) => (v ? setServers((s) => ({ ...s, [layer]: true })) : setOffAsk(true))}
+            />
+          )}
         </SettingRow>
         {offAsk && (
           <Alert variant="destructive">
@@ -375,16 +503,33 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
   );
 }
 
-function AgentTable() {
-  const [access, setAccess] = useAgentAccess();
+/** The console's agents and its block and unblock (`PageProps["agents"]`), handed past the layer tab to AgentTable. */
+export const AgentControl = createContext<PageProps["agents"]>(undefined);
+
+/**
+ * Whether each agent may use the Agent MCP. Off is the agent's block, through the console's own block (as on the
+ * Agents page), which the gateway enforces: it refuses every call the agent makes, MCP and relay, within 10 seconds.
+ */
+export function AgentTable() {
+  const control = useContext(AgentControl);
+  // A block or an unblock waiting for its confirmation: the agent, and the block it would lift.
+  const [asking, setAsking] = useState<{ name: string; lift?: NonNullable<Block> } | null>(null);
+  if (!control) return null;
+  const flip = (a: Agent, on: boolean) => {
+    const b = blockOf(a);
+    if (!on) setAsking({ name: a.name });
+    // A timed block ends on its own, so lifting it early is asked; one until unblocked is what this switch set.
+    else if (b?.until) setAsking({ name: a.name, lift: b });
+    else control.unblock(a.name);
+  };
   return (
     <>
       <h2 className="pf-h">
-        Agents <span className="n">{agents.length}</span>
+        Agents <span className="n">{control.list.length}</span>
       </h2>
       <p className="pf-lead">
-        Which enrolled agents may connect to the Agent MCP. An agent that may not connect gets no Locksmith tools at
-        all.
+        Which enrolled agents may use the Agent MCP. Turning one off blocks it until someone turns it back on: it stays
+        signed in, but the gateway refuses every call it makes within 10 seconds and its live sessions end.
       </p>
       <div className="table-wrap pf-scroll">
         <Table>
@@ -396,7 +541,7 @@ function AgentTable() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {agents.map((a) => (
+            {control.list.map((a) => (
               <TableRow key={a.name}>
                 <TableCell>
                   <span className="strong">{a.name}</span>
@@ -405,17 +550,71 @@ function AgentTable() {
                 </TableCell>
                 <TableCell className="mono">{a.machine}</TableCell>
                 <TableCell>
-                  <Switch
-                    label={`${a.name} may connect`}
-                    checked={access[a.name] ?? false}
-                    onChange={(v) => setAccess((s) => ({ ...s, [a.name]: v }))}
-                  />
+                  <Switch label={`${a.name} may connect`} checked={!blockOf(a)} onChange={(v) => flip(a, v)} />
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
+      <ConfirmDialog
+        danger={!asking?.lift}
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => {
+          if (!asking) return;
+          if (asking.lift) control.unblock(asking.name);
+          else control.block(asking.name, { duration: "indefinite" });
+        }}
+        title={
+          asking?.lift
+            ? `Lift the block on ${asking.name} ${blockedUntil(asking.lift)}?`
+            : `Block ${asking?.name ?? ""} until someone unblocks it?`
+        }
+        confirmLabel={asking?.lift ? "Unblock agent" : "Block agent"}
+      >
+        {asking?.lift
+          ? "It may use the Agent MCP and the gateway again right away, before its block would have ended."
+          : "Within 10 seconds its live sessions end and the gateway refuses every call it makes. It stays connected and signed in, and works again as soon as someone unblocks it."}
+      </ConfirmDialog>
+    </>
+  );
+}
+
+/* ---------- Limits ---------- */
+
+/**
+ * The workspace's limits on what an authorized app may have, with a separate limit for production. Setting them is
+ * a Team feature and paid code (`paid.pages["mcp/limits"]`); without it, or on a plan without it, the tab is locked.
+ * The limits that exist are enforced by the API either way.
+ */
+function Limits({ say }: { say: PageProps["say"] }) {
+  const locked = useLocked("appLimits");
+  const Page = paid.pages["mcp/limits"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="limits" />
+      {!locked && Page ? <Page say={say} /> : <Locked feature="appLimits" />}
+    </>
+  );
+}
+
+/* ---------- Approvals ---------- */
+
+/**
+ * Changes by authorized apps that wait for a user to approve them, in production or in the areas the workspace
+ * chose. Holding them is in the open build; the page is paid code (`paid.pages["mcp/approvals"]`). Turning approvals
+ * on is an Enterprise feature, but deciding and turning them off work on any plan, so the page shows whenever the
+ * build has it (it says what the plan allows). Without it the tab shows the upgrade notice.
+ */
+function Approvals({ say }: { say: PageProps["say"] }) {
+  const Page = paid.pages["mcp/approvals"];
+  return (
+    <>
+      <Head title="Connect AI tools" />
+      <Tabs at="approvals" />
+      {Page ? <Page say={say} /> : <Locked feature="changeApprovals" />}
     </>
   );
 }
@@ -425,6 +624,8 @@ function AgentTable() {
 function Clients({ say }: { say: PageProps["say"] }) {
   const [clients, setClients] = useClients();
   const [note, setNote] = useState("");
+  const [changing, setChanging] = useState<string>();
+  const editing = clients.find((c) => c.id === changing);
   const drop = (id: string) => {
     const c = clients.find((x) => x.id === id);
     if (!c) return;
@@ -442,10 +643,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
   };
   return (
     <>
-      <Head
-        title="MCP clients"
-        sub="Every AI tool connected to Locksmith right now, across the three layers. Disconnecting one ends it at once."
-      />
+      <Head title="Connect AI tools" />
       <Tabs at="clients" />
       {note && (
         <p className="pf-note" role="status">
@@ -488,6 +686,17 @@ function Clients({ say }: { say: PageProps["say"] }) {
                   <TableCell>{c.as}</TableCell>
                   <TableCell>{ago(c.last)}</TableCell>
                   <TableCell className="num">
+                    {c.access && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`Change access for ${clientLabel(c)}`}
+                        onClick={() => setChanging(c.id)}
+                      >
+                        Change access
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -504,6 +713,41 @@ function Clients({ say }: { say: PageProps["say"] }) {
             </TableBody>
           </Table>
         </div>
+      )}
+      {editing?.access && (
+        <ChangeAccess
+          label={clientLabel(editing)}
+          logo={<Logo id={integrationFor(editing.app)} size={18} className="text-foreground" />}
+          access={editing.access}
+          onClose={() => setChanging(undefined)}
+          onSave={(levels, places) =>
+            new Promise<void>((resolve, reject) =>
+              write(
+                (r) => r.changeClientAccess(editing.access!.connection, levels, places),
+                () => {
+                  const keep = new Set(places.map((p) => p.environment));
+                  setClients((cs) =>
+                    cs.map((x) =>
+                      x.id === editing.id && x.access
+                        ? {
+                            ...x,
+                            access: {
+                              ...x.access,
+                              levels,
+                              places: x.access.places.filter((p) => keep.has(p.environment)),
+                            },
+                          }
+                        : x,
+                    ),
+                  );
+                  say(`Changed access for ${clientLabel(editing)}`);
+                  resolve();
+                },
+                (message) => reject(new Error(message)),
+              ),
+            )
+          }
+        />
       )}
     </>
   );

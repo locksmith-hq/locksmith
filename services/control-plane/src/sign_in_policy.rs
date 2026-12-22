@@ -1,12 +1,11 @@
 //! Paid sign-in rules: the seam a private build uses for single sign-on (design `sso-scim-audit-streaming.md`, E0).
 //!
 //! The open build has one answer ([`OpenSignIn`]): a workspace's own rules (`sign_in_gate` in [`crate::auth`]) decide
-//! alone, and a new identity joins the personal workspace of an existing user with the same verified email, as it
-//! always has. A paid build installs its own [`SignInPolicy`] with
+//! alone, and a new identity joins the account of an existing user with the same verified email, as it always has. A paid build installs its own [`SignInPolicy`] with
 //! [`AppState::with_sign_in_policy`](crate::app::AppState::with_sign_in_policy); nothing in this repository depends on
 //! it. It can:
 //! - refuse linking by email for an identity a workspace's connection vouched for, so a connection never opens
-//!   someone else's personal workspace ([`SignInPolicy::links_by_email`]);
+//!   someone else's account ([`SignInPolicy::links_by_email`]);
 //! - add or link the user as a member of the workspace whose connection they signed in through
 //!   ([`SignInPolicy::signed_in`]);
 //! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
@@ -15,11 +14,18 @@
 //!   ([`SignInPolicy::invite_refusal`]);
 //! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
 //!   connection it signed in through, and let it into an install that admits invited users only when the policy
-//!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]).
+//!   makes it a member itself, just-in-time or from the company's directory ([`SignInPolicy::admits`]);
+//! - name the workspace whose own connection this sign-in came through, so a console opens it first
+//!   ([`SignInPolicy::connection_workspace`]).
+//!
+//! Whatever the policy, a workspace's gates (`verdict` and the open rules) judge the identity used for this sign-in,
+//! never another identity of the same user: a person who also has a Google identity still needs the workspace's
+//! single sign-on to get into a workspace that requires it.
 //!
 //! These run on every signed-in request, so an implementation answers from memory or one indexed query. A policy
 //! decides sign-in only: unlock, export, read and write are never gated by a plan.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -27,7 +33,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::human::HumanIdentity;
+use crate::auth::human::{HumanIdentity, LoginProvider};
 use crate::db::Database;
 use crate::db::sql::PgConnection;
 use crate::problem::ApiError;
@@ -69,7 +75,7 @@ pub struct Admit {
 
 /// Where paid sign-in rules come from.
 pub trait SignInPolicy: Send + Sync {
-    /// Whether a **new** identity may join the personal workspace of an existing user with the same verified email.
+    /// Whether a **new** identity may join the account of an existing user with the same verified email.
     /// Asked on every signed-in request (it only matters the first time an identity is seen), so answer from the
     /// token where possible: an identity no connection vouched for keeps the open answer, `true`.
     fn links_by_email<'a>(
@@ -78,6 +84,20 @@ pub trait SignInPolicy: Send + Sync {
         _identity: &'a HumanIdentity,
     ) -> PolicyFuture<'a, bool> {
         Box::pin(async { Ok(true) })
+    }
+
+    /// Whether the policy vouches for the email of an identity its issuer did not mark verified. A brokering issuer
+    /// passes on what the company's identity provider says, and some never say it (SAML, some OIDC providers), so a
+    /// paid build may vouch for an address on a domain the connection's workspace proved. Asked on every signed-in
+    /// request whose identity has an unverified email, before the user is resolved, so answer from the token
+    /// where possible. A vouched identity is treated as verified from then on (linking, invites, the user row). The
+    /// open build vouches for none: `false`.
+    fn vouches_email<'a>(
+        &'a self,
+        _db: &'a Database,
+        _identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Runs once the user is resolved, before a workspace is chosen (just-in-time members, linking a member the
@@ -91,8 +111,7 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// The policy's say over this sign-in to `org_id`, asked before the workspace's open rules. `org_id` may be the
-    /// user's own personal workspace (`user.org_id`), which no connection governs.
+    /// The policy's say over this sign-in to `org_id`, asked before the workspace's open rules.
     fn verdict<'a>(
         &'a self,
         _db: &'a Database,
@@ -143,6 +162,18 @@ pub trait SignInPolicy: Send + Sync {
     ) -> PolicyFuture<'a, Admit> {
         Box::pin(async { Ok(Admit::default()) })
     }
+
+    /// The workspace whose own single sign-on connection this sign-in came through (`provider` is how the person
+    /// signed in for this token), or `None`. `GET /v1/me` reports it (`single_sign_on_workspace`), and a console then
+    /// opens that workspace first (owner, 2026-12-19; every workspace shows since slice W4). Display only: it
+    /// grants nothing. Asked on `GET /v1/me`, so answer with one indexed query. `None` in the open build.
+    fn connection_workspace<'a>(
+        &'a self,
+        _db: &'a Database,
+        _provider: &'a LoginProvider,
+    ) -> PolicyFuture<'a, Option<Uuid>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// The open build: no connections, the workspace's own rules decide.
@@ -150,6 +181,28 @@ pub trait SignInPolicy: Send + Sync {
 pub struct OpenSignIn;
 
 impl SignInPolicy for OpenSignIn {}
+
+/// `identity` as the sign-in policy sees it: with its email marked verified when the issuer did not, but the policy
+/// vouches for it ([`SignInPolicy::vouches_email`]). Every path that hands a signed-in identity to the policy goes
+/// through this ([`resolve`], `POST /v1/invites/accept`).
+pub async fn vouched<'a>(
+    state: &AppState,
+    identity: &'a HumanIdentity,
+) -> Result<Cow<'a, HumanIdentity>, ApiError> {
+    if identity.email_verified
+        || identity.email.is_none()
+        || !state
+            .sign_in_policy()
+            .vouches_email(state.db(), identity)
+            .await?
+    {
+        return Ok(Cow::Borrowed(identity));
+    }
+    Ok(Cow::Owned(HumanIdentity {
+        email_verified: true,
+        ..identity.clone()
+    }))
+}
 
 /// Find or create the user for `identity` as [`users::resolve_with`] does, asking the installed policy whether a new
 /// identity may link by email and what it vouches for, then letting it act on the sign-in.
@@ -159,6 +212,8 @@ pub async fn resolve(
     admission: Admission,
 ) -> Result<ResolvedUser, ApiError> {
     let policy: Arc<dyn SignInPolicy> = state.sign_in_policy();
+    let vouched = vouched(state, identity).await?;
+    let identity = vouched.as_ref();
     let user = users::resolve_linking(
         state.db(),
         identity,
@@ -168,5 +223,61 @@ pub async fn resolve(
     )
     .await?;
     policy.signed_in(state.db(), identity, &user).await?;
+    // A new way into the account must not go unnoticed: tell the person at the address it was linked by.
+    if user.linked
+        && let (Some(mailer), Some(to)) = (state.mailer(), identity.email.as_deref())
+        && mailer
+            .send(&linked_mail(to, user.user_id, identity))
+            .await
+            .is_err()
+    {
+        tracing::warn!("sign-in method added email not sent");
+    }
     Ok(user)
+}
+
+const LINKED_FOOTER: &str = "Locksmith sent this because a new way to sign in was added to the account of this address. \
+                             If it was not you, change the password of that sign-in service and tell your workspace \
+                             admin.";
+
+/// The email that tells a user a new way to sign in was added to their account.
+fn linked_mail(
+    to: &str,
+    user: Uuid,
+    identity: &HumanIdentity,
+) -> crate::notify::mailer::OutboundMail {
+    use crate::auth::SignInMethod;
+    use crate::notify::email::{self, Content, Tone};
+    let how = match SignInMethod::of(&identity.login_provider) {
+        SignInMethod::Password => "email and password",
+        SignInMethod::Google => "Google",
+        SignInMethod::Github => "GitHub",
+        SignInMethod::Other => "another sign-in service",
+    };
+    let title = format!("You can now sign in to Locksmith with {how}");
+    let body = format!(
+        "Someone signed in with {how} using this email address, so it was added as a way into your Locksmith \
+         account. Your workspaces, settings and two-factor authentication (2FA) stay as they are."
+    );
+    let html = email::html(&Content {
+        workspace: "Locksmith".to_owned(),
+        product: "Sign-in method added".to_owned(),
+        icon: None,
+        tone: Tone::Brand,
+        title: title.clone(),
+        body: body.clone(),
+        rows: Vec::new(),
+        href: None,
+        footer: LINKED_FOOTER.to_owned(),
+    });
+    let text =
+        format!("Locksmith · Sign-in method added\n\n{title}\n\n{body}\n\n--\n{LINKED_FOOTER}\n");
+    crate::notify::mailer::OutboundMail {
+        to: to.to_owned(),
+        subject: title,
+        html,
+        text,
+        idempotency_key: format!("identity-linked-{user}-{}", Uuid::now_v7()),
+        inline: email::inline_images(),
+    }
 }

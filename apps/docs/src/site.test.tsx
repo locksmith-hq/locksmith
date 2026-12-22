@@ -129,6 +129,18 @@ describe("Markdown", () => {
     expect(out).toContain('aria-label="Copy"');
   });
 
+  test("a table is a named region; its code breaks at seams past the first column", () => {
+    const out = html("| `KEY` | **Default** |\n|---|---|\n| `A_B` | `http://x:80` |\n");
+    expect(out).toContain('role="region" aria-label="Table: KEY, Default"');
+    expect(out).toContain("<td><code>A_B</code></td>");
+    expect(out).toContain("<code>http:<wbr>/<wbr>/<wbr>x:<wbr>80</code>");
+  });
+
+  test("a heading's text is its section link", () => {
+    const out = html("## Back up\n");
+    expect(out).toMatch(/<h2 id="back-up"[^>]*><a href="#back-up" class="doc-heading-link">Back up<\/a><\/h2>/);
+  });
+
   test("the title line is left out and headings get anchors", () => {
     const out = html("# Title\n\n## Back up\n");
     expect(out).not.toContain("<h1");
@@ -169,6 +181,6 @@ describe("the page frame", () => {
   });
 
   test("an unknown address is the not-found page", () => {
-    expect(renderToString(<App route="/404/" source={null} />)).toContain("This page does not exist");
+    expect(renderToString(<App route="/404/" source={null} />)).toContain("Page not found");
   });
 });

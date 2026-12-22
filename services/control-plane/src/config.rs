@@ -38,6 +38,9 @@ pub const ENV_UPDATE_CHECK: &str = "LOCKSMITH_UPDATE_CHECK";
 /// `0` turns off the MCP Registry mirror ([`crate::mcp_registry`]): once a day the API reads the official MCP
 /// Registry's public list of servers for Smith MCP's directory. It sends nothing about the install. Default `1`.
 pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
+/// The most workspaces one user may create and still own, the first one included (`POST /v1/orgs` refuses one more). Unset: no
+/// limit.
+pub const ENV_MAX_OWNED_WORKSPACES: &str = "LOCKSMITH_MAX_OWNED_WORKSPACES";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -76,6 +79,43 @@ pub const ENV_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
 pub const ENV_OIDC_AUDIENCE: &str = "LOCKSMITH_OIDC_AUDIENCE";
 /// T1: where the issuer publishes its JWKS (an `http` or `https` URL).
 pub const ENV_OIDC_JWKS_URL: &str = "LOCKSMITH_OIDC_JWKS_URL";
+/// The console's OAuth client at the issuer, for cookie sign-in (design console-sessions-bff-redis).
+/// Set: this API signs the console in itself and keeps its tokens in a session
+/// (`/v1/auth/login`); it then needs the issuer settings, [`ENV_CONSOLE_URL`] and the two URLs
+/// below. Unset: the console signs in with bearer tokens only.
+pub const ENV_OIDC_CLIENT_ID: &str = "LOCKSMITH_OIDC_CLIENT_ID";
+/// That client's secret, for a confidential client (Cognito). Unset: a public client. Secret
+/// value: never logged.
+pub const ENV_OIDC_CLIENT_SECRET: &str = "LOCKSMITH_OIDC_CLIENT_SECRET";
+/// The issuer's authorization endpoint, as the browser reaches it.
+pub const ENV_OIDC_AUTHORIZE_URL: &str = "LOCKSMITH_OIDC_AUTHORIZE_URL";
+/// The issuer's token endpoint, as this API reaches it.
+pub const ENV_OIDC_TOKEN_URL: &str = "LOCKSMITH_OIDC_TOKEN_URL";
+/// The issuer's token revocation endpoint (RFC 7009), to end the refresh token on sign-out.
+/// Optional.
+pub const ENV_OIDC_REVOKE_URL: &str = "LOCKSMITH_OIDC_REVOKE_URL";
+/// The `resource` (RFC 8707) cookie sign-in asks for, when the issuer needs one to put the API in
+/// the audience (Cognito). Optional.
+pub const ENV_OIDC_RESOURCE: &str = "LOCKSMITH_OIDC_RESOURCE";
+/// The API's shared Redis-protocol store, for short-lived data every API instance must see (today
+/// console sessions, sign-in state and 2FA codes): `rediss://[user]:password@host:port` (plain
+/// `redis://` only on loopback). Unset: each process keeps them in its own memory. Secret value
+/// (it holds the password): never logged.
+pub const ENV_REDIS_URL: &str = "LOCKSMITH_REDIS_URL";
+/// The key that names and seals every entry in that store (each use derives its own keys from
+/// it): standard base64 of at least 32 random bytes, one per environment. Required with
+/// [`ENV_REDIS_URL`]. Secret value: never logged.
+pub const ENV_REDIS_KEY: &str = "LOCKSMITH_REDIS_KEY";
+/// Optional PEM bundle of the CAs to trust for that store, instead of the OS trust store.
+pub const ENV_REDIS_CA_PEM: &str = "LOCKSMITH_REDIS_CA_PEM";
+/// `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a cluster-mode
+/// cluster); unset or `false` for one server (Upstash, Valkey, Redis).
+pub const ENV_REDIS_CLUSTER: &str = "LOCKSMITH_REDIS_CLUSTER";
+/// Sign in to an ElastiCache store with IAM instead of a password: a serverless cache's name, or
+/// `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no
+/// password (`rediss://<user>@<endpoint>:6379`), and tokens are signed with the process's AWS
+/// credentials. Unset: the URL's password, if any.
+pub const ENV_REDIS_IAM_CACHE: &str = "LOCKSMITH_REDIS_IAM_CACHE";
 /// D4, local development only: `1` lets workload issuers live on loopback or private addresses
 /// (and plain http), for a stub issuer. Cloud metadata addresses stay refused.
 pub const ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS: &str = "LOCKSMITH_WORKLOAD_ALLOW_PRIVATE_ISSUERS";
@@ -85,6 +125,14 @@ pub const ENV_WORKLOAD_RATE_PER_POLICY: &str = "LOCKSMITH_WORKLOAD_RATE_PER_POLI
 pub const ENV_WORKLOAD_RATE_PER_SOURCE: &str = "LOCKSMITH_WORKLOAD_RATE_PER_SOURCE";
 /// D4: how many external-token `jti` values the replay cache remembers (default 100000).
 pub const ENV_WORKLOAD_JTI_ENTRIES: &str = "LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES";
+/// Requests a minute from one address without a credential, or with a refused one (`0` disables).
+pub const ENV_RATE_LIMIT_PER_IP: &str = "LOCKSMITH_RATE_LIMIT_PER_IP";
+/// Requests a minute with one credential (`0` disables).
+pub const ENV_RATE_LIMIT_PER_TOKEN: &str = "LOCKSMITH_RATE_LIMIT_PER_TOKEN";
+/// Requests a minute from one address to the sign-in routes (`0` disables).
+pub const ENV_RATE_LIMIT_SIGN_IN: &str = "LOCKSMITH_RATE_LIMIT_SIGN_IN";
+/// `1` (default): send `Strict-Transport-Security` when [`ENV_CONSOLE_URL`] is https; `0`: never.
+pub const ENV_HSTS: &str = "LOCKSMITH_HSTS";
 
 /// M1 2.1: the canonical public URL of the hub `/mcp` route (RFC 8707 resource). MCP tokens must
 /// carry it as `aud`. Needs the `LOCKSMITH_OIDC_*` issuer settings; unset leaves `/mcp` answering `401`.
@@ -109,6 +157,17 @@ pub const ENV_CORE_URL: &str = "LOCKSMITH_CORE_URL";
 /// gateway seals the version's data key to the link (`/internal/v1/shares/{id}/rewrap`, with
 /// [`ENV_GATEWAY_SERVICE_TOKEN`]). Optional.
 pub const ENV_GATEWAY_URL: &str = "LOCKSMITH_GATEWAY_URL";
+/// The AWS identity the gateway signs in to AWS with (`arn:aws:iam::123456789012:role/locksmith-gateway`, or an
+/// account id): what a customer's role trusts for an `aws-role` connection. Unset: the console offers no role sign-in.
+pub const ENV_AWS_TRUST_PRINCIPAL: &str = "LOCKSMITH_AWS_TRUST_PRINCIPAL";
+/// Where this install publishes the role template (an `https://` S3 object URL): the console then links to the AWS
+/// console's quick-create page for it. Optional: without it the template is downloaded and deployed by hand.
+pub const ENV_AWS_TEMPLATE_URL: &str = "LOCKSMITH_AWS_TEMPLATE_URL";
+/// The current version of this install's terms of service (`2027-02-01`), which the console asks each user to
+/// accept ([`crate::terms`]). Set with [`ENV_TERMS_URL`]. Unset (a self-hosted install): nothing is asked.
+pub const ENV_TERMS_VERSION: &str = "LOCKSMITH_TERMS_VERSION";
+/// Where those terms are published (`https://www.withlocksmith.com/terms/`). Required with [`ENV_TERMS_VERSION`].
+pub const ENV_TERMS_URL: &str = "LOCKSMITH_TERMS_URL";
 /// The gateway's base URL as this API reaches it, when that differs from the public one (`http://gateway:8081` in
 /// the compose bundle, where `localhost` inside the server's container is the server itself). Optional.
 pub const ENV_GATEWAY_INTERNAL_URL: &str = "LOCKSMITH_GATEWAY_INTERNAL_URL";
@@ -223,6 +282,10 @@ pub struct Config {
     pub gateway_url: Option<String>,
     /// [`ENV_GATEWAY_INTERNAL_URL`]: where this API calls the gateway, when not at [`Self::gateway_url`].
     pub gateway_internal_url: Option<String>,
+    /// [`ENV_AWS_TRUST_PRINCIPAL`], validated.
+    pub aws_trust_principal: Option<String>,
+    /// [`ENV_AWS_TEMPLATE_URL`], validated.
+    pub aws_template_url: Option<String>,
     /// The agent-token signing seed (S4 design decision 1), validated. `None` when unset: with
     /// dev auth an ephemeral key is generated at startup, otherwise token requests answer `503`.
     pub agent_signing_key: Option<SecretString>,
@@ -233,6 +296,10 @@ pub struct Config {
     pub workload_issuers: IssuerAccess,
     /// Replay cache size and rate limits for the workload token exchange (D4 decision 6).
     pub workload_limits: AbuseLimits,
+    /// Per-caller rate limits of every route but `/internal/` ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
+    pub rate_limits: ls_service::rate_limit::RateLimits,
+    /// The `Strict-Transport-Security` value ([`ENV_HSTS`]); `None` for an http console.
+    pub hsts: Option<axum::http::HeaderValue>,
     /// The canonical hub MCP resource URL (M1 2.1). `None` when unset. Public value only.
     pub mcp_resource_url: Option<String>,
     /// The issuer admin client for the consent revoke (M1 4.2). `None` when
@@ -247,6 +314,10 @@ pub struct Config {
     /// The mail transport for notification email (N1): SMTP, else the queue. `None`: no email
     /// channel.
     pub mail: Option<MailConfig>,
+    /// Cookie sign-in for the console. `None` when `LOCKSMITH_OIDC_CLIENT_ID` is unset.
+    pub console_sessions: Option<ConsoleSessionsConfig>,
+    /// The shared Redis store ([`ENV_REDIS_URL`]). `None`: process memory.
+    pub redis: Option<RedisConfig>,
     /// The web console's origins allowed by CORS (`LOCKSMITH_WEB_ORIGINS`). Public values only.
     pub web_origins: Vec<String>,
     /// `single` for a self-hosted install with one workspace ([`crate::install`]).
@@ -255,6 +326,10 @@ pub struct Config {
     pub update_check: bool,
     /// `LOCKSMITH_MCP_REGISTRY` (default on).
     pub mcp_registry: bool,
+    /// The terms of service users accept ([`ENV_TERMS_VERSION`], [`ENV_TERMS_URL`]). `None`: nothing is asked.
+    pub terms: Option<crate::terms::Terms>,
+    /// [`ENV_MAX_OWNED_WORKSPACES`], at least 1.
+    pub max_owned_workspaces: Option<u32>,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -451,6 +526,7 @@ impl Config {
 
         let issuer_admin = issuer_admin_from(&get, human_auth.is_some())?;
         let core = core_from(&get)?;
+        let terms = terms_from(&get)?;
         let gateway_url = match get(ENV_GATEWAY_URL).map(|v| v.trim().to_owned()) {
             None => None,
             Some(v) if v.is_empty() => None,
@@ -459,6 +535,18 @@ impl Config {
                 return Err(ConfigError::Missing(ENV_GATEWAY_SERVICE_TOKEN));
             }
             Some(v) => Some(v),
+        };
+        let aws_trust_principal = match get(ENV_AWS_TRUST_PRINCIPAL).map(|v| v.trim().to_owned()) {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if crate::api::aws_role::valid_principal(&v) => Some(v),
+            Some(_) => return Err(ConfigError::Invalid(ENV_AWS_TRUST_PRINCIPAL)),
+        };
+        let aws_template_url = match get(ENV_AWS_TEMPLATE_URL).map(|v| v.trim().to_owned()) {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if v.starts_with("https://") && is_http_url(&v) => Some(v),
+            Some(_) => return Err(ConfigError::Invalid(ENV_AWS_TEMPLATE_URL)),
         };
         let gateway_internal_url = match get(ENV_GATEWAY_INTERNAL_URL).map(|v| v.trim().to_owned())
         {
@@ -474,6 +562,13 @@ impl Config {
         };
         let agent_oauth = agent_oauth_from(&get)?;
         let mail = mail_from(&get)?;
+        let redis = redis_from(&get)?;
+        let console_sessions = console_sessions_from(
+            &get,
+            human_auth.is_some(),
+            agent_oauth.is_some(),
+            redis.is_some(),
+        )?;
 
         let workload_issuers = IssuerAccess {
             allow_private_hosts: match get(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS).as_deref() {
@@ -504,6 +599,17 @@ impl Config {
                 Some(v) => v,
             },
         };
+
+        let rate_limits = ls_service::rate_limit::RateLimits::from_lookup(
+            &get,
+            [
+                ENV_RATE_LIMIT_PER_IP,
+                ENV_RATE_LIMIT_PER_TOKEN,
+                ENV_RATE_LIMIT_SIGN_IN,
+            ],
+        )
+        .map_err(ConfigError::Invalid)?;
+        let hsts = hsts_from(&get)?;
 
         // Exact origins only: a path, a wildcard or another scheme is a configuration error, never
         // a silently wider rule.
@@ -541,11 +647,20 @@ impl Config {
             Some("0") => false,
             Some(_) => return Err(ConfigError::Invalid(ENV_MCP_REGISTRY)),
         };
+        let max_owned_workspaces = match get(ENV_MAX_OWNED_WORKSPACES).as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(v) => match v.parse::<u32>() {
+                Ok(n) if n >= 1 => Some(n),
+                _ => return Err(ConfigError::Invalid(ENV_MAX_OWNED_WORKSPACES)),
+            },
+        };
 
         Ok(Self {
             install,
             update_check,
             mcp_registry,
+            terms,
+            max_owned_workspaces,
             database_url,
             database_owner_url,
             bind,
@@ -560,18 +675,39 @@ impl Config {
             gateway_service_token,
             gateway_url,
             gateway_internal_url,
+            aws_trust_principal,
+            aws_template_url,
             agent_signing_key,
             human_auth,
             workload_issuers,
             workload_limits,
+            rate_limits,
+            hsts,
             mcp_resource_url,
             issuer_admin,
             core,
             agent_oauth,
             mail,
+            console_sessions,
+            redis,
             web_origins,
         })
     }
+}
+
+/// The `Strict-Transport-Security` value ([`ENV_HSTS`]). Also read by the server for the console's own files.
+pub fn hsts_from(
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<Option<axum::http::HeaderValue>, ConfigError> {
+    let on = match get(ENV_HSTS).as_deref().map(str::trim) {
+        None | Some("" | "1") => true,
+        Some("0") => false,
+        Some(_) => return Err(ConfigError::Invalid(ENV_HSTS)),
+    };
+    Ok(ls_service::rate_limit::hsts(
+        get(ENV_CONSOLE_URL).as_deref(),
+        on,
+    ))
 }
 
 /// All three `LOCKSMITH_OIDC_*` variables or none; an unset or empty issuer means none.
@@ -595,6 +731,126 @@ fn human_auth_from(
         issuer,
         audience,
         jwks_url,
+    }))
+}
+
+/// Cookie sign-in settings (sessions live in [`Config::redis`], else in memory). No `Debug` or
+/// `Clone`: they hold the client secret.
+pub struct ConsoleSessionsConfig {
+    pub client: crate::console_sessions::web::ClientConfig,
+}
+
+/// The shared Redis store. No `Debug` or `Clone`: the URL holds its password.
+pub struct RedisConfig {
+    pub url: SecretString,
+    pub key: SecretString,
+    pub ca_pem: Option<String>,
+    /// [`ENV_REDIS_CLUSTER`].
+    pub mode: ls_redis::Mode,
+    /// [`ENV_REDIS_IAM_CACHE`].
+    pub iam: Option<ls_redis::Iam>,
+}
+
+/// [`ENV_REDIS_URL`] and what goes with it, or none.
+fn redis_from(get: &impl Fn(&str) -> Option<String>) -> Result<Option<RedisConfig>, ConfigError> {
+    let value = |var: &'static str| {
+        get(var)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let Some(url) = value(ENV_REDIS_URL) else {
+        return Ok(None);
+    };
+    let mode = ls_redis::Mode::from_setting(get(ENV_REDIS_CLUSTER).as_deref())
+        .ok_or(ConfigError::Invalid(ENV_REDIS_CLUSTER))?;
+    ls_redis::check_url(&url, mode).map_err(|_| ConfigError::Invalid(ENV_REDIS_URL))?;
+    let iam = match value(ENV_REDIS_IAM_CACHE) {
+        None => None,
+        Some(cache) => {
+            let region = value(ENV_AWS_REGION).ok_or(ConfigError::Missing(ENV_AWS_REGION))?;
+            let iam = ls_redis::Iam::from_setting(&cache, &region)
+                .ok_or(ConfigError::Invalid(ENV_REDIS_IAM_CACHE))?;
+            // A user, TLS and no password: checked by building a store, without connecting.
+            ls_redis::Store::new("check", &url, None, mode, Some(iam.clone()))
+                .map_err(|_| ConfigError::Invalid(ENV_REDIS_URL))?;
+            Some(iam)
+        }
+    };
+    let key = get(ENV_REDIS_KEY)
+        .filter(|v| !v.is_empty())
+        .ok_or(ConfigError::Missing(ENV_REDIS_KEY))?;
+    {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(key.trim())
+            .map(zeroize::Zeroizing::new)
+            .map_err(|_| ConfigError::Invalid(ENV_REDIS_KEY))?;
+        if bytes.len() < 32 {
+            return Err(ConfigError::Invalid(ENV_REDIS_KEY));
+        }
+    }
+    let ca_pem = value(ENV_REDIS_CA_PEM);
+    if let Some(pem) = &ca_pem {
+        ls_redis::check_ca(pem).map_err(|_| ConfigError::Invalid(ENV_REDIS_CA_PEM))?;
+    }
+    Ok(Some(RedisConfig {
+        url: SecretString::from(url),
+        key: SecretString::from(key),
+        ca_pem,
+        mode,
+        iam,
+    }))
+}
+
+/// `LOCKSMITH_OIDC_CLIENT_ID` and what goes with it, or none.
+fn console_sessions_from(
+    get: &impl Fn(&str) -> Option<String>,
+    has_issuer: bool,
+    has_console_url: bool,
+    has_redis: bool,
+) -> Result<Option<ConsoleSessionsConfig>, ConfigError> {
+    let value = |var: &'static str| {
+        get(var)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let Some(client_id) = value(ENV_OIDC_CLIENT_ID) else {
+        return Ok(None);
+    };
+    if !has_issuer {
+        return Err(ConfigError::Missing(ENV_OIDC_ISSUER));
+    }
+    if !has_console_url {
+        return Err(ConfigError::Missing(ENV_CONSOLE_URL));
+    }
+    let url = |var: &'static str| -> Result<String, ConfigError> {
+        let v = value(var).ok_or(ConfigError::Missing(var))?;
+        if is_http_url(&v) {
+            Ok(v)
+        } else {
+            Err(ConfigError::Invalid(var))
+        }
+    };
+    let authorize_url = url(ENV_OIDC_AUTHORIZE_URL)?;
+    let token_url = url(ENV_OIDC_TOKEN_URL)?;
+    let revoke_url = match value(ENV_OIDC_REVOKE_URL) {
+        Some(_) => Some(url(ENV_OIDC_REVOKE_URL)?),
+        None => None,
+    };
+    // On Lambda every instance has its own memory: a session made on one would be unknown to the
+    // next, and people would be signed out at random. (The runtime sets this name.)
+    if !has_redis && get("AWS_LAMBDA_FUNCTION_NAME").is_some_and(|v| !v.trim().is_empty()) {
+        return Err(ConfigError::Missing(ENV_REDIS_URL));
+    }
+    Ok(Some(ConsoleSessionsConfig {
+        client: crate::console_sessions::web::ClientConfig {
+            client_id,
+            client_secret: value(ENV_OIDC_CLIENT_SECRET).map(SecretString::from),
+            authorize_url,
+            token_url,
+            revoke_url,
+            resource: value(ENV_OIDC_RESOURCE),
+        },
     }))
 }
 
@@ -762,6 +1018,27 @@ fn is_origin(s: &str) -> bool {
         })
 }
 
+/// [`ENV_TERMS_VERSION`] and [`ENV_TERMS_URL`]: both or neither; the version a plain name, the address http(s).
+fn terms_from(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<crate::terms::Terms>, ConfigError> {
+    let read = |k| {
+        get(k)
+            .map(|v: String| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    match (read(ENV_TERMS_VERSION), read(ENV_TERMS_URL)) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Missing(ENV_TERMS_URL)),
+        (None, Some(_)) => Err(ConfigError::Missing(ENV_TERMS_VERSION)),
+        (Some(v), _) if !crate::terms::is_version(&v) => {
+            Err(ConfigError::Invalid(ENV_TERMS_VERSION))
+        }
+        (_, Some(u)) if !is_http_url(&u) => Err(ConfigError::Invalid(ENV_TERMS_URL)),
+        (Some(version), Some(url)) => Ok(Some(crate::terms::Terms { version, url })),
+    }
+}
+
 fn is_http_url(s: &str) -> bool {
     s.parse::<http::Uri>()
         .is_ok_and(|u| matches!(u.scheme_str(), Some("http" | "https")) && u.authority().is_some())
@@ -808,6 +1085,28 @@ mod tests {
         assert_eq!(
             err,
             ConfigError::Invalid(ENV_WORKLOAD_ALLOW_PRIVATE_ISSUERS)
+        );
+    }
+
+    #[test]
+    fn rate_limits_and_hsts_from_env() {
+        let c = Config::from_lookup(lookup(&DB)).ok().unwrap();
+        assert_eq!(c.rate_limits, ls_service::rate_limit::RateLimits::DEFAULT);
+        assert!(c.hsts.is_none());
+        let https = (ENV_CONSOLE_URL, "https://locksmith.example.com");
+        let c = Config::from_lookup(lookup(&with(&[https, (ENV_RATE_LIMIT_PER_TOKEN, "0")])))
+            .ok()
+            .unwrap();
+        assert_eq!(c.rate_limits.per_token, 0);
+        assert_eq!(c.hsts.unwrap(), "max-age=31536000");
+        let c = Config::from_lookup(lookup(&with(&[https, (ENV_HSTS, "0")])))
+            .ok()
+            .unwrap();
+        assert!(c.hsts.is_none());
+        let bad = Config::from_lookup(lookup(&with(&[(ENV_RATE_LIMIT_SIGN_IN, "lots")])));
+        assert_eq!(
+            bad.err(),
+            Some(ConfigError::Invalid(ENV_RATE_LIMIT_SIGN_IN))
         );
     }
 
@@ -888,6 +1187,21 @@ mod tests {
     }
 
     #[test]
+    fn owned_workspaces_are_unlimited_by_default_and_capped_when_set() {
+        let open = Config::from_lookup(lookup(&DB)).ok().unwrap();
+        assert_eq!(open.max_owned_workspaces, None);
+        let set = Config::from_lookup(lookup(&with(&[(ENV_MAX_OWNED_WORKSPACES, "3")])));
+        assert_eq!(set.ok().unwrap().max_owned_workspaces, Some(3));
+        for v in ["0", "x"] {
+            let bad = Config::from_lookup(lookup(&with(&[(ENV_MAX_OWNED_WORKSPACES, v)])));
+            assert!(matches!(
+                bad,
+                Err(ConfigError::Invalid(ENV_MAX_OWNED_WORKSPACES))
+            ));
+        }
+    }
+
+    #[test]
     fn the_update_check_is_on_by_default_and_0_turns_it_off() {
         assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().update_check);
         let off = Config::from_lookup(lookup(&with(&[(ENV_UPDATE_CHECK, "0")])));
@@ -964,6 +1278,107 @@ mod tests {
             c.mcp_resource_url.as_deref(),
             Some("https://hub.example/mcp")
         );
+    }
+
+    #[test]
+    fn cookie_sign_in_needs_its_issuer_urls_and_a_keyed_store() {
+        let err = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra))).err()
+        };
+        let ok = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra)))
+                .ok()
+                .unwrap()
+                .console_sessions
+        };
+        let redis = |extra: &[(&'static str, &'static str)]| {
+            Config::from_lookup(lookup(&with(extra)))
+                .ok()
+                .unwrap()
+                .redis
+        };
+        assert!(ok(&[]).is_none());
+        let issuer = [
+            (ENV_OIDC_ISSUER, "https://idp.example/realms/x"),
+            (ENV_OIDC_AUDIENCE, "api"),
+            (ENV_OIDC_JWKS_URL, "https://idp.example/certs"),
+        ];
+        let client = (ENV_OIDC_CLIENT_ID, "locksmith-web");
+        let console = (ENV_CONSOLE_URL, "https://console.example.com");
+        let urls = [
+            (ENV_OIDC_AUTHORIZE_URL, "https://idp.example/auth"),
+            (ENV_OIDC_TOKEN_URL, "https://idp.example/token"),
+        ];
+        assert_eq!(err(&[client]), Some(ConfigError::Missing(ENV_OIDC_ISSUER)));
+        let mut v = issuer.to_vec();
+        v.push(client);
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_CONSOLE_URL)));
+        v.push(console);
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_OIDC_AUTHORIZE_URL)));
+        v.extend(urls);
+        let c = ok(&v).unwrap();
+        assert!(redis(&v).is_none(), "memory by default");
+        let mut lambda = v.clone();
+        lambda.push(("AWS_LAMBDA_FUNCTION_NAME", "console-api"));
+        assert_eq!(
+            err(&lambda),
+            Some(ConfigError::Missing(ENV_REDIS_URL)),
+            "no memory store on Lambda"
+        );
+        assert!(c.client.client_secret.is_none());
+        let mut bad = v.clone();
+        bad.push((ENV_OIDC_REVOKE_URL, "not a url"));
+        assert_eq!(err(&bad), Some(ConfigError::Invalid(ENV_OIDC_REVOKE_URL)));
+        v.push((ENV_REDIS_URL, "rediss://default:pw@store.example:6379"));
+        assert_eq!(err(&v), Some(ConfigError::Missing(ENV_REDIS_KEY)));
+        let mut short = v.clone();
+        short.push((ENV_REDIS_KEY, "short"));
+        assert_eq!(err(&short), Some(ConfigError::Invalid(ENV_REDIS_KEY)));
+        let mut hex = v.clone();
+        hex.push((
+            ENV_REDIS_KEY,
+            concat!("0123456789abcdef", "0123456789abcdef"),
+        ));
+        assert_eq!(
+            err(&hex),
+            Some(ConfigError::Invalid(ENV_REDIS_KEY)),
+            "32 hex characters are 16 bytes"
+        );
+        v.push((
+            ENV_REDIS_KEY,
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        ));
+        let store = redis(&v).unwrap();
+        assert_eq!(store.mode, ls_redis::Mode::Plain, "one server by default");
+        let mut cluster = v.clone();
+        cluster.push((ENV_REDIS_CLUSTER, "true"));
+        assert_eq!(redis(&cluster).unwrap().mode, ls_redis::Mode::Cluster);
+        let mut vague = v.clone();
+        vague.push((ENV_REDIS_CLUSTER, "yes"));
+        assert_eq!(err(&vague), Some(ConfigError::Invalid(ENV_REDIS_CLUSTER)));
+        cluster.retain(|(k, _)| *k != ENV_REDIS_URL);
+        cluster.push((ENV_REDIS_URL, "rediss://store.example:6379/2"));
+        assert_eq!(
+            err(&cluster),
+            Some(ConfigError::Invalid(ENV_REDIS_URL)),
+            "a cluster has database 0 only"
+        );
+        let mut iam = v.clone();
+        iam.push((ENV_REDIS_IAM_CACHE, "locksmith-dev"));
+        assert_eq!(err(&iam), Some(ConfigError::Missing(ENV_AWS_REGION)));
+        iam.push((ENV_AWS_REGION, "us-east-1"));
+        assert_eq!(
+            err(&iam),
+            Some(ConfigError::Invalid(ENV_REDIS_URL)),
+            "IAM signs in without the URL's password"
+        );
+        iam.retain(|(k, _)| *k != ENV_REDIS_URL);
+        iam.push((ENV_REDIS_URL, "rediss://locksmith-api@cache.example:6379"));
+        assert!(redis(&iam).unwrap().iam.is_some());
+        let mut plain = v.clone();
+        plain.push((ENV_REDIS_URL, "redis://store.example:6379"));
+        plain.retain(|(k, val)| *k != ENV_REDIS_URL || val.starts_with("redis://"));
+        assert_eq!(err(&plain), Some(ConfigError::Invalid(ENV_REDIS_URL)));
     }
 
     #[test]
@@ -1377,6 +1792,92 @@ mod tests {
         .ok()
         .unwrap();
         assert_eq!(c.audit_checkpoint.unwrap().key, "other-key");
+    }
+
+    #[test]
+    fn terms_need_both_a_plain_version_and_an_address() {
+        let c = Config::from_lookup(lookup(&with(&[]))).ok().unwrap();
+        assert!(c.terms.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (ENV_TERMS_VERSION, "2027-02-01"),
+            (ENV_TERMS_URL, "https://www.withlocksmith.com/terms/"),
+        ])))
+        .ok()
+        .unwrap();
+        assert_eq!(c.terms.unwrap().version, "2027-02-01");
+        for (pairs, err) in [
+            (
+                &[(ENV_TERMS_VERSION, "1")][..],
+                ConfigError::Missing(ENV_TERMS_URL),
+            ),
+            (
+                &[(ENV_TERMS_URL, "https://x.test/terms")][..],
+                ConfigError::Missing(ENV_TERMS_VERSION),
+            ),
+            (
+                &[
+                    (ENV_TERMS_VERSION, "v 1"),
+                    (ENV_TERMS_URL, "https://x.test/terms"),
+                ][..],
+                ConfigError::Invalid(ENV_TERMS_VERSION),
+            ),
+            (
+                &[
+                    (ENV_TERMS_VERSION, "1"),
+                    (ENV_TERMS_URL, "javascript:alert(1)"),
+                ][..],
+                ConfigError::Invalid(ENV_TERMS_URL),
+            ),
+        ] {
+            assert_eq!(Config::from_lookup(lookup(&with(pairs))).err(), Some(err));
+        }
+    }
+
+    #[test]
+    fn aws_trust_settings_are_optional_trimmed_and_checked() {
+        let c = Config::from_lookup(lookup(&with(&[]))).ok().unwrap();
+        assert!(c.aws_trust_principal.is_none() && c.aws_template_url.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (ENV_AWS_TRUST_PRINCIPAL, ""),
+            (ENV_AWS_TEMPLATE_URL, " "),
+        ])))
+        .ok()
+        .unwrap();
+        assert!(c.aws_trust_principal.is_none() && c.aws_template_url.is_none());
+        let c = Config::from_lookup(lookup(&with(&[
+            (
+                ENV_AWS_TRUST_PRINCIPAL,
+                " arn:aws:iam::111122223333:role/locksmith-gateway ",
+            ),
+            (
+                ENV_AWS_TEMPLATE_URL,
+                " https://t.s3.amazonaws.com/role.yaml",
+            ),
+        ])))
+        .ok()
+        .unwrap();
+        assert_eq!(
+            c.aws_trust_principal.as_deref(),
+            Some("arn:aws:iam::111122223333:role/locksmith-gateway")
+        );
+        assert_eq!(
+            c.aws_template_url.as_deref(),
+            Some("https://t.s3.amazonaws.com/role.yaml")
+        );
+        let err = Config::from_lookup(lookup(&with(&[(
+            ENV_AWS_TRUST_PRINCIPAL,
+            "arn:aws:sts::111122223333:assumed-role/gw/session",
+        )])))
+        .err()
+        .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_AWS_TRUST_PRINCIPAL));
+        let err = Config::from_lookup(lookup(&with(&[(
+            ENV_AWS_TEMPLATE_URL,
+            "http://t.s3.amazonaws.com/role.yaml",
+        )])))
+        .err()
+        .unwrap();
+        assert_eq!(err, ConfigError::Invalid(ENV_AWS_TEMPLATE_URL));
     }
 
     #[test]

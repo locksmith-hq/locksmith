@@ -1,0 +1,110 @@
+name: e2e
+
+# Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev, `just e2e`): the console in Chromium,
+# the API, and agents on the gateway. The services are real (compose and the Rust API); only what we do not run in
+# production is faked (upstream services, MCP servers, agents). One workflow, tiered by trigger:
+#   - main (after every merge), nightly, by hand: every project and every test;
+#   - a pull request with the `e2e` label: the fast tier, the console and the API (no `gateway` project, no `@slow`).
+# A failure on main or in the nightly opens an issue (`report`).
+# The selfhost and upgrade stacks run in the `image` workflow, with the image they test.
+on:
+  pull_request:
+    types: [labeled, synchronize, opened, reopened]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 1 * * *'  # nightly full run (03:30 Israel)
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Prebuilt core and Keycloak images by inputs hash (scripts/e2e-images.sh): every run reads, main and nightly write.
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Sign in to GHCR (prebuilt stack images)
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: bash scripts/apt-install.sh libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # The console imports the built design system and API client.
+      - run: npx turbo run build --filter=@locksmith/web^...
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/playwright
+      - run: |
+          read -ra tier <<<"$TIER"
+          just e2e dev "${tier[@]}"
+        env:
+          # The pull-request tier; empty (everything) on main, nightly and by hand.
+          TIER: ${{ github.event_name == 'pull_request' && '--project=web --project=mobile --project=api --grep-invert @slow' || '' }}
+          CI: "1"
+          E2E_IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}/locksmith-dev
+          # Only main and the nightly publish: a pull request's image never becomes another run's.
+          E2E_IMAGE_PUSH: ${{ github.event_name != 'pull_request' && '1' || '' }}
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e
+          path: |
+            tests/playwright/playwright-report/
+            tests/playwright/test-results/
+            target/e2e-dev/
+          retention-days: 7
+
+  # A red run on main or the nightly opens one issue (or adds to the one that is open), so it is seen the same day; the
+  # next green run closes it.
+  report:
+    needs: e2e
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.e2e.result }}
+      TITLE: End-to-end tests fail on main
+      OWNER: tomer555
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          open=$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          case "$RESULT" in
+            failure)
+              body="The \`e2e\` run of ${GITHUB_SHA:0:9} failed: $RUN"
+              if [ -n "$open" ]; then
+                gh issue comment "$open" --body "$body"
+              else
+                gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
+              fi ;;
+            success)
+              if [ -n "$open" ]; then
+                gh issue close "$open" --comment "Green again: $RUN"
+              fi ;;
+          esac

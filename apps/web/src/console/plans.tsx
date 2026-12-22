@@ -36,8 +36,6 @@ export interface Plan {
   users: number | null;
   projects: number | null;
   agents: number | null;
-  /** Workspaces one account may have. Null is as many as it needs, arranged with sales. */
-  workspaces?: number | null;
   identities: number | null;
   requests: number | null;
   auditDays: number | null;
@@ -79,7 +77,7 @@ export const FEATURES = {
   sso: {
     plan: "Team",
     key: "saml_sso",
-    title: "Single sign-on",
+    title: "Single sign-on (SSO)",
     about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
   },
   mcpRequests: {
@@ -134,11 +132,30 @@ export const FEATURES = {
     about:
       "Get told before a certificate or an authority ends, on the days you choose. Issuing and revoking are in every plan.",
   },
+  appLimits: {
+    plan: "Team",
+    key: "mcp_app_limits",
+    title: "App access limits",
+    about: "Set the most any AI app may be authorized to do in this workspace, with a separate limit for production.",
+  },
+  changeApprovals: {
+    plan: "Enterprise",
+    key: "mcp_change_approvals",
+    title: "Change approvals",
+    about: "Have changes by AI apps, in production or in the areas you choose, wait until a user approves them.",
+  },
   outsideRoot: {
     plan: "Enterprise",
     key: "external_certificate_authority",
     title: "Outside roots",
     about: "Run an authority under a root you already have, such as your corporate root, instead of a Locksmith root.",
+  },
+  recovery: {
+    plan: "Team",
+    key: "point_in_time_recovery",
+    title: "Point-in-time recovery",
+    about:
+      "Restore a project to how it was at an earlier moment: deleted secrets, environments, bindings and settings come back. Restoring one secret's earlier version is in every plan.",
   },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
@@ -191,12 +208,6 @@ export const planOf = (plan: PlanId): Pick<Plan, "users" | "projects"> =>
 
 /** Problem type the API answers with when a plan's limit stops a create (403). */
 export const PLAN_LIMIT = "urn:locksmith:problem:plan-limit";
-
-/** How many workspaces an account may have on a plan: the catalog's number, else these (null: by arrangement). */
-const WORKSPACES: Record<PlanId, number | null> = { Free: 1, Team: 3, Enterprise: null };
-export const workspaceCap = (plan: PlanId) => paid.plans?.find((p) => p.id === plan)?.workspaces ?? WORKSPACES[plan];
-/** The best plan among an account's workspaces: it sets how many workspaces the account may have. */
-export const bestPlan = (plans: PlanId[]) => plans.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "Free" as PlanId);
 
 /** The plan of the workspace on screen. */
 export const PlanContext = createContext<PlanId>("Free");

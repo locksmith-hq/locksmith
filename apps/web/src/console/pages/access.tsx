@@ -3,7 +3,8 @@
 import { setting } from "../runtimeSettings";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
-import { Label } from "@locksmith-hq/ui/label";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Card } from "@locksmith-hq/ui/card";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -16,6 +17,7 @@ import { Empty, Head, Icon, ago, warn, type PageProps, type Pages } from "../kit
 import { live } from "../data";
 import { agentNames, write } from "../live";
 import { toMachine, useAccess, type Kind } from "./access-store";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import "./access.css";
 
 const pid = (project?: string) => project ?? "acme-api";
@@ -109,93 +111,117 @@ function Machines({ project, say }: PageProps) {
     );
   return (
     <section>
-      <Head
-        title="Machines"
-        sub={
-          live.on
-            ? "CI jobs and workloads that sign in as an agent with their platform's own token. Each reads what its agent's grants allow."
-            : `CI jobs and workloads in ${id} that are not AI agents, and the environments each may read.`
-        }
-      >
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+      <Head title="Machines">
+        <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add machine
         </Button>
       </Head>
       {!live.on && (
-        <div className="alert ac-warn" role="note">
+        <Alert variant="warning" role="note" className="mb-4">
           <Icon name="alert" />
-          <span>
+          <AlertDescription>
             Unlike an agent, a machine does receive secret values. That is why machines are listed apart from agents.
             Give each one the fewest environments it needs.
-          </span>
-        </div>
+          </AlertDescription>
+        </Alert>
       )}
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)}>
           <form className="contents" onSubmit={create} aria-label="Add machine">
-            <h2>Add a machine</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus autoComplete="off" spellCheck={false} placeholder="release-job" />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Proves who it is with
-                <Dropdown value={kind} onChange={(e) => setKind(e as Kind)}>
+            <ModalHeader>
+              <ModalTitle>Add a machine</ModalTitle>
+              <ModalDescription>
+                {live.on
+                  ? "No secret is stored for this machine. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
+                  : kind === "Token"
+                    ? "A token is the weakest choice: anyone who copies it can read these environments until you revoke it. Use GitHub Actions or Kubernetes when you can."
+                    : "No secret is stored for this machine. It proves who it is each time it asks."}
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel htmlFor="machine-name">Name</FieldLabel>
+                <Input
+                  id="machine-name"
+                  name="name"
+                  required
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="release-job"
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Proves who it is with</FieldLabel>
+                <Dropdown value={kind} onChange={(e) => setKind(e as Kind)} aria-label="Proves who it is with">
                   <Option>GitHub Actions</Option>
                   <Option>Kubernetes</Option>
                   {!live.on && <Option>Token</Option>}
                 </Dropdown>
-              </Label>
+              </Field>
               {live.on && (
-                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Signs in as
+                <Field>
+                  <FieldLabel>Signs in as</FieldLabel>
                   <Dropdown name="agent" aria-label="Signs in as">
                     {agentNames().map((g) => (
                       <Option key={g}>{g}</Option>
                     ))}
                   </Dropdown>
-                </Label>
+                </Field>
               )}
               {live.on && kind === "Kubernetes" && (
-                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Cluster issuer
-                  <Input name="issuer" type="url" required autoComplete="off" placeholder="https://oidc.example.com" />
-                </Label>
+                <Field>
+                  <FieldLabel htmlFor="machine-issuer">Cluster issuer</FieldLabel>
+                  <Input
+                    id="machine-issuer"
+                    name="issuer"
+                    type="url"
+                    required
+                    autoComplete="off"
+                    placeholder="https://oidc.example.com"
+                  />
+                </Field>
               )}
               {kind !== "Token" && (
-                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  {kind === "Kubernetes" ? "Service account" : "Repository"}
+                <Field>
+                  <FieldLabel htmlFor="machine-detail">
+                    {kind === "Kubernetes" ? "Service account" : "Repository"}
+                  </FieldLabel>
                   <Input
+                    id="machine-detail"
                     key={kind}
                     name="detail"
                     required
                     autoComplete="off"
                     placeholder={kind === "Kubernetes" ? "prod/release" : `acme/${id}`}
                   />
-                </Label>
+                </Field>
               )}
               {kind === "GitHub Actions" && (
-                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Branch
-                  <Input name="branch" autoComplete="off" placeholder="main" />
-                </Label>
+                <Field>
+                  <FieldLabel htmlFor="machine-branch">Branch</FieldLabel>
+                  <Input id="machine-branch" name="branch" autoComplete="off" placeholder="main" />
+                </Field>
               )}
               {live.on && (
-                <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Audience
-                  <Input name="audience" required autoComplete="off" defaultValue={defaultAudience()} />
-                </Label>
+                <Field>
+                  <FieldLabel htmlFor="machine-audience">Audience</FieldLabel>
+                  <Input
+                    id="machine-audience"
+                    name="audience"
+                    required
+                    autoComplete="off"
+                    defaultValue={defaultAudience()}
+                  />
+                </Field>
               )}
               {!live.on && (
                 <fieldset className="ac-fs">
-                  <legend className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full ac-leg">
-                    May read
-                  </legend>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <legend className="ac-leg text-[13px] leading-5 font-semibold text-foreground">May read</legend>
+                  <div className="flex flex-wrap items-center gap-4">
                     {a.envs.map((e) => (
-                      <label key={e} className="flex flex-wrap items-center gap-2 ac-chk">
+                      <label key={e} className="flex items-center ac-chk">
                         <Checkbox name="env" value={e} defaultChecked={e !== a.prod} />
                         {e}
                       </label>
@@ -203,26 +229,23 @@ function Machines({ project, say }: PageProps) {
                   </div>
                 </fieldset>
               )}
-              <Button type="submit">Add machine</Button>
+            </ModalBody>
+            <ModalFooter>
               <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint">
-              {live.on
-                ? "No secret is stored for this machine. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
-                : kind === "Token"
-                  ? "A token is the weakest choice: anyone who copies it can read these environments until you revoke it. Use GitHub Actions or Kubernetes when you can."
-                  : "No secret is stored for this machine. It proves who it is each time it asks."}
-            </p>
+              <Button type="submit">Add machine</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {once && (
         <Card variant="panel" className="panel once block" role="status">
           <h2>Copy the token for {once} now</h2>
           <p>It is shown once and cannot be retrieved again. Store it only in the machine's own secret store.</p>
-          <code className="block">lsm_sample_not_real</code>
+          <code className="block" data-sentry-block>
+            lsm_sample_not_real
+          </code>
           <Button variant="outline" size="sm" className="ac-top" type="button" onClick={() => setOnce(null)}>
             I have copied it
           </Button>
@@ -251,7 +274,7 @@ function Machines({ project, say }: PageProps) {
                   <TableCell>
                     {m.kind}
                     {m.kind === "Token" && (
-                      <Badge variant="secondary" data-by="agent">
+                      <Badge variant="outline" className="ml-1.5 text-(--warning-text)">
                         Weakest
                       </Badge>
                     )}

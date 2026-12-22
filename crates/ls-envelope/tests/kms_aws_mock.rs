@@ -60,10 +60,10 @@ impl Respond for FakeKms {
             "TrentService.Encrypt" => {
                 let pt = B64.decode(body["Plaintext"].as_str().unwrap()).unwrap();
                 let mut nonce = [0u8; 12];
-                getrandom::getrandom(&mut nonce).unwrap();
+                getrandom::fill(&mut nonce).unwrap();
                 let ct = gcm
                     .encrypt(
-                        aes_gcm::Nonce::from_slice(&nonce),
+                        &nonce.into(),
                         Payload {
                             msg: &pt,
                             aad: &aad(&body),
@@ -88,7 +88,7 @@ impl Respond for FakeKms {
                 }
                 let nonce = &blob[100..112];
                 match gcm.decrypt(
-                    aes_gcm::Nonce::from_slice(nonce),
+                    &aes_gcm::Nonce::try_from(nonce).unwrap(),
                     Payload {
                         msg: &blob[112..],
                         aad: &aad(&body),

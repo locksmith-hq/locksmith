@@ -24,16 +24,28 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      # The Keycloak image runs as uid 1000 and needs no root, capability or privilege escalation (gap H-14).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: keycloak
           image: {{ include "locksmith.keycloakImage" . }}
-          imagePullPolicy: {{ .Values.keycloakImage.pullPolicy }}
+          {{- with .Values.keycloakImage.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           env:
             {{- include "locksmith.dbPasswordEnv" . | nindent 12 }}
             - name: KC_HOSTNAME
               value: {{ .Values.urls.auth | quote }}
             - name: KC_DB_URL
-              value: jdbc:postgresql://{{ include "locksmith.dbHost" . }}:{{ include "locksmith.dbPort" . }}/{{ .Values.postgresql.auth.keycloakDatabase }}
+              value: jdbc:postgresql://{{ include "locksmith.dbHost" . }}:{{ include "locksmith.dbPort" . }}/{{ .Values.postgresql.auth.keycloakDatabase }}{{ include "locksmith.dbQuery" . }}
             - name: KC_DB_USERNAME
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: KC_DB_PASSWORD

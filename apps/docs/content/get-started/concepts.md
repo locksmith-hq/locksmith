@@ -7,8 +7,8 @@ nav: Concepts
 
 ## Workspaces, projects and environments
 
-A **workspace** holds everything a team shares: its users, projects, agents and audit log. Every user has a personal
-workspace, and a company workspace can hold many users.
+A **workspace** holds everything a team shares: its users, projects, agents and audit log. Signing up makes your
+first workspace, and you can invite people to it at any time. A user can belong to many workspaces.
 
 A **project** holds the secrets of one app or service. Each project has **environments**, such as development,
 staging and production, and every secret has a value per environment. New projects get default environments.
@@ -28,6 +28,10 @@ A **user** signs in to the console. Their **role** in the workspace (owner, admi
 An **agent** is a program that works for a user or a service: Claude Code, Cursor, a CI job. It has its own identity
 in Locksmith and never receives secret values. Agents connect by signing in through the console, by an enrollment
 secret, or as a CI or cluster workload with no stored secret.
+
+A user's agents belong to their membership. When a user leaves a workspace or an owner or admin removes them, the
+agents they connected there are deleted with their sessions and access, and each deletion is written to the audit log.
+An agent identity belongs to the workspace and stays.
 
 ## Grants and bindings
 

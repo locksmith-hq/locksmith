@@ -20,6 +20,7 @@ const SOURCES = [
   "services/core/src/config.rs",
   "services/gateway/src/config.rs",
   "services/gateway/src/ssm_env.rs",
+  "services/gateway/src/short_lived_redis.rs",
   ...readdirSync(join(ROOT, "services/server/src"))
     .filter((f) => f.endsWith(".rs"))
     .map((f) => `services/server/src/${f}`),
@@ -27,7 +28,50 @@ const SOURCES = [
 
 /** Variables read without an `ENV_` constant, with the text that proves the code still reads them. */
 const READ_ELSEWHERE = {
-  RUST_LOG: ["services/control-plane/src/server.rs", "EnvFilter::try_from_default_env()"],
+  RUST_LOG: ["crates/ls-service/src/telemetry/settings.rs", 'RUST_LOG_ENV: &str = "RUST_LOG"'],
+  LOCKSMITH_ENVIRONMENT: ["crates/ls-service/src/telemetry/mod.rs", 'ENVIRONMENT_ENV: &str = "LOCKSMITH_ENVIRONMENT"'],
+  LOCKSMITH_EDITION: ["crates/ls-service/src/telemetry/mod.rs", 'EDITION_ENV: &str = "LOCKSMITH_EDITION"'],
+  // One pair per provider with an OAuth sign-in, built from the provider id.
+  "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID": ["services/gateway/src/oauth_broker.rs", 'format!("{prefix}_CLIENT_ID")'],
+  "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET": [
+    "services/gateway/src/oauth_broker.rs",
+    'format!("{prefix}_CLIENT_SECRET")',
+  ],
+  LOCKSMITH_GITHUB_APP_FILE: [
+    "services/gateway/src/github_app_setup.rs",
+    'ENV_FILE: &str = "LOCKSMITH_GITHUB_APP_FILE"',
+  ],
+  LOCKSMITH_GITHUB_APP_ID: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_SLUG: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_CLIENT_ID: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_GITHUB_APP_CLIENT_SECRET: [
+    "services/gateway/src/github_app.rs",
+    'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"',
+  ],
+  LOCKSMITH_GITHUB_APP_PRIVATE_KEY: ["services/gateway/src/github_app.rs", 'ENV_PREFIX: &str = "LOCKSMITH_GITHUB_APP"'],
+  LOCKSMITH_LOG_REDACT_FIELDS: ["crates/ls-redact/src/shapes.rs", 'EXTRA_ENV: &str = "LOCKSMITH_LOG_REDACT_FIELDS"'],
+  LOCKSMITH_LOG_PERSONAL_DATA: [
+    "crates/ls-redact/src/shapes.rs",
+    'PERSONAL_DATA_ENV: &str = "LOCKSMITH_LOG_PERSONAL_DATA"',
+  ],
+  ...Object.fromEntries(
+    [
+      ["LOG_ENV", "LOCKSMITH_LOG"],
+      ["LOG_FORMAT_ENV", "LOCKSMITH_LOG_FORMAT"],
+      ["LOG_OTLP_ENV", "LOCKSMITH_LOG_OTLP"],
+      ["LOG_DIR_ENV", "LOCKSMITH_LOG_DIR"],
+      ["LOG_FILE_ENV", "LOCKSMITH_LOG_FILE"],
+      ["LOG_FILE_MAX_MB_ENV", "LOCKSMITH_LOG_FILE_MAX_MB"],
+      ["LOG_FILE_MAX_FILES_ENV", "LOCKSMITH_LOG_FILE_MAX_FILES"],
+      ["LOG_FILE_MAX_AGE_DAYS_ENV", "LOCKSMITH_LOG_FILE_MAX_AGE_DAYS"],
+      ["LOG_RING_SIZE_ENV", "LOCKSMITH_LOG_RING_SIZE"],
+      ["LOG_RING_ENV", "LOCKSMITH_LOG_RING"],
+      ["OTLP_HEADERS_ENV", "OTEL_EXPORTER_OTLP_HEADERS"],
+    ].map(([constant, name]) => [
+      name,
+      ["crates/ls-service/src/telemetry/settings.rs", `${constant}: &str = "${name}"`],
+    ]),
+  ),
 };
 
 /** Variables only the Enterprise image reads. Its code is not in this repository, so the check takes them as read. */
@@ -90,8 +134,9 @@ export function check({ rows = settings, excluded = notForSelfHosting } = {}) {
     if (excluded[row.name]) problems.push(`${row.name} is both documented and in notForSelfHosting`);
   }
   const documented = new Set(rows.filter((r) => r.group !== "compose").map((r) => r.name));
-  // The compose file passes the mail settings through from `.env` too, empty unless set.
-  const composeRows = new Set(rows.filter((r) => r.group === "compose" || r.group === "mail").map((r) => r.name));
+  // The compose file passes the mail and log settings through from `.env` too, empty unless set.
+  const passedThrough = new Set(["compose", "mail", "logs"]);
+  const composeRows = new Set(rows.filter((r) => passedThrough.has(r.group)).map((r) => r.name));
   for (const name of code) {
     if (!documented.has(name) && !excluded[name]) {
       problems.push(

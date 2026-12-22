@@ -8,11 +8,14 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
+import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Dropdown, Option } from "../../Dropdown";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
 import { Empty, Head, Icon, Switch, ago, plural, type Pages, type PageProps } from "../kit";
-import { FindingView } from "./securityDetail";
+import { FindingView, Path } from "./securityDetail";
 import {
   href,
   ignored,
@@ -28,28 +31,36 @@ import {
   type Settings,
   type Status,
 } from "./securityStore";
+import { isoUtc, timeTitle } from "../time";
 import "../settings.css";
 import "./security.css";
 
 /* ---------- Findings ---------- */
 const STATUSES: (Status | "All")[] = ["All", "Open", "Resolved", "Not a secret"];
 
+const SEVS = ["Critical", "High", "Low"];
+const SRCS = ["Repository", "CI log", "Agent transcript"];
+
 // What was found, where, and what to do about it. Open a finding to rotate, resolve or dismiss it.
 function FindingList() {
   const [w] = useWorld();
   const [status, setStatus] = useState<Status | "All">("All");
   const [q, setQ] = useState("");
+  const [picks, setPicks] = useState<FilterValue>({});
   const rows = w.findings;
   const open = rows.filter((f) => f.status === "Open");
   const crit = open.filter((f) => f.sev === "Critical").length;
   const needle = q.trim().toLowerCase();
   const shown = rows
     .filter((f) => status === "All" || f.status === status)
+    .filter((f) => !picks.sev?.length || picks.sev.includes(f.sev))
+    .filter((f) => !picks.src?.length || picks.src.includes(f.src))
     .filter(
       (f) =>
         !needle ||
         (f.secret ?? "").toLowerCase().includes(needle) ||
         f.spot.toLowerCase().includes(needle) ||
+        f.srcName.toLowerCase().includes(needle) ||
         f.kind.toLowerCase().includes(needle),
     )
     .sort(
@@ -61,26 +72,34 @@ function FindingList() {
 
   return (
     <section>
-      <Head
-        title="Findings"
-        sub="Secrets that were found in code, builds and agent sessions, and what to do about each one."
-      />
+      <Head title="Findings" />
       <p className="sec-status" role="status">
         {open.length === 0 ? "No open findings." : `${plural(open.length, "open finding")}, ${crit} critical.`}
       </p>
-      <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
-        <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full sc-search">
-          Search
-          <Input
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Secret name or path"
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </Label>
-        <ToggleGroup type="single" value={String(status)} aria-label="Status">
+      <div className="sc-filters">
+        <FilterBar
+          filters={[
+            { key: "sev", label: "Severity", options: SEVS },
+            { key: "src", label: "Source", options: SRCS },
+          ]}
+          onChange={setPicks}
+        >
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Icon name="search" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search findings"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Secret, file or source"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </InputGroup>
+        </FilterBar>
+        <ToggleGroup type="single" value={String(status)} aria-label="Status" className="sc-status">
           {STATUSES.map((s) => (
             <ToggleGroupItem key={s} size="sm" value={String(s)} onClick={() => setStatus(s)}>
               {s}
@@ -90,10 +109,14 @@ function FindingList() {
         </ToggleGroup>
       </div>
       {shown.length === 0 ? (
-        <Empty icon="shield">
-          <b>{rows.length === 0 ? "Nothing found." : "No findings match."}</b>{" "}
-          {rows.length === 0 ? "Add a source and scan it." : "Change the search or the status to see the rest."}
-        </Empty>
+        <Card variant="panel" className="panel block">
+          <Empty icon={rows.length === 0 ? "shield" : "search"}>
+            <b>{rows.length === 0 ? "Nothing found." : "No findings match."}</b>{" "}
+            {rows.length === 0
+              ? "Add a source and scan it."
+              : "Change the search, the filters or the status to see the rest."}
+          </Empty>
+        </Card>
       ) : (
         <div className="table-wrap">
           <Table className="fnd">
@@ -115,15 +138,24 @@ function FindingList() {
                     </a>
                     {f.secret && (
                       <div className="text-muted-foreground small">
-                        Matches <span className="mono">{f.secret}</span>
+                        Matches{" "}
+                        <span className="mono">
+                          <Path p={f.secret} />
+                        </span>
                       </div>
                     )}
                   </TableCell>
                   <TableCell>
                     {where(f)}
-                    <div className="mono text-muted-foreground">{f.spot}</div>
+                    <div className="mono small text-muted-foreground">
+                      <Path p={f.spot} />
+                    </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{ago(f.first)}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <time dateTime={isoUtc(f.first)} title={timeTitle(f.first)}>
+                      {ago(f.first)}
+                    </time>
+                  </TableCell>
                   <TableCell>
                     <span className="sev" data-sev={f.sev.toLowerCase()}>
                       {sevLabel(f)}
@@ -184,7 +216,7 @@ function Sources({ say }: PageProps) {
   };
   return (
     <section>
-      <Head title="Sources" sub="Repositories, build logs and agent sessions that are checked for exposed secrets.">
+      <Head title="Sources">
         <Button
           variant="outline"
           type="button"
@@ -200,16 +232,28 @@ function Sources({ say }: PageProps) {
           <Icon name="search" />
           Scan all sources
         </Button>
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding || free.length === 0}>
+        <Button
+          type="button"
+          aria-haspopup="dialog"
+          title={free.length === 0 ? "Every repository from your GitHub connection is already a source." : undefined}
+          onClick={() => setAdding(true)}
+          disabled={free.length === 0}
+        >
           <Icon name="plus" />
           Add a source
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)} label="Add a source">
           <form className="contents" onSubmit={add} aria-label="Add a source">
-            <h2>Add a source</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
+            <ModalHeader>
+              <ModalTitle>Add a source</ModalTitle>
+              <ModalDescription>
+                Repositories come from your GitHub connection in Integrations. Locksmith reads them and never changes
+                them.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
                 Repository
                 <Dropdown name="repo" autoFocus>
@@ -225,17 +269,15 @@ function Sources({ say }: PageProps) {
                   <Option value="ci">Its build logs</Option>
                 </Dropdown>
               </Label>
-              <Button type="submit">Add source</Button>
-              <Button variant="ghost" className="sc-start" type="button" onClick={() => setAdding(false)}>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint">
-              Repositories come from your GitHub connection in Integrations. Locksmith reads them and never changes
-              them.
-            </p>
+              <Button type="submit">Add source</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       <p className="sc-note">
         <Icon name="shield" />
@@ -271,23 +313,20 @@ function Sources({ say }: PageProps) {
                         <p>{reason ?? `Last scan ${ago(s.last)}`}</p>
                       </div>
                       <span className="sec-meta">
-                        <span className="cnt" style={n ? { color: "var(--danger-text)", fontWeight: 600 } : undefined}>
+                        <span className="cnt" data-open={n > 0}>
                           {n} open
                         </span>
-                        <label className="small sc-sw">
-                          <Switch
-                            label={`Scan ${s.name}`}
-                            checked={s.on && !(g === "Agent transcripts" && !w.settings.transcripts)}
-                            disabled={g === "Agent transcripts" && !w.settings.transcripts}
-                            onChange={(on) =>
-                              setW({
-                                ...w,
-                                sources: rows.map((x) => (x.id === s.id ? { ...x, on: on } : x)),
-                              })
-                            }
-                          />
-                          {reason ? "Off" : "On"}
-                        </label>
+                        <Switch
+                          label={`Scan ${s.name}`}
+                          checked={s.on && !(g === "Agent transcripts" && !w.settings.transcripts)}
+                          disabled={g === "Agent transcripts" && !w.settings.transcripts}
+                          onChange={(on) =>
+                            setW({
+                              ...w,
+                              sources: rows.map((x) => (x.id === s.id ? { ...x, on: on } : x)),
+                            })
+                          }
+                        />
                         <Button
                           variant="outline"
                           size="sm"
@@ -346,7 +385,7 @@ function Rules({ say }: PageProps) {
   };
   return (
     <section>
-      <Head title="Rules" sub="Decide what counts as a secret: the built-in detectors and the paths to skip." />
+      <Head title="Rules" />
       <h2 className="group-h">Built-in detectors</h2>
       <div className="table-wrap">
         <Table>
@@ -382,75 +421,75 @@ function Rules({ say }: PageProps) {
       <h2 className="group-h">
         Ignored paths<span className="n">{w.paths.length}</span>
       </h2>
-      <form
-        className="flex flex-wrap items-center gap-2 sc-pathform"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const p = path.trim();
-          if (p && !w.paths.includes(p))
-            setPaths([...w.paths, p], (n) =>
-              n
-                ? `Ignoring ${p}. Moved ${plural(n, "finding")} to Not a secret.`
-                : `Ignoring ${p}. No open finding is in those files.`,
-            );
-          setPath("");
-        }}
-      >
-        <Input
-          aria-label="Path to ignore"
-          placeholder="vendor/**"
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <Button variant="outline" size="sm" type="submit" disabled={!path.trim()}>
-          Ignore path
-        </Button>
-      </form>
-      {w.paths.length === 0 ? (
-        <Empty icon="doc">
-          <b>Every file is scanned.</b> Add a path such as <span className="mono">tests/fixtures/**</span> to skip
-          sample data.
-        </Empty>
-      ) : (
-        <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
-          {w.paths.map((p) => {
-            const n = w.findings.filter((f) => ignored([p], f)).length;
-            return (
-              <li
-                key={p}
-                className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sc-prow"
-              >
-                <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                  <Icon name="doc" />
-                </span>
-                <span>
-                  <span className="mono">{p}</span>{" "}
-                  <span className="text-muted-foreground small">
-                    {n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}
+      <div className="sc-paths rounded-[14px] border border-border bg-card shadow-xs">
+        <form
+          className="sc-pathbar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const p = path.trim();
+            if (p && !w.paths.includes(p))
+              setPaths([...w.paths, p], (n) =>
+                n
+                  ? `Ignoring ${p}. Moved ${plural(n, "finding")} to Not a secret.`
+                  : `Ignoring ${p}. No open finding is in those files.`,
+              );
+            setPath("");
+          }}
+        >
+          <Input
+            aria-label="Path to ignore"
+            placeholder="vendor/**"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <Button variant="outline" type="submit" disabled={!path.trim()}>
+            Ignore path
+          </Button>
+        </form>
+        {w.paths.length === 0 ? (
+          <Empty icon="doc">
+            <b>Every file is scanned.</b> Add a path such as <span className="mono">tests/fixtures/**</span> to skip
+            sample data.
+          </Empty>
+        ) : (
+          <ul className="list m-0 list-none p-0" aria-label="Ignored paths">
+            {w.paths.map((p) => {
+              const n = w.findings.filter((f) => ignored([p], f)).length;
+              return (
+                <li
+                  key={p}
+                  className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sc-prow"
+                >
+                  <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
+                    <Icon name="doc" />
                   </span>
-                </span>
-                {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
-                <RowActions
-                  name={p}
-                  actions={[
-                    {
-                      label: "Stop ignoring",
-                      run: () =>
-                        setPaths(
-                          w.paths.filter((y) => y !== p),
-                          (m) =>
-                            m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
-                        ),
-                    },
-                  ]}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  <div>
+                    <span className="strong mono">{p}</span>
+                    <p>{n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}</p>
+                  </div>
+                  {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
+                  <RowActions
+                    name={p}
+                    actions={[
+                      {
+                        label: "Stop ignoring",
+                        run: () =>
+                          setPaths(
+                            w.paths.filter((y) => y !== p),
+                            (m) =>
+                              m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
+                          ),
+                      },
+                    ]}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
@@ -476,21 +515,7 @@ function SecuritySettings({ say }: PageProps) {
         say("Security settings saved");
       }}
     >
-      <Head
-        title="Settings"
-        sub={
-          <>
-            Choose when scans run and what happens automatically. Who is alerted about a finding is set in{" "}
-            <a
-              className="ml-auto cursor-pointer rounded-sm py-0.5 text-[13px] font-semibold text-[var(--brand-text)] underline decoration-1 underline-offset-[3px] hover:decoration-2"
-              href="#/notifications/rules"
-            >
-              Notification rules
-            </a>
-            .
-          </>
-        }
-      />
+      <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="sec-when">
         <h2 id="sec-when">When to scan</h2>
         <SettingRow title="Scan on every push" about="Checks the new commits on every branch as soon as they arrive.">

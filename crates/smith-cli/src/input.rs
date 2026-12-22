@@ -117,9 +117,19 @@ pub fn tty_line(prompt: &str) -> Option<String> {
     Some(s.trim().to_string())
 }
 
+/// Variables the agents set for the commands they run.
+const AGENT_VARS: [&str; 6] = [
+    "CLAUDECODE",
+    "CURSOR_TRACE_ID",
+    "GEMINI_CLI",
+    "COPILOT_AGENT_SESSION_ID",
+    "OPENCODE",
+    "AI_AGENT",
+];
+
 /// Name of the first AI-agent marker found in the environment.
 pub fn agent_detected() -> Option<String> {
     std::env::vars_os()
         .map(|(k, _)| k.to_string_lossy().into_owned())
-        .find(|k| k == "CLAUDECODE" || k == "CURSOR_TRACE_ID" || k.starts_with("CODEX_"))
+        .find(|k| AGENT_VARS.contains(&k.as_str()) || k.starts_with("CODEX_"))
 }

@@ -331,7 +331,7 @@ async fn who_may_change_a_server_and_review_its_tools() {
 enum Subj {
     Everyone,
     UserAgents,
-    ServiceAgents,
+    AgentIdentities,
     /// dave.
     User,
     Group,
@@ -339,14 +339,14 @@ enum Subj {
     ProjectQ,
     /// The agent dave connected.
     AgentDaves,
-    /// The service agent.
+    /// The agent identity.
     AgentService,
 }
 
 const SUBJECTS: [Subj; 9] = [
     Subj::Everyone,
     Subj::UserAgents,
-    Subj::ServiceAgents,
+    Subj::AgentIdentities,
     Subj::User,
     Subj::Group,
     Subj::ProjectP,
@@ -380,7 +380,7 @@ fn rule_body(x: &Cast, subject: Subj, effect: &str, shape: Shape) -> Value {
     let (kind, id) = match subject {
         Subj::Everyone => ("everyone", None),
         Subj::UserAgents => ("user_agents", None),
-        Subj::ServiceAgents => ("service_agents", None),
+        Subj::AgentIdentities => ("agent_identities", None),
         Subj::User => ("user", Some(x.dave)),
         Subj::Group => ("group", Some(x.group)),
         Subj::ProjectP => ("project", Some(x.p)),
@@ -810,7 +810,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
     let bens = agent(&w, x.id, "ben-laptop", Some(ben)).await;
     let ci = agent(&w, x.id, "ci", None).await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id) \
          SELECT org_id, $1, id FROM projects WHERE id = $2",
         &[ci, data],
     )
@@ -818,7 +818,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
     // A scope grant that has ended puts nobody in a project.
     let old = project(&w, x.id, "Old").await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id, expires_at) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, expires_at) \
          SELECT org_id, $1, id, now() - interval '1 minute' FROM projects WHERE id = $2",
         &[bens, old],
     )
@@ -850,7 +850,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
         json!({ "subject_kind": "project", "subject_id": old, "tools": "all", "effect": "allow" }),
     )
     .await;
-    let service_new = rule(&w, x.id, server, json!({ "subject_kind": "service_agents", "tools": "named", "tool_names": ["new_tool"], "effect": "approve" })).await;
+    let identity_new = rule(&w, x.id, server, json!({ "subject_kind": "agent_identities", "tools": "named", "tool_names": ["new_tool"], "effect": "approve" })).await;
     let eng_creates: Uuid = {
         let mut c = w.pg.admin().await;
         sql::query_scalar(
@@ -898,12 +898,12 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
         denied(no_deletes),
         hide("no_rule"),
     ]);
-    // ci: project Data above everyone and service agents; the unreviewed tool only by its name.
+    // ci: project Data above everyone and agent identities; the unreviewed tool only by its name.
     let mut ci_wants = expect([
         allow(data_writes),
         allow(data_writes),
         denied(no_deletes),
-        approve(service_new),
+        approve(identity_new),
     ]);
     let all_reach = |want_ana: &Answers, want_ben: &Answers, want_ci: &Answers| {
         [
@@ -1023,7 +1023,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
             hide("no_rule")
         ])
     );
-    // ci still reaches it through the service agents' approve.
+    // ci still reaches it through the agent identities' approve.
     let (reach, got) = ask(ci, &hashes).await;
     assert!(reach);
     assert_eq!(
@@ -1032,7 +1032,7 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
             hide("no_rule"),
             denied(ci_no_create),
             denied(no_deletes),
-            approve(service_new)
+            approve(identity_new)
         ])
     );
 
@@ -1180,7 +1180,7 @@ async fn a_projects_people_check_its_agents_and_a_missing_agent_looks_hidden() {
     let x = cast(&w, "check-project").await;
     let server = server(&w, &x, "via-project").await;
     w.exec(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id) \
+        "INSERT INTO agent_grants (org_id, agent_id, project_id) \
          SELECT org_id, $1, id FROM projects WHERE id = $2",
         &[x.daves, x.p],
     )

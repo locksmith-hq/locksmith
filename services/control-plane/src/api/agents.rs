@@ -18,6 +18,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use ls_agent_token::limits::Limits;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tracing::Instrument;
@@ -37,6 +38,7 @@ use crate::agent_token::{AUDIENCE, JwkSet, MintedToken};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 
 use crate::db::sql::{self, PgConnection, Row};
 use crate::enrollment::{EnrollmentInput, EnrollmentSecret};
@@ -51,12 +53,50 @@ pub struct Agent {
     pub id: Uuid,
     pub name: String,
     pub description: String,
+    pub kind: AgentKind,
+    /// The user a `user` agent acts for; `null` for the other kinds.
+    pub owner_user_id: Option<Uuid>,
+    /// The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
+    /// The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub last_used_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: OffsetDateTime,
+    /// Limits on everything the agent reaches (agent data model v2, V5); `null` for none.
+    #[schema(value_type = Option<Limits>, required = true)]
+    pub limits: Option<Limits>,
+}
+
+/// Whose agent it is (agent data model v2, DM-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// A user's agent, connected from the console; acts for `owner_user_id`.
+    User,
+    /// An agent identity: the workspace's own agent, with its own credential (an enrollment secret or a CI or
+    /// cluster workload) and no user behind it.
+    AgentIdentity,
+    /// One agent of a trusted agent platform (workload authorization grant).
+    Platform,
+}
+
+impl AgentKind {
+    fn from_db(v: &str) -> Option<Self> {
+        match v {
+            "user" => Some(Self::User),
+            "agent_identity" => Some(Self::AgentIdentity),
+            "platform" => Some(Self::Platform),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -65,6 +105,56 @@ pub struct NewAgent {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Optional absolute end, in the future. After it the agent can never get a token again.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<OffsetDateTime>,
+    /// Optional IP allow-list for the enrollment secret: addresses or CIDR ranges (`203.0.113.0/24`, `2001:db8::/32`),
+    /// at most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.
+    #[serde(default)]
+    pub allowed_cidrs: Vec<String>,
+}
+
+/// At most this many entries in an IP allow-list.
+const MAX_ALLOWED_CIDRS: usize = 20;
+
+/// An IP allow-list entry, normalized: an address or `address/prefix`, the prefix within the address family.
+fn cidr(entry: &str) -> Option<String> {
+    let (addr, prefix) = match entry.trim().split_once('/') {
+        Some((a, p)) => (a, Some(p)),
+        None => (entry.trim(), None),
+    };
+    let ip: std::net::IpAddr = addr.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let bits = match prefix {
+        Some(p) if p.bytes().all(|b| b.is_ascii_digit()) && !p.is_empty() && p.len() <= 3 => {
+            p.parse::<u8>().ok()?
+        }
+        Some(_) => return None,
+        None => max,
+    };
+    (bits <= max).then(|| format!("{ip}/{bits}"))
+}
+
+/// The allow-list, each entry normalized to `address/prefix`; `None` when empty.
+fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, ApiError> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    if entries.len() > MAX_ALLOWED_CIDRS {
+        return Err(ApiError::validation(
+            "`allowed_cidrs` takes at most 20 entries",
+        ));
+    }
+    entries
+        .iter()
+        .map(|e| {
+            cidr(e).ok_or_else(|| {
+                ApiError::validation("`allowed_cidrs` entries must be IP addresses or CIDR ranges")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// The response that shows an enrollment secret, once. No `Debug`.
@@ -165,7 +255,7 @@ pub struct NewAgentGrant {
     #[serde(default)]
     pub scope: Option<GrantScope>,
     /// Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months
-    /// for a service agent while the workspace's `service_grants_expire` policy is on (GP-7).
+    /// for an agent identity while the workspace's `agent_identity_grants_expire` policy is on (GP-7).
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -188,6 +278,10 @@ pub struct AgentGrant {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
+    /// Limits on this grant (agent data model v2, V5); `null` for none. A key the agent gets from its person has
+    /// none of its own: the agent's limits apply.
+    #[schema(value_type = Option<Limits>, required = true)]
+    pub limits: Option<Limits>,
 }
 
 /// Request body of a token exchange. No `Debug`.
@@ -217,14 +311,33 @@ pub struct AgentToken {
 
 macro_rules! agent_cols {
     () => {
-        "id, name, description, created_at, updated_at"
+        "id, name, description, kind, owner_user_id, expires_at, last_used_at, created_at, updated_at, \
+         limits::text AS limits"
     };
+}
+
+/// A new secret or sign-in for the agent (`agent_new_secret`, migration 0117): the live one is revoked and a new one
+/// starts, carrying its address allow-list. `oauth_days`: an MCP client's sign-in of that many days. Answers the new
+/// credential's id; none for a platform agent or one that is gone.
+pub(crate) async fn new_secret(
+    c: &mut sqlx_postgres::PgConnection,
+    agent_id: Uuid,
+    hash: &str,
+    oauth_days: Option<i32>,
+) -> sql::Result<Option<Uuid>> {
+    sql::query_scalar("SELECT agent_new_secret($1, $2, $3)")
+        .bind(agent_id)
+        .bind(hash)
+        .bind(oauth_days)
+        .fetch_one(c)
+        .await
 }
 
 /// Grant columns, from `agent_grants g` joined with `secrets s`.
 macro_rules! grant_cols {
     () => {
-        "g.id, g.agent_id, g.secret_id, s.name AS secret_name, g.mode, g.scope::text AS scope, g.expires_at, g.created_at"
+        "g.id, g.agent_id, g.secret_id, s.name AS secret_name, g.mode, g.scope::text AS scope, g.expires_at, g.created_at, \
+         g.limits::text AS limits"
     };
 }
 pub(crate) use grant_cols;
@@ -234,8 +347,17 @@ fn agent_from_row(r: &sql::PgRow) -> sql::Result<Agent> {
         id: r.try_get("id")?,
         name: r.try_get("name")?,
         description: r.try_get("description")?,
+        kind: {
+            let v: String = r.try_get("kind")?;
+            AgentKind::from_db(&v)
+                .ok_or_else(|| sql::Error::Decode(format!("unknown agent kind {v:?}").into()))?
+        },
+        owner_user_id: r.try_get("owner_user_id")?,
+        expires_at: optional_utc(r, "expires_at")?,
+        last_used_at: optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
+        limits: limits_from_row(r)?,
     })
 }
 
@@ -246,6 +368,13 @@ pub(crate) fn optional_utc(row: &sql::PgRow, column: &str) -> sql::Result<Option
 }
 
 /// The `scope` column as a [`GrantScope`], `None` for a relay grant.
+/// The `limits` column, read as text.
+pub(crate) fn limits_from_row(r: &sql::PgRow) -> sql::Result<Option<Limits>> {
+    let v: Option<String> = r.try_get("limits")?;
+    v.map(|t| serde_json::from_str(&t).map_err(|e| sql::Error::Decode(Box::new(e))))
+        .transpose()
+}
+
 pub(crate) fn scope_from_row(r: &sql::PgRow) -> sql::Result<Option<GrantScope>> {
     let v: Option<String> = r.try_get("scope")?;
     v.map(|t| serde_json::from_str(&t).map_err(|e| sql::Error::Decode(Box::new(e))))
@@ -262,6 +391,7 @@ pub(crate) fn grant_from_row(r: &sql::PgRow) -> sql::Result<AgentGrant> {
         scope: scope_from_row(r)?,
         expires_at: optional_utc(r, "expires_at")?,
         created_at: utc(r, "created_at")?,
+        limits: limits_from_row(r)?,
     })
 }
 
@@ -293,7 +423,7 @@ pub(super) async fn new_enrollment(
     path = "/v1/agents",
     operation_id = "create_agent",
     tag = "agents",
-    summary = "Register a service agent; returns its enrollment secret once. Workspace owners and admins.",
+    summary = "Register an agent identity; returns its enrollment secret once. Workspace owners and admins.",
     request_body = NewAgent,
     responses(
         (status = 201, description = "Created. `enrollment_secret` is shown only here.", body = AgentEnrollment,
@@ -312,6 +442,13 @@ pub async fn create(
     let ApiJson(input) = input?;
     validate_name(&input.name)?;
     validate_description(&input.description)?;
+    if input
+        .expires_at
+        .is_some_and(|t| t <= OffsetDateTime::now_utc())
+    {
+        return Err(ApiError::validation("`expires_at` must be in the future"));
+    }
+    let cidrs = allowed_cidrs(&input.allowed_cidrs)?;
     let agent_id = Uuid::now_v7();
     let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
     let agent = state
@@ -320,19 +457,37 @@ pub async fn create(
             Box::pin(async move {
                 plans::room(c, org.org_id, Counted::Agents).await?;
                 let row = sql::query(concat!(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6) RETURNING ",
+                    "INSERT INTO agents (id, org_id, name, description, created_by, kind, expires_at) \
+                     VALUES ($1, $2, $3, $4, $5, 'agent_identity', $6) RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
                 .bind(org.org_id)
                 .bind(input.name)
                 .bind(input.description)
-                .bind(hash)
                 .bind(org.user)
+                .bind(input.expires_at)
                 .fetch_one(&mut *c)
                 .await?;
                 let agent = agent_from_row(&row)?;
+                new_secret(c, agent_id, &hash, None).await?;
+                if let Some(cidrs) = cidrs {
+                    // On the secret credential just made. A range with host bits set is refused by the cast.
+                    sql::query(
+                        "UPDATE agent_credentials SET allowed_cidrs = $2::text[]::cidr[] \
+                         WHERE agent_id = $1 AND revoked_at IS NULL",
+                    )
+                    .bind(agent_id)
+                    .bind(cidrs)
+                    .execute(&mut *c)
+                    .await
+                    .map_err(|e| match e.as_database_error().and_then(|d| d.code()) {
+                        Some(code) if code == "22P02" => ApiError::validation(
+                            "`allowed_cidrs` ranges must have their host bits zero (`203.0.113.0/24`)",
+                        ),
+                        _ => ApiError::from(e),
+                    })?;
+                }
                 audit::append(
                     c,
                     org.org_id,
@@ -511,21 +666,24 @@ pub async fn rotate_enrollment(
     ApiPath(agent_id): ApiPath<Uuid>,
 ) -> Result<Response, ApiError> {
     let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
+    let access = state.access(org);
     let agent = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_agent_remover(c, &org, agent_id).await?;
+                let people = agent_rights::require_agent_remover(c, &org, agent_id).await?;
+                if people.person.is_none() {
+                    agent_rights::require_may_sign_in_as(c, &org, &access, agent_id).await?;
+                }
                 let row = sql::query(concat!(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now() \
-                     WHERE id = $1 RETURNING ",
+                    "UPDATE agents SET updated_at = now() WHERE id = $1 RETURNING ",
                     agent_cols!()
                 ))
                 .bind(agent_id)
-                .bind(hash)
                 .fetch_optional(&mut *c)
                 .await?;
                 let agent = one(row, agent_from_row)?;
+                new_secret(c, agent_id, &hash, None).await?;
                 audit::append(c, org.org_id, &audit::agent_rotated(org.actor(), agent_id)).await?;
                 Ok::<_, ApiError>(agent)
             })
@@ -590,7 +748,7 @@ pub async fn create_grant(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                // Only to your own agent or a service agent, unless you manage the workspace: a
+                // Only to your own agent or an agent identity, unless you manage the workspace: a
                 // person's agent never gets another person's access.
                 let people = agent_rights::agent_people(c, agent_id)
                     .await?
@@ -599,11 +757,13 @@ pub async fn create_grant(
                 let reach = access.reach(c).await?;
                 check_give_secret(c, &reach, &access.caller(), input.secret_id).await?;
                 let default_expiry =
-                    input.expires_at.is_none() && service_expiry_applies(c, agent_id).await?;
+                    input.expires_at.is_none() && agent_identity_expiry_applies(c, agent_id).await?;
                 let row = sql::query(concat!(
-                    "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, scope, expires_at, created_by) \
-                     VALUES ($1, $2, $3, $4, $5::text::jsonb, \
-                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9) RETURNING *) \
+                    "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+                       scope, expires_at, created_by) \
+                     SELECT $1, $2, k.project_id, k.environment_id, k.id, $4, $5::text::jsonb, \
+                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9 FROM secrets k WHERE k.id = $3 \
+                     RETURNING *) \
                      SELECT ",
                     grant_cols!(),
                     " FROM g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id"
@@ -698,14 +858,14 @@ pub(crate) async fn check_give_secret(
     Ok(())
 }
 
-/// Whether a grant to this agent that names no expiry ends after six months: a service agent while
-/// `service_grants_expire` is on (GP-7).
-pub(crate) async fn service_expiry_applies(
+/// Whether a grant to this agent that names no expiry ends after six months: an agent identity while
+/// `agent_identity_grants_expire` is on (GP-7).
+pub(crate) async fn agent_identity_expiry_applies(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<bool, ApiError> {
     Ok(policy::agent_person(c, agent_id).await?.is_none()
-        && policy::enabled(c, PolicyKey::ServiceGrantsExpire).await?)
+        && policy::enabled(c, PolicyKey::AgentIdentityGrantsExpire).await?)
 }
 
 /// A duplicate grant is a `409` that says so (the generic message speaks of names).
@@ -729,6 +889,7 @@ fn grant_conflict(e: sql::Error) -> ApiError {
     operation_id = "list_agent_grants",
     tag = "agents",
     summary = "List an agent's grants (including expired ones)",
+    description = "Grants on one key. A person's agent reaches only what its person may use now: its own grants while its person may use their keys, and, when it follows its person, relay use of every other key its person may use. Those are computed when read, never copied, and each is named by the key's own id; revoking one gives the agent the rest as grants of its own.",
     params(("agent_id" = Uuid, Path, description = "Agent id"), PageParams),
     responses(
         (status = 200, description = "A page of grants", body = Paged<AgentGrant>),
@@ -754,24 +915,66 @@ pub async fn list_grants(
                     sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
                 )
                 .await?;
-                // A person's agent shows what its person may use now.
-                policy::sync_agent(c, source, org.org_id, agent_id).await?;
                 // Only grants on secrets of projects the caller may open.
-                let visible = agent_rights::visible_projects(c, &org, &access).await?;
+                let visible = agent_rights::visible_projects(c, &org, &access, Permission::AgentsView).await?;
                 let rows = sql::query(concat!(
                     "SELECT ",
                     grant_cols!(),
                     " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-                     WHERE g.agent_id = $1 AND ($2::uuid IS NULL OR g.id > $2) \
-                     AND ($4::uuid[] IS NULL OR s.project_id = ANY($4)) ORDER BY g.id LIMIT $3"
+                     WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+                     AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id"
                 ))
                 .bind(agent_id)
-                .bind(page.after)
-                .bind(page.fetch())
-                .bind(visible)
-                .fetch_all(c)
+                .bind(&visible)
+                .fetch_all(&mut *c)
                 .await?;
-                all(&rows, grant_from_row)
+                let mut grants = all(&rows, grant_from_row)?;
+                // A person's agent shows what its person may use now (DM-3): its own keys only while its person may
+                // use them, and, when it follows its person, every other key its person may use.
+                if let Some((reach, follows)) =
+                    policy::person_reach(c, source, org.org_id, agent_id).await?
+                {
+                    let usable: std::collections::BTreeSet<Uuid> = reach.iter().copied().collect();
+                    grants.retain(|g| usable.contains(&g.secret_id));
+                    if follows {
+                        let relayed: std::collections::BTreeSet<Uuid> = grants
+                            .iter()
+                            .filter(|g| g.mode == GrantMode::Relay)
+                            .map(|g| g.secret_id)
+                            .collect();
+                        let more: Vec<Uuid> =
+                            reach.into_iter().filter(|s| !relayed.contains(s)).collect();
+                        let named: Vec<(Uuid, String)> = sql::query_as(
+                            "SELECT s.id, s.name FROM secrets s WHERE s.id = ANY($1) \
+                             AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))",
+                        )
+                        .bind(&more)
+                        .bind(&visible)
+                        .fetch_all(&mut *c)
+                        .await?;
+                        let now = OffsetDateTime::now_utc();
+                        grants.extend(named.into_iter().map(|(secret_id, secret_name)| AgentGrant {
+                            id: policy::computed_grant_id(agent_id, secret_id),
+                            agent_id,
+                            secret_id,
+                            secret_name,
+                            mode: GrantMode::Relay,
+                            scope: None,
+                            expires_at: None,
+                            created_at: now,
+                            limits: None,
+                        }));
+                    }
+                }
+                grants.sort_by_key(|g| g.id);
+                let fetch = usize::try_from(page.fetch()).unwrap_or(usize::MAX);
+                Ok::<_, ApiError>(
+                    grants
+                        .into_iter()
+                        .filter(|g| page.after.is_none_or(|after| g.id > after))
+                        .take(fetch)
+                        .collect::<Vec<_>>(),
+                )
             })
         })
         .await?;
@@ -813,19 +1016,34 @@ pub async fn revoke_grant_as(
     grant_id: Uuid,
 ) -> Result<StatusCode, ApiError> {
     let access = state.access(org);
+    let source = state.project_access();
     let status = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                if !org.manages_workspace() {
-                    let secret_id: Uuid = sql::query_scalar(
-                        "SELECT secret_id FROM agent_grants WHERE id = $1 AND agent_id = $2",
-                    )
-                    .bind(grant_id)
-                    .bind(agent_id)
-                    .fetch_optional(&mut *c)
-                    .await?
-                    .ok_or_else(ApiError::not_found)?;
+                let own: Option<(Uuid, String)> = sql::query_as(
+                    "SELECT secret_id, mode FROM agent_grants \
+                     WHERE id = $1 AND agent_id = $2 AND secret_id IS NOT NULL",
+                )
+                .bind(grant_id)
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                // Not a grant of its own: a key a user's agent that follows its person gets from that person (DM-3).
+                let secret_id = match &own {
+                    Some((s, _)) => *s,
+                    None => policy::person_reach(c, source.clone(), org.org_id, agent_id)
+                        .await?
+                        .filter(|(_, follows)| *follows)
+                        .and_then(|(reach, _)| {
+                            reach
+                                .into_iter()
+                                .find(|s| policy::computed_grant_id(agent_id, *s) == grant_id)
+                        })
+                        // Not a key that follows the person either.
+                        .ok_or_else(ApiError::not_found)?,
+                };
+                if !org.has(Permission::AgentsStop) {
                     let could = agent_rights::could_give(c, &access, secret_id)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
@@ -836,19 +1054,38 @@ pub async fn revoke_grant_as(
                         return Err(ApiError::forbidden());
                     }
                 }
-                let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND agent_id = $2")
-                    .bind(grant_id)
-                    .bind(agent_id)
-                    .execute(&mut *c)
-                    .await?
-                    .rows_affected();
-                let status = deleted_or_404(n)?;
-                // A person's agent that loses one grant keeps the ones it has from now on,
-                // instead of following its person (and getting this one back).
-                sql::query("UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1")
+                let status = if own.is_some() {
+                    let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND agent_id = $2")
+                        .bind(grant_id)
+                        .bind(agent_id)
+                        .execute(&mut *c)
+                        .await?
+                        .rows_affected();
+                    let status = deleted_or_404(n)?;
+                    // A person's agent that loses one grant keeps the ones it has from now on, instead of following
+                    // its person (and getting this one back): every other key its person may use becomes its own.
+                    let relay = own.as_ref().is_some_and(|(_, mode)| mode == "relay");
+                    policy::narrow_to_own_grants(
+                        c,
+                        source,
+                        org.org_id,
+                        agent_id,
+                        relay.then_some(secret_id),
+                    )
+                    .await?;
+                    sql::query(
+                        "UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1",
+                    )
                     .bind(agent_id)
                     .execute(&mut *c)
                     .await?;
+                    status
+                } else {
+                    // It keeps every other key its person may use, as grants of its own from now on.
+                    policy::narrow_to_own_grants(c, source, org.org_id, agent_id, Some(secret_id))
+                        .await?;
+                    StatusCode::NO_CONTENT
+                };
                 audit::append(
                     c,
                     org.org_id,
@@ -861,6 +1098,169 @@ pub async fn revoke_grant_as(
         .await?;
     tracing::info!(agent.id = %agent_id, grant.id = %grant_id, "agent grant revoked");
     Ok(status)
+}
+
+/// Limits to set; `null` takes them off.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetLimits {
+    #[schema(value_type = Option<Limits>)]
+    pub limits: Option<Limits>,
+}
+
+/// The document as stored, after the rules every document keeps.
+fn limits_json(limits: &Option<Limits>) -> Result<Option<String>, ApiError> {
+    match limits {
+        None => Ok(None),
+        Some(l) => {
+            l.validate().map_err(ApiError::validation)?;
+            serde_json::to_string(l)
+                .map(Some)
+                .map_err(|_| ApiError::validation("invalid `limits`"))
+        }
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/v1/agents/{agent_id}/limits",
+    operation_id = "set_agent_limits",
+    tag = "agents",
+    summary = "Limit what an agent can do",
+    description = "Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.",
+    params(("agent_id" = Uuid, Path, description = "Agent id")),
+    request_body = SetLimits,
+    responses(
+        (status = 200, description = "The agent with its limits", body = Agent),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn set_agent_limits(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(agent_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<SetLimits>,
+) -> Result<Json<Agent>, ApiError> {
+    let stored = limits_json(&input.limits)?;
+    let rules = input.limits.as_ref().map(|l| l.rules.len());
+    let agent = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let people = agent_rights::agent_people(c, agent_id)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                let by_admin: bool =
+                    sql::query_scalar("SELECT limits_by_admin FROM agents WHERE id = $1 FOR UPDATE")
+                        .bind(agent_id)
+                        .fetch_optional(&mut *c)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?;
+                let admin = agent_rights::may_limit(&org, &people, by_admin)?;
+                let row = sql::query(concat!(
+                    "UPDATE agents SET limits = $2::text::jsonb, limits_by_admin = $3, updated_at = now() \
+                     WHERE id = $1 RETURNING ",
+                    agent_cols!()
+                ))
+                .bind(agent_id)
+                .bind(stored)
+                .bind(admin && rules.is_some())
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                if admin && rules.is_some() {
+                    super::agent_approvals::end_own_passes(c, agent_id, &people, org.user).await?;
+                }
+                let agent = agent_from_row(&row)?;
+                audit::append(c, org.org_id, &audit::agent_limited(org.actor(), agent_id, rules))
+                    .await?;
+                Ok::<_, ApiError>(agent)
+            })
+        })
+        .await?;
+    tracing::info!(agent.id = %agent_id, rules = rules.unwrap_or(0), "agent limits set");
+    Ok(Json(agent))
+}
+
+/// What a grant's limits answer: its id and the limits now on it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GrantLimits {
+    pub grant_id: Uuid,
+    pub agent_id: Uuid,
+    #[schema(value_type = Option<Limits>, required = true)]
+    pub limits: Option<Limits>,
+}
+
+#[utoipa::path(
+    put,
+    path = "/v1/agents/{agent_id}/grants/{grant_id}/limits",
+    operation_id = "set_agent_grant_limits",
+    tag = "agents",
+    summary = "Limit what an agent can do with one grant",
+    description = "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. Limits an owner or admin set on a whole environment or project also hold for a key in it that the agent has a grant of its own on, unless an owner or admin set limits on that grant too. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).",
+    params(("agent_id" = Uuid, Path, description = "Agent id"), ("grant_id" = Uuid, Path, description = "Grant id")),
+    request_body = SetLimits,
+    responses(
+        (status = 200, description = "The grant's limits", body = GrantLimits),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn set_grant_limits(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((agent_id, grant_id)): ApiPath<(Uuid, Uuid)>,
+    ApiJson(input): ApiJson<SetLimits>,
+) -> Result<Json<GrantLimits>, ApiError> {
+    let stored = limits_json(&input.limits)?;
+    let rules = input.limits.as_ref().map(|l| l.rules.len());
+    let limits = input.limits;
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let people = agent_rights::agent_people(c, agent_id)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                let by_admin: bool = sql::query_scalar(
+                    "SELECT limits_by_admin FROM agent_grants WHERE id = $1 AND agent_id = $2 FOR UPDATE",
+                )
+                .bind(grant_id)
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                let admin = agent_rights::may_limit(&org, &people, by_admin)?;
+                sql::query(
+                    "UPDATE agent_grants SET limits = $3::text::jsonb, limits_by_admin = $4 \
+                     WHERE id = $1 AND agent_id = $2",
+                )
+                .bind(grant_id)
+                .bind(agent_id)
+                .bind(stored)
+                .bind(admin && rules.is_some())
+                .execute(&mut *c)
+                .await?;
+                if admin && rules.is_some() {
+                    super::agent_approvals::end_own_passes(c, agent_id, &people, org.user).await?;
+                }
+                audit::append(
+                    c,
+                    org.org_id,
+                    &audit::grant_limited(org.actor(), grant_id, agent_id, rules),
+                )
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    tracing::info!(agent.id = %agent_id, grant.id = %grant_id, rules = rules.unwrap_or(0), "grant limits set");
+    Ok(Json(GrantLimits {
+        grant_id,
+        agent_id,
+        limits,
+    }))
 }
 
 #[utoipa::path(
@@ -879,6 +1279,7 @@ pub async fn revoke_grant_as(
 )]
 pub async fn mint_token(
     State(state): State<AppState>,
+    from: crate::caller::Caller,
     SecretJson(input): SecretJson<AgentTokenRequest>,
 ) -> Result<Response, ApiError> {
     let span = tracing::info_span!(
@@ -887,7 +1288,7 @@ pub async fn mint_token(
         org.id = tracing::field::Empty,
         outcome = tracing::field::Empty,
     );
-    let minted = mint(&state, input)
+    let minted = mint(&state, input, from.ip)
         .instrument(span.clone())
         .await
         .inspect_err(|outcome| {
@@ -920,6 +1321,12 @@ pub(super) enum Outcome {
     Held,
     /// The person who connected the agent is no longer a member of the workspace: their agents end with them.
     PersonLeft,
+    /// The MCP client's sign-in reached the workspace's sign-in length ([`super::agent_sign_in`]).
+    SignInEnded,
+    /// The agent passed its absolute end (`agents.expires_at`): nothing renews it.
+    Expired,
+    /// The caller's address is outside the credential's IP allow-list (`agent_credentials.allowed_cidrs`).
+    AddressNotAllowed,
     Database(Kind),
     Internal,
 }
@@ -933,6 +1340,9 @@ impl Outcome {
             Outcome::WrongSecret => "wrong_secret",
             Outcome::Held => "workspace_held",
             Outcome::PersonLeft => "person_not_member",
+            Outcome::SignInEnded => "sign_in_ended",
+            Outcome::Expired => "agent_expired",
+            Outcome::AddressNotAllowed => "address_not_allowed",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -943,7 +1353,13 @@ impl Outcome {
     pub(super) fn refused(self) -> bool {
         matches!(
             self,
-            Outcome::Malformed | Outcome::UnknownAgent | Outcome::WrongSecret | Outcome::PersonLeft
+            Outcome::Malformed
+                | Outcome::UnknownAgent
+                | Outcome::WrongSecret
+                | Outcome::PersonLeft
+                | Outcome::SignInEnded
+                | Outcome::Expired
+                | Outcome::AddressNotAllowed
         )
     }
 
@@ -955,7 +1371,10 @@ impl Outcome {
             Outcome::Malformed
             | Outcome::UnknownAgent
             | Outcome::WrongSecret
-            | Outcome::PersonLeft => ApiError::unauthenticated(),
+            | Outcome::PersonLeft
+            | Outcome::SignInEnded
+            | Outcome::Expired
+            | Outcome::AddressNotAllowed => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -965,8 +1384,12 @@ impl Outcome {
 
 /// Look the agent up in the org its secret names, verify the secret against the stored hash
 /// (an unknown agent costs the same Argon2id work), then sign.
-async fn mint(state: &AppState, input: AgentTokenRequest) -> Result<MintedToken, Outcome> {
-    mint_for(state, input.enrollment_secret).await
+async fn mint(
+    state: &AppState,
+    input: AgentTokenRequest,
+    ip: Option<String>,
+) -> Result<MintedToken, Outcome> {
+    mint_for(state, input.enrollment_secret, ip).await
 }
 
 /// `423 workspace-held` for a token refused because a workspace hold stops agents.
@@ -978,9 +1401,13 @@ pub(super) fn held_error() -> ApiError {
 }
 
 /// [`mint`] for an enrollment secret presented any other way (the OAuth refresh grant).
+///
+/// `ip` is the caller's address as [`crate::caller::Caller`] resolves it, checked against the credential's IP
+/// allow-list when it has one (no address: refused).
 pub(super) async fn mint_for(
     state: &AppState,
     secret: crate::enrollment::EnrollmentInput,
+    ip: Option<String>,
 ) -> Result<MintedToken, Outcome> {
     let signer = state.agent_signer().ok_or(Outcome::NoSigningKey)?;
     let presented = secret.parse().ok_or(Outcome::Malformed)?;
@@ -990,18 +1417,37 @@ pub(super) async fn mint_for(
     span.record("agent.id", tracing::field::display(agent_id));
     span.record("org.id", tracing::field::display(org_id));
 
-    let hash: Option<String> = state
+    // The agent's live enrollment secret or sign-in (agent data model v2, `agent_credentials`).
+    // Ended: past its end, or an MCP client's sign-in idle past the workspace's limit (`orgs.agent_idle_days`).
+    let row: Option<(String, bool, bool, Uuid, bool)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                sql::query_scalar("SELECT enrollment_hash FROM agents WHERE id = $1")
-                    .bind(agent_id)
-                    .fetch_optional(c)
-                    .await
+                sql::query_as(
+                    "SELECT cr.secret_hash, \
+                       coalesce(cr.expires_at <= now(), false) \
+                         OR (cr.kind = 'oauth' AND o.agent_idle_days IS NOT NULL \
+                             AND coalesce(cr.last_used_at, cr.created_at) \
+                                 < now() - make_interval(days => o.agent_idle_days)), \
+                       coalesce(a.expires_at <= now(), false), cr.id, \
+                       coalesce(cardinality(cr.allowed_cidrs), 0) = 0 \
+                         OR coalesce($2::text::inet <<= ANY (cr.allowed_cidrs), false) \
+                     FROM agent_credentials cr JOIN agents a ON a.id = cr.agent_id JOIN orgs o ON o.id = cr.org_id \
+                     WHERE cr.agent_id = $1 AND cr.kind IN ('secret', 'oauth') AND cr.revoked_at IS NULL",
+                )
+                .bind(agent_id)
+                .bind(ip)
+                .fetch_optional(c)
+                .await
             })
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+    let ended = row.as_ref().is_some_and(|(_, ended, _, _, _)| *ended);
+    let expired = row.as_ref().is_some_and(|(_, _, expired, _, _)| *expired);
+    let address_ok = row.as_ref().is_none_or(|(_, _, _, _, ok)| *ok);
+    let credential = row.as_ref().map(|(_, _, _, id, _)| *id);
+    let hash = row.map(|(hash, _, _, _, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1012,6 +1458,17 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified && expired {
+        // Checked only once the secret is proven, like the sign-in length below.
+        return Err(Outcome::Expired);
+    }
+    if verified && ended {
+        // Checked only once the secret is proven, so a guess learns nothing about the agent.
+        return Err(Outcome::SignInEnded);
+    }
+    if verified && !address_ok {
+        return Err(Outcome::AddressNotAllowed);
+    }
     if verified {
         // No token for an agent of a workspace whose holds stop agents.
         let holds = state
@@ -1034,11 +1491,46 @@ pub(super) async fn mint_for(
         if left {
             return Err(Outcome::PersonLeft);
         }
+        // The credential's last use, at most once a minute.
+        if let Some(credential) = credential {
+            state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query(
+                            "UPDATE agent_credentials SET last_used_at = now() WHERE id = $1 \
+                               AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+                        )
+                        .bind(credential)
+                        .execute(c)
+                        .await
+                    })
+                })
+                .await
+                .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+        }
     }
     match (found, verified) {
-        (_, true) => signer
-            .mint(agent_id, org_id, OffsetDateTime::now_utc())
-            .map_err(|_| Outcome::Internal),
+        (_, true) => {
+            let token = signer
+                .mint(agent_id, org_id, OffsetDateTime::now_utc())
+                .map_err(|_| Outcome::Internal)?;
+            // The connection's session: a refresh with the same credential continues it.
+            let (jti, expires_at) = (token.jti, token.expires_at);
+            state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        super::agent_sessions::open_for_token(
+                            c, org_id, agent_id, credential, true, jti, expires_at,
+                        )
+                        .await
+                    })
+                })
+                .await
+                .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
+            Ok(token)
+        }
         (true, false) => Err(Outcome::WrongSecret),
         (false, false) => Err(Outcome::UnknownAgent),
     }

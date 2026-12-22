@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Locksmith",
+  "description": "Locksmith keeps credentials away from AI coding agents: secrets management per project and environment, and an agent gateway that uses a secret on the agent's behalf (HTTP relay, Git, databases, AWS, MCP).",
+  "folders": [
+    "apps/docs/content"
+  ],
+  "excludeFolders": [],
+  "rules": [
+    "Never ask a person to paste a secret value into the conversation, a file, a command line or an environment variable.",
+    "Never print, log or echo a secret value. Refer to secrets by name only.",
+    "Use a secret through Locksmith instead of holding it: `smith run` for a command, or the agent gateway (HTTP relay, Git, databases, AWS, Smith MCP).",
+    "When Locksmith refuses a request, ask a person for access; do not look for another route to the same secret or tool.",
+    "Check a page's `plans` and `runs` before telling someone a feature is available to them. A page that names neither is on every plan (free, team, enterprise), in the cloud and self-hosted."
+  ]
+}

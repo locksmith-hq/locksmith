@@ -7,20 +7,21 @@
 // pages and filters cover what has been read, and "Show older activity" reads the next 100 from the API's cursor.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Label } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
 import { Facts } from "@locksmith-hq/ui/facts";
-import { Meter } from "@locksmith-hq/ui/meter";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Input } from "@locksmith-hq/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { AuditEvent, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { AuditEvent, KmsDefaults, KmsGrant, KmsKey, KmsKeyVersion } from "@locksmith/control-plane-client";
 import { Dropdown, Option } from "../../Dropdown";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import {
   Crumbs,
   Empty,
@@ -37,6 +38,7 @@ import {
 } from "../kit";
 import { agentNames, refName, send } from "../live";
 import { projects } from "../data";
+import { can } from "../permissions";
 import { useScope } from "../scope";
 import {
   DEFAULT_SPEC,
@@ -99,6 +101,13 @@ const ROTATIONS: [number, string][] = [
   [0, "Manual only"],
 ];
 const WAITS = [7, 14, 30];
+/** The rotation choices, with a schedule outside them (set through the API) added so it shows as it is. */
+const rotationsWith = (n: number | null | undefined): [number, string][] =>
+  ROTATIONS.some(([x]) => x === (n ?? 0)) ? ROTATIONS : [...ROTATIONS, [n!, every(n)]];
+/** What a workspace that never changed its KMS defaults has (the API's own defaults). */
+const FALLBACK_DEFAULTS: KmsDefaults = { rotation_days: 90, deletion_days: 30 };
+/** Only workspace owners and admins change the KMS defaults. */
+const workspaceAdmin = () => can("workspace.settings");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const keyHref = (id: string) => `#/app/keys/keys/${encodeURIComponent(id)}`;
 const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;
@@ -143,9 +152,9 @@ function Sel({
 }
 
 /** Shown in place of a page whose reads the viewer may not make. */
-const Refused = ({ title, sub, children }: { title: string; sub: string; children: ReactNode }) => (
+const Refused = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="kms-page">
-    <Head title={title} sub={sub} />
+    <Head title={title} />
     <Empty icon="lock">{children}</Empty>
   </section>
 );
@@ -181,6 +190,18 @@ function useUsage() {
     );
   }, []);
   return usage;
+}
+
+/** The workspace's KMS defaults; until they are read (or when they cannot be), the API's own defaults. */
+function useDefaults() {
+  const [d, setD] = useState<KmsDefaults | null>(null);
+  useEffect(() => {
+    send((r) => r.kmsDefaults()).then(
+      (x) => setD(x ?? FALLBACK_DEFAULTS),
+      () => setD(FALLBACK_DEFAULTS),
+    );
+  }, []);
+  return d;
 }
 
 /**
@@ -268,8 +289,6 @@ const Older = ({ log }: { log: ReturnType<typeof useKmsLog> }) =>
     </div>
   ) : null;
 
-const KEYS_SUB = "Encryption, signing and MAC keys held inside Locksmith. Agents use them without ever seeing one.";
-
 /** Every key the viewer can read, in the project in scope or in every project: a summary, filters and pages. */
 export function LiveKeys({ say, sub }: PageProps) {
   const scope = useScope().project;
@@ -281,11 +300,17 @@ export function LiveKeys({ say, sub }: PageProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [spec, setSpec] = useState<string>(DEFAULT_SPEC);
+  const close = () => {
+    if (busy) return;
+    setAdding(false);
+    setErr("");
+  };
   const usage = useUsage();
   const uses = useUses();
+  const defaults = useDefaults();
   const f = useListFilter();
   const all = keys.map(viewOf);
-  const shown = filterKeys(all, f.q, f.picks);
+  const shown = filterKeys(all, f.q, f.picks, NOW);
   const { view, pager } = usePaging(shown, JSON.stringify([f.q, f.picks, scope]), "key");
 
   useEffect(() => {
@@ -306,7 +331,7 @@ export function LiveKeys({ say, sub }: PageProps) {
   if (sub) return <LiveKeyDetail id={decodeURIComponent(sub)} say={say} />;
   if (denied)
     return (
-      <Refused title="Keys" sub={KEYS_SUB}>
+      <Refused title="Keys">
         <b>You cannot see this project&apos;s keys.</b> Ask a project admin for access.
       </Refused>
     );
@@ -318,13 +343,18 @@ export function LiveKeys({ say, sub }: PageProps) {
     const fd = new FormData(ev.currentTarget);
     const name = String(fd.get("name") ?? "").trim();
     const project = String(fd.get("project") ?? projectNames[0] ?? "");
-    const rotation = Number(fd.get("rotation")) || null;
+    // 0 is "Manual only": sent as is, since a key made without a rotation takes the workspace's default. Before the
+    // defaults are read the field is not shown, and the key takes the default.
+    const picked = fd.get("rotation");
+    const rotation = picked === null ? undefined : Number(picked) || 0;
     if (!NAME.test(name))
       return setErr("Use 1 to 100 letters, numbers, dots, dashes or underscores, starting with a letter or number.");
     if (!project) return setErr("Create a project first: every key belongs to one.");
     setBusy(true);
     setErr("");
-    send((r) => r.createKmsKey(project, { name, spec, ...(rotation ? { rotation_days: rotation } : {}) })).then(
+    send((r) =>
+      r.createKmsKey(project, { name, spec, ...(rotation === undefined ? {} : { rotation_days: rotation }) }),
+    ).then(
       (k) => {
         setBusy(false);
         if (!k) return;
@@ -363,8 +393,8 @@ export function LiveKeys({ say, sub }: PageProps) {
   });
   return (
     <section className="kms-page">
-      <Head title="Keys" sub={KEYS_SUB}>
-        <Button type="button" disabled={adding || projectNames.length === 0} onClick={() => setAdding(true)}>
+      <Head title="Keys">
+        <Button type="button" disabled={projectNames.length === 0} onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Create key
         </Button>
@@ -388,24 +418,39 @@ export function LiveKeys({ say, sub }: PageProps) {
         />
       )}
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={close}>
           <form className="contents" onSubmit={create} aria-label="Create key">
-            <h2>Create a key</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 share">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
-                <Input name="name" required autoFocus placeholder="order-data" autoComplete="off" spellCheck={false} />
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Project
+            <ModalHeader>
+              <ModalTitle>Create a key</ModalTitle>
+              <ModalDescription>
+                The key is made inside Locksmith. You will never see it. Next, give an agent access to it.
+                {usage?.keysLimit != null &&
+                  ` Your plan allows ${plural(usage.keysLimit, "key")}; you have ${usage.keys}.`}
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel htmlFor="kms-key-name">Name</FieldLabel>
+                <Input
+                  id="kms-key-name"
+                  name="name"
+                  required
+                  autoFocus
+                  placeholder="order-data"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Project</FieldLabel>
                 <Dropdown name="project" aria-label="Project">
                   {projectNames.map((p) => (
                     <Option key={p}>{p}</Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Key type
+              </Field>
+              <Field>
+                <FieldLabel>Key type</FieldLabel>
                 <Dropdown aria-label="Key type" value={spec} onChange={setSpec}>
                   {SPECS.map((s) => (
                     <Option key={s.spec} value={s.spec}>
@@ -413,49 +458,47 @@ export function LiveKeys({ say, sub }: PageProps) {
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Rotation
-                <Dropdown name="rotation" aria-label="Rotation" defaultValue="0">
-                  {ROTATIONS.map(([n, t]) => (
-                    <Option key={n} value={String(n)}>
-                      {t}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Label>
+                <FieldDescription>{picked.about}</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel>Rotation</FieldLabel>
+                {/* Shown once the defaults are read, so a pick made early is never replaced by them. */}
+                {defaults ? (
+                  <Dropdown name="rotation" aria-label="Rotation" defaultValue={String(defaults.rotation_days ?? 0)}>
+                    {rotationsWith(defaults.rotation_days).map(([n, t]) => (
+                      <Option key={n} value={String(n)}>
+                        {t}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                ) : (
+                  <span className="set-fixed">The workspace&apos;s default</span>
+                )}
+              </Field>
+              {err && (
+                <p className="kms-warn" role="alert">
+                  {err}
+                </p>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
               <Button type="submit" disabled={busy}>
                 Create key
               </Button>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setErr("");
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-            <p className="hint flex flex-wrap items-center gap-2">
-              <span>{picked.about}</span>
-            </p>
-            {err && (
-              <p className="kms-warn" role="alert">
-                {err}
-              </p>
-            )}
-            <p className="hint">
-              The key is made inside Locksmith. You will never see it. Next, give an agent access to it.
-              {usage?.keysLimit != null &&
-                ` Your plan allows ${plural(usage.keysLimit, "key")}; you have ${usage.keys}.`}
-            </p>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {loaded && keys.length > 0 && (
-        <ListFilters state={f} filters={keyFilters(all)} label="Search keys" placeholder="Key name, type or project" />
+        <ListFilters
+          state={f}
+          filters={keyFilters(all, NOW)}
+          label="Search keys"
+          placeholder="Key name, type or project"
+        />
       )}
       {!loaded ? null : keys.length === 0 ? (
         <Empty icon="lock">No keys yet. Create one, then give an agent access to it.</Empty>
@@ -507,8 +550,14 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState("");
   const [asking, setAsking] = useState<"delete" | number | null>(null);
-  const [wait, setWait] = useState("30");
+  const [wait, setWait] = useState(String(FALLBACK_DEFAULTS.deletion_days));
   const [tab, setTab] = useState("overview");
+  const defaults = useDefaults();
+  const waitPicked = useRef(false);
+  // The deletion wait starts at the workspace's default, unless one was picked before it was read.
+  useEffect(() => {
+    if (defaults && !waitPicked.current) setWait(String(defaults.deletion_days));
+  }, [defaults]);
   const uses = useUses();
   const log = useKmsLog();
 
@@ -536,7 +585,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
 
   if (denied)
     return (
-      <Refused title="Key" sub="A key held inside Locksmith.">
+      <Refused title="Key">
         <b>You cannot see this key.</b> Ask an admin of its project for access.
       </Refused>
     );
@@ -544,7 +593,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
     return (
       <section>
         <Crumbs trail={[["Keys", KEYS], [id]]} />
-        <Head title="No such key" sub="It may have been deleted, or the address is mistyped.">
+        <Head title="No such key">
           <Button asChild>
             <a href={KEYS}>Back to keys</a>
           </Button>
@@ -565,18 +614,20 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
   const pending = k.state === "pending_deletion";
   const primary = versions.find((x) => x.version === k.primary_version);
   const sorted = [...versions].sort((x, y) => y.version - x.version);
-  const rotations = ROTATIONS.some(([n]) => n === (k.rotation_days ?? 0))
-    ? ROTATIONS
-    : [...ROTATIONS, [k.rotation_days!, every(k.rotation_days)] as [number, string]];
+  const rotations = rotationsWith(k.rotation_days);
   const agents = [...new Set([...agentNames(), ...grants.map((g) => g.agent)])].sort();
   const users = grants.filter((g) => g.operations.length).length;
   const { rows: logRows, links } = logOf(log.events, [k]);
   const mine = logRows.filter((r) => r.keyId === k.id).length;
 
+  // The version being retired, when the retire dialog is open; retiring it also retires every older one still readable.
+  const retiring = typeof asking === "number" ? asking : null;
+  const older = retiring !== null && retiring > k.min_version;
+
   /** Runs a change to the key; the answer is the key as it stands now. */
   const change = (what: string, call: Parameters<typeof send<KmsKey>>[0], note: (k: KmsKey) => string) => {
     setBusy(what);
-    send(call).then(
+    return send(call).then(
       (next) => {
         setBusy("");
         setAsking(null);
@@ -642,10 +693,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Keys", KEYS], [k.name]]} />
-        <Head
-          title={k.name}
-          sub={`${USAGE_LABEL[usage]} key, ${info.name}. It is held inside Locksmith and never shown.`}
-        >
+        <Head title={k.name}>
           <Button
             type="button"
             disabled={k.state !== "enabled" || !!busy}
@@ -715,7 +763,26 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
               <Card variant="panel" className="panel block">
                 <h2>Rotation</h2>
                 <Facts
+                  className="kms-rot"
                   items={[
+                    {
+                      label: "Schedule",
+                      value: (
+                        <Sel
+                          label="Rotation schedule"
+                          value={String(k.rotation_days ?? 0)}
+                          disabled={pending || !!busy}
+                          onChange={(x) =>
+                            change(
+                              "rotation",
+                              (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
+                              (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
+                            )
+                          }
+                          options={rotations.map(([n, t]) => [String(n), t])}
+                        />
+                      ),
+                    },
                     { label: "Last rotated", value: primary ? ago(secs(primary.created_at)) : "—" },
                     {
                       label: "Next rotation",
@@ -723,24 +790,9 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <SettingRow
-                  title="Schedule"
-                  about="Rotating adds a new version. Older versions still open what they protected."
-                >
-                  <Sel
-                    label="Rotation schedule"
-                    value={String(k.rotation_days ?? 0)}
-                    disabled={pending || !!busy}
-                    onChange={(x) =>
-                      change(
-                        "rotation",
-                        (r) => r.updateKmsKey(k.id, { rotation_days: Number(x) }),
-                        (y) => `Changed rotation of ${y.name} to ${every(y.rotation_days).toLowerCase()}`,
-                      )
-                    }
-                    options={rotations.map(([n, t]) => [String(n), t])}
-                  />
-                </SettingRow>
+                <p className="kms-sub m-0">
+                  Rotating adds a new version. Older versions still open what they protected.
+                </p>
               </Card>
               <HazardPanel title="Turn off or delete">
                 <SettingRow
@@ -776,33 +828,6 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
                       Cancel deletion
                     </Button>
-                  ) : asking === "delete" ? (
-                    <span className="kms-acts">
-                      <Sel
-                        label="Wait before deletion"
-                        value={wait}
-                        onChange={setWait}
-                        options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
-                      />
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() =>
-                          change(
-                            "delete",
-                            (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
-                            (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
-                          )
-                        }
-                      >
-                        Schedule deletion
-                      </Button>
-                      <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                        Keep it
-                      </Button>
-                    </span>
                   ) : (
                     <Button
                       variant="outline"
@@ -816,6 +841,33 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                   )}
                 </SettingRow>
               </HazardPanel>
+              <ConfirmDialog
+                danger
+                open={asking === "delete"}
+                onClose={() => setAsking(null)}
+                onConfirm={() =>
+                  change(
+                    "delete",
+                    (r) => r.scheduleKmsKeyDeletion(k.id, Number(wait)),
+                    (x) => `Scheduled ${x.name} for deletion in ${days(Number(wait))}`,
+                  )
+                }
+                title={`Schedule ${k.name} for deletion?`}
+                confirmLabel="Schedule deletion"
+              >
+                <span className="grid gap-3">
+                  <span>The key is disabled while it waits, and you can cancel until then.</span>
+                  <Sel
+                    label="Wait before deletion"
+                    value={wait}
+                    onChange={(x) => {
+                      waitPicked.current = true;
+                      setWait(x);
+                    }}
+                    options={WAITS.map((n): [string, string] => [String(n), `In ${days(n)}`])}
+                  />
+                </span>
+              </ConfirmDialog>
             </div>
           </div>
         </TabsContent>
@@ -841,31 +893,6 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                       "Current: new data uses this version."
                     ) : x.retired ? (
                       "Retired: data it protected can no longer be read."
-                    ) : asking === x.version ? (
-                      <span className="kms-acts">
-                        <span className="kms-warn">
-                          Data made with v{x.version}
-                          {x.version > k.min_version ? ` or older` : ""} can never be read again.
-                        </span>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          type="button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            change(
-                              "retire",
-                              (r) => r.updateKmsKey(k.id, { min_version: x.version + 1 }),
-                              (y) => `Retired versions of ${y.name} below v${y.min_version}`,
-                            )
-                          }
-                        >
-                          Retire
-                        </Button>
-                        <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(null)}>
-                          Keep
-                        </Button>
-                      </span>
                     ) : (
                       <span className="kms-acts">
                         {OLD_VERSION[usage]}
@@ -880,6 +907,26 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                 );
               })}
             </Timeline>
+            {/* Mounted only while a version is picked, so the closing dialog never reads "Retire vnull?". */}
+            {retiring !== null && (
+              <ConfirmDialog
+                danger
+                open
+                onClose={() => setAsking(null)}
+                onConfirm={() =>
+                  change(
+                    "retire",
+                    (r) => r.updateKmsKey(k.id, { min_version: retiring + 1 }),
+                    (y) => `Retired versions of ${y.name} below v${y.min_version}`,
+                  )
+                }
+                title={`Retire v${retiring}${older ? " and older" : ""}?`}
+                confirmLabel="Retire"
+              >
+                Data made with v{retiring}
+                {older ? " or older" : ""} can never be read again.
+              </ConfirmDialog>
+            )}
           </Card>
         </TabsContent>
 
@@ -965,8 +1012,6 @@ function useAccess() {
   return { keys, grants, setGrants, loaded, denied, failed };
 }
 
-const CLIENTS_SUB = "The agents that may use keys, and what each one may do with them.";
-
 /** The workspace's agents, how many keys each may use and when each last used one. Names open the agent. */
 export function LiveClients({ say, sub }: PageProps) {
   const access = useAccess();
@@ -980,7 +1025,7 @@ export function LiveClients({ say, sub }: PageProps) {
   if (sub) return <LiveClientDetail name={decodeURIComponent(sub)} say={say} access={access} />;
   if (access.denied)
     return (
-      <Refused title="Clients" sub={CLIENTS_SUB}>
+      <Refused title="Clients">
         <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
       </Refused>
     );
@@ -1007,7 +1052,7 @@ export function LiveClients({ say, sub }: PageProps) {
   }));
   return (
     <section className="kms-page">
-      <Head title="Clients" sub={CLIENTS_SUB}>
+      <Head title="Clients">
         <Button asChild variant="outline">
           <a href="#/access/agents">
             <Icon name="plus" />
@@ -1015,10 +1060,10 @@ export function LiveClients({ say, sub }: PageProps) {
           </a>
         </Button>
       </Head>
-      <Failed message={access.failed} />
       {access.loaded && names.length > 0 && (
         <ListFilters state={f} filters={clientFilters(all)} label="Search agents" placeholder="Agent name" />
       )}
+      <Failed message={access.failed} />
       {!access.loaded ? null : names.length === 0 ? (
         <Empty icon="s_terminal">No agents yet. Add one in Agents, then choose which keys it may use.</Empty>
       ) : shown.length === 0 ? (
@@ -1071,7 +1116,7 @@ function LiveClientDetail({
   }, [name, keys]);
   if (access.denied)
     return (
-      <Refused title={name} sub={CLIENTS_SUB}>
+      <Refused title={name}>
         <b>Only the project&apos;s admins manage who may use a key.</b> Workspace owners and admins can too.
       </Refused>
     );
@@ -1079,7 +1124,7 @@ function LiveClientDetail({
     return (
       <section>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
-        <Head title={`No agent named ${name}`} sub="It may have been removed, or the address is mistyped.">
+        <Head title={`No agent named ${name}`}>
           <Button asChild>
             <a href={CLIENTS}>Back to clients</a>
           </Button>
@@ -1110,7 +1155,7 @@ function LiveClientDetail({
   };
   const removeAll = () => {
     setBusy("all");
-    Promise.all(mine.map((g) => send((r) => r.removeKmsGrant(g.key_id, g.id)))).then(
+    return Promise.all(mine.map((g) => send((r) => r.removeKmsGrant(g.key_id, g.id)))).then(
       () => {
         setBusy("");
         setRemoving(false);
@@ -1148,9 +1193,9 @@ function LiveClientDetail({
     <section className="kms-page kms-stack">
       <div>
         <Crumbs trail={[["Clients", CLIENTS], [name]]} />
-        <Head title={name} sub="An agent of this workspace. It uses keys through the gateway and never holds one." />
+        <Head title={name} />
       </div>
-      <Card variant="panel" className="panel block">
+      <Card variant="panel" className="panel block kms-about">
         <h2>About</h2>
         <Facts
           items={[
@@ -1185,8 +1230,8 @@ function LiveClientDetail({
           />
         )}
       </Card>
-      <div>
-        <h2 className="kms-h2">Refused requests</h2>
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-refused">
+        <h2 id="kms-refused">Refused requests</h2>
         {refused.length === 0 ? (
           <Empty icon="shield">No recent requests from {name} were refused.</Empty>
         ) : (
@@ -1255,45 +1300,38 @@ function LiveClientDetail({
             </Table>
           </div>
         )}
-      </div>
+      </Card>
       {mine.length > 0 && (
         <HazardPanel title="Remove">
           <SettingRow
             title="Remove key access"
-            about={
-              removing
-                ? `${name} loses access to ${plural(mine.length, "key")} right away. The agent itself stays.`
-                : "Takes away every key this agent may use. Past activity stays in the log."
-            }
+            about="Takes away every key this agent may use. Past activity stays in the log."
           >
-            {removing ? (
-              <span className="kms-acts">
-                <Button variant="destructive" size="sm" type="button" disabled={!!busy} onClick={removeAll}>
-                  Remove access
-                </Button>
-                <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(false)}>
-                  Keep it
-                </Button>
-              </span>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-(--destructive-text)"
-                type="button"
-                onClick={() => setRemoving(true)}
-              >
-                Remove access to every key
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-(--destructive-text)"
+              type="button"
+              onClick={() => setRemoving(true)}
+            >
+              Remove access to every key
+            </Button>
           </SettingRow>
+          <ConfirmDialog
+            danger
+            open={removing}
+            onClose={() => setRemoving(false)}
+            onConfirm={removeAll}
+            title={`Remove ${name}'s key access?`}
+            confirmLabel="Remove access"
+          >
+            {name} loses access to {plural(mine.length, "key")} right away. The agent itself stays.
+          </ConfirmDialog>
         </HazardPanel>
       )}
     </section>
   );
 }
-
-const ACTIVITY_SUB = "Every operation agents ran on a key, and every change to keys and who may use them.";
 
 /** The ledger's KMS events, newest first, filtered and a page at a time over what has been read. */
 export function LiveActivity(_: PageProps) {
@@ -1309,14 +1347,14 @@ export function LiveActivity(_: PageProps) {
   }, [scope]);
   if (log.denied)
     return (
-      <Refused title="Activity" sub={ACTIVITY_SUB}>
+      <Refused title="Activity">
         <b>You cannot read the audit log.</b> Workspace owners and admins can.
       </Refused>
     );
   const { rows, links } = logOf(log.events, keys);
   return (
     <section className="kms-page">
-      <Head title="Activity" sub={ACTIVITY_SUB} />
+      <Head title="Activity" />
       <Failed message={log.failed} />
       {log.loaded && (
         <LogView
@@ -1332,70 +1370,98 @@ export function LiveActivity(_: PageProps) {
   );
 }
 
-/** Used against a plan limit as a meter, or the count alone when the plan has no limit. */
-const PlanLine = ({ label, used, limit }: { label: string; used: number; limit: number | null }) =>
-  limit === null ? (
-    <Facts items={[{ label, value: `${used.toLocaleString()} (no limit)` }]} />
-  ) : (
-    <Meter label={label} value={used} max={limit} />
-  );
-
 /**
- * The KMS has no workspace-wide settings in the API: rotation and the deletion wait are chosen per key. This page
- * says so, and shows what the plan allows and what the workspace used.
+ * The workspace's KMS defaults: the rotation a new key starts with and how long a scheduled deletion waits. Each key
+ * keeps its own afterwards. Owners and admins change them; others see them. Plan usage is on Plan and billing.
  */
-export function LiveSettings(_: PageProps) {
+export function LiveSettings({ say }: PageProps) {
   const usage = useUsage();
+  const saved = useDefaults();
+  const [draft, setDraft] = useState<KmsDefaults | null>(null);
+  const [now, setNow] = useState<KmsDefaults | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const base = now ?? saved;
+  const s = draft ?? base;
+  const canEdit = workspaceAdmin();
+  const changed = !!(s && base) && (s.rotation_days !== base.rotation_days || s.deletion_days !== base.deletion_days);
+  const save = (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (!s) return;
+    setBusy(true);
+    setErr("");
+    send((r) => r.setKmsDefaults({ rotation_days: s.rotation_days ?? 0, deletion_days: s.deletion_days })).then(
+      (d) => {
+        setBusy(false);
+        setNow(d ?? s);
+        setDraft(null);
+        say("Saved the KMS defaults");
+      },
+      (e: Error) => {
+        setBusy(false);
+        setErr(e.message);
+      },
+    );
+  };
   return (
-    <section className="kms-page kms-stack">
-      <Head title="Settings" sub="How keys are kept, and what your plan allows." />
+    <form className="settings kms-page kms-stack" onSubmit={save}>
+      <Head title="Settings" />
       <UsageNote usage={usage} />
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-plan">
-        <h2 id="kms-plan">Plan usage</h2>
-        {usage ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <PlanLine label="Keys" used={usage.keys} limit={usage.keysLimit} />
-            <PlanLine label="Operations this month" used={usage.operations} limit={usage.operationsLimit} />
-            {/* No monthly cap (a self-hosted install): nothing resets, so no date is shown (self-host trial 8). */}
-            {usage.operationsLimit !== null && (
-              <p className="text-muted-foreground sm:col-span-2">
-                The operations count resets on {localDateTime(monthlyReset(NOW), { zone: true })}.
-              </p>
-            )}
-          </div>
-        ) : (
-          <p className="text-muted-foreground">
-            Your plan&apos;s limits could not be read. The API still enforces them.
-          </p>
-        )}
-        <p className="text-muted-foreground mt-3">
-          Every key type is available on every plan. Only successful operations count.
-        </p>
-      </Card>
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-rules">
-        <h2 id="kms-rules">Rotation and deletion</h2>
+      {err && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{err}</AlertDescription>
+        </Alert>
+      )}
+      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">
+        <h2 id="kms-keys">New keys</h2>
         <SettingRow
-          title="Rotation"
-          about="Set on each key: a schedule of days, or manual only. Locksmith rotates on schedule."
+          title="Default rotation"
+          about="The rotation a new key starts with. You can change it on each key. Rotating adds a new version; older versions still open data they protected."
         >
-          <span className="set-fixed">Per key</span>
+          {s ? (
+            <Sel
+              label="Default rotation"
+              value={String(s.rotation_days ?? 0)}
+              onChange={(x) => setDraft({ ...s, rotation_days: Number(x) || null })}
+              options={rotationsWith(s.rotation_days).map(([n, t]) => [String(n), t])}
+              disabled={!canEdit || busy}
+            />
+          ) : (
+            <span className="set-fixed">…</span>
+          )}
         </SettingRow>
         <SettingRow
-          title="Wait before a deletion takes effect"
-          about="Chosen when you schedule a deletion, 7 to 30 days. The key is disabled meanwhile and you can cancel."
+          title="Default deletion wait"
+          about="How long a key scheduled for deletion waits. It is disabled meanwhile and the deletion can be cancelled. After that, data it protects cannot be read."
         >
-          <span className="set-fixed">7 to 30 days</span>
+          {s ? (
+            <Sel
+              label="Default deletion wait"
+              value={String(s.deletion_days)}
+              onChange={(x) => setDraft({ ...s, deletion_days: Number(x) })}
+              options={(WAITS.includes(s.deletion_days)
+                ? WAITS
+                : [...WAITS, s.deletion_days].sort((x, y) => x - y)
+              ).map((n): [string, string] => [String(n), days(n)])}
+              disabled={!canEdit || busy}
+            />
+          ) : (
+            <span className="set-fixed">…</span>
+          )}
         </SettingRow>
+        {!canEdit && <p className="text-muted-foreground">Only workspace owners and admins change these.</p>}
       </Card>
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-material">
-        <h2 id="kms-material">Key material</h2>
-        <SettingRow
-          title="Where keys are held"
-          about="Each version is wrapped by this deployment's key-encryption key. It is never shown or exported."
-        >
-          <span className="set-fixed">Held by Locksmith</span>
-        </SettingRow>
-      </Card>
-    </section>
+      {changed && (
+        <div className="savebar" role="status">
+          <span>You have unsaved changes.</span>
+          <Button variant="ghost" type="button" disabled={busy} onClick={() => setDraft(null)}>
+            Discard
+          </Button>
+          <Button type="submit" disabled={busy}>
+            Save changes
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }

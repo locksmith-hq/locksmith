@@ -10,71 +10,65 @@ import { FEATURES, offersUpgrade, type PlanId } from "./plans";
 // Sample data: the console is not connected to a payment provider.
 const CARD = { brand: "Visa", last4: "4242", expires: "08/2028", email: "billing@acme.example" };
 
-export function PlanAndBilling({
-  name,
-  plan,
-}: {
-  ws: number;
-  name: string;
-  plan: PlanId;
-  setPlan: (p: PlanId) => void;
-}) {
+export function PlanAndBilling({ plan }: { ws: number; name: string; plan: PlanId; setPlan: (p: PlanId) => void }) {
   // A real workspace has no payment method until billing is connected; the sample card is for sample data only.
   const paying = plan !== "Free" && !seed.live.on;
   const adds = Object.values(FEATURES).filter((f) => f.plan === plan);
   return (
     <section>
-      <Head title="Plan and billing" sub={`The plan ${name} is on, and how it pays.`} />
-      <Card variant="panel" className="panel block">
-        <h2>
-          Current plan <Badge>{plan}</Badge>
-        </h2>
-        {adds.length > 0 ? (
-          <>
-            <p className="text-muted-foreground">What {plan} adds to Free:</p>
-            <ul className="m-0 mb-2.5 p-0 list-none">
-              {adds.map((f) => (
-                <li
-                  key={f.title}
-                  className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0"
-                >
-                  {f.title}
-                </li>
-              ))}
+      <Head title="Plan and billing" />
+      <div className="grid gap-4">
+        <Card variant="panel" className="panel block">
+          <h2>
+            Current plan <Badge>{plan}</Badge>
+          </h2>
+          {adds.length > 0 ? (
+            <>
+              <p className="text-muted-foreground">What {plan} adds to Free:</p>
+              <ul className="m-0 mb-2.5 max-w-xl p-0 list-none">
+                {adds.map((f) => (
+                  <li
+                    key={f.title}
+                    className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0"
+                  >
+                    {f.title}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="text-muted-foreground">Everything in the open product, with no limits on what you keep.</p>
+          )}
+          {plan !== "Enterprise" && offersUpgrade() && (
+            <Button asChild className="mt-3">
+              <a href="#/upgrade">Upgrade</a>
+            </Button>
+          )}
+        </Card>
+        <Card variant="panel" className="panel block">
+          <h2>Payment method</h2>
+          {paying ? (
+            <ul className="m-0 mb-2.5 max-w-xl p-0 list-none">
+              <li className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0">
+                <span>
+                  {CARD.brand} ending {CARD.last4}
+                </span>
+                <span className="text-muted-foreground">Expires {CARD.expires}</span>
+              </li>
+              <li className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0">
+                <span className="text-muted-foreground">Invoices go to</span>
+                <span>{CARD.email}</span>
+              </li>
             </ul>
-          </>
-        ) : (
-          <p className="text-muted-foreground">Everything in the open product, with no limits on what you keep.</p>
-        )}
-        {plan !== "Enterprise" && offersUpgrade() && (
-          <Button asChild style={{ marginTop: 12 }}>
-            <a href="#/upgrade">Upgrade</a>
-          </Button>
-        )}
-      </Card>
-      <Card variant="panel" className="panel block">
-        <h2>Payment method</h2>
-        {paying ? (
-          <ul className="m-0 mb-2.5 p-0 list-none">
-            <li className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0">
-              <span>
-                {CARD.brand} ending {CARD.last4}
-              </span>
-              <span className="text-muted-foreground">Expires {CARD.expires}</span>
-            </li>
-            <li className="flex min-h-[34px] items-center gap-2.5 border-t border-border first:border-t-0">
-              <span>Invoices go to</span>
-              <span className="text-muted-foreground">{CARD.email}</span>
-            </li>
-          </ul>
-        ) : (
-          <p className="text-muted-foreground">
-            {seed.live.on
-              ? "No payment method. Billing is not connected yet."
-              : "No payment method. You add one when you upgrade."}
-          </p>
-        )}
-      </Card>
+          ) : (
+            <p className="text-muted-foreground">
+              {seed.live.on
+                ? "No payment method. Billing is not connected yet."
+                : "No payment method. You add one when you upgrade."}
+            </p>
+          )}
+        </Card>
+      </div>
     </section>
   );
 }

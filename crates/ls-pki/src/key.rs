@@ -194,7 +194,7 @@ impl KeySeed {
 /// Fresh random bytes from the OS.
 pub(crate) fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>, Error> {
     let mut b = Zeroizing::new([0u8; N]);
-    getrandom::getrandom(b.as_mut()).map_err(|_| Error::Rng)?;
+    getrandom::fill(b.as_mut()).map_err(|_| Error::Rng)?;
     Ok(b)
 }
 

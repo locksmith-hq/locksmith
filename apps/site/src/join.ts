@@ -10,7 +10,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const validEmail = (email: string) => email.length <= 254 && EMAIL.test(email);
 
 export const MESSAGES: Record<Exclude<JoinResult, "joined" | "check">, string> = {
-  invalid: "Enter an email address, such as you@example.com.",
+  invalid: "Check the email address. It should look like you@company.com.",
   closed: "The waiting list is not connected on this copy of the site, so nothing was saved.",
   busy: "Too many tries from here. Wait a minute, then join again.",
   failed: "The waiting list did not answer, so nothing was saved. Try again in a moment.",
@@ -33,6 +33,8 @@ export async function join(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: address, source: "site" }),
+      // A list that never answers must not leave the form spinning.
+      signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {
       const body = (await res.json().catch(() => ({}))) as { confirm?: unknown };

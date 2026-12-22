@@ -9,7 +9,8 @@
         "dist/**"
       ],
       "env": [
-        "VITE_*"
+        "VITE_*",
+        "SENTRY_SOURCEMAPS"
       ]
     },
     "lint": {

@@ -23,6 +23,7 @@ use super::{PageParams, Paged, created, one, utc, validate_name};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole, Person};
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind;
@@ -99,16 +100,21 @@ pub async fn create(
     }
     validate_name(&input.name)?;
     let id = Uuid::now_v7();
+    let max_owned = state.max_owned_workspaces();
     let org = state
         .db()
         .with_org(id, move |c| {
             Box::pin(async move {
+                if let (Some(owner), Some(max)) = (owner, max_owned) {
+                    refuse_past_owned_cap(c, owner, max).await?;
+                }
                 let row = sql::query(concat!(
-                    "INSERT INTO orgs (id, name) VALUES ($1, $2) RETURNING ",
+                    "INSERT INTO orgs (id, name, created_by) VALUES ($1, $2, $3) RETURNING ",
                     cols!()
                 ))
                 .bind(id)
                 .bind(input.name)
+                .bind(owner)
                 .fetch_one(&mut *c)
                 .await?;
                 if let Some(owner) = owner {
@@ -128,14 +134,57 @@ pub async fn create(
     Ok(created(format!("/v1/orgs/{}", org.id), org))
 }
 
+/// `403 plan-limit` when `owner` already owns `max` workspaces they created that are not deleted, the first one made
+/// at sign-up included (`LOCKSMITH_MAX_OWNED_WORKSPACES`, decision WA-3). A workspace they joined by invite never
+/// counts, even once they own it, and neither does one they created and handed over. Concurrent creates by one person
+/// wait on a per-person lock, so the cap holds.
+async fn refuse_past_owned_cap(
+    c: &mut sql::PgConnection,
+    owner: Uuid,
+    max: u32,
+) -> Result<(), ApiError> {
+    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("owned-workspaces:{owner}"))
+        .execute(&mut *c)
+        .await?;
+    if created_count(c, owner).await? >= i64::from(max) {
+        return Err(ApiError::new(
+            crate::problem::Kind::PlanLimit,
+            format!(
+                "a user can create at most {max} workspaces; joining one by invite does not count"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// How many workspaces `user` created and still owns, not deleted: what [`refuse_past_owned_cap`] counts.
+/// `app.login_user` shows the user's own memberships, and the workspaces they name, for the count, and is cleared
+/// again.
+pub(crate) async fn created_count(c: &mut sql::PgConnection, user: Uuid) -> sql::Result<i64> {
+    sql::query("SELECT set_config('app.login_user', $1, true)")
+        .bind(user.to_string())
+        .execute(&mut *c)
+        .await?;
+    let created: i64 = sql::query_scalar(
+        "SELECT count(*) FROM memberships m JOIN orgs o ON o.id = m.org_id \
+         WHERE m.user_id = $1 AND m.role = 'owner' AND o.created_by = $1 AND o.deleted_at IS NULL",
+    )
+    .bind(user)
+    .fetch_one(&mut *c)
+    .await?;
+    sql::query("SELECT set_config('app.login_user', '', true)")
+        .execute(&mut *c)
+        .await?;
+    Ok(created)
+}
+
 /// One org of `GET /v1/orgs`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OrgListItem {
     /// The org's public id: the value of `X-Locksmith-Org` that selects it.
     pub id: String,
     pub name: String,
-    /// The caller's own default org.
-    pub personal: bool,
     /// The caller's role in it.
     pub role: OrgRole,
 }
@@ -159,10 +208,17 @@ pub struct OrgListItem {
 )]
 pub async fn list(
     State(state): State<AppState>,
-    org: OrgBinding,
+    org: Result<OrgBinding, ApiError>,
     ApiQuery(page): ApiQuery<PageParams>,
 ) -> Result<Json<Paged<OrgListItem>>, ApiError> {
     let page = page.resolve()?;
+    // A user in no workspace yet (decision WA-2) is in none: an empty list, so a console offers to create one.
+    let org = match org {
+        Err(e) if e.kind == crate::problem::Kind::NoWorkspace => {
+            return Ok(Json(Paged::keyed(Vec::new(), page)));
+        }
+        other => other?,
+    };
     let org_id = org.org_id;
     let user = org.user;
     // A self-hosted install lists its workspace alone (the request is always bound to it).
@@ -173,7 +229,7 @@ pub async fn list(
             Box::pin(async move {
                 let Some(user) = user else {
                     let rows = sql::query(
-                        "SELECT id, public_id, name, false AS personal, 'owner' AS role FROM orgs \
+                        "SELECT id, public_id, name, 'owner' AS role FROM orgs \
                          WHERE id = $1 AND ($2::uuid IS NULL OR id > $2)",
                     )
                     .bind(org_id)
@@ -187,10 +243,9 @@ pub async fn list(
                     .execute(&mut *c)
                     .await?;
                 let rows = sql::query(
-                    "SELECT o.id, o.public_id, o.name, u.personal_org_id = o.id AS personal, m.role \
+                    "SELECT o.id, o.public_id, o.name, m.role \
                      FROM memberships m \
                      JOIN orgs o ON o.id = m.org_id \
-                     JOIN users u ON u.id = m.user_id \
                      WHERE m.user_id = $1 AND o.deleted_at IS NULL \
                        AND ($2::uuid IS NULL OR o.id > $2) \
                        AND ($4::uuid IS NULL OR o.id = $4) \
@@ -212,7 +267,6 @@ pub async fn list(
             OrgListItem {
                 id: r.try_get("public_id")?,
                 name: r.try_get("name")?,
-                personal: r.try_get("personal")?,
                 role: OrgRole::parse(r.try_get("role")?)
                     .ok_or_else(|| sql::Error::Decode("unknown org role".into()))?,
             },
@@ -341,7 +395,7 @@ pub async fn rename(
     ApiJson(input): ApiJson<NewOrg>,
 ) -> Result<Json<Org>, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::WorkspaceSettings)?;
     validate_name(&input.name)?;
     let renamed = state
         .db()
@@ -364,8 +418,9 @@ pub async fn rename(
     Ok(Json(renamed))
 }
 
-/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound team org, refused while it holds a
-/// secret and for a personal org (a request with no org selected acts in it, so it must exist).
+/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound workspace, refused while it holds a secret. Any workspace
+/// may be deleted, the first one included (one kind of workspace, decision WA-2): a request that names none then acts
+/// in another of the user's, or gets `409` no-workspace.
 ///
 /// It is a soft delete: the org is marked `deleted_at` and from then on no request can act in it
 /// ([`crate::db::Database::with_org`] refuses to bind it), so it is on nobody's list and cannot
@@ -391,20 +446,20 @@ pub async fn delete(
     ApiPath(path): ApiPath<OrgPath>,
 ) -> Result<StatusCode, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
-    let me = org.manager(false)?;
+    let me = org.require_user(Permission::WorkspaceDelete)?;
+    let single = state.single_workspace().is_some();
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let has = |query: &'static str| sql::query_scalar::<_, bool>(query).bind(org_id);
-                if has("SELECT EXISTS (SELECT 1 FROM users WHERE personal_org_id = $1)")
-                    .fetch_one(&mut *c)
-                    .await?
-                {
+                // A self-hosted single-workspace install serves only its own workspace (migration 0125 marks it):
+                // deleting it would leave the install with none and refuse every request.
+                if single && crate::install::workspace_in(&mut *c).await? == Some(org_id) {
                     return Err(ApiError::conflict(
-                        "a personal organization cannot be deleted",
+                        "this install's workspace cannot be deleted",
                     ));
                 }
+                let has = |query: &'static str| sql::query_scalar::<_, bool>(query).bind(org_id);
                 if has("SELECT EXISTS (SELECT 1 FROM secrets WHERE org_id = $1)")
                     .fetch_one(&mut *c)
                     .await?
@@ -528,7 +583,7 @@ pub async fn set_icon(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewOrgIcon>,
 ) -> Result<Json<OrgIcon>, ApiError> {
-    org.manager(true)?;
+    org.require_user(Permission::WorkspaceSettings)?;
     if input.icon.as_deref().is_some_and(|i| !is_icon_data_url(i)) {
         return Err(ApiError::validation(
             "`icon` must be a base64 PNG, JPEG, WebP or SVG data URL of at most 64 KB",

@@ -55,11 +55,11 @@ Each server shows a status in the list and on its page:
 
 | Status | Meaning |
 |---|---|
-| Active | The last check reached the server, signed in and listed its tools. |
-| Needs sign-in | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
-| Failing | The last check could not reach the server, sign in or list its tools. Its page says why. |
-| Paused | The server is off, so agents get none of its tools. |
-| Not checked | Connected before checks were kept, and not checked since. |
+| Connected | The last check reached the server, signed in and listed its tools. |
+| Reconnect required | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Needs attention | The last check could not reach the server, sign in or list its tools. Its page says why. |
+| Disabled | The server is off, so agents get none of its tools. |
+| Not checked | Added before checks were kept, and not checked since. |
 
 The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
 counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page to update
@@ -72,7 +72,9 @@ fails to reach a server when the connection fails, the server takes too long, or
 above. One error never alerts anyone: a server is disconnected only when at least 3 calls failed over at least a
 minute, with no more than 10 minutes between failures, and they were at least half of the calls in that time. A
 tool's own error, a refused credential, an OAuth sign-in and an agent the rules keep away from the server don't
-count. A **Check now** that fails shows why on the page but doesn't alert anyone. When an agent's call, its tool list
+count. A **Check now** that fails shows why on the page but doesn't alert anyone.
+
+A server can also keep refusing its own credential, for example when the vendor's token expired or was revoked. That is separate from your agents' sign-in to Locksmith, which still works. When calls keep failing that way, by the same counts as above, owners and admins are told that the server refused its credential, with a link to the server's **Settings** to renew it, and agents are told the server's credential needs renewing. Locksmith doesn't know when a vendor's token ends, so it tells you when the vendor starts refusing it. When an agent's call, its tool list
 or **Check now** works again, owners and admins are told it is connected again. A server that keeps dropping out
 sends at most one disconnect alert every six hours.
 
@@ -94,9 +96,9 @@ parts.
 
 | Part | Choices |
 |---|---|
-| Who | Every agent; agents people connected; service agents; one person's agents; a group's agents (Team plan); a project's agents; one agent |
+| Who | Every agent; agents people connected; agent identities; one person's agents; a group's agents (Team plan); a project's agents; one agent |
 | Which tools | All tools, including ones the server adds later; every reviewed tool up to a risk; named tools |
-| Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (until approvals are set up, a held call is refused); **Deny**: the tool is hidden |
+| Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (Enterprise plan; on other plans a held call is refused); **Deny**: the tool is hidden |
 
 A rule can also expire on a date and carry a reason.
 
@@ -108,7 +110,7 @@ For one agent and one tool:
 2. A tool that no live rule covers for the agent is hidden.
 3. Any deny that covers it hides it, whatever else matches.
 4. Otherwise the most specific level with a covering rule decides: the agent itself, then its person, then a group or
-   project, then agents people connected or service agents, then every agent.
+   project, then agents people connected or agent identities, then every agent.
 5. Within that level, a rule that names the tool beats a risk rule, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
 
@@ -116,6 +118,69 @@ A risk rule never covers an unreviewed tool: "up to write" means reviewed tools 
 stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
 back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.
+
+## Approve held calls
+
+> [!NOTE]
+> Approving held calls is part of the Enterprise plan. On other plans a call that needs approval is refused.
+
+When a rule says **Needs approval**, the agent still sees the tool, but its call is held. MCP clients give up long
+before a person answers, so the gateway refuses the call at once with a plain answer the agent can pass on, and opens
+a request for its person:
+
+- Owners, admins and the server's stewards are told in the inbox and by email, and decide on **Smith MCP >
+  Requests**. They see the agent, the tool and a preview of the call's arguments, with values that look like secrets
+  masked. Nobody decides on their own agent's call.
+- **Approve this call** lets the same call, with the same arguments, through once within 24 hours.
+- **Approve the tool** lets the agent call that tool freely for 1 to 24 hours (1 by default).
+- **Deny** tells the agent no. The same call is answered as denied for an hour without asking anyone again.
+- A request nobody answers ends after 24 hours. The next call asks again.
+- The same call while a request is open joins it, so nobody is asked twice.
+
+The agent's person is told the answer. The agent tries the call again, and the gateway lets it through when it was
+approved. An agent can have at most 20 requests open at once.
+
+Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
+runs for them. An agent identity has no person to ask for it, so its held call is refused.
+
+When the agent's client can open links (MCP 2026-07-28 or later), the held call shows its user a link to the request
+instead, once. Coming back while the request still waits gets the plain answer above.
+
+## Questions from a server
+
+A server on MCP 2026-07-28 or later can ask the agent's user something in the middle of a tool call: pick a
+repository in a form, or open a link to sign in. Smith MCP passes the question to the agent's client and the answers
+back, when the client says it can show them:
+
+- Forms are passed on. A form that asks for a password, token, key or card number is refused, and so is an answer that
+  holds the server's stored credential.
+- Links are off. Turn them on in the server's **Settings** under **Questions to the user**, with the hosts they may
+  open (`auth.example.com`, or `*.example.com` for every name under it).
+- Owners, admins and the server's stewards change these settings.
+- Each answer comes back sealed to the same call, agent and arguments, for 5 minutes. The access rules run again on
+  every round.
+- Every question and answer is in the [audit log](audit-log.md) as counts and a link's host, never the words or the
+  answers.
+
+A client on an older MCP version, or one that did not say it takes questions, gets the call's answer as before.
+
+## Skills from a server
+
+A server on MCP 2026-07-28 or later can offer skills: instructions and files an agent loads when a task needs them.
+Smith MCP passes them on, checked:
+
+- Each skill is decided by the server's access rules like a tool, named `skill.<name>` in the tool list. A skill is
+  read only, so a rule allows or hides it; it is never held for approval. A new version of a skill goes back to
+  **Unreviewed**, like a tool whose description changed.
+- An agent reads only the files an allowed skill lists, inside that skill's own folder. Each file must be the size and digest the list says, or it is
+  refused. A file that holds the server's stored credential is withheld whole. Skills are never edited.
+- At most 100 skills per server, 512 files per skill, 512 KB per file and 16 MB per skill. Skills whose files change without digests
+  are served only with **Dynamic skills** on in the server's settings.
+- Loads and file reads are in the [audit log](audit-log.md), never their content. The server's other resources are not
+  offered.
+
+Locksmith's own skills come from the Agent Gateway MCP (`/mcp`), never from Smith MCP. A server's skill named
+`locksmith` or starting with `locksmith-` is never offered, so no server can pass one off as Locksmith's own.
 
 ## Who may change what
 

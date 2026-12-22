@@ -1,6 +1,7 @@
 ---
 description: Run Locksmith on your own server with Docker. What you run, what you need, and what you look after.
 nav: Overview
+runs: [self-hosted]
 ---
 
 # Self-hosting
@@ -35,6 +36,7 @@ invite. A [Helm chart](kubernetes.md), published with each release, runs the sam
 - [Backups](backup.md) of the database and the `data` volume.
 - [Upgrades](upgrade.md): a pull and a restart; the server migrates the database.
 - [TLS and your addresses](reverse-proxy.md).
+- [Observability](observability.md): logs, traces and metrics over OpenTelemetry, and alerts on critical flows.
 
 ## Start
 

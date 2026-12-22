@@ -7,6 +7,7 @@
 //! locksmith keys import <file>        restore a backup into an empty key directory
 //! locksmith sign-in-rules reset       every sign-in method on, no email code required (lost mail server)
 //! locksmith password-reset-link <email>  a one-time link for a user to choose a new password
+//! locksmith audit-login on|off        give the audit verifier a fresh login (printed once) or take it away
 //! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
 //! locksmith version
 //! ```
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use crate::keys;
 use crate::self_hosted::{Lookup, Mode};
 use ls_control_plane::app::AppState;
+use ls_gateway::server::Extensions;
 
 /// The default readiness URL of `locksmith serve api`.
 pub const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/readyz";
@@ -41,6 +43,8 @@ pub enum Command {
     SignInRulesReset,
     /// `password-reset-link <email>`: a one-time link for a user who forgot their password.
     PasswordResetLink(String),
+    /// `audit-login on|off`: give `audit_verifier` a fresh random password, or take its login away.
+    AuditLogin(bool),
     Healthcheck(String),
     Version,
     Help,
@@ -73,6 +77,8 @@ pub const USAGE: &str = "usage: locksmith <command>
   password-reset-link <email>
                            print a one-time link (24 hours) for that user to choose a new password, for
                            when nobody else can make one in the console
+  audit-login on|off       on: give the audit verifier role a new random password and print its database URL
+                           once, for `locksmith-audit verify --db` and `export`; off: take its login away
   healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
   version                  print the version
 
@@ -104,6 +110,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
         ["password-reset-link", ..] => Err(Usage(
             "usage: locksmith password-reset-link <email>".to_owned(),
         )),
+        ["audit-login", "on"] => Ok(Command::AuditLogin(true)),
+        ["audit-login", "off"] => Ok(Command::AuditLogin(false)),
+        ["audit-login", ..] => Err(Usage("usage: locksmith audit-login on|off".to_owned())),
         ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
         ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
         ["version" | "--version" | "-V"] => Ok(Command::Version),
@@ -142,17 +151,21 @@ fn settings() -> Result<Lookup, ExitCode> {
     }
 }
 
-async fn serve(part: Part, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
+async fn serve(
+    part: Part,
+    build: impl FnOnce(AppState) -> axum::Router,
+    gateway: Extensions,
+) -> ExitCode {
     let lookup = match settings() {
         Ok(l) => l,
         Err(code) => return code,
     };
     match part {
-        Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build).await,
-        Part::All => crate::self_hosted::serve(Mode::All, lookup, build).await,
+        Part::Api => crate::self_hosted::serve(Mode::Api, lookup, build, gateway).await,
+        Part::All => crate::self_hosted::serve(Mode::All, lookup, build, gateway).await,
         Part::Gateway => {
             let lookup = crate::self_hosted::gateway_defaults(lookup);
-            ls_gateway::server::run_with_lookup(move |k| lookup(k)).await
+            ls_gateway::server::run_with_lookup_and(move |k| lookup(k), gateway).await
         }
     }
 }
@@ -165,11 +178,21 @@ pub async fn run(command: Command) -> ExitCode {
 /// [`run`], with `build` turning the API's state into its router: the seam a private build of the same
 /// `locksmith` command uses to pass its own implementation (AGENTS.md, "Open and paid").
 pub async fn run_with(command: Command, build: impl FnOnce(AppState) -> axum::Router) -> ExitCode {
+    run_extended(command, build, Extensions::default()).await
+}
+
+/// [`run_with`], with what a private build adds to the gateway ([`Extensions`]).
+pub async fn run_extended(
+    command: Command,
+    build: impl FnOnce(AppState) -> axum::Router,
+    gateway: Extensions,
+) -> ExitCode {
     match command {
-        Command::Serve(part) => serve(part, build).await,
+        Command::Serve(part) => serve(part, build, gateway).await,
         Command::Migrate => migrate().await,
         Command::SignInRulesReset => sign_in_rules_reset().await,
         Command::PasswordResetLink(email) => password_reset_link(&email).await,
+        Command::AuditLogin(on) => audit_login(on).await,
         Command::KeysExport(file) => keys_command(&file, true),
         Command::KeysImport(file) => keys_command(&file, false),
         Command::Healthcheck(url) => match healthcheck(&url).await {
@@ -305,13 +328,84 @@ async fn migrate() -> ExitCode {
         Ok(o) => o,
         Err(code) => return code,
     };
-    match ls_control_plane::migrate::run(options).await {
-        Ok(()) => {
+    // The app role's password is the operator's (or set at the next start): only the public logins are closed here.
+    match ls_control_plane::migrate::run_and_harden(options, None).await {
+        Ok(found) if found.is_empty() => {
             println!("migrations applied");
             ExitCode::SUCCESS
         }
+        Ok(found) => {
+            println!("migrations applied");
+            for finding in found {
+                eprintln!("{finding}");
+            }
+            ExitCode::FAILURE
+        }
         Err(e) => {
             eprintln!("migrations failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `audit-login on|off` through the owner URL. `on` prints the verifier's database URL once, on stdout only (the
+/// operator asked for it at their terminal; it is never logged). Run again to replace the password.
+async fn audit_login(on: bool) -> ExitCode {
+    use ls_control_plane::db_roles::{self, VERIFIER};
+    let options = match owner_options() {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    let owner_url =
+        std::env::var(ls_control_plane::config::ENV_DATABASE_OWNER_URL).unwrap_or_default();
+    let pool = match db_roles::admin_pool(&options).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("could not reach the database: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let done = if on {
+        let mut raw = zeroize::Zeroizing::new([0u8; 32]);
+        if getrandom::fill(raw.as_mut()).is_err() {
+            eprintln!("no random bytes");
+            return ExitCode::FAILURE;
+        }
+        use base64::Engine as _;
+        let password = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw.as_ref()),
+        );
+        let secret = secrecy::SecretString::from(password.as_str().to_owned());
+        match db_roles::set_password(&pool, VERIFIER, &secret).await {
+            Ok(()) => match crate::app_role::role_url(&owner_url, VERIFIER, &password) {
+                Some(url) => {
+                    println!(
+                        "{VERIFIER} may log in now. Its database URL, shown this once (keep it where you keep \
+                         database passwords; run `locksmith audit-login on` again for a new one, `off` to close it):"
+                    );
+                    println!("LOCKSMITH_AUDIT_DATABASE_URL={url}");
+                    Ok(())
+                }
+                None => {
+                    eprintln!("environment variable DATABASE_OWNER_URL has an invalid value");
+                    let _ = db_roles::disable_login(&pool, VERIFIER).await;
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(e) => Err(e),
+        }
+    } else {
+        db_roles::disable_login(&pool, VERIFIER).await.map(|()| {
+            println!("{VERIFIER} may no longer log in");
+        })
+    };
+    pool.close().await;
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!(
+                "could not change {VERIFIER}: {e} (DATABASE_OWNER_URL needs a superuser: the role bypasses row-level security)"
+            );
             ExitCode::FAILURE
         }
     }
@@ -415,6 +509,9 @@ mod tests {
         );
         assert!(p(&["password-reset-link"]).is_err());
         assert!(p(&["password-reset-link", "ada"]).is_err());
+        assert_eq!(p(&["audit-login", "on"]), Ok(Command::AuditLogin(true)));
+        assert_eq!(p(&["audit-login", "off"]), Ok(Command::AuditLogin(false)));
+        assert!(p(&["audit-login"]).is_err());
         assert_eq!(
             p(&["healthcheck"]),
             Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))

@@ -25,6 +25,7 @@ use super::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, all, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind as PublicKind;
@@ -134,6 +135,7 @@ struct Filters {
 /// The codes of the `secrets` area. An entry ending in `.` is a prefix, any other a whole code.
 const SECRETS_CODES: &[&str] = &[
     "secret.",
+    "dynamic_secret.",
     "access_grant.",
     "restriction.",
     "share.",
@@ -149,6 +151,7 @@ const GATEWAY_CODES: &[&str] = &[
     "git.",
     "aws.",
     "db.",
+    "lease.",
     "mcp.",
     "agent.",
     "agents.",
@@ -445,7 +448,7 @@ async fn to_public(c: &mut PgConnection, events: &mut [AuditEvent]) -> Result<()
 }
 
 /// The uuid in an identifier attribute (`{"id": "<uuid>"}`).
-fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
+pub(crate) fn attr_uuid(v: &serde_json::Value) -> Option<Uuid> {
     v.get("id")
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Uuid::try_parse(s).ok())
@@ -489,13 +492,16 @@ pub async fn list_events(
             Box::pin(async move {
                 // Owners and admins read every event. A member reads the events of the projects
                 // they may open, the events about themselves and those about their own agents.
-                let restricted = !org.manages_workspace();
-                let (visible, own_agents) = match org.user.filter(|_| restricted) {
-                    Some(me) => (
-                        agent_rights::visible_projects(c, &org, &access).await?,
+                let restricted = !org.has(Permission::AuditView);
+                let (visible, own_agents) = if restricted {
+                    let me = org.user.ok_or_else(ApiError::forbidden)?;
+                    (
+                        agent_rights::visible_projects(c, &org, &access, Permission::AuditView)
+                            .await?,
                         agent_rights::own_agent_refs(c, me).await?,
-                    ),
-                    None => (None, Vec::new()),
+                    )
+                } else {
+                    (None, Vec::new())
                 };
                 // Filters name rows by public id; the ledger holds uuids.
                 f.actors = to_ledger_refs(c, f.actors).await?;
@@ -754,7 +760,7 @@ pub async fn ledger(
     org: OrgBinding,
     params: Result<ApiQuery<AuditLedgerParams>, ApiError>,
 ) -> Result<Json<AuditLedgerPage>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AuditView)?;
     let ApiQuery(params) = params?;
     let limit = params.limit.unwrap_or(MAX_LEDGER_PAGE);
     if limit == 0 || limit > MAX_LEDGER_PAGE {
@@ -846,6 +852,8 @@ mod tests {
             ("access_grant.given", "secrets"),
             ("restriction.changed", "secrets"),
             ("share.opened", "secrets"),
+            ("dynamic_secret.created", "secrets"),
+            ("lease.started", "gateway"),
             ("integration.sync_ran", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),

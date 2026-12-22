@@ -1,7 +1,7 @@
 //! The evaluator as a spec: every allow and every refusal in a table, then invariants checked over many generated
 //! rule sets (a small deterministic generator, so a failure always replays).
 //!
-//! The callers: a service agent (agent `A`, no person, scope grant on project `P`) and a user agent (agent `A`,
+//! The callers: an agent identity (agent `A`, no person, scope grant on project `P`) and a user agent (agent `A`,
 //! person `X`, group `G`, project `P`). The tools: `r` (reviewed read), `w` (write), `x` (destructive) and `u`
 //! (unreviewed). Rule ids are `100 + n`.
 
@@ -36,6 +36,7 @@ fn service() -> Caller {
         person: None,
         groups: BTreeSet::new(),
         projects: BTreeSet::from([id(P)]),
+        manager: false,
     }
 }
 
@@ -45,6 +46,7 @@ fn user() -> Caller {
         person: Some(id(X)),
         groups: BTreeSet::from([id(G)]),
         projects: BTreeSet::from([id(P)]),
+        manager: false,
     }
 }
 
@@ -196,19 +198,19 @@ fn defaults_server_off_and_expiry() {
         false,
     );
     off.enabled = false;
-    let mut off_service = case(
+    let mut off_identity = case(
         "off with the agent's own allow",
         service(),
         vec![r(1, Subject::Agent(id(A)), ALL, ALLOW)],
         [Off; 4],
         false,
     );
-    off_service.enabled = false;
+    off_identity.enabled = false;
     run(vec![
-        case("no rule, service agent", service(), vec![], [No; 4], false),
+        case("no rule, agent identity", service(), vec![], [No; 4], false),
         case("no rule, user agent", user(), vec![], [No; 4], false),
         off,
-        off_service,
+        off_identity,
         case(
             "an expired allow counts for nothing",
             service(),
@@ -308,7 +310,7 @@ fn levels(caller: &Caller) -> Vec<(&'static str, Subject)> {
     out.push(if caller.person.is_some() {
         ("user_agents", Subject::UserAgents)
     } else {
-        ("service_agents", Subject::ServiceAgents)
+        ("agent_identities", Subject::AgentIdentities)
     });
     out.push(("everyone", Subject::Everyone));
     out
@@ -436,7 +438,7 @@ fn group_and_project_are_one_level() {
 #[test]
 fn within_a_level_named_beats_risk_beats_all_and_approve_beats_allow_on_a_tie() {
     for (who, caller, subject) in [
-        ("service agent's own", service(), Subject::Agent(id(A))),
+        ("agent identity's own", service(), Subject::Agent(id(A))),
         ("person", user(), Subject::User(id(X))),
         ("project", service(), Subject::Project(id(P))),
         ("everyone", user(), Subject::Everyone),
@@ -581,17 +583,19 @@ fn subjects_reach_only_their_own_agents() {
         person: Some(id(OTHER_X)),
         groups: BTreeSet::from([id(OTHER_G)]),
         projects: BTreeSet::from([id(OTHER_P)]),
+        manager: false,
     };
-    let other_service = Caller {
+    let other_identity = Caller {
         agent: id(OTHER_A),
         person: None,
         groups: BTreeSet::new(),
         projects: BTreeSet::new(),
+        manager: false,
     };
-    // (subject, service agent, user agent, other person's agent, other service agent)
+    // (subject, agent identity, user agent, other person's agent, other agent identity)
     for (subject, matches) in [
         (Subject::Everyone, [true, true, true, true]),
-        (Subject::ServiceAgents, [true, false, false, true]),
+        (Subject::AgentIdentities, [true, false, false, true]),
         (Subject::UserAgents, [false, true, true, false]),
         (Subject::User(id(X)), [false, true, false, false]),
         (Subject::Group(id(G)), [false, true, false, false]),
@@ -606,13 +610,13 @@ fn subjects_reach_only_their_own_agents() {
             service(),
             user(),
             other_person.clone(),
-            other_service.clone(),
+            other_identity.clone(),
         ]
         .iter()
         .zip(matches)
         {
             assert_eq!(subject.matches(caller), want, "{subject:?} on {caller:?}");
-            // As an allow: a service agent's own agent rule decides; a user agent's own agent rule never grants.
+            // As an allow: an agent identity's own agent rule decides; a user agent's own agent rule never grants.
             let grants = want && !(caller.person.is_some() && matches!(subject, Subject::Agent(_)));
             let rules = [r(1, subject, ALL, ALLOW)];
             let got = decide(caller, true, &rules, &tools()[0], now());
@@ -713,9 +717,9 @@ fn a_user_agents_own_rule_only_narrows() {
             [Al(1), Ap(2), Ap(2), Ap(2)],
             true,
         ),
-        // A service agent's own rule is simply the most specific level: it widens too.
+        // An agent identity's own rule is simply the most specific level: it widens too.
         case(
-            "a service agent's own allow over an approve for everyone",
+            "an agent identity's own allow over an approve for everyone",
             service(),
             vec![
                 r(1, Subject::Everyone, ALL, APPROVE),
@@ -725,7 +729,7 @@ fn a_user_agents_own_rule_only_narrows() {
             true,
         ),
         case(
-            "a service agent's own allow with nothing else",
+            "an agent identity's own allow with nothing else",
             service(),
             vec![r(1, Subject::Agent(id(A)), named(&["x"]), ALLOW)],
             [No, No, Al(1), No],
@@ -735,29 +739,29 @@ fn a_user_agents_own_rule_only_narrows() {
 }
 
 #[test]
-fn user_agents_and_service_agents_split_the_org() {
+fn user_agents_and_agent_identities_split_the_org() {
     let rules = vec![
         r(1, Subject::UserAgents, ALL, ALLOW),
-        r(2, Subject::ServiceAgents, READ, APPROVE),
+        r(2, Subject::AgentIdentities, READ, APPROVE),
     ];
     run(vec![
         case("a user agent", user(), rules.clone(), [Al(1); 4], true),
         case(
-            "a service agent",
+            "an agent identity",
             service(),
             rules,
             [Ap(2), No, No, No],
             true,
         ),
         case(
-            "service agents only: a user agent reaches nothing",
+            "agent identities only: a user agent reaches nothing",
             user(),
-            vec![r(1, Subject::ServiceAgents, ALL, ALLOW)],
+            vec![r(1, Subject::AgentIdentities, ALL, ALLOW)],
             [No; 4],
             false,
         ),
         case(
-            "user agents only: a service agent reaches nothing",
+            "user agents only: an agent identity reaches nothing",
             service(),
             vec![r(1, Subject::UserAgents, ALL, ALLOW)],
             [No; 4],
@@ -774,10 +778,10 @@ fn user_agents_and_service_agents_split_the_org() {
             true,
         ),
         case(
-            "a project beats service agents",
+            "a project beats agent identities",
             service(),
             vec![
-                r(1, Subject::ServiceAgents, ALL, ALLOW),
+                r(1, Subject::AgentIdentities, ALL, ALLOW),
                 r(2, Subject::Project(id(P)), ALL, APPROVE),
             ],
             [Ap(2); 4],
@@ -809,7 +813,7 @@ impl Gen {
         self.pick(&[
             Subject::Everyone,
             Subject::UserAgents,
-            Subject::ServiceAgents,
+            Subject::AgentIdentities,
             Subject::User(id(X)),
             Subject::Group(id(G)),
             Subject::Project(id(P)),

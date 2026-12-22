@@ -170,9 +170,7 @@ export function McpDirectory({
               if (list.length === 0) return null;
               return (
                 <section key={c} aria-label={CATEGORY_LABELS[c]} className="grid gap-1">
-                  <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                    {CATEGORY_LABELS[c]}
-                  </h3>
+                  <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">{CATEGORY_LABELS[c]}</h3>
                   <ul className="m-0 grid list-none gap-0.5 p-0">
                     {list.map((e) => (
                       <li key={e.catalog_key}>
@@ -201,9 +199,7 @@ export function McpDirectory({
             })}
             {!address && registry.length > 0 && (
               <section aria-label="From the MCP Registry" className="grid gap-1">
-                <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                  From the MCP Registry
-                </h3>
+                <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">From the MCP Registry</h3>
                 <ul className="m-0 grid list-none gap-0.5 p-0">
                   {registry.map((e) => (
                     <li key={e.listing_id}>
@@ -228,9 +224,7 @@ export function McpDirectory({
               </section>
             )}
             <section aria-label="Custom" className="grid gap-1">
-              <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                Custom
-              </h3>
+              <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">Custom</h3>
               <Button
                 type="button"
                 variant="ghost"
@@ -277,7 +271,7 @@ export function McpDirectory({
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid gap-1">
-      <dt className="text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">{label}</dt>
+      <dt className="text-[13px] font-medium text-muted-foreground">{label}</dt>
       <dd className="m-0 text-sm">{children}</dd>
     </div>
   );
@@ -310,11 +304,8 @@ function RegistryDetail({
 }) {
   return (
     <Modal wide onClose={onBack}>
-      <ModalHeader>
-        <ModalTitle className="flex items-center gap-2.5">
-          <ServerLogo icon={e.icon} name={e.title} size={28} />
-          {e.title}
-        </ModalTitle>
+      <ModalHeader icon={<ServerLogo icon={e.icon} name={e.title} size={18} className="text-foreground" />}>
+        <ModalTitle>{e.title}</ModalTitle>
         <ModalDescription>{e.description}</ModalDescription>
         <Badge variant="outline" className="w-fit">
           From the MCP Registry
@@ -358,11 +349,11 @@ function RegistryDetail({
         </dl>
       </ModalBody>
       <ModalFooter>
-        <Button type="button" onClick={onConnect}>
-          Connect
-        </Button>
         <Button type="button" variant="outline" onClick={onBack}>
           Back
+        </Button>
+        <Button type="button" onClick={onConnect}>
+          Connect
         </Button>
       </ModalFooter>
     </Modal>
@@ -384,11 +375,10 @@ function ServerDetail({
 }) {
   return (
     <Modal wide onClose={onBack}>
-      <ModalHeader>
-        <ModalTitle className="flex items-center gap-2.5">
-          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={28} />
-          {e.display_name}
-        </ModalTitle>
+      <ModalHeader
+        icon={<ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={18} className="text-foreground" />}
+      >
+        <ModalTitle>{e.display_name}</ModalTitle>
         <ModalDescription>{e.summary}</ModalDescription>
       </ModalHeader>
       <ModalBody>
@@ -423,11 +413,11 @@ function ServerDetail({
         </dl>
       </ModalBody>
       <ModalFooter>
-        <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
-          Connect
-        </Button>
         <Button type="button" variant="outline" onClick={onBack}>
           Back
+        </Button>
+        <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
+          Connect
         </Button>
       </ModalFooter>
     </Modal>

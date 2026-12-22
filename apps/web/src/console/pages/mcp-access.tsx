@@ -7,7 +7,7 @@ import { pickedDate, timeTitle } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
-import { Field, FieldLabel } from "@locksmith-hq/ui/field";
+import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
@@ -19,17 +19,9 @@ import { apiIdOf, apiNameOf, isLive } from "../live";
 import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages } from "../kit";
 import { paid } from "../paid";
 import { useLocked } from "../plans";
-import {
-  callReason,
-  callResult,
-  cellText,
-  cellTone,
-  filterCalls,
-  mapTotals,
-  toCalls,
-  type ToolCall,
-} from "./mcp-access-data";
-import { Problem, call, subjectName, viewerIsAdmin } from "./mcp-servers";
+import { callReason, callResult, cellText, cellTone, filterCalls, toCalls, type ToolCall } from "./mcp-access-data";
+import { can } from "../permissions";
+import { Problem, call, subjectName } from "./mcp-servers";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
 import { ServerLogo } from "./mcp-logo";
 
@@ -86,16 +78,19 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
       <Table aria-label={label}>
         <TableHeader>
           <TableRow>
-            <TableHead>Agent</TableHead>
+            {/* Agents in a column of their own width and servers in even columns, with the rest of the row left
+                empty, so a workspace with one server reads as a short grid rather than two halves. */}
+            <TableHead className="w-64">Agent</TableHead>
             {map.servers.map((s) => (
-              <TableHead key={s.server_id}>
-                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5">
-                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} />
+              <TableHead key={s.server_id} className="w-44">
+                <a href={serverHref(s.server_id)} className="inline-flex items-center gap-1.5 align-middle">
+                  <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} />
                   {s.display_name}
                 </a>
                 {!s.serving && <span className="ml-1 text-muted-foreground">(off)</span>}
               </TableHead>
             ))}
+            <TableHead aria-hidden="true" />
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -104,13 +99,16 @@ function AccessGrid({ map, label }: { map: McpAccessMap; label: string }) {
             return (
               <TableRow key={a.agent_id}>
                 <TableCell>
-                  <a href={agentHref(name)}>{name}</a>
+                  <a href={agentHref(name)} className="font-medium">
+                    {name}
+                  </a>
                 </TableCell>
                 {map.servers.map((s) => (
                   <TableCell key={s.server_id}>
                     <CellBadge c={cell(a.agent_id, s.server_id)} />
                   </TableCell>
                 ))}
+                <TableCell aria-hidden="true" />
               </TableRow>
             );
           })}
@@ -148,13 +146,12 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
           {rules.map((r) => (
             <TableRow key={r.id}>
               <TableCell>
-                <a href={serverHref(r.server_id, "rules")} className="inline-flex items-center gap-1.5">
+                <a href={serverHref(r.server_id, "rules")} className="flex w-fit items-center gap-1.5">
                   {serverOf(r.server_id) && (
                     <ServerLogo
                       catalogKey={serverOf(r.server_id)?.catalog_key}
                       icon={serverOf(r.server_id)?.icon}
                       name={serverOf(r.server_id)?.display_name ?? ""}
-                      size={16}
                     />
                   )}
                   {serverOf(r.server_id)?.display_name ?? "A server"}
@@ -178,7 +175,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
 
 /** Page: every agent on every server (owners and admins), or one project's agents. */
 export function AccessMapPage(_: PageProps) {
-  const admin = viewerIsAdmin();
+  const admin = can("agents.view");
   const [project, setProject] = useState("");
   // Only owners and admins read the whole map: a member's page never asks for it.
   const { data: map, failed } = useLoad(admin ? `map:${project}` : "", () =>
@@ -189,37 +186,34 @@ export function AccessMapPage(_: PageProps) {
   if (!admin)
     return (
       <section>
-        <Head title="Access map" sub="Which agents reach which MCP tools, across every server." />
+        <Head title="Access map" />
         <Empty icon="token">
           Owners and admins see the whole map. Your own agents are under <a href="#/access/mcp-mine">My access</a>, and
           a project's under its MCP tab.
         </Empty>
       </section>
     );
-  const totals = map ? mapTotals(map) : null;
   return (
     <section>
-      <Head
-        title="Access map"
-        sub="Which agents reach which MCP tools, across every server, as the rules decide now. Open an agent to see each tool, or a server to change its rules."
-      />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <Field className="w-64">
-          <FieldLabel htmlFor="map-project">Project</FieldLabel>
-          <Dropdown id="map-project" value={project || ALL} onChange={(v) => setProject(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every agent</Option>
-            {projects.map((p) => (
-              <Option key={p.id} value={p.id}>
-                {p.id}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-        {totals && (
-          <p className="m-0 pb-2 text-muted-foreground small">
-            {plural(totals.reaching, "agent")} reach at least one server; {totals.none} reach none.
-          </p>
-        )}
+      <Head title="Access map" />
+      {/* A filter, so it sits in the toolbar row like the other tabs' filters, with its label beside it. */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <label htmlFor="map-project" className="text-[13px] text-muted-foreground">
+          Agents of
+        </label>
+        <Dropdown
+          id="map-project"
+          className="h-8 w-52"
+          value={project || ALL}
+          onChange={(v) => setProject(v === ALL ? "" : v)}
+        >
+          <Option value={ALL}>All projects</Option>
+          {projects.map((p) => (
+            <Option key={p.id} value={p.id}>
+              {p.id}
+            </Option>
+          ))}
+        </Dropdown>
       </div>
       <Problem message={failed} />
       {!map && !failed ? <Loader /> : map && <AccessGrid map={map} label="Agents by MCP servers" />}
@@ -239,10 +233,7 @@ export function McpMine(_: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head
-        title="My access"
-        sub="What your agents may call on each MCP server, and the rules that name you, your groups or your agents."
-      >
+      <Head title="My access">
         {ask && (
           <Button asChild variant="outline">
             <a href="#/access/mcp-requests">Ask for access</a>
@@ -251,7 +242,12 @@ export function McpMine(_: PageProps) {
       </Head>
       <Problem message={failed} />
       {!data && !failed && <Loader />}
-      {map && <AccessGrid map={map} label="Your agents by MCP servers" />}
+      {map && (
+        <>
+          <h2 className="mb-2 text-[15px] font-semibold">Your agents</h2>
+          <AccessGrid map={map} label="Your agents by MCP servers" />
+        </>
+      )}
       {map && <Truncated map={map} />}
       {rules && map && (
         <>
@@ -282,10 +278,7 @@ export function ProjectMcp({ project }: PageProps) {
   const [map, rules] = data ?? [null, null];
   return (
     <section>
-      <Head
-        title="MCP"
-        sub={`The MCP tools ${name}'s agents reach, and the rules that name ${name}. A rule for a project covers every agent working in it.`}
-      />
+      <Head title="MCP tools" />
       <Problem message={failed} />
       {!data && !failed && <Loader />}
       {rules && map && (
@@ -293,8 +286,8 @@ export function ProjectMcp({ project }: PageProps) {
           <h2 className="mb-2 text-[15px] font-semibold">Rules for {name}</h2>
           {rules.length === 0 ? (
             <p className="text-muted-foreground small">
-              No rule names {name}. Add one on a server's rules tab; it can go no further than the server lets projects
-              go.
+              No rule names {name}. Add one on a server's Access rules tab; it can go no further than the server lets
+              projects go.
             </p>
           ) : (
             <RuleList rules={rules} servers={map.servers} label={`Rules for ${name}`} />
@@ -326,18 +319,22 @@ function ResultBadge({ c }: { c: ToolCall }) {
 
 /** Page: the gateway's MCP tool calls, newest first, with what the rules decided and how each call ended. */
 export function McpActivity({ sub }: PageProps) {
-  const [agent, setAgent] = useState(decodeURIComponent(sub ?? ""));
-  const [server, setServer] = useState("");
+  const start: FilterValue = sub ? { agent: [decodeURIComponent(sub)] } : {};
+  const [picks, setPicks] = useState<FilterValue>(start);
+  const picked = picks.agent ?? [];
   const [result, setResult] = useState<ResultFilter>("all");
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
   const { data: servers } = useLoad("servers", () => call((r) => r.listMcpServers()));
+  const serverSlugs = (servers ?? []).filter((s) => picks.server?.includes(s.display_name)).map((s) => s.slug);
+  // The API searches one server by name; more than one are narrowed here.
+  const server = serverSlugs.length === 1 ? serverSlugs[0]! : "";
 
   // The server narrows by the agent and the server's name; the page joins each call with its outcome.
   const filter = () => ({
-    ...(agent && isLive() ? { actor: [`agent:${apiIdOf("agent", agent) ?? agent}`] } : {}),
+    ...(picked.length && isLive() ? { actor: picked.map((a) => `agent:${apiIdOf("agent", a) ?? a}`) } : {}),
     ...(server && isLive() ? { q: server } : {}),
   });
   useEffect(() => {
@@ -361,7 +358,7 @@ export function McpActivity({ sub }: PageProps) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent, server]);
+  }, [picked.join("\n"), server]);
   const older = () =>
     call((r) => r.mcpCallEvents(filter(), next)).then(
       (p) => {
@@ -373,43 +370,26 @@ export function McpActivity({ sub }: PageProps) {
 
   const calls = filterCalls(
     toCalls(events).map((c) => ({ ...c, agent: agentName(c.agent) })),
-    { agent: agent || undefined, server: server || undefined, result },
+    { agents: picked, servers: serverSlugs, result },
   );
   const serverName = (slug: string) => servers?.find((s) => s.slug === slug)?.display_name ?? slug;
   const serverLogo = (slug: string) => {
     const s = servers?.find((x) => x.slug === slug);
-    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} size={16} /> : null;
+    return s ? <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.display_name} /> : null;
   };
   const serverId = (slug: string) => servers?.find((s) => s.slug === slug)?.id;
   return (
     <section>
-      <Head
-        title="Tool calls"
-        sub="Every MCP tool call agents made through the gateway, what the rules decided, and how it ended. The gateway never records arguments or results."
-      />
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <Field className="w-56">
-          <FieldLabel htmlFor="calls-agent">Agent</FieldLabel>
-          <Dropdown id="calls-agent" value={agent || ALL} onChange={(v) => setAgent(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every agent</Option>
-            {agents.map((a) => (
-              <Option key={a.name} value={a.name}>
-                {a.name}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-        <Field className="w-56">
-          <FieldLabel htmlFor="calls-server">Server</FieldLabel>
-          <Dropdown id="calls-server" value={server || ALL} onChange={(v) => setServer(v === ALL ? "" : v)}>
-            <Option value={ALL}>Every server</Option>
-            {(servers ?? []).map((s) => (
-              <Option key={s.id} value={s.slug}>
-                {s.display_name}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
+      <Head title="Tool calls" />
+      <FilterBar
+        className="mb-4"
+        defaultValue={start}
+        onChange={setPicks}
+        filters={[
+          { key: "agent", label: "Agent", options: agents.map((a) => a.name) },
+          { key: "server", label: "Server", options: (servers ?? []).map((s) => s.display_name) },
+        ]}
+      >
         <ToggleGroup
           type="single"
           variant="outline"
@@ -417,7 +397,6 @@ export function McpActivity({ sub }: PageProps) {
           value={result}
           onValueChange={(v) => v && setResult(v as ResultFilter)}
           aria-label="What became of the call"
-          className="pb-1"
         >
           {RESULTS.map((r) => (
             <ToggleGroupItem key={r.id} value={r.id}>
@@ -425,7 +404,7 @@ export function McpActivity({ sub }: PageProps) {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-      </div>
+      </FilterBar>
       <Problem message={failed} />
       {!loaded ? (
         <Loader />
@@ -449,24 +428,30 @@ export function McpActivity({ sub }: PageProps) {
                 const id = serverId(c.server);
                 return (
                   <TableRow key={c.id}>
+                    {/* The short columns keep to one line (cells otherwise wrap anywhere), so the reason gets the rest. */}
                     <TableCell className="small text-muted-foreground" title={timeTitle(c.at)}>
-                      {ago(secs(c.at))}
+                      <span className="whitespace-nowrap">{ago(secs(c.at))}</span>
                     </TableCell>
                     <TableCell>
-                      <a href={agentHref(c.agent)}>{c.agent}</a>
+                      <a href={agentHref(c.agent)} className="whitespace-nowrap">
+                        {c.agent}
+                      </a>
                     </TableCell>
                     <TableCell>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="flex w-fit items-center gap-1.5 whitespace-nowrap">
                         {serverLogo(c.server)}
                         {id ? <a href={serverHref(id)}>{serverName(c.server)}</a> : serverName(c.server)}
                       </span>
                     </TableCell>
-                    <TableCell className="mono">{c.tool}</TableCell>
+                    <TableCell>
+                      <span className="mono whitespace-nowrap">{c.tool}</span>
+                    </TableCell>
                     <TableCell>
                       <ResultBadge c={c} />
                     </TableCell>
                     <TableCell className="small text-muted-foreground">
-                      {callReason(c.reason) || (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
+                      {callReason(c.reason, c.ruleId) ||
+                        (c.ruleId && id ? <a href={serverHref(id, "rules")}>By a rule</a> : "")}
                       {/* A held call is released by a review (a changed tool) or a rule change (an approve rule). */}
                       {callResult(c).tone === "held" && id && (
                         <>

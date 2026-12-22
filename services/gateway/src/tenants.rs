@@ -18,8 +18,14 @@
 //! - A request without a token, or with one that does not verify, goes to a closed app (no
 //!   org, no bindings) that refuses it with the same answer a fixed-org gateway gives.
 //! - Every binding's `allow_private_hosts` is forced off ([`Bindings::from_control_plane`]).
-//! - Not served in this mode: the Postgres listener, and short-lived MCP credentials on `/v1`
-//!   (they are not agent tokens and name no org; hosting plan step 4b).
+//! - A short-lived MCP credential (`lsst_...`) is not an agent token and names no org: it is
+//!   looked up in the shared credential store, and the request goes to the app of the org it was
+//!   issued in, which looks it up again and checks it as a fixed-org gateway does. Unknown or
+//!   expired goes to the closed app (`401`); a store that cannot answer is `503`
+//!   `short_lived_unavailable`, the relay's own answer. Without a shared store (one process),
+//!   every credential is unknown here.
+//! - The Postgres listener routes each connection the same way, by the agent token that is its
+//!   password ([`Tenants::app_for_agent`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -33,7 +39,7 @@ use base64::Engine as _;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::auth::AgentAuth;
+use crate::auth::{AgentAuth, AuthError};
 use crate::config::Bindings;
 use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::org_app::{self, OrgApp, Shared};
@@ -73,6 +79,15 @@ impl BindingsSource for ControlPlane {
             Ok(bindings)
         })
     }
+}
+
+/// Why a connection has no org's app.
+#[derive(Debug)]
+pub enum NoApp {
+    /// The agent token did not verify.
+    Token(AuthError),
+    /// The org's bindings could not be read.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,9 +217,45 @@ impl Tenants {
         }
     }
 
+    /// The app of the org an agent token names, for a connection that is not an HTTP request.
+    /// The app verifies the token again, with the org's pause and revoked sessions.
+    pub async fn app_for_agent(&self, token: &str) -> Result<Arc<OrgApp>, NoApp> {
+        let agent = self.verifier.verify(token).await.map_err(NoApp::Token)?;
+        self.app(agent.org_id).await.ok_or(NoApp::Unavailable)
+    }
+
+    /// The org a short-lived credential was issued in, from the shared store. `Err`: the store
+    /// did not answer.
+    async fn short_lived_org(&self, token: &str) -> Result<Option<Uuid>, ()> {
+        let Some(backend) = &self.shared.short_lived_backend else {
+            return Ok(None);
+        };
+        crate::short_lived::ShortLivedStore::for_deployment(true)
+            .with_backend(backend.clone())
+            .resolve(token, time::OffsetDateTime::now_utc())
+            .await
+            .map(|scope| scope.map(|s| s.org_id))
+            .map_err(|_| ())
+    }
+
     /// Route one request.
     pub async fn route(&self, request: Request) -> Response {
         let org = match agent_token(request.headers()) {
+            Some(token) if token.starts_with(crate::short_lived::PREFIX) => {
+                match self.short_lived_org(&token).await {
+                    Ok(org) => org,
+                    Err(()) => {
+                        tracing::warn!(
+                            "short-lived credential not routed: the shared credential store did not answer"
+                        );
+                        return crate::relay::error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "short_lived_unavailable",
+                            &Uuid::new_v4().to_string(),
+                        );
+                    }
+                }
+            }
             Some(token) => self.verifier.verify(&token).await.ok().map(|id| id.org_id),
             None => None,
         };
@@ -268,7 +319,7 @@ pub fn router(tenants: Arc<Tenants>) -> axum::Router {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::auth::testkit::StubJwks;
     use crate::config::Upkeep as UpkeepMode;
@@ -282,16 +333,16 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use zeroize::Zeroizing;
 
-    const ORG_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
-    const ORG_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b1);
-    const AGENT_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
+    pub(crate) const ORG_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
+    pub(crate) const ORG_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b1);
+    pub(crate) const AGENT_A: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
     const AGENT_B: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b2);
 
-    fn signer() -> AgentTokenSigner {
+    pub(crate) fn signer() -> AgentTokenSigner {
         AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()
     }
 
-    fn token(s: &AgentTokenSigner, org: Uuid, agent: Uuid) -> String {
+    pub(crate) fn token(s: &AgentTokenSigner, org: Uuid, agent: Uuid) -> String {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         s.sign(&AgentClaims {
             sub: agent,
@@ -304,7 +355,7 @@ mod tests {
         .unwrap()
     }
 
-    fn shared(cp: &str, jwks: Arc<StubJwks>) -> Shared {
+    pub(crate) fn shared(cp: &str, jwks: Arc<StubJwks>) -> Shared {
         let control_plane = Arc::new(
             ControlPlane::new(cp.parse().unwrap(), Uuid::nil(), "t".repeat(32).into()).unwrap(),
         );
@@ -325,14 +376,17 @@ mod tests {
                 "https://gw.test",
                 Some("https://console.test/v1/oauth"),
             ),
+            elicitation: Arc::new(crate::mcp_upstream::elicit::Elicitation::ephemeral()),
             aws: Default::default(),
             upkeep: UpkeepMode::Request,
             first_use_pins: true,
             internal_hosts: Default::default(),
+            short_lived_backend: None,
+            credentials: None,
         }
     }
 
-    fn bindings_json(org: Uuid) -> serde_json::Value {
+    pub(crate) fn bindings_json(org: Uuid) -> serde_json::Value {
         serde_json::json!({ "org_id": org })
     }
 
@@ -406,6 +460,63 @@ mod tests {
         assert_eq!(a.relay.bindings().org_id, ORG_A);
         assert_eq!(b.relay.bindings().org_id, ORG_B);
         assert!(!Arc::ptr_eq(&a, &b));
+    }
+
+    #[tokio::test]
+    async fn a_short_lived_credential_runs_in_the_org_it_was_issued_in() {
+        use crate::short_lived::{PREFIX, ShortLivedStore, Switchable};
+        use secrecy::ExposeSecret as _;
+        // A control plane that answers ORG_B only: the credential must name no other org.
+        let cp = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/internal/v1/gateway/org-bindings"))
+            .and(header("x-locksmith-org", ORG_B.to_string().as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(bindings_json(ORG_B)))
+            .mount(&cp)
+            .await;
+        let s = signer();
+        let jwks = Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+        let store = Arc::new(Switchable::default());
+        let mut shared = shared(&cp.uri(), jwks.clone());
+        shared.short_lived_backend = Some(store.clone());
+        let source = shared.control_plane.clone();
+        let verifier = Arc::new(AgentAuth::any_org(jwks, Default::default()));
+        let t = Tenants::new(shared, verifier, source, TenantSettings::default()).await;
+        // Issued in ORG_B (as the org's MCP tool does, into the shared store).
+        let now = time::OffsetDateTime::now_utc();
+        let issuer = ShortLivedStore::for_deployment(false).with_backend(store.clone());
+        let minted = issuer
+            .mint(
+                AGENT_B,
+                ORG_B,
+                Uuid::now_v7(),
+                now + time::Duration::minutes(5),
+                now,
+            )
+            .await
+            .unwrap();
+        issuer.insert(&minted, now).await.unwrap();
+        let credential = minted.token().expose_secret().to_owned();
+        // It reaches ORG_B's app (built from ORG_B's bindings), which answers it itself.
+        get(&t, "/v1/grants", Some(&credential)).await;
+        assert_eq!(t.len(), 1);
+        assert!(
+            t.lock().contains_key(&ORG_B),
+            "routed to the org it was issued in"
+        );
+        // Unknown or forged: the closed app, no org built.
+        let forged = format!("{PREFIX}{}", "A".repeat(43));
+        assert_eq!(
+            get(&t, "/v1/grants", Some(&forged)).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(t.len(), 1);
+        // The store does not answer: 503, as the relay answers it, and no org is guessed.
+        store.down.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            get(&t, "/v1/grants", Some(&credential)).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[tokio::test]

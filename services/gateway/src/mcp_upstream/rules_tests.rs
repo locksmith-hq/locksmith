@@ -28,6 +28,7 @@ fn decisions_path() -> String {
 
 fn server(name: &str) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         name: name.to_owned(),
         url: "https://mcp.example.com/mcp".to_owned(),
         server_id: Some(SERVER),
@@ -44,6 +45,7 @@ fn server(name: &str) -> McpUpstream {
 
 fn fixed(name: &str) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         server_id: None,
         secret_id: Some(Uuid::from_u128(5)),
         header: Some("Authorization".to_owned()),
@@ -543,13 +545,15 @@ async fn a_control_plane_that_does_not_answer_holds_a_report_for_two_seconds_at_
 }
 
 #[test]
-fn only_a_server_that_cannot_be_reached_is_a_failed_link() {
+fn only_a_server_that_cannot_be_reached_or_refuses_its_credential_is_a_failed_link() {
     use crate::mcp_upstream::hop::HopError;
     use crate::mcp_upstream::link_failure;
     for e in [
         HopError::Unreachable,
         HopError::Timeout,
         HopError::Unavailable,
+        HopError::Unauthorized,
+        HopError::OauthRequired,
     ] {
         assert_eq!(link_failure(e), Some(e.slug()));
     }
@@ -558,9 +562,8 @@ fn only_a_server_that_cannot_be_reached_is_a_failed_link() {
         HopError::DeniedAddress,
         HopError::SecretUnavailable,
         HopError::SecretUnusable,
+        HopError::SecretTooShort,
         HopError::Upstream,
-        HopError::Unauthorized,
-        HopError::OauthRequired,
         HopError::Unsupported,
         HopError::RedactionFailed,
         HopError::Internal,

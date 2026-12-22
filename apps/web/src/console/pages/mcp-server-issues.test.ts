@@ -8,12 +8,13 @@ const base = {
   auth: "secret_header" as const,
   secret_id: "sec1",
   credential_hidden: false,
+  user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   check_problem: null,
   disconnected_at: null,
 };
 
 test("the console shows four statuses that say what to do", () => {
-  expect(STATUS_LABEL.active[0]).toBe("Active");
+  expect(STATUS_LABEL.active[0]).toBe("Connected");
   expect(STATUS_LABEL.needs_sign_in[0]).toBe("Reconnect required");
   expect(STATUS_LABEL.failing[0]).toBe("Needs attention");
   expect(STATUS_LABEL.paused[0]).toBe("Disabled");

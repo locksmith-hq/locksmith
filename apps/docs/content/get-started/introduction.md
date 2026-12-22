@@ -24,8 +24,8 @@ versioned secrets, users and roles, and an activity trail.
 - **Agent gateway.** Agents call HTTP APIs, Git, Postgres and AWS through Locksmith by relay, delegation or
   short-lived scoped credentials. Every use is checked against what the agent was granted. See
   [How the gateway works](../agent-gateway/how-it-works.md).
-- **Control.** See what every agent did, revoke one session or block every agent of a user, from the console, the
-  desktop app or the `smith` CLI. See [Sessions](../agent-gateway/sessions.md).
+- **Control.** See what every agent did, revoke one session or block every agent of a user, from the console or the
+  `smith` CLI. See [Sessions](../agent-gateway/sessions.md).
 - **Audit.** Every use lands in a tamper-evident, hash-chained audit log that you can verify. See
   [Audit log](../agent-gateway/audit-log.md).
 
@@ -35,7 +35,7 @@ versioned secrets, users and roles, and an activity trail.
 2. You start a session for an agent, or connect the agent once, with the scopes and hosts it may use.
 3. The agent gets an opaque `lsk_` token, a relay address or an MCP tool, never the value.
 4. The gateway decrypts the key, makes the call, redacts the response and writes an audit record.
-5. You watch, revoke or pause from the console, the desktop app or `smith revoke`.
+5. You watch, revoke or pause from the console or `smith revoke`.
 
 ## The parts
 
@@ -44,8 +44,8 @@ versioned secrets, users and roles, and an activity trail.
 | Console | The web app where users manage workspaces, projects, secrets, agents and access. |
 | Gateway | The only part that decrypts. It makes calls on an agent's behalf and serves MCP. |
 | `smith` | The command line: run commands with secrets, start agent sessions, set up agents, read the audit log. |
-| `locksmithd` | The local daemon that holds the unlocked vault on your machine for `smith` and the desktop app. |
-| Desktop app | macOS and Linux: see and stop what agents are doing from the tray. |
+| `locksmithd` | The local daemon that holds the unlocked vault on your machine for `smith`. |
+| Desktop app | Paused: it is not part of the current release. Use the web console. |
 | Agent plugins | Hooks, skills and MCP configuration for Claude Code, Cursor, Codex and other agents. |
 
 ## Ways to run it

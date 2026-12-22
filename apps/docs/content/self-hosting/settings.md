@@ -1,6 +1,7 @@
 ---
 description: Every environment variable a self-hosted install reads, its default and what it does.
 nav: Settings
+runs: [self-hosted]
 ---
 
 # Settings reference
@@ -41,7 +42,7 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | `LOCKSMITH_PORT` | `127.0.0.1:8080` | Host address and port of the console and API. Published on this machine only by default; `0.0.0.0:8080` publishes it on every interface. Change `LOCKSMITH_URL` with the port. |
 | `LOCKSMITH_AUTH_PORT` | `127.0.0.1:8180` | Host address and port of the sign-in service, as above. Change `LOCKSMITH_AUTH_URL` with the port. |
 | `LOCKSMITH_GATEWAY_PORT` | `127.0.0.1:8081` | Host address and port of the gateway, as above. Change `LOCKSMITH_GATEWAY_URL` with the port. |
-| `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET` *secret* | unset: single sign-on off | Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](single-sign-on.md). |
+| `LOCKSMITH_SSO_ADMIN_CLIENT_SECRET` *secret* | unset: single sign-on off | Enterprise image only. Turns single sign-on on: the sign-in service and the server both get it. At least 32 characters; make one with `openssl rand -hex 32`. See [Single sign-on](../sign-in/single-sign-on.md). |
 
 ## Server
 
@@ -49,8 +50,8 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `DATABASE_OWNER_URL` *secret* | *compose*: the `postgres` service | Postgres URL of the database's owner. The server applies migrations with it at start and gives the request role (`locksmith_app`) a password of its own. |
-| `DATABASE_URL` *secret* | built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD` | Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone. |
+| `DATABASE_OWNER_URL` *secret* | *compose*: the `postgres` service | Postgres URL of the database's owner. The server applies migrations with it at start, gives the request role (`locksmith_app`) a password of its own and takes away the development logins (see [Database roles](database-roles.md)). |
+| `DATABASE_URL` *secret* | built from `DATABASE_OWNER_URL` and `LOCKSMITH_APP_DB_PASSWORD` | Postgres URL the server uses for requests, as `locksmith_app`. Set it only when you manage that role's password yourself; the server then leaves the password alone, and does not start while it is the development password from Locksmith's source. |
 | `LOCKSMITH_MIGRATE_ON_START` | `1` | `1` applies pending migrations at start. `0` skips them and needs no owner URL; then run `locksmith migrate` yourself before starting a new version. |
 | `LOCKSMITH_DB_ON_DEMAND` | `0` | `1` leaves the database alone while nobody uses the server: the readiness check (after its first success), notifications, automatic syncs and audit checkpoints run only within two minutes of a request that used it. Use it with a database that pauses when idle, such as Aurora Serverless. |
 | `LOCKSMITH_BIND` | *image*: `0.0.0.0:8080` | Address and port the console and API listen on inside the container. |
@@ -59,10 +60,23 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_WORKSPACE_NAME` | *compose*: from `.env` | See the compose setting of the same name. |
 | `LOCKSMITH_CONSOLE_URL` | *compose*: `LOCKSMITH_URL` | The console's public address. The setup link starts with it, and agents that sign in through MCP are sent to it. |
 | `LOCKSMITH_GATEWAY_URL` | *compose*: from `.env` | See the compose setting of the same name. Needs `LOCKSMITH_GATEWAY_SERVICE_TOKEN`, which is made on first start. |
-| `LOCKSMITH_GATEWAY_INTERNAL_URL` | *compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL` | Where the server calls the gateway to share a saved secret by link, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself. |
+| `LOCKSMITH_AWS_TRUST_PRINCIPAL` | unset: AWS connections sign in with an access key only | The AWS identity the gateway signs in to AWS with (an IAM role or user ARN, or an account id). Set it to offer the IAM role sign-in for AWS connections: the console shows it as the principal a customer's role trusts, with the workspace id as the external id. The gateway takes its own credentials from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or from the ECS or EKS Pod Identity credentials endpoint. |
+| `LOCKSMITH_AWS_TEMPLATE_URL` | unset: the template is downloaded from the console | An `https://` S3 URL where you published the role template (the console's Download CloudFormation template). The console then links to the AWS console's quick-create page with the principal and external id filled in. |
+| `LOCKSMITH_GATEWAY_INTERNAL_URL` | *compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL` | Where the server calls the gateway to share a saved secret by link or restore a version, when that is not the public address: on a container network, `localhost` inside the server's container is the server itself. |
 | `LOCKSMITH_OIDC_ISSUER` | *compose*: `LOCKSMITH_AUTH_URL/realms/locksmith` | The sign-in issuer (`iss`) user tokens must carry. Set together with the audience and the JWKS URL, or not at all. |
 | `LOCKSMITH_OIDC_AUDIENCE` | *compose*: `locksmith-api` | The audience (`aud`) user tokens must include. |
 | `LOCKSMITH_OIDC_JWKS_URL` | *compose*: Keycloak inside the compose network | Where the server fetches the issuer's signing keys. An `http` or `https` URL the container can reach. |
+| `LOCKSMITH_OIDC_CLIENT_ID` | unset | The console's client at the issuer, for cookie sign-in: set, the server signs the console in itself and keeps the issuer's tokens in a session, so the browser holds only an `HttpOnly` cookie. Needs the issuer settings, `LOCKSMITH_CONSOLE_URL`, `LOCKSMITH_OIDC_AUTHORIZE_URL` and `LOCKSMITH_OIDC_TOKEN_URL`; the issuer must allow `LOCKSMITH_CONSOLE_URL/v1/auth/callback` as a redirect. Unset: the console signs in with bearer tokens. |
+| `LOCKSMITH_OIDC_CLIENT_SECRET` *secret* | unset | That client's secret, for a confidential client. Unset: a public client. |
+| `LOCKSMITH_OIDC_AUTHORIZE_URL` | unset | The issuer's authorization endpoint, as the browser reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_TOKEN_URL` | unset | The issuer's token endpoint, as the server reaches it. Required with `LOCKSMITH_OIDC_CLIENT_ID`. |
+| `LOCKSMITH_OIDC_REVOKE_URL` | unset | The issuer's token revocation endpoint, to end the refresh token when someone signs out. Optional. |
+| `LOCKSMITH_OIDC_RESOURCE` | unset | The `resource` cookie sign-in asks the issuer for, when the issuer needs one to put the API in the audience. |
+| `LOCKSMITH_REDIS_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | The Redis or Valkey store for short-lived data: today console sessions, sign-in state and 2FA codes. The compose bundle and the Helm chart run Valkey next to the server, on its own loopback, and keep its data on a volume, so a restart or an upgrade signs no one out. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). Each use keeps its keys under its own prefix. |
+| `LOCKSMITH_REDIS_KEY` *secret* | file `redis-key` | Standard base64 of at least 32 random bytes (`openssl rand -base64 32`) that name and seal every entry in that store (each use derives its own keys from it), one per environment. Made on first start, in `/data/keys`; the store sees only ciphertext. |
+| `LOCKSMITH_REDIS_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
+| `LOCKSMITH_REDIS_CLUSTER` | `false`: one server | `true` when that store speaks only the cluster protocol (ElastiCache Serverless, a Redis or Valkey cluster with cluster mode on). Leave it unset for a single server such as Valkey, Redis or Upstash. In cluster mode the URL names database 0 or none. |
+| `LOCKSMITH_REDIS_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. The URL then names the IAM-enabled user and no password (`rediss://<user>@<endpoint>:6379`), and each connection signs a short-lived token with the server's AWS credentials. |
 | `LOCKSMITH_ISSUER_ADMIN_URL` | *compose*: Keycloak inside the compose network | Where the server reaches the sign-in service's admin API, to set a new password from a reset link. Unset: no password reset. |
 | `LOCKSMITH_ISSUER_ADMIN_REALM` | *compose*: `locksmith` | The realm the server sets passwords in. |
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_ID` | *compose*: `locksmith-server` | The server's admin client at the sign-in service. It may only manage users. |
@@ -72,19 +86,47 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |
 | `LOCKSMITH_CONSOLE_OIDC_SIGNUP` | unset | `1` or `0` to show or hide the sign-up link on the sign-in page. |
+| `LOCKSMITH_CONSOLE_FAVICONS` | on | `0` turns off the Bindings page's domain icons. When on, the viewer's browser asks Google's favicon service for the icon of each public domain that has a binding; private names, IP addresses and AWS accounts are never sent. |
 | `LOCKSMITH_CONSOLE_OIDC_PROVIDERS` | `email` | The ways to sign in the console offers, comma-separated from `email`, `github` and `google`. Add `github` or `google` only after setting that provider up in the sign-in service. |
 | `LOCKSMITH_CONSOLE_DIR` | *image*: `/usr/share/locksmith/console` | Where the built web console is. Unset and missing: only the API is served. |
 | `LOCKSMITH_OAUTH_ISSUER` | `LOCKSMITH_CONSOLE_URL/v1/oauth` | The issuer of agent sign-in for MCP clients, when they reach it through another address than the console. |
-| `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings. |
+| `LOCKSMITH_MCP_RESOURCE_URL` | unset: `/mcp` answers 401 | The public URL of the server's `/mcp` route, which MCP tokens must name as their audience. The console shows it as the Hub MCP's address. Needs the `LOCKSMITH_OIDC_*` settings. Where Locksmith runs its own authorization server for MCP clients, apps get their hub token from the Authorize page and the sign-in service's own tokens are refused on `/mcp`. |
 | `LOCKSMITH_WEB_ORIGINS` | unset | Other origins, comma-separated, whose pages may call the API from a browser. Not needed for the console, which is served on the API's own origin. |
+| `LOCKSMITH_RATE_LIMIT_PER_IP` | `1200` | Requests a minute the API accepts from one client address without a token, or with a token it refuses, before it answers `429` with `Retry-After`. Requests with a valid token count only against that token. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback, private and shared (`100.64.0.0/10`) addresses are not limited. `0` turns the limit off. |
+| `LOCKSMITH_RATE_LIMIT_PER_TOKEN` | `1200` | Requests a minute the API accepts with one token or console session. `0` turns the limit off. |
+| `LOCKSMITH_RATE_LIMIT_SIGN_IN` | `60` | Requests a minute from one client address to the routes that sign in or check a code (console sign-in, OAuth authorize, token and register, password reset, invites, 2FA codes; not discovery or JWKS). `0` turns the limit off. |
+| `LOCKSMITH_HSTS` | `1` | `1` sends `Strict-Transport-Security: max-age=31536000` with every answer when `LOCKSMITH_CONSOLE_URL` is `https`. `0` never sends it. See [Reverse proxy and TLS](reverse-proxy.md). |
 | `LOCKSMITH_WORKLOAD_RATE_PER_POLICY` | `60` | Workload token exchanges allowed per policy per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_RATE_PER_SOURCE` | `30` | Workload token exchanges allowed per source address per minute. `0` turns the limit off. |
 | `LOCKSMITH_WORKLOAD_JTI_CACHE_ENTRIES` | `100000` | How many external token ids the replay check remembers. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces to. The gateway reads it too. |
+| `LOCKSMITH_ENVIRONMENT` | `development` | The environment name on exported telemetry (`deployment.environment.name`, also sent as `deployment.environment`), for example `production`. The critical-flow alerts are kept apart per environment by it. The gateway reads it too. |
+| `LOCKSMITH_EDITION` | `free` | The edition name on exported telemetry (`locksmith.edition`). The gateway reads it too. |
 | `LOCKSMITH_UPDATE_CHECK` | `1` | `1`: once a day the server reads the public list of Locksmith releases from GitHub, and the console tells owners and admins when a newer one is out. The request is an anonymous `GET` that sends nothing about the install. `0` turns it off, for example on an install with no way out to the internet. |
 | `LOCKSMITH_MCP_REGISTRY` | `1` | `1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only. |
+| `LOCKSMITH_MAX_OWNED_WORKSPACES` | unset: no limit | A server shared by many workspaces: the most workspaces one user may create and still own, the first one made at sign-up included. Creating one more is refused (`403`). Workspaces they joined by invite never count, even once they own one, and deleting or handing over one of theirs makes room. A self-hosted install has one workspace and ignores it. |
 | `LOCKSMITH_SECURITY_HOOK_SEED` *secret* | unset: batches unsigned | Enterprise image only. 64 hex characters (`openssl rand -hex 32`) that make the key signing audit streaming batches and security webhooks. Unset or not 64 hex characters, batches go out unsigned and security webhooks are not sent. The same seed always gives the same key, so back it up. See [Audit streaming](audit-streaming.md). |
-| `RUST_LOG` | `info` | Log filter, for example `debug` or `info,ls_control_plane=debug`. The gateway reads it too. No level logs a secret value. |
+
+## Logs and telemetry
+
+Read by the `locksmith` and `gateway` services. Set them in `.env`: the compose file passes them to both, empty unless set. Every log goes through the same redaction, whichever of these you set: no setting logs a secret value. Nothing leaves the install unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LOCKSMITH_LOG` | `RUST_LOG`, else `info` | Which events are logged on stdout, as a level or a filter: `debug`, or `info,ls_control_plane=debug`. Each of the other places logs go has a filter of its own, which defaults to this one. |
+| `RUST_LOG` | `info` | The same filter, read when `LOCKSMITH_LOG` is unset. No level logs a secret value. |
+| `LOCKSMITH_LOG_FORMAT` | `text` | `json` prints one JSON object per line on stdout, with OpenTelemetry field names (`timestamp`, `severity_text`, `body`, `attributes`, `trace_id`, `span_id`, `service.name`), for a log collector to read. `text` prints a line for people. |
+| `LOCKSMITH_LOG_DIR` | unset: no files | A folder to also write logs to, one JSON object per line, in files that rotate (`locksmith-api.ndjson`, `locksmith-gateway.ndjson`). Only the service's own user can read them. In compose, use a folder on the `data` volume, such as `/data/logs`. |
+| `LOCKSMITH_LOG_FILE` | `LOCKSMITH_LOG` | The filter of the log files, for example `debug` to keep more on disk than on stdout. |
+| `LOCKSMITH_LOG_FILE_MAX_MB` | `100` | A log file this many megabytes long is closed and a new one started. |
+| `LOCKSMITH_LOG_FILE_MAX_FILES` | `10` | How many closed log files each service keeps. The oldest is deleted first. |
+| `LOCKSMITH_LOG_FILE_MAX_AGE_DAYS` | `14` | Closed log files older than this many days are deleted. `0` keeps them however old. |
+| `LOCKSMITH_LOG_RING_SIZE` | `10000` | How many recent events each service keeps in memory, for the console's Diagnostics page, the log export API and `smith support-bundle`. They are lost when the service restarts. `0` turns it off. |
+| `LOCKSMITH_LOG_RING` | `LOCKSMITH_LOG` | The filter of the events kept in memory. |
+| `LOCKSMITH_LOG_PERSONAL_DATA` | `0` | `1` keeps email addresses, IP addresses and user agents in logs. Unset or `0`, they are replaced with `[REDACTED]` everywhere logs go. |
+| `LOCKSMITH_LOG_REDACT_FIELDS` | unset: built-in rules only | More redaction for logs and telemetry, comma-separated: a name (any field whose name contains it is replaced with `[REDACTED]`) or `re:` and a regular expression (its matches are replaced in every message and value). It only adds to the built-in rules, which always redact passwords, tokens, keys and other secret values. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset: no export | An OpenTelemetry collector to send traces, logs and metrics to, for example your own at `http://collector:4318`. Every exported value passes the same redaction as the logs. |
+| `LOCKSMITH_LOG_OTLP` | `LOCKSMITH_LOG` | The filter of the logs and traces sent to `OTEL_EXPORTER_OTLP_ENDPOINT`. |
+| `OTEL_EXPORTER_OTLP_HEADERS` *secret* | unset | Headers sent with every export, `name=value` pairs separated by commas, for example the collector's API key. |
 
 ## Email (optional)
 
@@ -111,6 +153,7 @@ The server makes each of these once, in `/data/keys` on the `data` volume, and r
 | `LOCKSMITH_LOCAL_CHECKPOINT_KEY` *secret* | file `checkpoint-ed25519` | Signs audit log checkpoints (Ed25519). |
 | `LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED` *secret* | file `checkpoint-ml-dsa` | Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature. |
 | `LOCKSMITH_GATEWAY_SERVICE_TOKEN` *secret* | file `gateway-service-token` | The token the gateway presents to the server. Both read the same file. At least 32 characters. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY` *secret* | file `short-lived-store-key` | Names and seals the agents' short-lived credentials the gateway keeps in the store (`LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`). At least 32 characters. |
 | `LOCKSMITH_APP_DB_PASSWORD` *secret* | file `db-app-password` | The request role's database password, set on the role at each start. Not used when `DATABASE_URL` is set. |
 
 ## Gateway
@@ -121,11 +164,31 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 |---|---|---|
 | `LOCKSMITH_GATEWAY_BIND` | *image*: `0.0.0.0:8081` | Address and port the gateway listens on inside the container. |
 | `LOCKSMITH_CONTROL_PLANE_URL` | *compose*: `http://locksmith:8080` | Where the gateway reaches the server. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL` *secret* | *image*: `redis://127.0.0.1:6379`, the install's Valkey | Where the gateway keeps agents' short-lived credentials and their revocations, so a restart or an upgrade neither drops them nor brings a revoked one back. Set it only to use a store of your own: `rediss://user:password@host:port` (plain `redis://` only on this machine). |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CA_PEM` | unset: the system's trusted CAs | PEM certificates to trust for that store, when its provider signs with its own CA. |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_CLUSTER` | `false`: one server | `true` when that store speaks only the cluster protocol (a Redis or Valkey cluster with cluster mode on). |
+| `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. |
 | `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
+| `LOCKSMITH_GATEWAY_PG_LISTEN` | unset: no such port | The address and port, such as `0.0.0.0:5432`, where agents connect to a [dynamic secret](../secrets/dynamic-secrets.md)'s database with `psql` or another PostgreSQL client. Needs the two settings below; publish the port too. |
+| `LOCKSMITH_GATEWAY_PG_TLS_CERT` | unset | The path, inside the container, of the PEM certificate chain that port presents. It must name the host agents connect to. The port accepts TLS only, because an agent's token crosses it. |
+| `LOCKSMITH_GATEWAY_PG_TLS_KEY` | unset | The path of that certificate's PEM private key. The container's user must be able to read it. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP` | `1200` | Requests a minute the gateway accepts from one client address without a token, or with a token it refuses. `0` turns the limit off. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN` | `1200` | Requests a minute the gateway accepts with one agent token. `0` turns the limit off. |
+| `LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN` | `60` | Requests a minute from one client address to the gateway's OAuth token and register routes. `0` turns the limit off. |
 | `LOCKSMITH_GATEWAY_PUBLIC_URL` | unset | The gateway's public `https` URL. Set, MCP clients that call the gateway's `/mcp` are told where to sign in, and `/mcp` accepts its host in the `Host` header. |
 | `LOCKSMITH_GATEWAY_AUTHORIZATION_SERVER` | the gateway forwards `/v1/oauth` to the server | The agent sign-in issuer MCP clients should use, when they reach the server's `/v1/oauth` directly. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. |
 | `LOCKSMITH_GATEWAY_MCP_ALLOWED_HOSTS` | loopback and the host of `LOCKSMITH_GATEWAY_PUBLIC_URL` | More host names (`host` or `host:port`, comma-separated) that `/mcp` accepts in the `Host` header, besides loopback and the public URL's host. |
+| `LOCKSMITH_GATEWAY_CONSOLE_URL` | unset | The console's `https` address. Set, an agent whose call waits for approval gets a link to the request, and one whose server has no credential gets a link to the server's settings. |
+| `LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` | unset: that provider signs in with a token only | The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com. |
+| `LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET` *secret* | unset | That app's client secret. Only the gateway holds it: it exchanges the code and refreshes the tokens, and seals the tokens to the project's environment key, so the server and the browser never see them. Set both halves or neither. |
+| `LOCKSMITH_GITHUB_APP_ID` | unset: GitHub connects with a token only | The GitHub App this install registered by hand, so a GitHub connection can use **Install the GitHub App** instead of a pasted token. Easier: leave these unset and press **Create GitHub App** in **Settings, GitHub App**, which saves the app in `LOCKSMITH_GITHUB_APP_FILE`. To register it by hand, register it on github.com with **Request user authorization (OAuth) during installation** on, the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, and the permissions Secrets and Environments (repository, read and write) and Secrets and Members (organization, read and write; Members read only, to check the installer is an owner). Set all five `LOCKSMITH_GITHUB_APP_*` settings or none; needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`. |
+| `LOCKSMITH_GITHUB_APP_SLUG` | unset | The app's name in its URL: `locksmith-acme` for `https://github.com/apps/locksmith-acme`. |
+| `LOCKSMITH_GITHUB_APP_CLIENT_ID` | unset | The app's client ID, used once per install to check that the person who installed it can reach that installation. |
+| `LOCKSMITH_GITHUB_APP_CLIENT_SECRET` *secret* | unset | The app's client secret. Only the gateway holds it. |
+| `LOCKSMITH_GITHUB_APP_PRIVATE_KEY` *secret* | unset | The app's private key (PEM; `\n` written out is read as a line break). Only the gateway holds it: it mints a short-lived token for the connection's installation on each run. |
+| `LOCKSMITH_GITHUB_APP_FILE` | `$LOCKSMITH_DATA_DIR/github-app.json` with a data volume; otherwise unset | Where the gateway keeps the GitHub App an owner or admin made with **Create GitHub App** (Settings, GitHub App), readable by the gateway only (`0600`). Read at every start; an unreadable file stops the start. To make the app again, delete it on GitHub, move this file away and restart. Self-hosted installs only (`LOCKSMITH_INSTALL=single`); the `LOCKSMITH_GITHUB_APP_*` settings win when set. |
+| `LOCKSMITH_GATEWAY_MCP_STATE_KEY` *secret* | derived from the gateway's key or its service token | At least 32 random bytes, base64. Seals the state of a question a server asks through Smith MCP, so any gateway instance can take the answer. |
 
 <!-- settings-reference:end -->
 

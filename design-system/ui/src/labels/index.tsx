@@ -6,6 +6,9 @@ import type { ReactNode } from "react";
 const EN = {
   copy: (what: string) => `Copy ${what}`,
   copied: "Copied",
+  copyFailed: "Copy failed",
+  pause: "Pause",
+  play: "Play",
   remove: (what: string) => `Remove ${what}`.trim(),
   cancel: "Cancel",
   clear: "Clear",
@@ -30,6 +33,8 @@ const EN = {
   holdToConfirm: "Press and hold to confirm.",
   hideSidebar: "Hide sidebar",
   showSidebar: "Show sidebar",
+  showMore: "Show more",
+  showLess: "Show less",
 };
 
 export type Labels = typeof EN;

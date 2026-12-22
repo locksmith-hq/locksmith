@@ -1,7 +1,8 @@
 --- /dev/null
 +++ b/.locksmith.toml
-@@ -0,0 +1,4 @@
+@@ -0,0 +1,5 @@
 +# Names only. Never put secret values in this file.
++# `smith run` injects these keys.
 +project = "default"
 +env = "development"
 +keys = []

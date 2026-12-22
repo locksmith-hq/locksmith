@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "../button";
+import { withHeaderIcon, type HeaderIconSlotProps } from "../header-icon";
 import { XIcon } from "lucide-react";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -28,7 +29,7 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 data-open:duration-200 data-closed:duration-150 ease-(--ease-out) data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
       )}
       {...props}
@@ -41,20 +42,23 @@ function DialogContent({
   children,
   showCloseButton = true,
   size = "default",
+  container,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  /** Where the dialog is mounted; the page body by default. A docs page or a preview passes its own frame. */
+  container?: HTMLElement | null;
   /** `wide` for a dialog that holds a list or a table (640px instead of 440px); both shrink to fit a phone. */
   size?: "default" | "wide";
 }) {
   return (
-    <DialogPortal>
+    <DialogPortal container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-size={size}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid -translate-x-1/2 -translate-y-1/2 text-sm text-popover-foreground ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid -translate-x-1/2 -translate-y-1/2 text-sm text-popover-foreground ring-foreground/10 data-open:duration-200 data-closed:duration-150 ease-(--ease-out) outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -62,7 +66,7 @@ function DialogContent({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
+            <Button variant="ghost" className="absolute top-[15px] right-[14px]" size="icon-sm">
               <XIcon />
               <span className="sr-only">Close</span>
             </Button>
@@ -73,8 +77,24 @@ function DialogContent({
   );
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2", className)} {...props} />;
+/** The dialog's title and description, with the icon of the thing it is about when `icon` is given. */
+function DialogHeader({
+  className,
+  icon,
+  iconTone,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & HeaderIconSlotProps) {
+  return (
+    <div
+      data-slot="dialog-header"
+      data-icon={icon ? "" : undefined}
+      className={cn("flex flex-col gap-2 data-icon:flex-row data-icon:items-start data-icon:gap-x-3", className)}
+      {...props}
+    >
+      {withHeaderIcon(children, { icon, iconTone })}
+    </div>
+  );
 }
 
 function DialogFooter({
@@ -97,8 +117,9 @@ function DialogFooter({
   );
 }
 
+/** The dialog's name. It keeps clear of the close button, so a long title wraps before it. */
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("font-heading", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("pr-8 font-heading", className)} {...props} />;
 }
 
 function DialogDescription({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) {

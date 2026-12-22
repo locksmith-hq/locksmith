@@ -1,4 +1,4 @@
-# Locksmith, self-hosted: the server, its gateway, sign-in and Postgres.
+# Locksmith, self-hosted: the server, its gateway, sign-in, Postgres and Valkey.
 #
 #   1. Put this file in an empty folder with `.env` (a copy of `env.example` from the same release) and set
 #      POSTGRES_PASSWORD in it.
@@ -6,7 +6,7 @@
 #   3. docker compose logs locksmith | grep setup     and open the link it prints: you become the owner.
 #
 # Keys are made on first start in the `data` volume. Back it up together with the database: without it no secret
-# can be opened. Upgrade: change LOCKSMITH_VERSION (or download this file from the new release), then
+# can be opened. The `valkey` volume keeps console sessions and agents' short-lived credentials across restarts. Upgrade: change LOCKSMITH_VERSION (or download this file from the new release), then
 # `docker compose pull && docker compose up -d`; the server migrates the database at start.
 #
 # On a host other than localhost, browsers only seal secrets on an https:// address: put a TLS proxy in front and
@@ -19,11 +19,62 @@ x-locksmith: &locksmith
   restart: unless-stopped
   volumes: ["data:/data"]
 
+# Logs and telemetry, the same for the server and the gateway: empty unless set in .env. By default logs go to stdout
+# only (`docker compose logs`), and nothing leaves this install. Every place logs go gets the same redaction.
+x-logs: &logs
+  LOCKSMITH_LOG: ${LOCKSMITH_LOG:-}
+  RUST_LOG: ${RUST_LOG:-}
+  LOCKSMITH_LOG_FORMAT: ${LOCKSMITH_LOG_FORMAT:-}
+  LOCKSMITH_LOG_DIR: ${LOCKSMITH_LOG_DIR:-}
+  LOCKSMITH_LOG_FILE: ${LOCKSMITH_LOG_FILE:-}
+  LOCKSMITH_LOG_FILE_MAX_MB: ${LOCKSMITH_LOG_FILE_MAX_MB:-}
+  LOCKSMITH_LOG_FILE_MAX_FILES: ${LOCKSMITH_LOG_FILE_MAX_FILES:-}
+  LOCKSMITH_LOG_FILE_MAX_AGE_DAYS: ${LOCKSMITH_LOG_FILE_MAX_AGE_DAYS:-}
+  LOCKSMITH_LOG_RING_SIZE: ${LOCKSMITH_LOG_RING_SIZE:-}
+  LOCKSMITH_LOG_RING: ${LOCKSMITH_LOG_RING:-}
+  LOCKSMITH_LOG_PERSONAL_DATA: ${LOCKSMITH_LOG_PERSONAL_DATA:-}
+  LOCKSMITH_LOG_REDACT_FIELDS: ${LOCKSMITH_LOG_REDACT_FIELDS:-}
+  LOCKSMITH_LOG_OTLP: ${LOCKSMITH_LOG_OTLP:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+
 services:
+  # The network namespace that `valkey`, `locksmith` and `gateway` share, as the containers of a Kubernetes pod do, held
+  # by a container that does nothing (Kubernetes' own pause image), so a restart of any of them leaves the others
+  # reachable. So their published ports, and their names on this network (`locksmith`, `gateway`), are here.
+  net:
+    image: registry.k8s.io/pause:3.10
+    restart: unless-stopped
+    ports:
+      - "${LOCKSMITH_PORT:-127.0.0.1:8080}:8080"
+      - "${LOCKSMITH_GATEWAY_PORT:-127.0.0.1:8081}:8081"
+    networks:
+      default:
+        aliases: [locksmith, gateway]
+
+  # Short-lived state (console sessions, sign-in state, 2FA codes, agents' short-lived credentials), kept across
+  # restarts and upgrades: every write is on disk before it is answered (append-only file, fsync always). Entries are
+  # sealed by the server and the gateway with keys made on first start in `data`; Valkey sees only ciphertext.
+  # It listens on 127.0.0.1 only: the server and the gateway reach it there because the three share the `net`
+  # service's network namespace.
+  valkey:
+    image: valkey/valkey:8.1.4-alpine
+    restart: unless-stopped
+    network_mode: service:net
+    command: ["valkey-server", "--bind", "127.0.0.1", "-::1", "--appendonly", "yes", "--appendfsync", "always", "--save", ""]
+    volumes: ["valkey:/data"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
   locksmith:
     <<: *locksmith
     command: ["serve", "api"]
+    network_mode: service:net
     environment:
+      <<: *logs
       # The database's own user: the server migrates with it and gives its request role a password of its own.
       DATABASE_OWNER_URL: postgres://locksmith:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/locksmith
       LOCKSMITH_CONSOLE_URL: ${LOCKSMITH_URL:-http://localhost:8080}
@@ -60,15 +111,17 @@ services:
       LOCKSMITH_SSO_ADMIN_CLIENT_ID: locksmith-sso
       LOCKSMITH_SSO_ADMIN_CLIENT_SECRET: ${LOCKSMITH_SSO_ADMIN_CLIENT_SECRET:-}
       LOCKSMITH_SSO_PUBLIC_URL: ${LOCKSMITH_AUTH_URL:-http://localhost:8180}
-    ports: ["${LOCKSMITH_PORT:-127.0.0.1:8080}:8080"]
     volumes: ["data:/data", "issuer:/run/locksmith-issuer"]
     depends_on:
       postgres: {condition: service_healthy}
+      valkey: {condition: service_healthy}
 
   gateway:
     <<: *locksmith
     command: ["serve", "gateway"]
+    network_mode: service:net
     environment:
+      <<: *logs
       LOCKSMITH_CONTROL_PLANE_URL: http://locksmith:8080
       # OAuth discovery for MCP clients: a 401 on /mcp names the sign-in, so an agent (Codex, Gemini CLI, Cursor...)
       # connects with only the /mcp address and signs in through the console.
@@ -86,7 +139,6 @@ services:
       # SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
       # SSL_CERT_DIR: /etc/locksmith/ca
     # volumes: ["data:/data", "./ca:/etc/locksmith/ca:ro"]
-    ports: ["${LOCKSMITH_GATEWAY_PORT:-127.0.0.1:8081}:8081"]
     healthcheck:
       test: ["CMD", "/usr/local/bin/locksmith", "healthcheck", "http://127.0.0.1:8081/healthz"]
       interval: 15s
@@ -95,6 +147,7 @@ services:
     # The server makes the keys on first start; the gateway reads them from the same volume.
     depends_on:
       locksmith: {condition: service_healthy}
+      valkey: {condition: service_healthy}
 
   keycloak:
     image: ghcr.io/locksmith-hq/locksmith-keycloak:${LOCKSMITH_VERSION:-__LOCKSMITH_VERSION__}
@@ -147,6 +200,17 @@ services:
       timeout: 5s
       retries: 30
 
+  # Optional, for your own dashboards: `docker compose --profile observability up -d` adds an OpenTelemetry collector
+  # with Grafana, Loki, Tempo and Prometheus in one container, on this install's network. Set
+  # OTEL_EXPORTER_OTLP_ENDPOINT=http://lgtm:4318 in .env to send logs, traces and metrics to it, and open Grafana at
+  # http://localhost:3000 (this machine only). It is not built for production use; point the endpoint at your own
+  # collector instead when you have one.
+  lgtm:
+    image: grafana/otel-lgtm:0.41.1
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+
 configs:
   # Sign-in keeps its own database next to Locksmith's (made once, when the database volume is new).
   keycloak-db:
@@ -155,5 +219,6 @@ configs:
 
 volumes:
   data:
+  valkey:
   issuer:
   db:

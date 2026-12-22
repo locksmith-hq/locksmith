@@ -101,7 +101,7 @@ export function linkPurpose(hash: string): { title: string; text: string } | und
 }
 
 /**
- * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with single sign-on".
+ * Single sign-on: a work email, then the company's own sign-in page. Opened from "Continue with SSO".
  * `onCancel` goes back to the other ways to sign in.
  */
 function SingleSignOn({
@@ -133,7 +133,7 @@ function SingleSignOn({
   return (
     <form className="flex w-full flex-col gap-3 text-left" onSubmit={(e) => void submit(e)} noValidate>
       <Field data-invalid={error ? true : undefined}>
-        <FieldLabel htmlFor="sso-email">Work email</FieldLabel>
+        <FieldLabel htmlFor="sso-email">Organization email</FieldLabel>
         <Input
           id="sso-email"
           type="email"
@@ -142,7 +142,10 @@ function SingleSignOn({
           required
           placeholder="you@company.com"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setError(undefined);
+          }}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "sso-email-error" : undefined}
         />
@@ -246,7 +249,7 @@ export function SignIn({
                 onClick={() => setSso(true)}
               >
                 <Building2 aria-hidden="true" />
-                Continue with single sign-on
+                Continue with SSO
               </Button>
             )}
           </section>
@@ -274,7 +277,7 @@ export function SignIn({
  * The page for a sign-in the workspace refuses by its method (such as one that requires single sign-on): how to sign
  * in, with a way to sign out. Undefined for any other error, which the caller handles as before.
  */
-export function refusedSignInPage(e: unknown, signOut: () => void, openPersonal?: () => void) {
+export function refusedSignInPage(e: unknown, signOut: () => void, openOther?: () => void) {
   if (problemType(e) !== METHOD_NOT_ALLOWED) return undefined;
-  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openPersonal={openPersonal} />;
+  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openOther={openOther} />;
 }

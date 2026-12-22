@@ -9,22 +9,32 @@
 //! rotation) and the short-lived agent token from `POST /v1/agent-tokens` (`agents.rs`).
 
 pub(crate) mod access_grants;
+mod account_log;
+pub(crate) mod agent_approvals;
 mod agent_control;
 mod agent_profiles;
+pub mod agent_reach;
 mod agent_sessions;
+pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
+pub mod aws_role;
 mod bindings;
+mod console_auth;
 pub(crate) mod default_environments;
+pub mod diagnostics;
 mod entitlements;
 pub(crate) mod environments;
 pub mod extract;
 mod flags;
 mod gateway_bindings;
+pub(crate) mod github_app;
 pub(crate) mod grant_batch;
 mod holds;
+mod hub_oauth;
 mod install_update;
+pub(crate) mod integration_oauth;
 pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
@@ -40,6 +50,7 @@ mod oauth;
 mod oauth_wag;
 mod orgs;
 mod password_reset;
+mod permissions;
 pub mod pki;
 pub(crate) mod policies;
 pub(crate) mod projects;
@@ -51,6 +62,7 @@ mod session;
 mod setup;
 mod shares;
 mod sign_in_code;
+mod version_restore;
 pub(crate) mod versions;
 /// Seals a value as a secret version: a paid build plants decoys with it.
 pub use versions::seal_and_wrap;
@@ -99,6 +111,18 @@ pub const MAX_PAGE_LIMIT: u32 = 100;
 
 /// The `/v1` routes (without layers or state), with their OpenAPI path items.
 pub fn router() -> OpenApiRouter<AppState> {
+    // Built in parts: one chain of every route makes a stack frame large enough, in a debug build, to overflow a
+    // test thread's 2 MiB stack.
+    let mut r = OpenApiRouter::new();
+    r = r.merge(router_part_1());
+    r = r.merge(router_part_2());
+    r = r.merge(router_part_3());
+    r = r.merge(router_part_4());
+    r
+}
+
+#[inline(never)]
+fn router_part_1() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(orgs::create, orgs::list))
         .routes(routes!(orgs::get_current))
@@ -117,7 +141,9 @@ pub fn router() -> OpenApiRouter<AppState> {
             default_environments::get,
             default_environments::put
         ))
+        .routes(routes!(agent_sign_in::get, agent_sign_in::put))
         .routes(routes!(entitlements::get))
+        .routes(routes!(permissions::mine))
         .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
@@ -166,9 +192,17 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::check))
         .routes(routes!(mcp_servers::preview))
         .routes(routes!(mcp_servers::agent_access))
+}
+
+#[inline(never)]
+fn router_part_2() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(mcp_servers::access_map))
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
+        .routes(routes!(mcp_servers::held::held_call))
+        .routes(routes!(agent_approvals::held_relay))
+        .routes(routes!(agent_approvals::release_relay_pass))
         .routes(routes!(mcp_servers::link_report))
         .routes(routes!(mcp_servers::check_spec))
         .routes(routes!(projects::roles))
@@ -189,6 +223,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))
         .routes(routes!(secrets::usages))
         .routes(routes!(versions::create, versions::list))
+        .routes(routes!(version_restore::restore))
         .routes(routes!(oauth::metadata_rfc8414_appended))
         .routes(routes!(oauth::metadata_oidc_appended))
         .routes(routes!(oauth::metadata_rfc8414_inserted))
@@ -197,6 +232,13 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(oauth::authorize))
         .routes(routes!(oauth::token))
         .routes(routes!(oauth::jwks))
+        .routes(routes!(hub_oauth::consent))
+        .routes(routes!(hub_oauth::authorize))
+        .routes(routes!(hub_oauth::list_connections))
+        .routes(routes!(hub_oauth::get_limits))
+        .routes(routes!(hub_oauth::list_call_approvals))
+        .routes(routes!(hub_oauth::update_connection))
+        .routes(routes!(hub_oauth::revoke_connection))
         .routes(routes!(sealed::key))
         .routes(routes!(sealed::create))
         .routes(routes!(agents::create, agents::list))
@@ -215,6 +257,16 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(grant_batch::list_scopes))
         .routes(routes!(grant_batch::revoke_scope))
         .routes(routes!(agents::delete_grant))
+        .routes(routes!(agents::set_agent_limits))
+        .routes(routes!(agents::set_grant_limits))
+        .routes(routes!(agent_approvals::list))
+}
+
+#[inline(never)]
+fn router_part_3() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(agent_approvals::approve))
+        .routes(routes!(agent_approvals::deny))
         .routes(routes!(agents::mint_token))
         .routes(routes!(agents::jwks))
         .routes(routes!(
@@ -227,11 +279,19 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(session::sign_in))
+        .routes(routes!(console_auth::login))
+        .routes(routes!(console_auth::callback))
+        .routes(routes!(console_auth::logout))
+        .routes(routes!(console_auth::logout_all))
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
+        .routes(routes!(account_log::list))
         .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
+        .routes(routes!(me::set_default_workspace))
+        .routes(routes!(me::accept_terms))
         .routes(routes!(sign_in_code::get, sign_in_code::send))
+        .routes(routes!(sign_in_code::step_up))
         .routes(routes!(sign_in_code::verify))
         .routes(routes!(sign_in_code::set))
         .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))
@@ -242,6 +302,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(audit::list_events))
         .routes(routes!(audit::status))
         .routes(routes!(audit::ledger))
+        .routes(routes!(diagnostics::search))
+        .routes(routes!(diagnostics::export))
         .routes(routes!(bindings::list))
         .routes(routes!(bindings::put_snapshot))
         .routes(routes!(mcp::list_tools))
@@ -263,11 +325,31 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(shares::rewrap_target))
         .routes(routes!(integrations::providers))
         .routes(routes!(integrations::list_connections))
+}
+
+#[inline(never)]
+fn router_part_4() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         .routes(routes!(integrations::create_connection))
         .routes(routes!(
             integrations::update_connection,
             integrations::delete_connection
         ))
+        .routes(routes!(integrations::connection_options))
+        .routes(routes!(integrations::check_connection))
+        .routes(routes!(integrations::share_connection))
+        .routes(routes!(integrations::create_integration_credential))
+        .routes(routes!(integration_oauth::oauth_apps))
+        .routes(routes!(aws_role::aws_role))
+        .routes(routes!(github_app::github_app))
+        .routes(routes!(github_app::start_setup))
+        .routes(routes!(integration_oauth::start_flow))
+        .routes(routes!(integration_oauth::get_flow))
+        .routes(routes!(integration_oauth::internal_start))
+        .routes(routes!(integration_oauth::internal_exchange))
+        .routes(routes!(integration_oauth::internal_finish))
+        .routes(routes!(integration_oauth::refresh_lease))
+        .routes(routes!(integration_oauth::store_refreshed))
         .routes(routes!(integrations::list_syncs))
         .routes(routes!(integrations::create_sync))
         .routes(routes!(
@@ -275,8 +357,12 @@ pub fn router() -> OpenApiRouter<AppState> {
             integrations::delete_sync
         ))
         .routes(routes!(integrations::run_sync))
+        .routes(routes!(integrations::import_sync))
+        .routes(routes!(integrations::store_imported))
         .routes(routes!(integrations::sync_spec))
+        .routes(routes!(integrations::integration_check_spec))
         .routes(routes!(kms::create_key))
+        .routes(routes!(kms::get_defaults, kms::set_defaults))
         .routes(routes!(kms::list_keys))
         .routes(routes!(kms::get_key, kms::update_key))
         .routes(routes!(kms::rotate_key))
@@ -293,6 +379,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))
         .routes(routes!(reseal::store))
+        .routes(routes!(version_restore::target, version_restore::store))
         .routes(routes!(internal::agent_grants))
         .routes(routes!(internal::agent_tool_settings))
         .routes(routes!(internal::append_agent_mcp_call))
@@ -322,6 +409,23 @@ pub(crate) async fn audit_append(
         .await
 }
 
+/// Append `event` to `user`'s own account log in its own transaction (decision WA-2, migration 0122).
+pub(crate) async fn account_append(
+    state: &AppState,
+    user: Uuid,
+    event: ls_audit::Event,
+) -> Result<(), ApiError> {
+    state
+        .db()
+        .with_account(user, move |c| {
+            Box::pin(async move {
+                crate::audit::append_account(c, user, &event).await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await
+}
+
 /// SQL column list shared by projects, environments and secrets.
 macro_rules! common_cols {
     () => {
@@ -336,6 +440,13 @@ pub(crate) fn utc(row: &PgRow, column: &str) -> sql::Result<OffsetDateTime> {
     Ok(row
         .try_get::<OffsetDateTime, _>(column)?
         .to_offset(UtcOffset::UTC))
+}
+
+/// A nullable `timestamptz` column, as [`utc`] does.
+pub(crate) fn utc_opt(row: &PgRow, column: &str) -> sql::Result<Option<OffsetDateTime>> {
+    Ok(row
+        .try_get::<Option<OffsetDateTime>, _>(column)?
+        .map(|t| t.to_offset(UtcOffset::UTC)))
 }
 
 /// A fetched optional row mapped through `map`: `404` when there is no row.
@@ -447,6 +558,13 @@ pub struct PageParams {
     limit: Option<u32>,
     /// Opaque cursor: the `next` value of the previous page.
     cursor: Option<String>,
+}
+
+impl PageParams {
+    /// For a list query with filters of its own, which reads `limit` and `cursor` itself.
+    pub(crate) fn of(limit: Option<u32>, cursor: Option<String>) -> Self {
+        Self { limit, cursor }
+    }
 }
 
 /// Validated paging: fetch `limit + 1` rows after `after`.

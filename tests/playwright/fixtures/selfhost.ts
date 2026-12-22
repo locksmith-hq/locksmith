@@ -1,7 +1,7 @@
 // The self-hosted bundle (infra/docker/compose.yaml): sign-up and sign-in on its Keycloak, and the console steps the
 // install and upgrade tests share. There is no mail server: setup and invite links prove the email.
 import { addAddress } from "./invite";
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 /** The password every account made by these tests gets. Dev-only, not a secret. */
 const PASSWORD = "selfhost-e2e-only-1";
@@ -69,7 +69,13 @@ export async function saveSecret(page: Page, project: string, env: string, name:
 /** Invites `email` from the Members page and returns the invite link. */
 export async function invite(page: Page, email: string): Promise<string> {
   await open(page, "#/members");
-  await page.getByRole("button", { name: "Invite users" }).click();
+  const bulk = page.getByRole("button", { name: "Invite users", exact: true });
+  const single = page.getByRole("button", { name: "Invite user", exact: true });
+  await expect(bulk.or(single)).toBeVisible();
+  // The upgrade test's before spec runs on the previous release, whose console (v0.1.1 and older) invites one
+  // address at a time from an inline form.
+  if (await single.isVisible()) return inviteOne(page, email, single);
+  await bulk.click();
   const dialog = page.getByRole("dialog", { name: "Invite users" });
   await addAddress(dialog, email);
   await dialog.getByRole("button", { name: "Send invite" }).click();
@@ -78,6 +84,17 @@ export async function invite(page: Page, email: string): Promise<string> {
   expect(link).toMatch(/\/#\/invite\/[\w-]+$/);
   // Closed, so the next invite's link is the only one on the page.
   await sent.getByRole("button", { name: "Done" }).click();
+  return link;
+}
+
+/** The single-address invite of v0.1.1 and older: a form on the Members page, then the link shown once. */
+async function inviteOne(page: Page, email: string, button: Locator): Promise<string> {
+  await button.click();
+  await page.getByPlaceholder("name@acme.example").fill(email);
+  await page.getByRole("button", { name: "Send invite" }).click();
+  const link = (await page.locator("code", { hasText: "#/invite/" }).innerText()).trim();
+  expect(link).toMatch(/\/#\/invite\/[\w-]+$/);
+  await page.getByRole("button", { name: "I have copied it" }).click();
   return link;
 }
 

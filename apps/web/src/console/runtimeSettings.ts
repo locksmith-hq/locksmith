@@ -10,11 +10,13 @@ const runtimeNames = {
   VITE_OIDC_CLIENT_ID: "oidcClientId",
   VITE_OIDC_RESOURCE: "oidcResource",
   VITE_OIDC_SIGNUP: "oidcSignup",
+  VITE_OIDC_COOKIE_SESSION: "oidcCookieSession",
   VITE_SEAL_VERIFYING_KEY: "sealVerifyingKey",
   VITE_SINGLE_WORKSPACE: "singleWorkspace",
   VITE_GATEWAY_URL: "gatewayUrl",
   VITE_HUB_MCP_URL: "hubMcpUrl",
   VITE_OIDC_PROVIDERS: "oidcProviders",
+  VITE_FAVICONS: "favicons",
 } as const;
 
 type SettingName = keyof typeof runtimeNames;

@@ -53,10 +53,14 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{MethodRouter, any};
-use ls_mcp_server::upstream::{Decisions, ToolDecision, ToolPolicy, ToolQuery};
+use ls_mcp_server::upstream::{
+    Decisions, HeldAnswer, HeldQuery, ToolDecision, ToolPolicy, ToolQuery, args_preview,
+};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, GetSkillRequestParams, GetSkillResult,
+    InitializeRequestParams, InitializeResult, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ServerCapabilities,
+    ServerConfig, Skill,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -67,20 +71,22 @@ use uuid::Uuid;
 
 pub mod audit;
 pub mod catalogue;
+pub mod elicit;
 pub mod hop;
 pub mod list;
 pub mod policy;
 pub mod rules;
+pub mod skills;
 
 use crate::app::AppState;
 use crate::auth::AgentIdentity;
 use crate::config::{McpGate, McpUpstream};
-use crate::grants::allows_relay;
+use crate::grants::allows_unlimited_relay;
 use crate::mcp_endpoint::{admit, blocked, unauthorized};
 use crate::relay::{Relay, error};
 use crate::ttl::{MAX_CACHE_TTL, TtlCell};
 
-use crate::audit::McpUpstreamReason;
+use crate::audit::{McpInputDetail, McpUpstreamPhase, McpUpstreamReason};
 use audit::{CallAudit, UNKNOWN_TOOL};
 use catalogue::Catalogue;
 use policy::StaticToolPolicy;
@@ -118,7 +124,7 @@ pub(crate) async fn admits(
     now: OffsetDateTime,
 ) -> bool {
     let gated = match upstream.gate() {
-        McpGate::Grant(secret) => allows_relay(grants, secret, now),
+        McpGate::Grant(secret) => allows_unlimited_relay(grants, secret, now),
         McpGate::Rules => true,
         McpGate::Closed => false,
     };
@@ -135,6 +141,7 @@ impl Upstreams {
         policy: &Arc<dyn ToolPolicy>,
         catalogue_ttl: Duration,
         stateless: bool,
+        elicit: &Arc<elicit::Elicitation>,
     ) -> Self {
         let by_name = relay
             .bindings()
@@ -152,6 +159,7 @@ impl Upstreams {
                     upstream: Arc::new(b.clone()),
                     policy: policy.clone(),
                     catalogue: Arc::new(TtlCell::new(catalogue_ttl)),
+                    elicit: elicit.clone(),
                 };
                 let service = StreamableHttpService::new(
                     move || Ok(handler.clone()),
@@ -198,6 +206,7 @@ fn route_with(state: &AppState, catalogue_ttl: Duration) -> MethodRouter<AppStat
             &policy,
             catalogue_ttl,
             endpoint.stateless(),
+            &state.elicitation(),
         ),
         _ => Upstreams::default(),
     });
@@ -246,7 +255,7 @@ async fn serve(
     let upstream = name
         .and_then(|n| upstreams.by_name.get(n))
         .filter(|u| match u.gate {
-            McpGate::Grant(secret) => allows_relay(&grants, secret, now),
+            McpGate::Grant(secret) => allows_unlimited_relay(&grants, secret, now),
             McpGate::Rules => true,
             McpGate::Closed => false,
         });
@@ -296,6 +305,80 @@ fn approval_unavailable() -> McpError {
     )
 }
 
+/// A held call that waits for a person: refused now (an MCP client would give up long before a person answers), with
+/// what to tell the person and the request to point them to.
+fn approval_pending(request: Option<String>) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_pending",
+            "detail": match &request {
+                Some(id) => format!(
+                    "This tool needs a person's approval, so the call was not run. Locksmith asked the people who can \
+                     approve it (request {id}, in Smith MCP > Requests). Call the tool again with the same arguments \
+                     once it is approved."
+                ),
+                None => "This tool needs a person's approval, so the call was not run. Locksmith asked the people \
+                         who can approve it. Call the tool again with the same arguments once it is approved."
+                    .to_owned(),
+            },
+            "request_id": request,
+        })),
+    )
+}
+
+/// A held call a person denied a short while ago.
+fn approval_denied(request: Option<String>) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_denied",
+            "detail": "A person denied this call, so it was not run. Do not try it again unless they ask you to; \
+                       the request says why if they left a note.",
+            "request_id": request,
+        })),
+    )
+}
+
+/// A held call nobody can approve for this agent, or one more than it may have waiting.
+fn approval_refused(detail: &'static str) -> McpError {
+    McpError::invalid_request(
+        "approval_required",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "approval_unavailable",
+            "detail": detail,
+        })),
+    )
+}
+
+/// A `deny` call, with words the agent can pass on.
+fn tool_denied() -> McpError {
+    McpError::invalid_request(
+        "tool_denied",
+        Some(serde_json::json!({
+            "denied": true,
+            "reason": "denied",
+            "detail": "A Locksmith access rule denies this tool to this agent, so the call was not run. An owner, \
+                       an admin or the server's stewards can change it in Smith MCP > Access rules.",
+        })),
+    )
+}
+
+/// SHA-256 of a call's arguments as JSON text, lowercase hex: how a person's approval of one call is matched to the
+/// agent's next try.
+fn args_sha256(args: Option<&serde_json::Map<String, serde_json::Value>>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = match args {
+        Some(a) => serde_json::to_vec(a).unwrap_or_default(),
+        None => b"{}".to_vec(),
+    };
+    let digest: [u8; 32] = Sha256::digest(text).into();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The one error for a name outside the catalogue and for a `hide` tool.
 fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
@@ -311,6 +394,8 @@ struct UpstreamMcp {
     policy: Arc<dyn ToolPolicy>,
     /// The upstream's catalogue, shared by every session and agent of this upstream.
     catalogue: Arc<TtlCell<Arc<Catalogue>>>,
+    /// Seals the state of a call between rounds and makes the gateway's own links ([`elicit`]).
+    elicit: Arc<elicit::Elicitation>,
 }
 
 impl UpstreamMcp {
@@ -323,9 +408,22 @@ impl UpstreamMcp {
         }
     }
 
-    /// A hop failure as the agent sees it: a fixed slug, nothing from the upstream.
+    /// A hop failure as the agent sees it: a fixed slug, nothing from the upstream. A refused credential says whose
+    /// sign-in it is, so the agent does not ask its person to sign it in again for nothing.
     fn hop_error(e: hop::HopError) -> McpError {
-        McpError::internal_error(e.slug(), None)
+        match e {
+            hop::HopError::Unauthorized | hop::HopError::OauthRequired => McpError::internal_error(
+                e.slug(),
+                Some(serde_json::json!({
+                    "reason": e.slug(),
+                    "detail": "The MCP server refused the credential Locksmith holds for it: the server's own \
+                               sign-in probably expired or was revoked at its vendor. Your agent's sign-in is fine. \
+                               The workspace's owners and admins are told when it keeps \
+                               happening, and can renew it in the server's settings.",
+                })),
+            ),
+            e => McpError::internal_error(e.slug(), None),
+        }
     }
 
     /// The agent the gate verified for this request (fail closed if it is missing).
@@ -400,9 +498,87 @@ impl UpstreamMcp {
     }
 }
 
+impl UpstreamMcp {
+    /// The skills this agent may use: the upstream's list, screened ([`skills::screen`]), each decided by the
+    /// server's rules as `skill.<name>`. Only `allow` keeps a skill: a skill is read, never held for approval.
+    /// Fetched for each request: skills change rarely and an agent lists them once per session.
+    async fn allowed_skills(
+        &self,
+        agent: AgentIdentity,
+    ) -> Result<(Vec<Skill>, Decisions), McpError> {
+        let listed = match hop::list_skills(&self.deps(), &self.upstream, agent).await {
+            Ok(l) => l,
+            Err(e) => {
+                if let Some(reason) = link_failure(e) {
+                    self.link(agent, Some(reason)).await;
+                }
+                return Err(Self::hop_error(e));
+            }
+        };
+        let screened = skills::screen(listed, self.upstream.user_input.dynamic_skills);
+        let empty = Decisions {
+            reachable: false,
+            tools: Default::default(),
+        };
+        if screened.is_empty() {
+            return Ok((Vec::new(), empty));
+        }
+        let query = ToolQuery {
+            org: agent.org_id.to_string(),
+            agent: agent.agent_id.to_string(),
+            upstream: self.upstream.name.clone(),
+            catalogue: skills::entries(&screened),
+        };
+        let decisions = match self.policy.decide_detailed(&query).await {
+            Ok(d) if d.reachable => d,
+            Ok(_) => return Ok((Vec::new(), empty)),
+            Err(e) => {
+                tracing::warn!(upstream = %self.upstream.name, reason = e.code, "skill policy unavailable");
+                return Ok((Vec::new(), empty));
+            }
+        };
+        let allowed = screened
+            .into_iter()
+            .filter(|s| {
+                decisions
+                    .tools
+                    .get(&skills::entry_name(s))
+                    .is_some_and(|v| v.decision == ToolDecision::Allow)
+            })
+            .collect();
+        Ok((allowed, decisions))
+    }
+
+    /// The refusal of a skill an agent may not use, as the audit records it: hidden, denied, or not listed at all.
+    fn skill_refusal(decisions: &Decisions, name: &str) -> McpUpstreamReason {
+        match decisions.tools.get(name).map(|v| v.decision) {
+            Some(ToolDecision::Deny) => McpUpstreamReason::Deny,
+            Some(_) => McpUpstreamReason::Hide,
+            None => McpUpstreamReason::UnknownTool,
+        }
+    }
+}
+
+/// A skill or file the agent cannot have, as it sees it: the same answer whether it is hidden, denied or missing.
+fn unknown_skill() -> McpError {
+    McpError::invalid_params("skill_unknown", None)
+}
+
 impl ServerHandler for UpstreamMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+        // Resources only for skills' files: `resources/list` stays empty, so no other upstream resource is exposed.
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills()
+                .build(),
+        )
+        .with_server_info(rmcp::model::Implementation::new(
+            "locksmith-smith-mcp",
+            env!("CARGO_PKG_VERSION"),
+        ))
+        .with_instructions(
             "Locksmith gateway proxy for an upstream MCP server. The upstream credential stays in the gateway.",
         )
     }
@@ -449,9 +625,124 @@ impl ServerHandler for UpstreamMcp {
         })
     }
 
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Ok(ListSkillsResult::default());
+        }
+        let (skills, _) = self.allowed_skills(agent).await?;
+        Ok(ListSkillsResult {
+            skills,
+            ..ListSkillsResult::default()
+        })
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Err(unknown_skill());
+        }
+        let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
+        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let name = rmcp::model::skill_name_from_uri(&request.uri)
+            .map(|n| format!("{}{n}", skills::PREFIX))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let Some(skill) = allowed.into_iter().find(|s| s.uri == request.uri) else {
+            audit
+                .skill(
+                    McpUpstreamPhase::SkillLoad,
+                    &name,
+                    Some(Self::skill_refusal(&decisions, &name)),
+                )
+                .await;
+            return Err(unknown_skill());
+        };
+        audit.skill(McpUpstreamPhase::SkillLoad, &name, None).await;
+        // Each agent's rules decide what it sees, so a client keeps the answer for this user only.
+        Ok(GetSkillResult::new(skill).with_cache_scope(rmcp::model::CacheScope::Private))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Self::agent(&context)?;
+        Ok(ListResourcesResult::default())
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, McpError> {
+        let agent = Self::agent(&context)?;
+        if blocked(&context).is_some() {
+            return Err(unknown_skill());
+        }
+        let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
+        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let name = rmcp::model::skill_name_from_uri(&request.uri)
+            .map(|n| format!("{}{n}", skills::PREFIX))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let Some((skill, expected)) = skills::file(&allowed, &request.uri) else {
+            let reason = match decisions.tools.get(&name) {
+                Some(v) if v.decision == ToolDecision::Allow => {
+                    McpUpstreamReason::Skill(skills::SkillError::Unknown)
+                }
+                _ => Self::skill_refusal(&decisions, &name),
+            };
+            audit
+                .skill(McpUpstreamPhase::SkillFileRead, &name, Some(reason))
+                .await;
+            return Err(unknown_skill());
+        };
+        // A file is in its skill's own folder, so the skill that serves it names it in the audit log.
+        let name = skills::entry_name(skill);
+        let answer =
+            match hop::read_skill_file(&self.deps(), &self.upstream, agent, &request.uri).await {
+                Ok(a) => a,
+                Err(e) => {
+                    audit
+                        .skill(
+                            McpUpstreamPhase::SkillFileRead,
+                            &name,
+                            Some(McpUpstreamReason::Hop(e)),
+                        )
+                        .await;
+                    if let Some(reason) = link_failure(e) {
+                        self.link(agent, Some(reason)).await;
+                    }
+                    return Err(Self::hop_error(e));
+                }
+            };
+        if let Err(e) = skills::check(&answer, &request.uri, expected) {
+            audit
+                .skill(
+                    McpUpstreamPhase::SkillFileRead,
+                    &name,
+                    Some(McpUpstreamReason::Skill(e)),
+                )
+                .await;
+            return Err(McpError::invalid_params(e.slug(), None));
+        }
+        audit
+            .skill(McpUpstreamPhase::SkillFileRead, &name, None)
+            .await;
+        Ok(answer.into())
+    }
+
     async fn call_tool(
         &self,
-        request: CallToolRequestParams,
+        mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let agent = Self::agent(&context)?;
@@ -459,6 +750,48 @@ impl ServerHandler for UpstreamMcp {
             return Ok(crate::mcp_tools::blocked_result(block).into());
         }
         let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
+        // What the agent's client can show its user: nothing for a client before 2026-07-28 (an `input_required`
+        // cannot reach it), else what it declared on this request.
+        let client = client_modes(&context);
+        let args = args_sha256(request.arguments.as_ref());
+        // A retry with answers: the state must be ours, for this agent, server, tool and arguments.
+        let state = match request.request_state.take() {
+            None => None,
+            Some(text) => {
+                let (org, agent_id) = (agent.org_id.to_string(), agent.agent_id.to_string());
+                let binding = elicit::Binding {
+                    org: &org,
+                    agent: &agent_id,
+                    upstream: &self.upstream.name,
+                    tool: &request.name,
+                    args: &args,
+                };
+                match self
+                    .elicit
+                    .sealer
+                    .open(&text, binding, OffsetDateTime::now_utc())
+                {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        let tool = if ls_mcp_server::upstream::valid_tool_name(&request.name) {
+                            request.name.to_string()
+                        } else {
+                            UNKNOWN_TOOL.to_owned()
+                        };
+                        audit
+                            .input(
+                                McpUpstreamPhase::InputAnswered,
+                                &tool,
+                                McpInputDetail::default(),
+                                Some(e),
+                            )
+                            .await;
+                        return Err(input_error(e));
+                    }
+                }
+            }
+        };
+        let answers = request.input_responses.take();
         let catalogue = match self.catalogue(agent).await {
             Ok(c) => c,
             Err(e) => {
@@ -485,6 +818,32 @@ impl ServerHandler for UpstreamMcp {
         }
         // In the catalogue, so it passed the tool-name rule.
         let tool = request.name.to_string();
+        // The answers are checked against the questions before anything else is decided.
+        if let Some(state) = &state {
+            let detail = McpInputDetail {
+                round: state.round,
+                ..McpInputDetail::default()
+            };
+            let checked = elicit::check_answers(answers.as_ref(), &state.asked, |_| false);
+            match checked {
+                Ok(summary) => {
+                    let detail = McpInputDetail {
+                        action: Some(summary.action()),
+                        ..detail
+                    };
+                    audit
+                        .input(McpUpstreamPhase::InputAnswered, &tool, detail, None)
+                        .await;
+                }
+                Err(e) => {
+                    audit
+                        .input(McpUpstreamPhase::InputAnswered, &tool, detail, Some(e))
+                        .await;
+                    return Err(input_error(e));
+                }
+            }
+        }
+        // The rules run again on every round: an admin may have changed them since the last one.
         let Some(decisions) = self.decisions(agent, &catalogue).await else {
             audit
                 .refused(
@@ -496,27 +855,72 @@ impl ServerHandler for UpstreamMcp {
             return Err(McpError::internal_error("policy_unavailable", None));
         };
         let verdict = decisions.tools.get(request.name.as_ref());
+        let rule = verdict.and_then(|v| v.rule_id.clone());
         // The rule that decided the call goes on every event of it (an id, else nothing).
-        let audit = audit.with_rule(
-            verdict
-                .and_then(|v| v.rule_id.as_deref())
-                .and_then(|id| id.parse::<Uuid>().ok()),
-        );
+        let audit = audit.with_rule(rule.as_deref().and_then(|id| id.parse::<Uuid>().ok()));
+        // Every round asks again: a sealed state is never proof of an approval, since it could be sent back while
+        // it lasts. A tool approved for a while passes each round; an approval of one call is spent by the first.
         match verdict.map(|v| v.decision) {
             Some(ToolDecision::Allow) => {}
             Some(ToolDecision::Deny) => {
                 audit
                     .refused(&tool, ToolDecision::Deny, McpUpstreamReason::Deny)
                     .await;
-                return Err(McpError::invalid_request("tool_denied", None));
+                return Err(tool_denied());
             }
             Some(ToolDecision::Hold) => {
-                audit
-                    .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
-                    .await;
-                // This gateway has no approver: the call is denied now (fail closed), never
-                // parked waiting for an approval nothing here can give.
-                return Err(approval_unavailable());
+                // Refused now unless a person already approved it: the call is never parked waiting.
+                let query = HeldQuery {
+                    org: agent.org_id.to_string(),
+                    agent: agent.agent_id.to_string(),
+                    upstream: self.upstream.name.clone(),
+                    tool: tool.clone(),
+                    args_sha256: args.clone(),
+                    args_preview: args_preview(request.arguments.as_ref()),
+                };
+                let refusal = match self.policy.held_call(&query).await {
+                    Ok(HeldAnswer::Pass) => None,
+                    Ok(HeldAnswer::Waiting(id)) => {
+                        // A client that opens links gets one to the request, once: coming back while it still
+                        // waits gets the plain answer, not the same link again.
+                        let asked_already = state.as_ref().is_some_and(|s| {
+                            matches!(s.own, Some(elicit::OwnAsk::Approval { .. }))
+                        });
+                        if !asked_already
+                            && let Some(link) =
+                                self.approval_link(agent, &tool, &args, client, id.as_deref())
+                        {
+                            audit
+                                .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
+                                .await;
+                            return Ok(CallToolResponse::InputRequired(link));
+                        }
+                        Some(approval_pending(id))
+                    }
+                    Ok(HeldAnswer::Denied(id)) => Some(approval_denied(id)),
+                    Ok(HeldAnswer::NoApprover) => Some(approval_refused(
+                        "This tool needs a person's approval, and this agent has no person to ask for it (no one \
+                         signed it in), so the call was not run. An owner or admin can change the tool's rule.",
+                    )),
+                    Ok(HeldAnswer::Busy) => Some(approval_refused(
+                        "This tool needs a person's approval, and this agent already has too many calls waiting \
+                         for one, so the call was not run. Try again once some are decided.",
+                    )),
+                    Ok(HeldAnswer::Hidden) => {
+                        audit
+                            .refused(&tool, ToolDecision::Hide, McpUpstreamReason::Hide)
+                            .await;
+                        return Err(unknown_tool());
+                    }
+                    // Fail closed: no answer is no approval.
+                    Err(_) => Some(approval_unavailable()),
+                };
+                if let Some(refusal) = refusal {
+                    audit
+                        .refused(&tool, ToolDecision::Hold, McpUpstreamReason::Hold)
+                        .await;
+                    return Err(refusal);
+                }
             }
             Some(ToolDecision::Hide) | None => {
                 audit
@@ -525,15 +929,30 @@ impl ServerHandler for UpstreamMcp {
                 return Err(unknown_tool());
             }
         }
-        // A hold that stops the relay (a reached quota) refuses before the key is used.
+        // A hold that stops the relay (a reached quota) refuses before the key is used, on every round.
         self.relay
             .auth()
             .check_relay()
             .await
             .map_err(|e| McpError::invalid_request(e.as_str(), None))?;
+        // The upstream's own round: its state and the user's answers go back unchanged. The gateway's own question
+        // (a link) is not the upstream's: the call starts over.
+        let (round, asked_total) = match &state {
+            Some(s) if s.own.is_none() => {
+                request.request_state = s.upstream_state.clone();
+                request.input_responses = answers;
+                (s.round + 1, s.asked_total)
+            }
+            _ => (1, 0),
+        };
+        let modes = if round > elicit::MAX_ROUNDS {
+            elicit::Modes::default()
+        } else {
+            client.narrowed(&self.upstream.user_input)
+        };
         // The pending event first: without it nothing is forwarded.
         let attempt = audit.begin(&tool).await?;
-        let result = hop::call_tool(&self.deps(), &self.upstream, agent, request).await;
+        let result = hop::call_tool(&self.deps(), &self.upstream, agent, request, modes).await;
         audit
             .finish(&tool, attempt, result.as_ref().map(|_| ()).map_err(|e| *e))
             .await;
@@ -545,26 +964,211 @@ impl ServerHandler for UpstreamMcp {
                 }
             }
         }
-        Ok(CallToolResponse::Complete(result.map_err(Self::hop_error)?))
+        let outcome = match result {
+            Ok(o) => o,
+            Err(hop::HopError::SecretUnavailable) => {
+                let asked_already = state
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.own, Some(elicit::OwnAsk::Credential)));
+                if !asked_already
+                    && let Some(link) = self.credential_link(agent, &tool, &args, client)
+                {
+                    return Ok(CallToolResponse::InputRequired(link));
+                }
+                return Err(Self::hop_error(hop::HopError::SecretUnavailable));
+            }
+            Err(e) => return Err(Self::hop_error(e)),
+        };
+        let questions = match outcome {
+            hop::CallOutcome::Complete(r) => return Ok(CallToolResponse::Complete(r)),
+            hop::CallOutcome::InputRequired(q) => q,
+        };
+        // Questions for the user: screened, then relayed with the gateway's sealed state.
+        let screened = elicit::screen(&questions, modes, &self.upstream.user_input, asked_total);
+        let (asked, summary) = match screened {
+            Ok(s) => s,
+            Err(e) => {
+                let detail = McpInputDetail {
+                    round,
+                    ..McpInputDetail::default()
+                };
+                audit
+                    .input(McpUpstreamPhase::InputRequired, &tool, detail, Some(e))
+                    .await;
+                return Err(input_error(e));
+            }
+        };
+        let detail = McpInputDetail {
+            round,
+            forms: summary.forms,
+            links: summary.links,
+            fields: summary.fields,
+            link_host: summary.link_hosts.first().cloned(),
+            action: None,
+        };
+        let next = elicit::State {
+            org: agent.org_id.to_string(),
+            agent: agent.agent_id.to_string(),
+            upstream: self.upstream.name.clone(),
+            tool: tool.clone(),
+            args,
+            rule,
+            round,
+            asked_total: asked_total + asked.len() as u32,
+            asked,
+            upstream_state: questions.request_state.clone(),
+            own: None,
+            expires: elicit::expiry(OffsetDateTime::now_utc()),
+        };
+        let relayed = self
+            .elicit
+            .sealer
+            .seal(&next)
+            .ok_or(elicit::ElicitError::TooLarge)
+            .and_then(|sealed| elicit::rewrap(questions, sealed));
+        match relayed {
+            Ok(r) => {
+                audit
+                    .input(McpUpstreamPhase::InputRequired, &tool, detail, None)
+                    .await;
+                Ok(CallToolResponse::InputRequired(r))
+            }
+            Err(e) => {
+                audit
+                    .input(McpUpstreamPhase::InputRequired, &tool, detail, Some(e))
+                    .await;
+                Err(input_error(e))
+            }
+        }
     }
 }
 
-/// The slug the control plane takes for a hop error that says the server cannot be reached, else `None`: the
-/// connection failed or timed out, or the server answered HTTP 499 or above. A tool's own error, a refused
-/// credential, an OAuth server, a blocked address, a missing or unusable secret, a redaction and the gateway's own
-/// faults do not count: the server answered, or the fault is not the server's.
+impl UpstreamMcp {
+    /// The gateway's own question for a call that waits for an approval: a link to the request, when the client
+    /// opens links and the console's address is known.
+    fn approval_link(
+        &self,
+        agent: AgentIdentity,
+        tool: &str,
+        args: &str,
+        client: elicit::Modes,
+        request: Option<&str>,
+    ) -> Option<rmcp::model::InputRequiredResult> {
+        let request = request?;
+        if !client.url {
+            return None;
+        }
+        let link = self
+            .elicit
+            .console_link(&format!("access/mcp-requests?request={request}"))?;
+        let state = self.own_state(
+            agent,
+            tool,
+            args,
+            elicit::OwnAsk::Approval {
+                request: request.to_owned(),
+            },
+        )?;
+        elicit::own_link(
+            "This tool call needs a person's approval. Open the request to see it, then call the tool again once \
+             it is approved.",
+            &link,
+            state,
+        )
+    }
+
+    /// The gateway's own question for a server whose credential is missing: a link to the server's settings, where
+    /// an admin adds it. The key goes from the browser to Locksmith, never through the agent.
+    fn credential_link(
+        &self,
+        agent: AgentIdentity,
+        tool: &str,
+        args: &str,
+        client: elicit::Modes,
+    ) -> Option<rmcp::model::InputRequiredResult> {
+        let server = self.upstream.server_id?;
+        if !client.url {
+            return None;
+        }
+        let link = self
+            .elicit
+            .console_link(&format!("access/mcp-servers/{server}/settings"))?;
+        let state = self.own_state(agent, tool, args, elicit::OwnAsk::Credential)?;
+        elicit::own_link(
+            "Locksmith has no working credential for this MCP server. An admin can add it on the server's \
+             settings; then call the tool again.",
+            &link,
+            state,
+        )
+    }
+
+    fn own_state(
+        &self,
+        agent: AgentIdentity,
+        tool: &str,
+        args: &str,
+        own: elicit::OwnAsk,
+    ) -> Option<String> {
+        self.elicit.sealer.seal(&elicit::State {
+            org: agent.org_id.to_string(),
+            agent: agent.agent_id.to_string(),
+            upstream: self.upstream.name.clone(),
+            tool: tool.to_owned(),
+            args: args.to_owned(),
+            rule: None,
+            round: 1,
+            asked_total: 1,
+            asked: std::collections::BTreeMap::from([(
+                "locksmith".to_owned(),
+                elicit::Asked::Link,
+            )]),
+            upstream_state: None,
+            own: Some(own),
+            expires: elicit::expiry(OffsetDateTime::now_utc()),
+        })
+    }
+}
+
+/// What the agent's client can show its user on this request: only a client on MCP 2026-07-28 or later can take an
+/// `input_required` answer.
+fn client_modes(context: &RequestContext<RoleServer>) -> elicit::Modes {
+    let modern = context
+        .protocol_version()
+        .is_some_and(|v| v >= rmcp::model::ProtocolVersion::V_2026_07_28);
+    if !modern {
+        return elicit::Modes::default();
+    }
+    elicit::Modes::of_client(context.client_capabilities().as_ref())
+}
+
+/// An elicitation refusal as the agent sees it: the fixed slug and words it can pass on.
+fn input_error(e: elicit::ElicitError) -> McpError {
+    McpError::invalid_request(
+        e.slug(),
+        Some(serde_json::json!({ "reason": e.slug(), "detail": e.detail() })),
+    )
+}
+
+/// The slug the control plane takes for a hop error that says the server cannot be used, else `None`: the
+/// connection failed or timed out, the server answered HTTP 499 or above, or it refused the credential Locksmith holds
+/// for it (its own sign-in ended at its vendor). A tool's own error, a blocked address, a missing or unusable secret, a
+/// redaction and the gateway's own faults do not count: the server answered, or the fault is not the server's.
 pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
     use hop::HopError;
     match e {
         HopError::Unreachable | HopError::Timeout | HopError::Unavailable => Some(e.slug()),
+        // The server refused the credential Locksmith holds for it: its own sign-in ended at its vendor. Counted the
+        // same way, so owners and admins are told when it keeps happening.
+        HopError::Unauthorized | HopError::OauthRequired => Some(e.slug()),
         HopError::Denied
         | HopError::DeniedAddress
         | HopError::SecretUnavailable
         | HopError::SecretUnusable
+        | HopError::SecretTooShort
         | HopError::Upstream
-        | HopError::Unauthorized
-        | HopError::OauthRequired
         | HopError::Unsupported
+        | HopError::SecretInAnswer
+        | HopError::SecretInSkill
         | HopError::RedactionFailed
         | HopError::Internal => None,
     }

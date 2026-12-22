@@ -10,6 +10,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 1 << 20;
@@ -699,9 +700,9 @@ fn connect(up: &Upstream, host: &str) -> io::Result<Box<dyn Io>> {
 }
 
 /// TLS to `host` (`name[:port]`, default 443), or plain TCP to `plain` (test switch, debug
-/// builds only; it bypasses the network guard). Direct connections go through the network guard
-/// ([`dial_checked`]). shortcut: through `HTTPS_PROXY` the proxy resolves the name, so the guard
-/// does not apply there; add a check-then-CONNECT-by-IP if a proxied setup needs it.
+/// builds only; it bypasses the network guard). Every connection goes through the network guard
+/// ([`checked_addrs`]), through `HTTPS_PROXY` too: the name is resolved and checked here and the
+/// proxy is asked to CONNECT to the checked IP, so its own lookup cannot reach an internal host.
 pub(crate) fn connect_to(host: &str, plain: Option<SocketAddr>) -> io::Result<Box<dyn Io>> {
     if let Some(addr) = plain {
         let s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
@@ -714,7 +715,7 @@ pub(crate) fn connect_to(host: &str, plain: Option<SocketAddr>) -> io::Result<Bo
         None => (host, 443),
     };
     let tcp = match proxy_for(name)? {
-        Some(p) => tunnel(&p, name, port)?,
+        Some(p) => proxied(&p, name, port, &allow_private(), &system_resolve)?,
         None => dial_checked(name, port, &allow_private(), &system_resolve)?,
     };
     let sn =
@@ -744,7 +745,7 @@ struct Proxy {
     host: String,
     port: u16,
     /// `Basic …` value; never printed.
-    auth: Option<String>,
+    auth: Option<Zeroizing<String>>,
 }
 
 fn env_any(names: &[&str]) -> Option<String> {
@@ -754,13 +755,17 @@ fn env_any(names: &[&str]) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// `HTTPS_PROXY` unless `NO_PROXY` matches. shortcut: userinfo is not percent-decoded and only
-/// `http://` proxies are supported; upgrade when a customer needs otherwise.
+/// `HTTPS_PROXY` unless `NO_PROXY` matches. shortcut: only `http://` proxies are supported;
+/// upgrade when a customer needs otherwise.
 fn proxy_for(host: &str) -> io::Result<Option<Proxy>> {
     let Some(url) = env_any(&["HTTPS_PROXY", "https_proxy"]) else {
         return Ok(None);
     };
-    if let Some(np) = env_any(&["NO_PROXY", "no_proxy"]) {
+    parse_proxy(&url, env_any(&["NO_PROXY", "no_proxy"]).as_deref(), host)
+}
+
+fn parse_proxy(url: &str, no_proxy: Option<&str>, host: &str) -> io::Result<Option<Proxy>> {
+    if let Some(np) = no_proxy {
         for e in np.split(',').map(str::trim).filter(|e| !e.is_empty()) {
             let e = e.trim_start_matches("*.").trim_start_matches('.');
             if e == "*"
@@ -776,7 +781,7 @@ fn proxy_for(host: &str) -> io::Result<Option<Proxy>> {
     let rest = match url.split_once("://") {
         Some(("http", r)) => r,
         Some(_) => return Err(other("unsupported proxy scheme")),
-        None => &url,
+        None => url,
     };
     let rest = rest.trim_end_matches('/');
     let (userinfo, hostport) = match rest.rsplit_once('@') {
@@ -787,11 +792,15 @@ fn proxy_for(host: &str) -> io::Result<Option<Proxy>> {
         Some((h, p)) => (h, p.parse().map_err(|_| other("bad proxy port"))?),
         None => (hostport, 80),
     };
+    // RFC 3986 userinfo is percent-encoded; Basic auth carries the decoded `user:password`.
     let auth = userinfo.map(|u| {
-        format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(u)
-        )
+        // Each buffer is allocated at its final size, so no reallocation leaves a copy behind.
+        let mut raw = Zeroizing::new(Vec::with_capacity(u.len()));
+        raw.extend(percent_encoding::percent_decode_str(u));
+        let mut v = Zeroizing::new(String::with_capacity(6 + raw.len().div_ceil(3) * 4));
+        v.push_str("Basic ");
+        base64::engine::general_purpose::STANDARD.encode_string(&*raw, &mut v);
+        v
     });
     Ok(Some(Proxy {
         host: host.to_string(),
@@ -800,11 +809,39 @@ fn proxy_for(host: &str) -> io::Result<Option<Proxy>> {
     }))
 }
 
-fn tunnel(p: &Proxy, host: &str, port: u16) -> io::Result<TcpStream> {
+/// Through the proxy to `host:port`, guarded like a direct dial: resolve and check here, then
+/// CONNECT to a checked address (not the name), so DNS rebinding at the proxy cannot redirect it.
+/// The proxy itself is the operator's choice and is not checked.
+fn proxied(
+    p: &Proxy,
+    host: &str,
+    port: u16,
+    allow: &[SocketAddr],
+    resolve: Resolve<'_>,
+) -> io::Result<TcpStream> {
+    let mut last = other("no address");
+    for a in checked_addrs(host, port, allow, resolve)? {
+        match tunnel(p, a) {
+            Ok(s) => return Ok(s),
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn tunnel(p: &Proxy, target: SocketAddr) -> io::Result<TcpStream> {
     let mut s = dial(&p.host, p.port)?;
-    let mut req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    let line = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+    const AUTH: &str = "Proxy-Authorization: ";
+    let auth_len = p.auth.as_ref().map_or(0, |a| AUTH.len() + a.len() + 2);
+    // Sized up front so the credential is never left in a reallocated buffer.
+    let mut req = Zeroizing::new(String::with_capacity(line.len() + auth_len + 2));
+    req.push_str(&line);
     if let Some(a) = &p.auth {
-        req.push_str(&format!("Proxy-Authorization: {a}\r\n"));
+        req.push_str(AUTH);
+        req.push_str(a);
+        req.push_str("\r\n");
     }
     req.push_str("\r\n");
     s.write_all(req.as_bytes())?;
@@ -820,7 +857,18 @@ fn tunnel(p: &Proxy, host: &str, port: u16) -> io::Result<TcpStream> {
     let mut hs = [httparse::EMPTY_HEADER; 32];
     let mut resp = httparse::Response::new(&mut hs);
     match resp.parse(&buf) {
-        Ok(httparse::Status::Complete(_)) if resp.code == Some(200) => Ok(s),
+        Ok(httparse::Status::Complete(_)) => match resp.code {
+            Some(200) => Ok(s),
+            // A refusal (e.g. an ACL that allows names, not IPs) is final: say so, do not retry.
+            Some(c @ 400..=499) => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("proxy refused CONNECT {target} ({c})"),
+            )),
+            c => Err(other(&format!(
+                "proxy tunnel to {target} failed ({})",
+                c.unwrap_or_default()
+            ))),
+        },
         _ => Err(other("proxy tunnel failed")),
     }
 }
@@ -831,6 +879,117 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn proxy_url_userinfo_is_percent_decoded_and_no_proxy_bypasses() {
+        let p = parse_proxy("http://us%40er:p%3Ass@proxy.test:3128/", None, "api.test")
+            .unwrap()
+            .unwrap();
+        assert_eq!((p.host.as_str(), p.port), ("proxy.test", 3128));
+        let want = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode("us@er:p:ss")
+        );
+        assert_eq!(p.auth.as_deref().map(String::as_str), Some(want.as_str()));
+        assert!(
+            parse_proxy(
+                "http://proxy.test",
+                Some("x.test, .api.test"),
+                "v1.api.test"
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(parse_proxy("socks5://proxy.test", None, "api.test").is_err());
+    }
+
+    #[test]
+    fn proxied_reports_a_refusal_and_does_not_retry() {
+        let (p, l) = fake_proxy();
+        let answered = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            s.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").unwrap();
+            drop(s);
+            l.set_nonblocking(true).unwrap();
+            l.accept().is_err() // no second CONNECT for the other address
+        });
+        let r = |_: &str, _: u16| {
+            Ok(vec![
+                "93.184.215.14:443".parse().unwrap(),
+                "93.184.215.15:443".parse().unwrap(),
+            ])
+        };
+        let e = proxied(&p, "api.test", 443, &[], &r).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            e.to_string(),
+            "proxy refused CONNECT 93.184.215.14:443 (403)"
+        );
+        assert!(answered.join().unwrap(), "retried after a refusal");
+    }
+
+    fn fake_proxy() -> (Proxy, TcpListener) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let p = Proxy {
+            host: "127.0.0.1".into(),
+            port,
+            auth: None,
+        };
+        (p, l)
+    }
+
+    #[test]
+    fn proxied_refuses_an_internal_name_before_contacting_the_proxy() {
+        let (p, l) = fake_proxy();
+        let r = |_: &str, _: u16| Ok(vec!["169.254.169.254:443".parse().unwrap()]);
+        let e = proxied(&p, "rebind.test", 443, &[], &r).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        let r = |_: &str, _: u16| Ok(vec!["10.0.0.5:443".parse().unwrap()]);
+        assert!(proxied(&p, "rebind.test", 443, &[], &r).is_err());
+        l.set_nonblocking(true).unwrap();
+        assert_eq!(
+            l.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "the proxy was contacted"
+        );
+    }
+
+    #[test]
+    fn proxied_connects_to_the_checked_ip_not_the_name() {
+        let (p, l) = fake_proxy();
+        let seen = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            s.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .unwrap();
+            String::from_utf8(head).unwrap()
+        });
+        let r = |_: &str, _: u16| {
+            Ok(vec![
+                "10.0.0.5:443".parse().unwrap(),
+                "[2606:4700::1111]:443".parse().unwrap(),
+            ])
+        };
+        proxied(&p, "api.test", 443, &[], &r).unwrap();
+        let head = seen.join().unwrap();
+        assert!(
+            head.starts_with("CONNECT [2606:4700::1111]:443 HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(!head.contains("api.test"), "{head}");
     }
 
     #[test]

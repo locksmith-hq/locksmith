@@ -25,9 +25,10 @@ const server: McpServer = {
   check_problem: null,
   disconnected_at: null,
   credential_hidden: false,
+  user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   default_access: {
     user_agents: { read: "hide", write: "hide", destructive: "hide" },
-    service_agents: { read: "hide", write: "hide", destructive: "hide" },
+    agent_identities: { read: "hide", write: "hide", destructive: "hide" },
   },
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
@@ -357,7 +358,7 @@ test("a group subject shows the Team plan notice instead of the rest of the form
 
 test("check access shows each tool's decision and the rule that decided", async () => {
   render(<McpServers sub="s1/check" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
+  // The first agent is checked on arrival, with no button to press.
   const table = await screen.findByRole("table", { name: /What .* gets/ });
   expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
   const rows = within(table).getAllByRole("row").slice(1);
@@ -370,7 +371,6 @@ test("check access shows each tool's decision and the rule that decided", async 
 test("checking an agent the caller may not see says who can check it", async () => {
   fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
   render(<McpServers sub="s1/check" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Check" }));
   expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
 });
 
@@ -454,7 +454,7 @@ test("the Settings tab shows the steward page only in a build that has it", asyn
 
 test("the requests page is the paid inbox when a build has it, and says it is not here otherwise", async () => {
   const { unmount } = render(<McpRequests say={vi.fn()} />);
-  expect(screen.getByText(/This build has no requests inbox/)).toBeTruthy();
+  expect(screen.getByText(/Requests are not part of this build/)).toBeTruthy();
   unmount();
   const done = registered("mcp/requests", (p) => <p>Paid inbox {String(p.sub ?? "")}</p>);
   try {
@@ -464,7 +464,7 @@ test("the requests page is the paid inbox when a build has it, and says it is no
       </PlanContext.Provider>,
     );
     expect(screen.getByText("Paid inbox mrq_1")).toBeTruthy();
-    expect(screen.queryByText(/This build has no requests inbox/)).toBeNull();
+    expect(screen.queryByText(/Requests are not part of this build/)).toBeNull();
   } finally {
     done();
   }
@@ -643,7 +643,7 @@ test("a search with no curated match still finds MCP Registry servers on the API
 test("each server shows its status; an admin checks it now and reads what failed", async () => {
   const say = vi.fn();
   render(<McpServers say={say} />);
-  expect(await screen.findByText("Active")).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByText("Connected").some((e) => e.closest("[data-slot=pill]"))).toBe(true));
   cleanup();
   render(<McpServers sub="s1/tools" say={say} />);
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));

@@ -1,8 +1,9 @@
 import { Fragment } from "react";
-import { Atom } from "lucide-react";
+import { Mark } from "@locksmith-hq/ui/mark";
 import type { CSSProperties } from "react";
 import { Agents } from "../Agents";
 import { Collage } from "../Collage";
+import { HeroDust } from "../Particles";
 import { HERO } from "../content";
 import { Waitlist } from "../Waitlist";
 import type { WaitlistProps } from "../Waitlist";
@@ -15,6 +16,7 @@ const at = (i: number) => ({ "--i": i }) as CSSProperties;
 export function Hero(props: Pick<WaitlistProps, "joined" | "onJoined">) {
   return (
     <section className="hero" id="top" data-enter aria-labelledby="hero-h">
+      <HeroDust />
       <div className="wrap">
         <div className="hero-text hero-grid">
           <div className="hero-words">
@@ -45,7 +47,7 @@ export function Hero(props: Pick<WaitlistProps, "joined" | "onJoined">) {
             </p>
             <a className="rust pq-badge" href="#quantum">
               <span className="pq-mark" aria-hidden="true">
-                <Atom />
+                <Mark small mono size={20} />
               </span>
               <span>
                 <strong>{HERO.quantum.name}</strong> {HERO.quantum.text}

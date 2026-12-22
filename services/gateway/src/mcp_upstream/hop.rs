@@ -16,8 +16,11 @@
 //! Only [`Forward`] crosses: `ping`, `tools/list` and `tools/call` (with the `initialize`
 //! handshake each exchange opens with). The enum is the allowlist, so any other method has no way
 //! to reach the upstream. Requests the upstream sends to the client (sampling, elicitation,
-//! roots, anything custom) are answered method-not-found and no client capability is advertised;
-//! a `tools/call` answered with `input_required` or a task is refused, not driven.
+//! roots, anything custom) are answered method-not-found. The only client capability advertised is
+//! elicitation, and only the modes the agent's own client declared and the server's settings allow
+//! ([`super::elicit::Modes`]); a `tools/call` answered with `input_required` is returned for the
+//! gateway to relay (one round, never driven here), and a task is refused. A call that carries the
+//! user's answers is refused if any answer holds the stored credential.
 //!
 //! Nothing from the agent's HTTP request reaches the upstream: the exchange is built from the
 //! binding alone, so the agent's `Authorization` and any other header it sent are never copied.
@@ -40,9 +43,10 @@ use std::time::Duration;
 use ls_redact::{MIN_ENCODED_LEN, Redactor, Secret};
 use reqwest::header::HeaderName;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
-    ClientRequest, ElicitRequestParams, ElicitResult, ElicitationCreateRequestMethod,
-    Implementation, ListToolsResult, PaginatedRequestParams,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientConfig, ClientRequest,
+    ElicitRequestParams, ElicitResult, ElicitationCreateRequestMethod, Implementation,
+    InputRequiredResult, ListSkillsResult, ListToolsResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResult,
 };
 // Sampling and roots are deprecated in rmcp (SEP-2577); the gateway only refuses them.
 #[expect(deprecated, reason = "refused, never served")]
@@ -83,7 +87,12 @@ pub struct HopDeps<'a> {
 pub enum Forward {
     Ping,
     ListTools(Option<PaginatedRequestParams>),
-    CallTool(CallToolRequestParams),
+    /// The call, and the elicitation modes the upstream may use for it.
+    CallTool(CallToolRequestParams, super::elicit::Modes),
+    /// One page of `skills/list` (SEP-2640): asked on MCP 2026-07-28 first.
+    ListSkills(Option<PaginatedRequestParams>),
+    /// `resources/read` of a skill's file; the answer is checked for the credential, never edited.
+    ReadSkillFile(ReadResourceRequestParams),
 }
 
 /// The upstream's answer to a [`Forward`], redacted by [`forward`].
@@ -92,6 +101,19 @@ pub enum Answer {
     Pong,
     Tools(ListToolsResult),
     Call(CallToolResult),
+    /// The upstream needs the user's input before the call completes (MCP 2026-07-28).
+    InputRequired(InputRequiredResult),
+    /// A page of skills; empty when the upstream does not serve skills.
+    Skills(ListSkillsResult),
+    /// A skill file, exactly as the upstream sent it.
+    SkillFile(ReadResourceResult),
+}
+
+/// A `tools/call`'s answer: done, or questions for the user.
+#[derive(Debug)]
+pub enum CallOutcome {
+    Complete(CallToolResult),
+    InputRequired(InputRequiredResult),
 }
 
 /// Why the hop failed. Carries no upstream text, URL or value.
@@ -107,6 +129,8 @@ pub enum HopError {
     SecretUnavailable,
     /// The value does not make a valid header.
     SecretUnusable,
+    /// The value is too short for its encoded forms to be found in an answer.
+    SecretTooShort,
     /// The upstream answered with an error, an unexpected status (a redirect included) or
     /// something that is not the expected MCP message.
     Upstream,
@@ -118,12 +142,16 @@ pub enum HopError {
     /// The upstream wants an OAuth sign-in: its 401 names protected-resource metadata (the MCP authorization spec,
     /// RFC 9728), which the gateway does not drive.
     OauthRequired,
-    /// The upstream asked for something the gateway does not drive (`input_required`, a task).
+    /// The upstream asked for something the gateway does not drive (a task, or questions the
+    /// agent's client cannot show).
     Unsupported,
+    /// One of the user's answers holds the stored credential: not sent.
+    SecretInAnswer,
+    /// A skill file holds the stored credential: withheld whole, never edited.
+    SecretInSkill,
     /// The exchange took longer than [`TIMEOUT`].
     Timeout,
-    /// The answer could not be scanned (too large, not serializable, or the value is too short
-    /// for its encoded forms to be matched) or still held the credential after redaction; it is
+    /// The answer could not be scanned (too large or not serializable) or still held the credential after redaction; it is
     /// withheld (design decision 11).
     RedactionFailed,
     /// The client could not be built.
@@ -139,11 +167,14 @@ impl HopError {
             Self::Unreachable => "upstream_unreachable",
             Self::SecretUnavailable => "secret_unavailable",
             Self::SecretUnusable => "secret_unusable",
+            Self::SecretTooShort => "secret_too_short",
             Self::Upstream => "upstream_error",
             Self::Unavailable => "upstream_unavailable",
             Self::Unauthorized => "upstream_unauthorized",
             Self::OauthRequired => "upstream_oauth_required",
             Self::Unsupported => "upstream_unsupported",
+            Self::SecretInAnswer => "input_answer_holds_secret",
+            Self::SecretInSkill => "skill_contains_secret",
             Self::Timeout => "upstream_timeout",
             Self::RedactionFailed => "redaction_failed",
             Self::Internal => "internal",
@@ -164,15 +195,59 @@ pub async fn list_tools(
     }
 }
 
-/// `tools/call` against the upstream.
+/// Every page of the upstream's `skills/list`, at most [`MAX_SKILL_PAGES`]; none when it serves no skills.
+pub async fn list_skills(
+    deps: &HopDeps<'_>,
+    upstream: &McpUpstream,
+    agent: AgentIdentity,
+) -> Result<Vec<rmcp::model::Skill>, HopError> {
+    let mut skills = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_SKILL_PAGES {
+        let params = cursor
+            .take()
+            .map(|c| PaginatedRequestParams::default().with_cursor(Some(c)));
+        let page = match forward(deps, upstream, agent, Forward::ListSkills(params)).await? {
+            Answer::Skills(s) => s,
+            _ => return Err(HopError::Upstream),
+        };
+        skills.extend(page.skills);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(skills),
+        }
+    }
+    Ok(skills)
+}
+
+/// Most `skills/list` pages read from one upstream.
+pub const MAX_SKILL_PAGES: usize = 10;
+
+/// `resources/read` of one skill file.
+pub async fn read_skill_file(
+    deps: &HopDeps<'_>,
+    upstream: &McpUpstream,
+    agent: AgentIdentity,
+    uri: &str,
+) -> Result<ReadResourceResult, HopError> {
+    let params = ReadResourceRequestParams::new(uri);
+    match forward(deps, upstream, agent, Forward::ReadSkillFile(params)).await? {
+        Answer::SkillFile(r) => Ok(r),
+        _ => Err(HopError::Upstream),
+    }
+}
+
+/// `tools/call` against the upstream, which may use the elicitation `modes`.
 pub async fn call_tool(
     deps: &HopDeps<'_>,
     upstream: &McpUpstream,
     agent: AgentIdentity,
     params: CallToolRequestParams,
-) -> Result<CallToolResult, HopError> {
-    match forward(deps, upstream, agent, Forward::CallTool(params)).await? {
-        Answer::Call(c) => Ok(c),
+    modes: super::elicit::Modes,
+) -> Result<CallOutcome, HopError> {
+    match forward(deps, upstream, agent, Forward::CallTool(params, modes)).await? {
+        Answer::Call(c) => Ok(CallOutcome::Complete(c)),
+        Answer::InputRequired(r) => Ok(CallOutcome::InputRequired(r)),
         _ => Err(HopError::Upstream),
     }
 }
@@ -245,11 +320,20 @@ async fn run(
             // could not be caught: refuse rather than forward unscannable (fail closed, as the
             // relay).
             if value.expose().len() < MIN_ENCODED_LEN {
-                return Err(HopError::RedactionFailed);
+                return Err(HopError::SecretTooShort);
             }
             let redactor =
                 Redactor::new(&[Secret::new(crate::relay::REDACTION_LABEL, value.expose())]);
             drop(value);
+            // The user's answers never carry the stored credential upstream.
+            if let Forward::CallTool(params, _) = &request
+                && let Some(answers) = &params.input_responses
+            {
+                let raw = serde_json::to_vec(answers).map_err(|_| HopError::RedactionFailed)?;
+                if !redactor.find(&raw).is_empty() {
+                    return Err(HopError::SecretInAnswer);
+                }
+            }
             (HashMap::from([(header_name, header_value)]), Some(redactor))
         }
     };
@@ -263,9 +347,17 @@ async fn run(
         .max_json_response_size(MAX_MESSAGE)
         .max_sse_event_size(MAX_MESSAGE)
         .reinit_on_expired_session(false);
-    let transport = StreamableHttpClientTransport::with_client(client, config);
+    let transport =
+        move || StreamableHttpClientTransport::with_client(client.clone(), config.clone());
+    let wanted = match &request {
+        Forward::CallTool(_, modes) => *modes,
+        _ => super::elicit::Modes::default(),
+    };
+    // Skills exist on 2026-07-28 only; a call whose agent takes questions needs it too.
+    let modern =
+        wanted.any() || matches!(request, Forward::ListSkills(_) | Forward::ReadSkillFile(_));
     let exchange = async move {
-        let mut service = HopClient.serve(transport).await.map_err(|e| {
+        let (mut service, modes) = connect(transport, wanted, modern).await.map_err(|e| {
             let error = refused(&e);
             tracing::warn!(error = error.slug(), "upstream initialize failed");
             error
@@ -283,12 +375,32 @@ async fn run(
                 .await
                 .map(Answer::Tools)
                 .map_err(failed),
-            // `call_tool_once`: an `input_required` round or a task is refused, not driven.
-            Forward::CallTool(params) => match service.peer().call_tool_once(params).await {
+            // `call_tool_once`: an `input_required` round is returned for the gateway to relay
+            // when the upstream was told the client takes questions; a task is refused.
+            Forward::CallTool(params, _) => match service.peer().call_tool_once(params).await {
                 Ok(CallToolResponse::Complete(r)) => Ok(Answer::Call(r)),
+                Ok(CallToolResponse::InputRequired(r)) if modes.any() => {
+                    Ok(Answer::InputRequired(r))
+                }
                 Ok(_) => Err(HopError::Unsupported),
                 Err(e) => Err(failed(e)),
             },
+            // A server without the skills extension has none to list.
+            Forward::ListSkills(params) => match service.peer().list_skills(params).await {
+                Ok(page) => Ok(Answer::Skills(page)),
+                Err(ServiceError::McpError(e))
+                    if e.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+                {
+                    Ok(Answer::Skills(ListSkillsResult::default()))
+                }
+                Err(e) => Err(failed(e)),
+            },
+            Forward::ReadSkillFile(params) => service
+                .peer()
+                .read_resource(params)
+                .await
+                .map(Answer::SkillFile)
+                .map_err(failed),
         };
         let _ = service.close_with_timeout(CLOSE_TIMEOUT).await;
         answer
@@ -300,6 +412,39 @@ async fn run(
         Some(redactor) => redact(&redactor, answer),
         None => Ok(answer),
     }
+}
+
+/// Opens the upstream session. A call whose agent takes questions asks for the 2026-07-28 revision first
+/// (`server/discover`, where `input_required` exists); a server that does not speak it is opened again the way the
+/// gateway always has, declaring no questions, so it never sends one the agent could not get. Every other exchange
+/// uses `initialize` only.
+async fn connect(
+    transport: impl Fn() -> StreamableHttpClientTransport<reqwest::Client>,
+    wanted: super::elicit::Modes,
+    modern: bool,
+) -> Result<
+    (
+        rmcp::service::RunningService<RoleClient, HopClient>,
+        super::elicit::Modes,
+    ),
+    Box<rmcp::service::ClientInitializeError>,
+> {
+    use rmcp::{ClientLifecycleMode, ClientServiceExt as _};
+    if modern {
+        let modern = ClientLifecycleMode::Discover {
+            preferred_versions: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+        };
+        if let Ok(service) = HopClient(wanted)
+            .serve_with_lifecycle(transport(), modern)
+            .await
+        {
+            return Ok((service, wanted));
+        }
+        tracing::debug!("upstream does not speak 2026-07-28, questions not relayed");
+    }
+    let none = super::elicit::Modes::default();
+    let service = HopClient(none).serve(transport()).await.map_err(Box::new)?;
+    Ok((service, none))
 }
 
 /// Every upstream message passes through the redactor (design decision 11): the answer is
@@ -328,6 +473,21 @@ fn redact(redactor: &Redactor, answer: Answer) -> Result<Answer, HopError> {
         Answer::Pong => Answer::Pong,
         Answer::Tools(t) => Answer::Tools(go(redactor, &t)?),
         Answer::Call(c) => Answer::Call(go(redactor, &c)?),
+        Answer::InputRequired(r) => Answer::InputRequired(go(redactor, &r)?),
+        Answer::Skills(s) => Answer::Skills(go(redactor, &s)?),
+        // A skill file is never edited (its digest would no longer match): one holding the credential is withheld.
+        Answer::SkillFile(f) => {
+            let raw = serde_json::to_vec(&f).map_err(|_| HopError::RedactionFailed)?;
+            if raw.len() > MAX_MESSAGE {
+                return Err(HopError::RedactionFailed);
+            }
+            let found = !redactor.find(&raw).is_empty();
+            drop(raw);
+            if found {
+                return Err(HopError::SecretInSkill);
+            }
+            Answer::SkillFile(f)
+        }
     })
 }
 
@@ -426,15 +586,16 @@ fn failed(e: ServiceError) -> HopError {
     error
 }
 
-/// The gateway's side of the upstream exchange: advertises no client capability and refuses
-/// every request the upstream sends to the client except `ping`.
+/// The gateway's side of the upstream exchange: advertises only the elicitation modes it relays
+/// for this call (none for `ping` and `tools/list`) and refuses every request the upstream sends to
+/// the client except `ping`: questions come back as `input_required`, never as a request.
 #[derive(Clone, Copy)]
-pub struct HopClient;
+pub struct HopClient(pub super::elicit::Modes);
 
 impl ClientHandler for HopClient {
     fn get_info(&self) -> ClientConfig {
         ClientConfig::new(
-            ClientCapabilities::default(),
+            self.0.capabilities(),
             Implementation::new("locksmith-gateway", env!("CARGO_PKG_VERSION")),
         )
     }

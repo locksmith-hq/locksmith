@@ -333,6 +333,30 @@ async fn connecting_a_client_makes_one_agent_grants_the_persons_secrets_and_give
     assert_eq!(mine["connected"]["user_agent"], "Mozilla/5.0 (test)");
     assert_eq!(mine["connected"]["ip"], "203.0.113.7");
 
+    // Agent data model v2: the agent says itself that it is the approving user's agent.
+    let mut c = w.pg.admin().await;
+    let (kind, owner, approver): (String, Option<Uuid>, Option<Uuid>) = sql::query_as(
+        "SELECT a.kind, a.owner_user_id, \
+           (SELECT o.created_by FROM agent_oauth_codes o WHERE o.agent_id = a.id LIMIT 1) \
+         FROM agents a WHERE a.id = $1",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    drop(c);
+    // A console sign-in makes it the approving user's agent; the dev org header has no user, so there it is a
+    // agent identity.
+    assert_eq!(
+        kind,
+        if approver.is_some() {
+            "user"
+        } else {
+            "agent_identity"
+        }
+    );
+    assert_eq!(owner, approver);
+
     let exchange = [
         ("grant_type", "authorization_code"),
         ("code", a.code.as_str()),
@@ -611,4 +635,121 @@ async fn only_what_the_person_may_use_is_granted_developer_or_admin_never_viewer
     let none = authorize(&w, o.id, &client_id, json!({})).await;
     assert_eq!(none.body["granted"], 0);
     assert_eq!(none.body["agent"]["name"], "Claude Code 3");
+}
+
+/// The sign-in lasts the workspace's sign-in length, counted from the moment the agent signs in; after that the
+/// refresh token is refused with words that say what to do.
+#[tokio::test]
+async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
+    let w = world().await;
+    let o = org(&w, "length-1").await;
+    let client_id = register(&w, "Claude Code").await;
+    let a = authorize(&w, o.id, &client_id, json!({})).await;
+    let tok = token(
+        &w,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", a.code.as_str()),
+            ("code_verifier", a.verifier.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("client_id", client_id.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::OK);
+    let refresh = tok.body["refresh_token"].as_str().unwrap().to_owned();
+
+    // 90 days by default, from now.
+    let mut c = w.pg.admin().await;
+    let days: f64 = sql::query_scalar(
+        "SELECT extract(epoch FROM expires_at - now())::float8 / 86400 FROM agent_credentials \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert!((89.9..=90.0).contains(&days), "{days}");
+    // Agent data model v2: the sign-in is the agent's live `oauth` credential, with an end.
+    let (kind, same_end): (String, bool) = sql::query_as(
+        "SELECT cr.kind, cr.expires_at IS NOT NULL FROM agent_credentials cr \
+         WHERE cr.agent_id = $1 AND cr.revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), same_end), ("oauth", true));
+    drop(c);
+    token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::OK);
+    // Idle past the workspace's limit (30 days by default): signed out, as at the end.
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET last_used_at = now() - interval '31 days' \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let idle = token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+        ],
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+    assert_eq!(idle.body["error"], "invalid_grant", "{:?}", idle.body);
+    sql::query(
+        "UPDATE agent_credentials SET last_used_at = now() WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let again = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+    ];
+    token(&w, &again).await.expect(StatusCode::OK);
+
+    // Past its end: refused, and the agent must sign in again.
+    sql::query(
+        "UPDATE agent_credentials SET expires_at = now() - interval '1 second' \
+         WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(a.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let r = token(&w, &again).await.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        r.body,
+        json!({ "error": "invalid_grant",
+                "error_description": "the agent's sign-in reached the workspace's sign-in length; sign the agent in again" })
+    );
+    // A wrong token past the end still only hears that it is wrong.
+    let r = token(
+        &w,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", "lse_nope"),
+        ],
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+    assert_ne!(
+        r.body["error_description"],
+        "the agent's sign-in reached the workspace's sign-in length; sign the agent in again"
+    );
 }

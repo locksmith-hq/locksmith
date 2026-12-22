@@ -29,13 +29,16 @@ use axum::response::Response;
 use axum::routing::any;
 use ls_mcp_server::{Layer, Registry, agent_tools};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CacheScope, CallToolRequestParams, CallToolResponse, GetSkillRequestParams, GetSkillResult,
+    InitializeRequestParams, InitializeResult, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -44,6 +47,7 @@ use crate::auth::{AgentAuth, AgentIdentity};
 use crate::client_meta::ClientMeta;
 use crate::mcp_clients::{AgentClients, McpClientInfo, NoClients, capped};
 use crate::mcp_settings::{StaticSettings, ToolSettingsSource};
+use crate::mcp_skills;
 use crate::mcp_tools;
 use crate::relay::{Relay, error};
 
@@ -313,9 +317,66 @@ fn client_info(
 
 impl ServerHandler for GatewayMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Locksmith gateway. Tools return ids, names and relay results, never secret values.",
+        // Resources only for the built-in skills' files ([`crate::mcp_skills`]): `resources/list` stays empty.
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_skills()
+                .build(),
         )
+        .with_server_info(rmcp::model::Implementation::new(
+            "locksmith-gateway",
+            env!("CARGO_PKG_VERSION"),
+        ))
+        .with_instructions(
+            "Locksmith gateway. Tools return ids, names and relay results, never secret values. Its skills say how \
+             to use a secret through the relay, ask for access and handle a held or refused call.",
+        )
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, McpError> {
+        Self::agent(&context)?;
+        Ok(ListSkillsResult {
+            skills: mcp_skills::all().to_vec(),
+            ..ListSkillsResult::default()
+        })
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, McpError> {
+        Self::agent(&context)?;
+        let skill = mcp_skills::get(&request.uri)
+            .ok_or_else(|| McpError::invalid_params("skill_unknown", None))?;
+        // The same static files for every agent: a client may keep them for everyone.
+        Ok(GetSkillResult::new(skill.clone()).with_cache_scope(CacheScope::Public))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Self::agent(&context)?;
+        Ok(ListResourcesResult::default())
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        Self::agent(&context)?;
+        mcp_skills::read(&request.uri)
+            .map(Into::into)
+            .ok_or_else(|| McpError::resource_not_found("resource_unknown", None))
     }
 
     async fn initialize(
@@ -400,11 +461,29 @@ impl ServerHandler for GatewayMcp {
                 return Err(McpError::invalid_params("unknown tool", None));
             }
         };
-        let result =
-            mcp_tools::call(self.relay.as_ref(), &agent, def.name, request.arguments).await;
+        let flow = ls_flows::catalog::MCP_TOOL_CALL.start();
+        let result = mcp_tools::call(self.relay.as_ref(), &agent, def.name, request.arguments)
+            .instrument(flow.span().clone())
+            .await;
+        end_flow(flow, &result);
         let (outcome, reason) = call_outcome(&result);
         self.record(&agent, tool, outcome, reason).await;
         Ok(result?.into())
+    }
+}
+
+/// Ends an `mcp.tool_call` flow run (ls-flows): a tool error with a 5xx status is a failure;
+/// bad arguments, an unknown tool and every other tool error (a refusal) are not.
+fn end_flow(flow: ls_flows::FlowGuard, result: &Result<rmcp::model::CallToolResult, McpError>) {
+    match result {
+        Err(_) => flow.refused("invalid_arguments"),
+        Ok(r) if r.is_error != Some(true) => flow.ok(),
+        Ok(r) => match ls_mcp_server::error_status(r) {
+            Some(status) if status >= 500 => {
+                flow.fail_with("tool_error", &format_args!("tool answered {status}"));
+            }
+            _ => flow.refused("tool_error"),
+        },
     }
 }
 
@@ -515,11 +594,18 @@ async fn agent_revoked(
                 .collect()
         };
         for id in first_seen {
-            let dropped = relay.short_lived().drop_agent(id);
-            tracing::info!(agent.id = %id, dropped, "revoked MCP agent: short-lived credentials dropped");
+            match relay.short_lived().drop_agent(id).await {
+                Ok(dropped) => {
+                    tracing::info!(agent.id = %id, dropped, "revoked MCP agent: short-lived credentials dropped")
+                }
+                // Still refused: the relay checks the registry before honouring one.
+                Err(e) => {
+                    tracing::warn!(agent.id = %id, ?e, "revoked MCP agent: short-lived credentials not dropped")
+                }
+            }
         }
         if revoked.contains(&agent.agent_id) {
-            relay.short_lived().drop_agent(agent.agent_id);
+            let _ = relay.short_lived().drop_agent(agent.agent_id).await;
         }
     }
     revoked.contains(&agent.agent_id)
@@ -708,6 +794,17 @@ mod tests {
         host: &str,
         message: &'static str,
     ) -> (Response, String) {
+        rpc_on(app, authorization, host, &[], message).await
+    }
+
+    /// [`rpc`] with MCP's own request headers, e.g. `MCP-Protocol-Version` and `Mcp-Method` on 2026-07-28.
+    async fn rpc_on(
+        app: &Router,
+        authorization: Option<&str>,
+        host: &str,
+        mcp_headers: &[(&str, &str)],
+        message: &'static str,
+    ) -> (Response, String) {
         let mut b = Request::builder()
             .method("POST")
             .uri("/mcp")
@@ -716,6 +813,9 @@ mod tests {
             .header(header::ACCEPT, "application/json, text/event-stream");
         if let Some(a) = authorization {
             b = b.header(header::AUTHORIZATION, a);
+        }
+        for (name, value) in mcp_headers {
+            b = b.header(*name, *value);
         }
         let resp = app
             .clone()
@@ -879,6 +979,77 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK, "{body}");
         assert!(body.contains(r#""tools""#), "{body}");
         assert!(!body.contains(&auth[7..]), "token echoed back");
+    }
+
+    /// Locksmith's own skills are on `/mcp`: listed, loaded and read, with nothing else behind `resources/read`.
+    #[tokio::test]
+    async fn mcp_serves_the_built_in_skills() {
+        let auth = format!("Bearer {}", token(AUDIENCE, 600, ORG));
+        let app = app_with(true, true);
+        let (_, body) = post(&app, Some(&auth), HOST).await;
+        assert!(body.contains("io.modelcontextprotocol/skills"), "{body}");
+        let (resp, body) = rpc(
+            &app,
+            Some(&auth),
+            HOST,
+            r#"{"jsonrpc":"2.0","id":2,"method":"skills/list"}"#,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "{body}");
+        for name in [
+            "locksmith-relay",
+            "locksmith-access",
+            "locksmith-held-calls",
+        ] {
+            assert!(body.contains(&format!("skill://{name}/SKILL.md")), "{body}");
+        }
+        let (_, body) = rpc(
+            &app,
+            Some(&auth),
+            HOST,
+            r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"skill://locksmith-relay/SKILL.md"}}"#,
+        )
+        .await;
+        assert!(body.contains("relay_http_request"), "{body}");
+        let (_, body) = rpc(
+            &app,
+            Some(&auth),
+            HOST,
+            r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"file:///etc/passwd"}}"#,
+        )
+        .await;
+        assert!(body.contains("resource_unknown"), "{body}");
+        let (_, body) = rpc_on(
+            &app,
+            Some(&auth),
+            HOST,
+            &[
+                ("mcp-protocol-version", "2026-07-28"),
+                ("mcp-method", "skills/get"),
+            ],
+            // On 2026-07-28 (stateless, the version in `_meta`) the answer carries its cache hints.
+            r#"{"jsonrpc":"2.0","id":6,"method":"skills/get","params":{"uri":"skill://locksmith-access/SKILL.md","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"}}}}"#,
+        )
+        .await;
+        assert!(body.contains("locksmith-access"), "{body}");
+        assert!(body.contains(r#""cacheScope":"public""#), "{body}");
+        let (_, body) = rpc(
+            &app,
+            Some(&auth),
+            HOST,
+            r#"{"jsonrpc":"2.0","id":7,"method":"skills/get","params":{"uri":"skill://other/SKILL.md"}}"#,
+        )
+        .await;
+        assert!(body.contains("skill_unknown"), "{body}");
+        // Without the agent token, nothing.
+        let (resp, _) = rpc(
+            &app,
+            None,
+            HOST,
+            r#"{"jsonrpc":"2.0","id":5,"method":"skills/list"}"#,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

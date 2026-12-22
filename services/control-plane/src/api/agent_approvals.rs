@@ -1,0 +1,880 @@
+//! A person says yes to one action of an agent (agent data model v2, slice V6).
+//!
+//! A limits rule (V5) whose effect is `approve` holds a matching relay call. An agent's client gives up long before a
+//! person answers, so the gateway refuses the call at once and asks here what to do
+//! (`POST /internal/v1/gateway/relay-approvals`):
+//!
+//! * `pass`: a person approved this exact call (once: the pass is used up here) or the rule that holds it (for a
+//!   while). The gateway lets the call through.
+//! * `waiting`: an approval is open for a person to decide. The first held call opens it, and the same call again
+//!   while it is open names it.
+//! * `denied`: a person denied this call in the last hour.
+//! * `busy`: the agent has too many approvals open already.
+//!
+//! The people who may decide are the people who may change the agent's limits: workspace owners and admins, and the
+//! agent's own people (whoever can take a limit off can let one call through). Where an owner or admin set a limit
+//! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
+//! somebody else put on them. A user's agent asks its person, and owners and admins too when the limit is theirs; an
+//! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
+//! method, host and path, never a header or the body.
+
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::agent_reach::admin_scope_limit_applies;
+use super::extract::{ApiJson, ApiPath, ApiQuery};
+use super::responses::{InternalWriteErrors, ListErrors, WriteErrors};
+use super::{Page, PageParams, Paged};
+use crate::agent_rights::{self, AgentPeople};
+use crate::app::AppState;
+use crate::audit;
+use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
+use crate::db::sql::{self, PgConnection, Row};
+use crate::problem::ApiError;
+
+/// Most approvals one agent may have open at once.
+pub const MAX_OPEN_PER_AGENT: i64 = 20;
+/// How long a held call waits for a person before the approval closes.
+pub const OPEN_HOURS: i32 = 24;
+/// How long a denial answers the same call again without a new approval.
+pub const DENIED_MINUTES: i32 = 60;
+/// How long an approval of one call can be used.
+pub const CALL_PASS_HOURS: i32 = 1;
+/// The longest an approval of a rule lasts.
+pub const MAX_RULE_PASS_HOURS: u8 = 24;
+/// Longest host or path kept in a preview.
+const MAX_PREVIEW_PART: usize = 512;
+
+/// What the person deciding sees of a held relay call.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CallPreview {
+    /// Upper case.
+    #[schema(max_length = 16)]
+    pub method: String,
+    #[schema(max_length = 512)]
+    pub host: String,
+    /// The path only: no query.
+    #[schema(max_length = 512)]
+    pub path: String,
+}
+
+impl CallPreview {
+    fn check(&self) -> Result<(), ApiError> {
+        let ok = !self.method.is_empty()
+            && self.method.len() <= 16
+            && self.method.bytes().all(|b| b.is_ascii_uppercase())
+            && !self.host.is_empty()
+            && self.host.len() <= MAX_PREVIEW_PART
+            && self.path.starts_with('/')
+            && self.path.len() <= MAX_PREVIEW_PART
+            && !self.path.contains('?')
+            && [&self.host, &self.path]
+                .iter()
+                .all(|s| !s.chars().any(char::is_control));
+        if ok {
+            Ok(())
+        } else {
+            Err(ApiError::validation(
+                "`preview` is an upper-case method, a host and a path (no query), each at most 512 characters",
+            ))
+        }
+    }
+}
+
+/// A relay call a limits rule holds for a person's yes. Never the call itself: its hash, and a preview.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeldRelay {
+    pub agent_id: Uuid,
+    /// The verified token's `jti`, to name the session; absent for a short-lived credential.
+    #[serde(default)]
+    pub token_jti: Option<Uuid>,
+    pub secret_id: Uuid,
+    /// SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex.
+    pub rule_sha256: String,
+    /// SHA-256 of the call: method, URL and body. Lowercase hex.
+    pub payload_sha256: String,
+    /// The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
+    /// with another key is another approval.
+    #[serde(default)]
+    #[schema(max_length = 128)]
+    pub operation_id: Option<String>,
+    pub preview: CallPreview,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldRelayOutcome {
+    Pass,
+    Waiting,
+    Denied,
+    Busy,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HeldRelayAnswer {
+    pub outcome: HeldRelayOutcome,
+    /// The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
+    /// call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+    #[schema(required = true)]
+    pub approval_id: Option<String>,
+}
+
+fn answer(outcome: HeldRelayOutcome, approval_id: Option<String>) -> Json<HeldRelayAnswer> {
+    Json(HeldRelayAnswer {
+        outcome,
+        approval_id,
+    })
+}
+
+fn sha_ok(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn operation_ok(s: &str) -> bool {
+    (1..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/relay-approvals",
+    operation_id = "hold_relay_call",
+    tag = "internal",
+    summary = "Ask what to do with a relay call that waits for a person (gateway only)",
+    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+    ),
+    request_body = HeldRelay,
+    responses(
+        (status = 200, description = "OK", body = HeldRelayAnswer),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn held_relay(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiJson(input): ApiJson<HeldRelay>,
+) -> Result<Json<HeldRelayAnswer>, ApiError> {
+    if !sha_ok(&input.rule_sha256) || !sha_ok(&input.payload_sha256) {
+        return Err(ApiError::validation(
+            "`rule_sha256` and `payload_sha256` must be lowercase hex SHA-256",
+        ));
+    }
+    input.preview.check()?;
+    let operation = input
+        .operation_id
+        .clone()
+        .unwrap_or_else(|| format!("{}:{}", input.payload_sha256, input.secret_id));
+    if !operation_ok(&operation) {
+        return Err(ApiError::validation(
+            "`operation_id` is 1 to 128 visible characters",
+        ));
+    }
+    let org_id = org.org_id;
+    let preview = serde_json::to_string(&input.preview)
+        .map_err(|_| ApiError::validation("invalid `preview`"))?;
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let agent = input.agent_id;
+                // A pass a person gave: for this exact call first (it is used up), else for the rule.
+                let pass: Option<(Uuid, String, String)> = sql::query_as(
+                    "SELECT id, approve_scope, public_id FROM agent_approvals \
+                     WHERE state = 'approved' AND agent_id = $1 AND secret_id = $2 AND pass_until > now() \
+                       AND ((approve_scope = 'call' AND payload_sha256 = $3 AND spent_at IS NULL) \
+                            OR (approve_scope = 'rule' AND rule_sha256 = $4)) \
+                     ORDER BY approve_scope = 'call' DESC, pass_until DESC LIMIT 1 \
+                     FOR UPDATE",
+                )
+                .bind(agent)
+                .bind(input.secret_id)
+                .bind(&input.payload_sha256)
+                .bind(&input.rule_sha256)
+                .fetch_optional(&mut *c)
+                .await?;
+                if let Some((id, scope, public_id)) = pass {
+                    if scope == "call" {
+                        sql::query("UPDATE agent_approvals SET spent_at = now() WHERE id = $1")
+                            .bind(id)
+                            .execute(&mut *c)
+                            .await?;
+                        return Ok(answer(HeldRelayOutcome::Pass, Some(public_id)));
+                    }
+                    return Ok(answer(HeldRelayOutcome::Pass, None));
+                }
+                // An ask nobody answered in time ends, so the next call asks again.
+                expire_due(&mut *c, org_id).await?;
+                let open: Option<String> = sql::query_scalar(
+                    "SELECT public_id FROM agent_approvals \
+                     WHERE state = 'open' AND agent_id = $1 AND operation_id = $2 AND secret_id = $3",
+                )
+                .bind(agent)
+                .bind(&operation)
+                .bind(input.secret_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if let Some(id) = open {
+                    return Ok(answer(HeldRelayOutcome::Waiting, Some(id)));
+                }
+                let denied: Option<String> = sql::query_scalar(
+                    "SELECT public_id FROM agent_approvals \
+                     WHERE state = 'denied' AND agent_id = $1 AND payload_sha256 = $2 AND secret_id = $4 \
+                       AND decided_at > now() - make_interval(mins => $3) \
+                     ORDER BY decided_at DESC LIMIT 1",
+                )
+                .bind(agent)
+                .bind(&input.payload_sha256)
+                .bind(DENIED_MINUTES)
+                .bind(input.secret_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if let Some(id) = denied {
+                    return Ok(answer(HeldRelayOutcome::Denied, Some(id)));
+                }
+                let open_count: i64 = sql::query_scalar(
+                    "SELECT count(*) FROM agent_approvals WHERE state = 'open' AND agent_id = $1",
+                )
+                .bind(agent)
+                .fetch_one(&mut *c)
+                .await?;
+                if open_count >= MAX_OPEN_PER_AGENT {
+                    return Ok(answer(HeldRelayOutcome::Busy, None));
+                }
+                // Two gateways holding the same call at once: the unique open key keeps one approval. An agent or
+                // key of another org (or none) inserts nothing.
+                let created: Option<(Uuid, String)> = sql::query_as(
+                    "INSERT INTO agent_approvals (org_id, agent_id, session_id, requested_by, secret_id, \
+                       operation_id, payload_sha256, rule_sha256, preview, expires_at) \
+                     SELECT $1, a.id, \
+                       (SELECT s.id FROM agent_sessions s WHERE s.agent_id = a.id \
+                          AND (s.token_jti = $3 OR s.earlier_jtis @> ARRAY[$3]) LIMIT 1), \
+                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9) \
+                     FROM agents a JOIN secrets k ON k.org_id = a.org_id AND k.id = $4 \
+                     WHERE a.id = $2 \
+                     ON CONFLICT (org_id, agent_id, operation_id) WHERE state = 'open' DO NOTHING \
+                     RETURNING id, public_id",
+                )
+                .bind(org_id)
+                .bind(agent)
+                .bind(input.token_jti)
+                .bind(input.secret_id)
+                .bind(&operation)
+                .bind(&input.payload_sha256)
+                .bind(&input.rule_sha256)
+                .bind(&preview)
+                .bind(OPEN_HOURS)
+                .fetch_optional(&mut *c)
+                .await?;
+                let id = match created {
+                    Some((id, public_id)) => {
+                        let event =
+                            audit::agent_approval_requested(agent, id, Some(input.secret_id));
+                        audit::append(c, org_id, &event).await?;
+                        Some(public_id)
+                    }
+                    None => sql::query_scalar(
+                        "SELECT public_id FROM agent_approvals \
+                         WHERE state = 'open' AND agent_id = $1 AND operation_id = $2 AND secret_id = $3",
+                    )
+                    .bind(agent)
+                    .bind(&operation)
+                    .bind(input.secret_id)
+                    .fetch_optional(&mut *c)
+                    .await?,
+                };
+                match id {
+                    Some(id) => Ok::<_, ApiError>(answer(HeldRelayOutcome::Waiting, Some(id))),
+                    None => Err(ApiError::not_found()),
+                }
+            })
+        })
+        .await
+}
+
+/// A one-call pass the gateway set aside and didn't use.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleasePass {
+    pub agent_id: Uuid,
+    /// The approval `pass` named (`apv_...`).
+    pub approval_id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/relay-approvals/release",
+    operation_id = "release_relay_pass",
+    tag = "internal",
+    summary = "Give back a one-call pass the call didn't use (gateway only)",
+    description = "The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+    ),
+    request_body = ReleasePass,
+    responses(
+        (status = 204, description = "Given back, or nothing to give back"),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn release_relay_pass(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiJson(input): ApiJson<ReleasePass>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    state
+        .db()
+        .with_org(org.org_id, move |c| {
+            Box::pin(async move {
+                sql::query(
+                    "UPDATE agent_approvals SET spent_at = NULL \
+                     WHERE public_id = $1 AND agent_id = $2 AND state = 'approved' \
+                       AND approve_scope = 'call' AND spent_at IS NOT NULL AND pass_until > now()",
+                )
+                .bind(&input.approval_id)
+                .bind(input.agent_id)
+                .execute(&mut *c)
+                .await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Ends the bound org's approvals nobody answered in time, each with `agent.approval_decided` (`expired`), so the
+/// person who asked is told. Run before each fan-out pass, before a held call looks for an open approval and before a
+/// list.
+pub(crate) async fn expire_due(c: &mut PgConnection, _org_id: Uuid) -> Result<u64, sql::Error> {
+    let due: Vec<(Uuid, Uuid, Uuid)> = sql::query_as(
+        "UPDATE agent_approvals SET state = 'expired', decided_at = now() \
+          WHERE state = 'open' AND expires_at <= now() \
+          RETURNING id, agent_id, org_id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for (id, agent, org) in &due {
+        let event = audit::agent_approval_decided(
+            ls_audit::Actor::Service(ls_audit::service::CONTROL_PLANE),
+            *agent,
+            *id,
+            "expired",
+        );
+        audit::append(&mut *c, *org, &event).await?;
+    }
+    Ok(due.len() as u64)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Open,
+    Approved,
+    Denied,
+    Expired,
+    Withdrawn,
+}
+
+impl ApprovalState {
+    fn parse(s: &str) -> Result<Self, sql::Error> {
+        Ok(match s {
+            "open" => Self::Open,
+            "approved" => Self::Approved,
+            "denied" => Self::Denied,
+            "expired" => Self::Expired,
+            "withdrawn" => Self::Withdrawn,
+            other => {
+                return Err(sql::Error::Decode(
+                    format!("unknown approval state {other}").into(),
+                ));
+            }
+        })
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+}
+
+/// What an approval lets through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApproveScope {
+    /// That exact call, once, within an hour.
+    Call,
+    /// Any call the same rule holds, until `pass_until`.
+    Rule,
+}
+
+/// One action of an agent that waits, or waited, for a person's yes.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AgentApproval {
+    pub id: Uuid,
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    /// The connection the call came from, when known.
+    pub session_id: Option<Uuid>,
+    /// The person of a user's agent, who is told the answer; none for an agent identity.
+    pub requested_by: Option<Uuid>,
+    /// The key the call would use.
+    pub secret_id: Option<Uuid>,
+    pub secret_name: Option<String>,
+    pub preview: CallPreview,
+    pub state: ApprovalState,
+    pub approve_scope: Option<ApproveScope>,
+    pub decided_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub decided_at: Option<OffsetDateTime>,
+    pub decision_note: String,
+    /// Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+    /// asks first; they may still refuse.
+    pub can_approve: bool,
+    /// An approval lets calls through until then; one call is used once (`spent_at`).
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub pass_until: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub spent_at: Option<OffsetDateTime>,
+    /// An open approval closes unanswered then.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub expires_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: OffsetDateTime,
+}
+
+/// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
+/// the agent or on a grant whose limits the gateway checks for this key. Any such limit counts, not only the one that held the call: an agent's
+/// own people could otherwise put a wider limit of their own in front of it and approve that.
+macro_rules! asked_by_admin {
+    () => {
+        concat!(
+            r#"((a.limits_by_admin AND coalesce(a.limits @> '{"rules": [{"effect": "approve"}]}', false))
+            OR EXISTS (SELECT 1 FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = k.id
+               JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
+               WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin
+                 AND g.limits @> '{"rules": [{"effect": "approve"}]}'
+                 AND ((g.secret_id = k.id AND g.mode = 'relay' AND (g.expires_at IS NULL OR g.expires_at > now()))
+                   OR "#,
+            admin_scope_limit_applies!(),
+            ")))"
+        )
+    };
+}
+
+/// Whether an owner or admin set a limit that asks first for what this approval is about. Runs in the workspace's
+/// transaction.
+pub(crate) async fn is_asked_by_admin(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    approval_id: Uuid,
+) -> Result<bool, sql::Error> {
+    let asked: Option<bool> = sql::query_scalar(concat!(
+        "SELECT ",
+        asked_by_admin!(),
+        " FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
+         LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id \
+         WHERE p.org_id = $1 AND p.id = $2"
+    ))
+    .bind(org_id)
+    .bind(approval_id)
+    .fetch_optional(c)
+    .await?;
+    Ok(asked.unwrap_or(false))
+}
+
+/// Whether the caller may let a held call of this agent through: whoever may change every limit, the agent's own
+/// people while no owner or admin asked for the approval, and a member with `agents.approve` for other agents.
+fn may_approve(org: &OrgBinding, people: &AgentPeople, asked_by_admin: bool) -> bool {
+    org.has(Permission::AgentsOthers)
+        || if agent_rights::owns(org, people) {
+            !asked_by_admin
+        } else {
+            org.has(Permission::AgentsApprove)
+        }
+}
+
+/// Ends the approvals the agent's own people gave, except the caller's: an owner or admin has just set limits on it,
+/// and what was let through before does not get past them. Waits for a decision under way.
+pub(crate) async fn end_own_passes(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+    people: &AgentPeople,
+    me: Option<Uuid>,
+) -> Result<(), ApiError> {
+    sql::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
+        .bind(agent_id)
+        .fetch_optional(&mut *c)
+        .await?;
+    sql::query(
+        "UPDATE agent_approvals SET pass_until = now() \
+         WHERE agent_id = $1 AND state = 'approved' AND pass_until > now() \
+           AND decided_by IN ($2, $3) AND decided_by IS DISTINCT FROM $4",
+    )
+    .bind(agent_id)
+    .bind(people.person)
+    .bind(people.registered_by)
+    .bind(me)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// The columns of an approval, its agent and key, then `FROM` and the joins (aliases `p`, `a`, `k`).
+macro_rules! cols {
+    () => {
+        concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+     p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
+     FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
+     LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
+    };
+}
+
+fn utc(t: OffsetDateTime) -> OffsetDateTime {
+    t.to_offset(time::UtcOffset::UTC)
+}
+
+fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
+    let preview: String = r.try_get("preview")?;
+    let preview: CallPreview = serde_json::from_str(&preview).unwrap_or(CallPreview {
+        method: String::new(),
+        host: String::new(),
+        path: String::new(),
+    });
+    let scope: Option<String> = r.try_get("approve_scope")?;
+    let people = AgentPeople {
+        person: r.try_get("owner_user_id")?,
+        registered_by: r.try_get("created_by")?,
+    };
+    Ok(AgentApproval {
+        id: r.try_get("id")?,
+        agent_id: r.try_get("agent_id")?,
+        agent_name: r.try_get("agent_name")?,
+        session_id: r.try_get("session_id")?,
+        requested_by: r.try_get("requested_by")?,
+        secret_id: r.try_get("secret_id")?,
+        secret_name: r.try_get("secret_name")?,
+        preview,
+        state: ApprovalState::parse(r.try_get("state")?)?,
+        approve_scope: scope.map(|s| {
+            if s == "rule" {
+                ApproveScope::Rule
+            } else {
+                ApproveScope::Call
+            }
+        }),
+        decided_by: r.try_get("decided_by")?,
+        decided_at: r
+            .try_get::<Option<OffsetDateTime>, _>("decided_at")?
+            .map(utc),
+        decision_note: r.try_get("decision_note")?,
+        can_approve: may_approve(org, &people, r.try_get("asked_by_admin")?),
+        pass_until: r
+            .try_get::<Option<OffsetDateTime>, _>("pass_until")?
+            .map(utc),
+        spent_at: r.try_get::<Option<OffsetDateTime>, _>("spent_at")?.map(utc),
+        expires_at: utc(r.try_get("expires_at")?),
+        created_at: utc(r.try_get("created_at")?),
+    })
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ApprovalListParams {
+    /// Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`).
+    pub state: Option<String>,
+    /// Only one agent's.
+    pub agent_id: Option<Uuid>,
+    /// Page size, 1 to 100 (default 50).
+    pub limit: Option<u32>,
+    /// Opaque cursor: the `next` value of the previous page.
+    pub cursor: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/agent-approvals",
+    operation_id = "list_agent_approvals",
+    tag = "agents",
+    summary = "List agents' actions that wait for a person's yes",
+    description = "Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered). An open approval past its end is closed (`expired`) first.",
+    params(ApprovalListParams),
+    responses(
+        (status = 200, description = "A page of approvals", body = Paged<AgentApproval>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(params): ApiQuery<ApprovalListParams>,
+) -> Result<Json<Paged<AgentApproval>>, ApiError> {
+    let page: Page = PageParams::of(params.limit, params.cursor.clone()).resolve()?;
+    let wanted = params
+        .state
+        .as_deref()
+        .map(|s| {
+            ApprovalState::parse(s)
+                .map_err(|_| ApiError::validation("unknown `state`"))
+                .map(ApprovalState::as_str)
+        })
+        .transpose()?;
+    let me = if org.has(Permission::AgentsView) {
+        None
+    } else {
+        Some(org.user.ok_or_else(ApiError::forbidden)?)
+    };
+    let rows = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                expire_due(&mut *c, org.org_id).await?;
+                let rows = sql::query(concat!(
+                    "SELECT ",
+                    cols!(),
+                    " WHERE ($1::text IS NULL OR p.state = $1) AND ($2::uuid IS NULL OR p.agent_id = $2) \
+                       AND ($3::uuid IS NULL OR a.owner_user_id = $3 OR a.created_by = $3) \
+                       AND ($4::uuid IS NULL OR p.id < $4) \
+                     ORDER BY p.id DESC LIMIT $5"
+                ))
+                .bind(wanted)
+                .bind(params.agent_id)
+                .bind(me)
+                .bind(page.after)
+                .bind(page.fetch())
+                .fetch_all(&mut *c)
+                .await?;
+                rows.iter()
+                    .map(|r| approval_from_row(&org, r))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(ApiError::from)
+            })
+        })
+        .await?;
+    Ok(Json(Paged::new(rows, page, |a| a.id)))
+}
+
+/// A person's yes.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveInput {
+    /// `call` (default): this exact call, once, within an hour. `rule`: any call the same rule holds, for `hours`.
+    #[serde(default)]
+    pub scope: Option<ApproveScope>,
+    /// For `rule`: 1 to 24 hours (default 1).
+    #[serde(default)]
+    pub hours: Option<u8>,
+    #[serde(default)]
+    #[schema(max_length = 500)]
+    pub note: Option<String>,
+}
+
+/// A person's no.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DenyInput {
+    #[serde(default)]
+    #[schema(max_length = 500)]
+    pub note: Option<String>,
+}
+
+fn note_of(note: Option<String>) -> Result<String, ApiError> {
+    let note = note.unwrap_or_default();
+    if note.chars().count() > 500 || note.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(ApiError::validation("`note` is at most 500 characters"));
+    }
+    Ok(note)
+}
+
+/// Decides one open approval: `None` scope denies.
+async fn decide(
+    state: AppState,
+    org: OrgBinding,
+    approval_id: Uuid,
+    scope: Option<(ApproveScope, i32)>,
+    note: String,
+) -> Result<Json<AgentApproval>, ApiError> {
+    let approval = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                expire_due(&mut *c, org.org_id).await?;
+                let found: Option<(Uuid, String)> = sql::query_as(
+                    "SELECT agent_id, state FROM agent_approvals WHERE id = $1 FOR UPDATE",
+                )
+                .bind(approval_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                let (agent_id, current) = found.ok_or_else(ApiError::not_found)?;
+                let people =
+                    agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove)
+                        .await?;
+                if scope.is_some() {
+                    // Limits being set right now count: see `end_own_passes`.
+                    sql::query("SELECT 1 FROM agents WHERE id = $1 FOR SHARE")
+                        .bind(agent_id)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                    let asked = is_asked_by_admin(c, org.org_id, approval_id).await?;
+                    if !may_approve(&org, &people, asked) {
+                        return Err(ApiError::new(
+                            crate::problem::Kind::Forbidden,
+                            "A workspace owner or admin set a limit that asks first on this agent, so someone other than its own user approves this call.",
+                        ));
+                    }
+                }
+                if current != "open" {
+                    return Err(ApiError::new(
+                        crate::problem::Kind::Conflict,
+                        "this approval is no longer open",
+                    ));
+                }
+                let (state_to, scope_text, hours, decision) = match scope {
+                    Some((ApproveScope::Call, _)) => {
+                        ("approved", Some("call"), CALL_PASS_HOURS, "approved")
+                    }
+                    Some((ApproveScope::Rule, h)) => ("approved", Some("rule"), h, "approved"),
+                    None => ("denied", None, 0, "denied"),
+                };
+                sql::query(
+                    "UPDATE agent_approvals SET state = $2, approve_scope = $3, decided_by = $4, decided_at = now(), \
+                       decision_note = $5, \
+                       pass_until = CASE WHEN $3::text IS NULL THEN NULL ELSE now() + make_interval(hours => $6) END \
+                     WHERE id = $1",
+                )
+                .bind(approval_id)
+                .bind(state_to)
+                .bind(scope_text)
+                .bind(org.user)
+                .bind(&note)
+                .bind(hours)
+                .execute(&mut *c)
+                .await?;
+                let event =
+                    audit::agent_approval_decided(org.actor(), agent_id, approval_id, decision);
+                audit::append(c, org.org_id, &event).await?;
+                let row = sql::query(concat!("SELECT ", cols!(), " WHERE p.id = $1"))
+                    .bind(approval_id)
+                    .fetch_one(&mut *c)
+                    .await?;
+                Ok::<_, ApiError>(approval_from_row(&org, &row)?)
+            })
+        })
+        .await?;
+    tracing::info!(approval.id = %approval_id, state = approval.state.as_str(), "agent approval decided");
+    Ok(Json(approval))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/agent-approvals/{approval_id}/approve",
+    operation_id = "approve_agent_approval",
+    tag = "agents",
+    summary = "Let an agent's held call through",
+    description = "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
+    params(("approval_id" = Uuid, Path, description = "Approval id")),
+    request_body = ApproveInput,
+    responses(
+        (status = 200, description = "The approval, approved", body = AgentApproval),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn approve(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(approval_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<ApproveInput>,
+) -> Result<Json<AgentApproval>, ApiError> {
+    let scope = input.scope.unwrap_or(ApproveScope::Call);
+    let hours = input.hours.unwrap_or(1);
+    if scope == ApproveScope::Rule && !(1..=MAX_RULE_PASS_HOURS).contains(&hours) {
+        return Err(ApiError::validation("`hours` is 1 to 24"));
+    }
+    if scope == ApproveScope::Call && input.hours.is_some() {
+        return Err(ApiError::validation("`hours` is for `rule` only"));
+    }
+    let note = note_of(input.note)?;
+    decide(
+        state,
+        org,
+        approval_id,
+        Some((scope, i32::from(hours))),
+        note,
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/agent-approvals/{approval_id}/deny",
+    operation_id = "deny_agent_approval",
+    tag = "agents",
+    summary = "Refuse an agent's held call",
+    description = "The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.",
+    params(("approval_id" = Uuid, Path, description = "Approval id")),
+    request_body = DenyInput,
+    responses(
+        (status = 200, description = "The approval, denied", body = AgentApproval),
+        WriteErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn deny(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(approval_id): ApiPath<Uuid>,
+    ApiJson(input): ApiJson<DenyInput>,
+) -> Result<Json<AgentApproval>, ApiError> {
+    let note = note_of(input.note)?;
+    decide(state, org, approval_id, None, note).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_is_a_method_a_host_and_a_path() {
+        let p = |m: &str, h: &str, path: &str| CallPreview {
+            method: m.into(),
+            host: h.into(),
+            path: path.into(),
+        };
+        assert!(p("DELETE", "api.github.com", "/repos/x").check().is_ok());
+        assert!(p("delete", "api.github.com", "/repos/x").check().is_err());
+        assert!(p("GET", "api.github.com", "/x?token=1").check().is_err());
+        assert!(p("GET", "", "/").check().is_err());
+        assert!(p("GET", "h", "relative").check().is_err());
+    }
+
+    #[test]
+    fn only_a_lowercase_sha256_and_a_visible_operation_are_taken() {
+        assert!(sha_ok(&"0f".repeat(32)));
+        assert!(!sha_ok(&"0F".repeat(32)));
+        assert!(operation_ok("op-1"));
+        assert!(!operation_ok("op 1"));
+        assert!(!operation_ok(&"a".repeat(129)));
+    }
+}

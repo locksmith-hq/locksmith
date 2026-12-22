@@ -14,6 +14,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use super::validate_name;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::plans;
 use crate::problem::ApiError;
@@ -64,7 +65,7 @@ fn first_environments() -> Vec<DefaultEnvironment> {
 }
 
 /// The bound workspace's list, or the built-in one when it has not set its own.
-pub(super) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
+pub(crate) async fn current(c: &mut PgConnection) -> Result<Vec<DefaultEnvironment>, ApiError> {
     let rows = sql::query("SELECT name, production FROM default_environments ORDER BY position")
         .fetch_all(c)
         .await?;
@@ -125,7 +126,7 @@ pub async fn put(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewDefaultEnvironments>,
 ) -> Result<Json<DefaultEnvironments>, ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::WorkspaceSettings)?;
     if input.items.is_empty() {
         return Err(ApiError::validation(
             "`items` must hold at least one environment",

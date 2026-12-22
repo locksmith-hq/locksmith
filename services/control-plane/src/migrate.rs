@@ -477,6 +477,226 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_disconnects",
         include_str!("../migrations/0095_mcp_server_disconnects.sql"),
     ),
+    (
+        96,
+        "delete_removed_members_agents",
+        include_str!("../migrations/0096_delete_removed_members_agents.sql"),
+    ),
+    (
+        97,
+        "mcp_request_approvals",
+        include_str!("../migrations/0097_mcp_request_approvals.sql"),
+    ),
+    (
+        98,
+        "user_identities",
+        include_str!("../migrations/0098_user_identities.sql"),
+    ),
+    (
+        99,
+        "mcp_server_user_input",
+        include_str!("../migrations/0099_mcp_server_user_input.sql"),
+    ),
+    (
+        100,
+        "workspace_limits",
+        include_str!("../migrations/0100_workspace_limits.sql"),
+    ),
+    (
+        101,
+        "terms_acceptance",
+        include_str!("../migrations/0101_terms_acceptance.sql"),
+    ),
+    (
+        102,
+        "integration_checks",
+        include_str!("../migrations/0102_integration_checks.sql"),
+    ),
+    (
+        103,
+        "agent_kind_owner",
+        include_str!("../migrations/0103_agent_kind_owner.sql"),
+    ),
+    (
+        104,
+        "integration_check_options",
+        include_str!("../migrations/0104_integration_check_options.sql"),
+    ),
+    (
+        105,
+        "changed_rows",
+        include_str!("../migrations/0105_changed_rows.sql"),
+    ),
+    (
+        106,
+        "version_restores",
+        include_str!("../migrations/0106_version_restores.sql"),
+    ),
+    (
+        107,
+        "integration_credentials",
+        include_str!("../migrations/0107_integration_credentials.sql"),
+    ),
+    (
+        108,
+        "agent_credentials",
+        include_str!("../migrations/0108_agent_credentials.sql"),
+    ),
+    (
+        109,
+        "agent_credential_limits",
+        include_str!("../migrations/0109_agent_credential_limits.sql"),
+    ),
+    (
+        110,
+        "agent_workload_credentials",
+        include_str!("../migrations/0110_agent_workload_credentials.sql"),
+    ),
+    (
+        111,
+        "connection_status",
+        include_str!("../migrations/0111_connection_status.sql"),
+    ),
+    (
+        112,
+        "connection_projects",
+        include_str!("../migrations/0112_connection_projects.sql"),
+    ),
+    (
+        113,
+        "integration_oauth",
+        include_str!("../migrations/0113_integration_oauth.sql"),
+    ),
+    (
+        114,
+        "agent_sessions_per_connection",
+        include_str!("../migrations/0114_agent_sessions_per_connection.sql"),
+    ),
+    (
+        115,
+        "agent_grants_one_table",
+        include_str!("../migrations/0115_agent_grants_one_table.sql"),
+    ),
+    (
+        116,
+        "agent_limits",
+        include_str!("../migrations/0116_agent_limits.sql"),
+    ),
+    (
+        117,
+        "agent_approvals",
+        include_str!("../migrations/0117_agent_approvals.sql"),
+    ),
+    (
+        118,
+        "agent_data_contract",
+        include_str!("../migrations/0118_agent_data_contract.sql"),
+    ),
+    (
+        119,
+        "project_restored_notifications",
+        include_str!("../migrations/0119_project_restored_notifications.sql"),
+    ),
+    (
+        120,
+        "version_copies",
+        include_str!("../migrations/0120_version_copies.sql"),
+    ),
+    (
+        121,
+        "org_created_by",
+        include_str!("../migrations/0121_org_created_by.sql"),
+    ),
+    (
+        122,
+        "account_log",
+        include_str!("../migrations/0122_account_log.sql"),
+    ),
+    (
+        123,
+        "first_workspace",
+        include_str!("../migrations/0123_first_workspace.sql"),
+    ),
+    (
+        124,
+        "drop_personal_org_id",
+        include_str!("../migrations/0124_drop_personal_org_id.sql"),
+    ),
+    (
+        125,
+        "install_workspace_mark",
+        include_str!("../migrations/0125_install_workspace_mark.sql"),
+    ),
+    (
+        126,
+        "share_link_limits",
+        include_str!("../migrations/0126_share_link_limits.sql"),
+    ),
+    (
+        127,
+        "kms_defaults",
+        include_str!("../migrations/0127_kms_defaults.sql"),
+    ),
+    (
+        128,
+        "agent_identity_names",
+        include_str!("../migrations/0128_agent_identity_names.sql"),
+    ),
+    (
+        129,
+        "workspace_connections",
+        include_str!("../migrations/0129_workspace_connections.sql"),
+    ),
+    (
+        130,
+        "sync_removal",
+        include_str!("../migrations/0130_sync_removal.sql"),
+    ),
+    (
+        131,
+        "sync_import",
+        include_str!("../migrations/0131_sync_import.sql"),
+    ),
+    (
+        132,
+        "sync_failure_alerts",
+        include_str!("../migrations/0132_sync_failure_alerts.sql"),
+    ),
+    (
+        133,
+        "hub_connections",
+        include_str!("../migrations/0133_hub_connections.sql"),
+    ),
+    (
+        134,
+        "hub_access_limits",
+        include_str!("../migrations/0134_hub_access_limits.sql"),
+    ),
+    (
+        135,
+        "hub_call_approvals",
+        include_str!("../migrations/0135_hub_call_approvals.sql"),
+    ),
+    (
+        136,
+        "dynamic_secret_kind",
+        include_str!("../migrations/0136_dynamic_secret_kind.sql"),
+    ),
+    (
+        137,
+        "lease_cleanup_alerts",
+        include_str!("../migrations/0137_lease_cleanup_alerts.sql"),
+    ),
+    (
+        138,
+        "hub_refresh_replacement",
+        include_str!("../migrations/0138_hub_refresh_replacement.sql"),
+    ),
+    (
+        139,
+        "member_roles",
+        include_str!("../migrations/0139_member_roles.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.
@@ -659,16 +879,18 @@ pub async fn run(owner: PgConnectOptions) -> Result<(), RunError> {
     result
 }
 
-/// Why [`run_and_set_app_password`] failed. Holds no connection detail and no password.
+/// Why [`run_and_harden`] failed. Holds no connection detail and no password.
 #[derive(Debug)]
 pub enum AppPasswordError {
     Migrate(MigrateError),
     /// The database is newer than this binary ([`NewerSchema`]): never retried.
     NewerSchema(NewerSchema),
-    /// The password is not URL-safe base64 text (it is inlined in `ALTER ROLE`, which takes no parameters).
+    /// The password is not URL-safe base64 text of at least 32 characters.
     BadPassword,
     /// The owner URL's role may not change `locksmith_app` (it needs `CREATEROLE`, as the database's bootstrap user has).
     Alter(sqlx_core::Error),
+    /// The roles could not be read or changed after the migrations.
+    Roles(sqlx_core::Error),
 }
 
 impl std::fmt::Display for AppPasswordError {
@@ -680,46 +902,68 @@ impl std::fmt::Display for AppPasswordError {
             Self::Alter(_) => f.write_str(
                 "could not set the locksmith_app password: the owner URL's role needs CREATEROLE (use the database's bootstrap user)",
             ),
+            Self::Roles(e) => write!(f, "could not check the database roles: {e}"),
         }
     }
 }
 
-/// A self-hosted install (self-host-docker.md S6): apply the migrations, then give `locksmith_app` the install's
-/// own password, so the request role never keeps migration 0001's development password. The password is checked to
-/// be URL-safe base64 (as `locksmith serve` makes it) before it is inlined.
-pub async fn run_and_set_app_password(
+/// A self-hosted start or `locksmith migrate` (gap C-7, [`crate::db_roles`]): make the missing roles without a login,
+/// apply the migrations, give `locksmith_app` the install's own password when one is passed, and take the public
+/// development logins away. Returns each role that still lets anyone in ([`crate::db_roles::Finding`]: this login may
+/// not change it, no app password was passed and `locksmith_app` keeps the public one, or Postgres checks no
+/// password): the caller refuses to start.
+pub async fn run_and_harden(
     owner: PgConnectOptions,
-    password: &secrecy::SecretString,
-) -> Result<(), AppPasswordError> {
+    app_password: Option<&secrecy::SecretString>,
+) -> Result<Vec<crate::db_roles::Finding>, AppPasswordError> {
     use secrecy::ExposeSecret as _;
-    let pw = password.expose_secret();
-    if pw.len() < 32
-        || !pw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(AppPasswordError::BadPassword);
+    if let Some(password) = app_password {
+        let pw = password.expose_secret();
+        if pw.len() < 32
+            || !pw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(AppPasswordError::BadPassword);
+        }
     }
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .acquire_timeout(Duration::from_secs(10))
-        // The ALTER ROLE text holds the password: no statement of this pool is ever logged.
-        .connect_with(sqlx_core::connection::ConnectOptions::disable_statement_logging(owner))
+        // Role statements hold password verifiers: no statement of this pool is ever logged.
+        .connect_with(
+            sqlx_core::connection::ConnectOptions::disable_statement_logging(owner.clone()),
+        )
         .await
         .map_err(|e| AppPasswordError::Migrate(MigrateError::from(e)))?;
     let result = async {
+        sqlx_core::query::query(crate::db_roles::PRE_CREATE)
+            .execute(&pool)
+            .await
+            .map_err(AppPasswordError::Roles)?;
         apply(&pool).await.map_err(|e| match e {
             RunError::Migrate(e) => AppPasswordError::Migrate(e),
             RunError::NewerSchema(n) => AppPasswordError::NewerSchema(n),
         })?;
-        let alter = sqlx_core::sql_str::AssertSqlSafe(format!(
-            "ALTER ROLE locksmith_app WITH PASSWORD '{pw}'"
-        ));
-        sqlx_core::query::query(alter)
-            .execute(&pool)
+        if let Some(password) = app_password {
+            crate::db_roles::set_password(&pool, crate::db_roles::APP, password)
+                .await
+                .map_err(AppPasswordError::Alter)?;
+        }
+        let mut found = crate::db_roles::harden(&pool, &owner)
             .await
-            .map_err(AppPasswordError::Alter)?;
-        Ok(())
+            .map_err(AppPasswordError::Roles)?;
+        if app_password.is_none() {
+            let probe = crate::db_roles::probe(&owner, crate::db_roles::APP).await;
+            if probe != crate::db_roles::Probe::Refused {
+                found.push(crate::db_roles::Finding {
+                    role: crate::db_roles::APP,
+                    probe,
+                    migrating_login: false,
+                });
+            }
+        }
+        Ok(found)
     }
     .await;
     pool.close().await;
@@ -801,7 +1045,8 @@ mod tests {
             }
             // 19: C1 `oauth_token_material`, sealed OAuth token sets (gateway role only).
             // 51: `secret_shares`, values sealed to a link key only the link holds.
-            if !matches!(version, 3 | 19 | 51) {
+            // 107: `integration_credentials`, connection tokens sealed in the browser to an environment's key.
+            if !matches!(version, 3 | 19 | 51 | 107) {
                 assert!(!code.contains("ciphertext"), "migration {version}");
             }
         }

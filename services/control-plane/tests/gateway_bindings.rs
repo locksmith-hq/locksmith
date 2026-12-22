@@ -85,7 +85,7 @@ async fn secrets_in(w: &World, id: Uuid) -> Org {
 async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, $2, '$argon2id$stub') \
+        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
          RETURNING id",
     )
     .bind(org)
@@ -372,6 +372,7 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
         "name": "linear", "server_id": server_id, "url": "https://mcp.example.com/mcp",
         "require_secret_grant": false, "secret_id": x.s2, "version": 1,
         "header": "Authorization", "template": "Bearer {secret}",
+        "user_input": { "forms": true, "links": false, "link_domains": [], "dynamic_skills": false },
     });
     let aws = json!({
         "secret_id": x.s1, "role_arn": "arn:aws:iam::123456789012:role/deploy",
@@ -793,7 +794,7 @@ async fn the_upgrade_binds_a_key_its_namesakes_bind_and_restores_admin_connectio
     // Connections: one an owner made, one a member made. Both saved before 0068 (target_by_admin false).
     let user = async |c: &mut sql::PgConnection, sub: &str, role: &str| -> Uuid {
         let id: Uuid = sql::query_scalar(
-            "INSERT INTO users (issuer, subject, email_verified, personal_org_id) VALUES ('t', $1, true, $2) \
+            "INSERT INTO users (issuer, subject, email_verified, last_org_id) VALUES ('t', $1, true, $2) \
              RETURNING id",
         )
         .bind(sub)

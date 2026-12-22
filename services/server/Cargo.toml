@@ -36,10 +36,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 base64 = "0.23"
 bytes = "1"
 # The console's Content-Security-Policy hashes its inline script.
-sha2 = "0.10"
+sha2 = "0.11"
 secrecy = "0.10"
 # Keys made on first start (`keys.rs`).
-getrandom = "0.2"
+getrandom = "0.4"
 zeroize = "1.9.1"
 serde = { workspace = true }
 serde_json = { workspace = true }

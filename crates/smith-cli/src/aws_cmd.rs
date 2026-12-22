@@ -10,7 +10,7 @@
 //! `vend = true`. The credentials are visible to the agent for their lifetime (contained by the
 //! session policy and expiry, not hidden). A denial is one fixed message.
 
-use crate::{Fail, run_cmd};
+use crate::Fail;
 use clap::{Args, Subcommand};
 use ls_connector::State;
 use ls_core::ExitCode;
@@ -83,13 +83,13 @@ pub fn run(o: &crate::input::Opts, c: AwsCmd) -> Result<ExitCode, Fail> {
     let a = match c {
         AwsCmd::Creds(a) => a,
         AwsCmd::CredentialProcess(a) => return credential_process(a),
-        AwsCmd::Setup(a) => return setup(a),
-        AwsCmd::Teardown(a) => return teardown(a),
+        AwsCmd::Setup(a) => return setup(o.json, a),
+        AwsCmd::Teardown(a) => return teardown(o.json, a),
     };
     let _ = a.contained; // clap enforces it
     let profile = match a.profile {
         Some(p) => p,
-        None => run_cmd::bound()?
+        None => crate::binding::bound()?
             .and_then(|(b, _)| b.aws.profiles.keys().next().cloned())
             .ok_or_else(|| {
                 Fail(
@@ -260,7 +260,7 @@ fn write_config(path: &Path, text: &str) -> Result<(), Fail> {
     std::fs::write(path, text).map_err(|_| err())
 }
 
-fn setup(a: SetupArgs) -> Result<ExitCode, Fail> {
+fn setup(json: bool, a: SetupArgs) -> Result<ExitCode, Fail> {
     if !valid_profile(&a.profile) {
         return Err(Fail(
             ExitCode::Usage,
@@ -288,15 +288,19 @@ fn setup(a: SetupArgs) -> Result<ExitCode, Fail> {
     }
     let block = profile_block(&a.profile, a.region.as_deref(), gateway.as_deref());
     write_config(&path, &with_block(&config, &block))?;
-    println!(
-        "profile {} added to {}: AWS credentials come from `smith aws credential-process` (short-lived, visible to the agent)",
-        a.profile,
-        path.display()
+    crate::util::answer(
+        json,
+        &format!(
+            "profile {} added to {}: AWS credentials come from `smith aws credential-process` (short-lived, visible to the agent)",
+            a.profile,
+            path.display()
+        ),
+        serde_json::json!({ "profile": a.profile, "file": path }),
     );
     Ok(ExitCode::Ok)
 }
 
-fn teardown(a: TeardownArgs) -> Result<ExitCode, Fail> {
+fn teardown(json: bool, a: TeardownArgs) -> Result<ExitCode, Fail> {
     let path = config_path().ok_or_else(|| fail("cannot find the AWS config file (set HOME)"))?;
     let config = read_config(&path)?;
     let header = format!("[{}]", section_name(&a.profile));
@@ -305,14 +309,22 @@ fn teardown(a: TeardownArgs) -> Result<ExitCode, Fail> {
         .zip(config.find(END))
         .is_some_and(|(b, e)| b < e && config[b..e].contains(&header));
     if !managed {
-        println!("no managed profile {} in {}", a.profile, path.display());
+        crate::util::answer(
+            json,
+            &format!("no managed profile {} in {}", a.profile, path.display()),
+            serde_json::json!({ "profile": a.profile, "file": path, "removed": false }),
+        );
         return Ok(ExitCode::Ok);
     }
     let Some(rest) = without_block(&config) else {
         return Err(fail("cannot find the managed profile block"));
     };
     write_config(&path, &rest)?;
-    println!("profile {} removed from {}", a.profile, path.display());
+    crate::util::answer(
+        json,
+        &format!("profile {} removed from {}", a.profile, path.display()),
+        serde_json::json!({ "profile": a.profile, "file": path, "removed": true }),
+    );
     Ok(ExitCode::Ok)
 }
 

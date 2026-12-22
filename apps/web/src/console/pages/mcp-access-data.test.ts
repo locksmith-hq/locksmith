@@ -6,7 +6,6 @@ import {
   cellText,
   cellTone,
   filterCalls,
-  mapTotals,
   sampleAgentAccess,
   sampleCallEvents,
   sampleMap,
@@ -39,7 +38,7 @@ test("one agent on every sample server: read tools allowed, the denied and unrev
   });
 });
 
-test("a server turned off reaches no agent, and the map says so", () => {
+test("a server turned off reaches no agent", () => {
   const rows = sampleState();
   rows.servers[0]!.enabled = false;
   const m = sampleMap(rows, ["a", "b"], NOW);
@@ -47,7 +46,6 @@ test("a server turned off reaches no agent, and the map says so", () => {
     ["a", false, 0],
     ["b", false, 0],
   ]);
-  expect(mapTotals(m)).toEqual({ reaching: 0, none: 2 });
   expect(cellText(m.cells[0]!)).toBe("No access");
 });
 
@@ -58,7 +56,6 @@ test("a cell reads its counts, and its tone says whether anything is called free
   expect(cellTone({ reachable: true, allow: 3, approve: 0 })).toBe("allow");
   expect(cellTone({ reachable: true, allow: 0, approve: 0 })).toBe("none");
   const m = sampleMap(sampleState(), ["a", "b"], NOW);
-  expect(mapTotals(m)).toEqual({ reaching: 2, none: 0 });
   expect(m.cells[0]).toMatchObject({ agent_id: "a", server_id: "srv-github", allow: 2, approve: 0, hidden: 4 });
 });
 
@@ -119,6 +116,8 @@ test("each call is joined with its outcome by attempt, newest first", () => {
   expect(callReason("deny")).toBe("A deny rule covers the tool.");
   expect(callReason("something_new")).toBe("something_new");
   expect(callReason(null)).toBe("");
+  expect(callReason("hide", "mcr_1")).toBe("A rule hides the tool from this agent.");
+  expect(callReason("hide", null)).toBe("No rule lets this agent see the tool.");
 });
 
 test("typed ledger attributes read as text and an allowed call takes its outcome", () => {
@@ -172,6 +171,7 @@ test("calls filter by agent, server and what became of them", () => {
   expect(filterCalls(calls, { result: "held" }).map((c) => c.tool)).toEqual(["merge_pull_request"]);
   expect(filterCalls(calls, { result: "refused" }).map((c) => c.tool)).toEqual(["delete_repository", "create_issue"]);
   expect(filterCalls(calls, { result: "done" })).toHaveLength(3);
-  expect(filterCalls(calls, { agent: "claude-laptop" })).toHaveLength(3);
-  expect(filterCalls(calls, { server: "linear" })).toHaveLength(0);
+  expect(filterCalls(calls, { agents: ["claude-laptop"] })).toHaveLength(3);
+  expect(filterCalls(calls, { agents: [] })).toHaveLength(calls.length);
+  expect(filterCalls(calls, { servers: ["linear"] })).toHaveLength(0);
 });

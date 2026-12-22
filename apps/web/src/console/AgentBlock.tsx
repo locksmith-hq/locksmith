@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { localDay, localTime, localWeekday, sameShownDay } from "./time";
 import { Ban, ChevronDown } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -71,10 +71,13 @@ const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
 export function useAgentBlock({
   name,
   onBlock,
+  icon,
   person = false,
 }: {
   name: string;
   onBlock: (e: BlockEnd) => void;
+  /** The agent's logo or the user's picture, 32px, for the title of the date picker. */
+  icon?: ReactNode;
   /** Block every agent of the person `name`, and any they connect while it lasts, instead of one agent. */
   person?: boolean;
 }) {
@@ -143,8 +146,8 @@ export function useAgentBlock({
           </>
         ) : (
           <>
-            Within 10 seconds its live sessions end and the gateway refuses every call it makes. It stays connected and
-            signed in: each call answers that it is blocked, and it works again{" "}
+            Within 10 seconds the gateway refuses every call it makes. It stays connected and signed in: each call
+            answers that it is blocked, and it works again{" "}
             {asking?.ms === null
               ? "as soon as someone unblocks it"
               : "on its own when the block ends, or when you unblock it"}
@@ -154,12 +157,12 @@ export function useAgentBlock({
       </ConfirmDialog>
       <Dialog open={custom} onOpenChange={setCustom}>
         <DialogContent className="sm:max-w-[420px]">
-          <DialogHeader>
+          <DialogHeader icon={icon} iconTone="plain">
             <DialogTitle>Block {what} until…</DialogTitle>
             <DialogDescription>
               {person
                 ? "Every agent they connected is refused, and they cannot connect a new one, until then. Their agents work again on their own at that time."
-                : "Its live sessions end and every call it makes is refused until then. It stays connected and signed in, and works again on its own at that time."}
+                : "Every call it makes is refused until then. It stays connected and signed in, and works again on its own at that time."}
             </DialogDescription>
           </DialogHeader>
           <form
@@ -205,7 +208,7 @@ export function useAgentBlock({
 }
 
 /**
- * Block one agent. Blocked, its live sessions end and the gateway refuses its every call within 10 seconds; it stays
+ * Block one agent. Blocked, the gateway refuses its every call within 10 seconds; it stays
  * connected and signed in, and works again on its own when the block ends. One click for the usual lengths, a date
  * and time of your own, or until someone unblocks it; then a confirmation. Nothing while the agent is blocked: the
  * BlockedNotice beside it carries the way out.
@@ -215,16 +218,19 @@ export function AgentBlockButton({
   block,
   onBlock,
   size = "sm",
+  icon,
   person = false,
 }: {
   name: string;
   block: Block;
   onBlock: (e: BlockEnd) => void;
   size?: "sm" | "default";
+  /** As in `useAgentBlock`. */
+  icon?: ReactNode;
   /** Block every agent of the person `name`, and any they connect while it lasts, instead of one agent. */
   person?: boolean;
 }) {
-  const { items, dialogs, action } = useAgentBlock({ name, onBlock, person });
+  const { items, dialogs, action } = useAgentBlock({ name, onBlock, icon, person });
   if (block) return null;
   return (
     <>

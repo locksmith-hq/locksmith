@@ -10,7 +10,7 @@
 //!   whole project, or a restricted environment, is given only by those who manage the project; a production
 //!   environment too, while `protect_production` is on. A person's agent follows its user (GP-2), so it takes
 //!   keys only: give the user the environment instead.
-//! * A service agent's grant that names no end lasts six months (GP-7).
+//! * An agent identity's grant that names no end lasts six months (GP-7).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +32,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
@@ -69,8 +70,8 @@ pub struct NewGrants {
     /// Users also write new versions (agents only relay).
     #[serde(default)]
     pub can_write: bool,
-    /// Optional end (RFC 3339, in the future). Omit to keep it until removed; a service agent's grant then lasts
-    /// six months while `service_grants_expire` is on.
+    /// Optional end (RFC 3339, in the future). Omit to keep it until removed; an agent identity's grant then lasts
+    /// six months while `agent_identity_grants_expire` is on.
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub expires_at: Option<OffsetDateTime>,
@@ -101,6 +102,9 @@ pub struct AgentScopeGrant {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
+    /// Limits on this grant (agent data model v2, V5); `null` for none.
+    #[schema(value_type = Option<ls_agent_token::limits::Limits>, required = true)]
+    pub limits: Option<ls_agent_token::limits::Limits>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -130,7 +134,8 @@ pub struct ScopeGrantFilter {
 
 const SCOPE_COLS: &str = "id, agent_id, project_id, environment_id, includes_restricted, expires_at, \
                           (expires_at IS NULL OR expires_at > now()) AS active, reason, created_by, created_at, \
-                          (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id";
+                          (SELECT u.public_id FROM users u WHERE u.id = created_by) AS created_by_public_id, \
+                          limits::text AS limits";
 
 fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
     let expires: Option<OffsetDateTime> = r.try_get("expires_at")?;
@@ -145,6 +150,7 @@ fn scope_from_row(r: &sql::PgRow) -> sql::Result<AgentScopeGrant> {
         reason: r.try_get("reason")?,
         created_by: r.try_get("created_by_public_id")?,
         created_at: utc(r, "created_at")?,
+        limits: agents::limits_from_row(r)?,
     })
 }
 
@@ -193,7 +199,7 @@ fn check_input(input: &NewGrants) -> Result<(), ApiError> {
 
 /// Whether the caller may give an agent every secret of the environment, or of the project (`None`). Returns
 /// whether the grant includes restricted secrets (the caller manages the project).
-async fn check_give_scope(
+pub(crate) async fn check_give_scope(
     c: &mut PgConnection,
     reach: &Reach,
     caller: &Caller,
@@ -364,7 +370,7 @@ pub async fn give(
                             ));
                         }
                         let default_expiry = input.expires_at.is_none()
-                            && agents::service_expiry_applies(c, *a).await?;
+                            && agents::agent_identity_expiry_applies(c, *a).await?;
                         for t in &targets {
                             match t.secret_id {
                                 Some(s) => match give_agent_key(
@@ -425,9 +431,11 @@ async fn give_agent_key(
     giver_manages: bool,
 ) -> Result<Option<AgentGrant>, ApiError> {
     let row = sql::query(concat!(
-        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, expires_at, created_by) \
-         VALUES ($1, $2, $3, 'relay', COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7) \
-         ON CONFLICT (org_id, agent_id, secret_id, mode) DO NOTHING RETURNING *) \
+        "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+           expires_at, created_by) \
+         SELECT $1, $2, k.project_id, k.environment_id, k.id, 'relay', \
+           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7 FROM secrets k WHERE k.id = $3 \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
         " FROM g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id"
@@ -485,10 +493,11 @@ async fn give_agent_scope(
     reason: &str,
 ) -> Result<AgentScopeGrant, ApiError> {
     let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
-        "INSERT INTO agent_scope_grants (org_id, agent_id, project_id, environment_id, \
+        "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, environment_id, mode, \
            includes_restricted, expires_at, reason, created_by) \
-         VALUES ($1, $2, $3, $4, $5, COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10) \
-         ON CONFLICT ON CONSTRAINT agent_scope_grants_target_key \
+         VALUES (new_public_id('sgr'), $1, $2, $3, $4, 'relay', $5, \
+           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10) \
+         ON CONFLICT ON CONSTRAINT agent_grants_target_key \
          DO UPDATE SET includes_restricted = EXCLUDED.includes_restricted, \
            expires_at = EXCLUDED.expires_at, reason = EXCLUDED.reason, \
            created_by = EXCLUDED.created_by, created_at = now() \
@@ -543,10 +552,12 @@ pub async fn list_scopes(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let visible = agent_rights::visible_projects(c, &org, &access).await?;
+                let visible =
+                    agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
+                        .await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
-                    "SELECT {SCOPE_COLS} FROM agent_scope_grants \
-                     WHERE ($1::uuid IS NULL OR agent_id = $1) \
+                    "SELECT {SCOPE_COLS} FROM agent_grants \
+                     WHERE secret_id IS NULL AND ($1::uuid IS NULL OR agent_id = $1) \
                      AND ($2::uuid[] IS NULL OR project_id = ANY($2)) ORDER BY id"
                 )))
                 .bind(filter.agent_id)
@@ -588,13 +599,14 @@ pub async fn revoke_scope(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let (agent_id, project_id, created_by): (Uuid, Uuid, Option<Uuid>) = sql::query_as(
-                    "SELECT agent_id, project_id, created_by FROM agent_scope_grants WHERE id = $1",
+                    "SELECT agent_id, project_id, created_by FROM agent_grants \
+                     WHERE id = $1 AND secret_id IS NULL",
                 )
                 .bind(grant_id)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                if !org.manages_workspace() {
+                if !org.has(Permission::AgentsStop) {
                     let reach = access.require_open(c, project_id).await?;
                     let manages =
                         policy::manages_production(&access.caller(), &reach.scope, project_id);
@@ -606,7 +618,7 @@ pub async fn revoke_scope(
                         return Err(ApiError::forbidden());
                     }
                 }
-                let n = sql::query("DELETE FROM agent_scope_grants WHERE id = $1")
+                let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND secret_id IS NULL")
                     .bind(grant_id)
                     .execute(&mut *c)
                     .await?

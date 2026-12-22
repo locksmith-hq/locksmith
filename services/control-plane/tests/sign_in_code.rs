@@ -4,11 +4,17 @@
 mod common;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 
 use axum::http::StatusCode;
 use common::people::World;
+use ls_control_plane::console_sessions::RedisSessions;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
+use secrecy::SecretString;
 use serde_json::{Value, json};
+use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use uuid::Uuid;
 
 /// A mailer that keeps what it was given.
@@ -51,6 +57,78 @@ async fn world() -> (World, Arc<Outbox>) {
     let mailer: Arc<dyn Mailer> = outbox.clone();
     let w = World::start_with(move |s| s.with_mailer(mailer)).await;
     (w, outbox)
+}
+
+/// A valkey:8 for the shared store (testcontainers, needs Docker).
+struct Valkey {
+    _container: ContainerAsync<GenericImage>,
+    url: String,
+    mode: ls_redis::Mode,
+}
+
+impl Valkey {
+    /// `Mode::Cluster`: a one-node cluster, as ElastiCache Serverless looks to a client.
+    async fn start(mode: ls_redis::Mode) -> Self {
+        let cluster = if mode == ls_redis::Mode::Cluster {
+            "yes"
+        } else {
+            "no"
+        };
+        let container = GenericImage::new("valkey/valkey", "8-alpine")
+            .with_exposed_port(6379.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+            .with_cmd(["valkey-server", "--cluster-enabled", cluster])
+            .with_startup_timeout(StdDuration::from_secs(120))
+            .start()
+            .await
+            .expect("start valkey:8 (is Docker running?)");
+        let port = container.get_host_port_ipv4(6379.tcp()).await.unwrap();
+        let url = format!("redis://127.0.0.1:{port}");
+        if mode == ls_redis::Mode::Cluster {
+            let plain =
+                ls_redis::Store::new("test", &url, None, ls_redis::Mode::Plain, None).unwrap();
+            ls_redis::form_test_cluster(&plain, "localhost", port)
+                .await
+                .expect("form a one-node cluster");
+        }
+        Self {
+            _container: container,
+            url,
+            mode,
+        }
+    }
+
+    async fn flush(&self) {
+        let store = ls_redis::Store::new("test", &self.url, None, self.mode, None).unwrap();
+        let (_, mut c) = store.connection().await.unwrap();
+        let _: () = ls_redis::redis::cmd("FLUSHALL")
+            .query_async(&mut c)
+            .await
+            .unwrap();
+    }
+}
+
+/// [`world`] with codes kept in the shared store (cookie sign-in's) instead of Postgres.
+async fn shared_world() -> (World, Arc<Outbox>, Valkey) {
+    shared_world_in(ls_redis::Mode::Plain).await
+}
+
+async fn shared_world_in(mode: ls_redis::Mode) -> (World, Arc<Outbox>, Valkey) {
+    let valkey = Valkey::start(mode).await;
+    let store = Arc::new(
+        RedisSessions::new(
+            &valkey.url,
+            None,
+            mode,
+            None,
+            &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+        )
+        .unwrap(),
+    );
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let w = World::start_with(move |s| s.with_mailer(mailer).with_code_store(store)).await;
+    (w, outbox, valkey)
 }
 
 fn sid(n: u32) -> Value {
@@ -98,6 +176,16 @@ async fn prove(w: &World, outbox: &Outbox, subject: &str, n: u32) {
 #[tokio::test]
 async fn a_code_is_emailed_and_proves_one_sign_in() {
     let (w, outbox) = world().await;
+    emailed_and_proves_one_sign_in(&w, &outbox, false).await;
+}
+
+#[tokio::test]
+async fn a_code_is_emailed_and_proves_one_sign_in_from_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    emailed_and_proves_one_sign_in(&w, &outbox, true).await;
+}
+
+async fn emailed_and_proves_one_sign_in(w: &World, outbox: &Outbox, shared: bool) {
     let alice = w.person("alice").await;
 
     let r = w
@@ -174,17 +262,22 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
         "another sign-in is not proven"
     );
 
-    // Stored as a hash, recorded without the code.
-    assert_eq!(
-        w.count("email_codes", alice.org, "code_hash LIKE '$argon2id$%'")
-            .await,
-        2
-    );
+    // Stored as a hash (in the shared store: sealed, and nothing in Postgres), recorded without the code.
+    // In the user's own account (migration 0122): the codes name no workspace.
     let mut c = w.pg.admin().await;
-    let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
-        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind LIKE 'auth.email_code.%' ORDER BY seq",
+    let stored: i64 = ls_control_plane::db::sql::query_scalar(
+        "SELECT count(*) FROM email_codes WHERE user_id = $1 AND org_id IS NULL \
+           AND code_hash LIKE '$argon2id$%'",
     )
-    .bind(alice.org)
+    .bind(alice.id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(stored, if shared { 0 } else { 2 });
+    let kinds: Vec<String> = ls_control_plane::db::sql::query_scalar(
+        "SELECT kind FROM account_events WHERE user_id = $1 AND kind LIKE 'auth.email_code.%' ORDER BY seq",
+    )
+    .bind(alice.id)
     .fetch_all(&mut c)
     .await
     .unwrap();
@@ -199,8 +292,63 @@ async fn a_code_is_emailed_and_proves_one_sign_in() {
 }
 
 #[tokio::test]
+async fn a_deleted_account_row_is_kept_under_its_user() {
+    // Data rule: rows of a user's own account name no workspace, and a delete still keeps them in `deleted_rows`.
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    prove(&w, &outbox, "ada", 1).await;
+    let mut c = w.pg.admin().await;
+    for (table, delete) in [
+        (
+            "email_codes",
+            "DELETE FROM email_codes WHERE user_id = $1 AND org_id IS NULL",
+        ),
+        (
+            "proven_sign_ins",
+            "DELETE FROM proven_sign_ins WHERE user_id = $1 AND org_id IS NULL",
+        ),
+    ] {
+        let gone = ls_control_plane::db::sql::query(delete)
+            .bind(ada.id)
+            .execute(&mut c)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert!(gone > 0, "{table} had ada's rows");
+        let kept: (i64, i64) = ls_control_plane::db::sql::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE org_id IS NULL AND user_id = $2) \
+               FROM deleted_rows WHERE table_name = $1",
+        )
+        .bind(table)
+        .bind(ada.id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        assert_eq!((kept.0, kept.1), (gone as i64, gone as i64), "{table}");
+    }
+}
+
+#[tokio::test]
 async fn five_wrong_tries_use_a_code_up() {
     let (w, outbox) = world().await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+#[tokio::test]
+async fn a_cluster_store_emails_and_spends_codes_too() {
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
+    emailed_and_proves_one_sign_in(&w, &outbox, true).await;
+    let (w, outbox, _valkey) = shared_world_in(ls_redis::Mode::Cluster).await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+#[tokio::test]
+async fn five_wrong_tries_use_a_code_up_in_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    wrong_tries_use_a_code_up(&w, &outbox).await;
+}
+
+async fn wrong_tries_use_a_code_up(w: &World, outbox: &Outbox) {
     w.person("alice").await;
     w.as_with("alice", sid(1))
         .post("/v1/me/sign-in-code", json!({}))
@@ -215,11 +363,13 @@ async fn five_wrong_tries_use_a_code_up() {
             .expect(StatusCode::BAD_REQUEST);
     }
     let alice = w.person("alice").await;
-    assert_eq!(
-        w.count("audit_events", alice.org, "kind = 'auth.email_code.failed'")
-            .await,
-        1
-    );
+    let failed = w
+        .account_log(alice.id)
+        .await
+        .into_iter()
+        .filter(|(k, ..)| k == "auth.email_code.failed")
+        .count();
+    assert_eq!(failed, 1);
     let r = w
         .as_with("alice", sid(1))
         .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
@@ -237,6 +387,7 @@ async fn five_wrong_tries_use_a_code_up() {
 async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
     let (w, outbox) = world().await;
     let (team, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
 
     // Requiring it needs the admin's own sign-in proven first.
     let rules = json!({
@@ -272,7 +423,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
             == 1
     );
 
-    // Bob is refused in the team until he enters a code; his personal workspace is not affected.
+    // Bob is refused in the team until he enters a code; his own workspace is not affected.
     let r = w
         .as_with("bob", sid(7))
         .org(org)
@@ -284,6 +435,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         json!("urn:locksmith:problem:second-step-required")
     );
     w.as_with("bob", sid(7))
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
@@ -300,7 +452,6 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         .await
         .expect(StatusCode::OK);
     assert_eq!(r.body["require_email_code"], json!(true));
-    assert_eq!(r.body["personal"], json!(false));
 
     // Signing out ends the proven sign-in.
     w.as_with("bob", sid(7))
@@ -319,6 +470,7 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
 async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
     let (w, _outbox) = world().await;
     let (_, org) = team(&w).await;
+    let bob_own = w.person("bob").await.org;
     let google = json!({ "identity_provider": "google" });
     let only_google = json!({
         "allow_password": false, "allow_google": true, "allow_github": false, "require_email_code": false
@@ -368,18 +520,12 @@ async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    // A personal workspace has no rules of its own.
+    // Bob's own workspace keeps its own rules (decision WA-2): the team's do not reach it.
     w.as_("bob")
+        .org(bob_own)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
-    w.as_("bob")
-        .put(
-            "/v1/orgs/current/sign-in-rules",
-            json!({ "allow_password": true, "allow_google": true, "allow_github": true, "require_email_code": true }),
-        )
-        .await
-        .expect(StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -405,7 +551,7 @@ async fn a_user_can_ask_for_a_code_at_every_sign_in() {
         .expect(StatusCode::OK);
     assert_eq!(me.body["ask_every_sign_in"], json!(true));
 
-    // A new sign-in needs a code, even in her personal workspace; the code routes stay open.
+    // A new sign-in needs a code, even in her own workspace; the code routes stay open.
     w.as_with("alice", sid(2))
         .get("/v1/orgs/current")
         .await
@@ -506,11 +652,12 @@ async fn an_owner_can_let_a_member_in_without_a_code_for_a_day() {
             .unwrap()
             .contains("another owner or admin")
     );
-    // Not in a personal workspace.
+    // Not in a workspace bob is not a member of.
     w.as_with("alice", sid(1))
+        .org(alice.org)
         .post(&path(&bob_public), json!({}))
         .await
-        .expect(StatusCode::CONFLICT);
+        .expect(StatusCode::NOT_FOUND);
 
     let r = w
         .as_with("alice", sid(1))
@@ -615,15 +762,39 @@ async fn the_server_reset_turns_every_rule_and_setting_off() {
         .await,
         1
     );
-    assert_eq!(
-        w.count(
-            "audit_events",
-            bob.org,
-            "kind = 'auth.email_code.switched' AND actor = 'service:server_command'"
-        )
-        .await,
-        1
-    );
+    let switched: Vec<_> = w
+        .account_log(bob.id)
+        .await
+        .into_iter()
+        .filter(|(k, actor, ..)| {
+            k == "auth.email_code.switched" && actor == "service:server_command"
+        })
+        .collect();
+    assert_eq!(switched.len(), 1);
+    // Read through the API, the event names bob by his public id: no internal id leaves.
+    let mine = w
+        .as_with("bob", sid(2))
+        .get("/v1/me/activity")
+        .await
+        .expect(StatusCode::OK);
+    let me = w
+        .as_with("bob", sid(2))
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    let event = mine.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "auth.email_code.switched" && e["actor"] == "service:server_command")
+        .expect("the reset is in bob's account log")
+        .clone();
+    assert!(!event.to_string().contains(&bob.id.to_string()), "{event}");
+    for v in event["attrs"].as_object().unwrap().values() {
+        if let Some(id) = v.get("id") {
+            assert_eq!(id, &me.body["user_id"], "{event}");
+        }
+    }
     // Nothing left to reset.
     let again = ls_control_plane::sign_in_reset::run(w.pg.bootstrap())
         .await
@@ -783,4 +954,407 @@ async fn admins_tighten_the_sign_in_rules_and_only_owners_loosen_them() {
         )
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_shared_store_caps_codes_at_five_an_hour_across_sign_ins() {
+    let (w, outbox, _valkey) = shared_world().await;
+    w.person("alice").await;
+    // The resend wait is per sign-in, the hourly cap per user.
+    for n in 1..=5 {
+        w.as_with("alice", sid(n))
+            .post("/v1/me/sign-in-code", json!({}))
+            .await
+            .expect(StatusCode::OK);
+    }
+    assert_eq!(outbox.sent().len(), 5);
+    let r = w
+        .as_with("alice", sid(6))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.body["detail"].as_str().unwrap().contains("Wait"));
+    let r = w
+        .as_with("alice", sid(6))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    // The next send is an hour after the oldest of the five.
+    let after = time::OffsetDateTime::parse(
+        r.body["send_after"].as_str().expect("a wait"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let wait = after - time::OffsetDateTime::now_utc();
+    assert!(
+        wait > time::Duration::minutes(59) && wait <= time::Duration::hours(1),
+        "{wait}"
+    );
+    assert_eq!(outbox.sent().len(), 5);
+}
+
+#[tokio::test]
+async fn parallel_guesses_share_the_five_tries_in_the_shared_store() {
+    let (w, outbox, _valkey) = shared_world().await;
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let guesses = (0..12).map(|_| {
+        w.as_with("alice", sid(1))
+            .post("/v1/me/sign-in-code/verify", json!({ "code": wrong }))
+    });
+    for r in futures_util::future::join_all(guesses).await {
+        r.expect(StatusCode::BAD_REQUEST);
+    }
+    // Twelve guesses at once took the five tries and no more: the right code no longer works.
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert!(
+        r.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no longer works")
+    );
+}
+
+#[tokio::test]
+async fn a_flushed_shared_store_never_proves_a_sign_in() {
+    let (w, outbox, valkey) = shared_world().await;
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    // Evicted or flushed: the code is gone, and the person asks for a new one.
+    valkey.flush().await;
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let r = w
+        .as_with("alice", sid(1))
+        .get("/v1/me/sign-in-code")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(false));
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let code = outbox.last_code();
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::OK);
+}
+
+/// A change behind a step-up (the paid restore route, say), for the test: `204` once this sign-in entered a code in
+/// the last 10 minutes.
+async fn guarded(
+    axum::extract::State(state): axum::extract::State<ls_control_plane::app::AppState>,
+    s: ls_control_plane::auth::HumanSession,
+) -> Result<StatusCode, ls_control_plane::problem::ApiError> {
+    ls_control_plane::second_step::require_step_up(&state, &s).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A world with a mailer, the shared store when given one, and the guarded change at `/v1/test/guarded`.
+async fn guarded_world(codes: Option<Arc<RedisSessions>>) -> (World, Arc<Outbox>) {
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let kept = Arc::new(Mutex::new(None));
+    let keep = kept.clone();
+    let mut w = World::start_with(move |s| {
+        let s = s.with_mailer(mailer);
+        let s = match codes {
+            Some(codes) => s.with_code_store(codes),
+            None => s,
+        };
+        *keep.lock().unwrap() = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.lock().unwrap().take().unwrap();
+    w.app = w.app.clone().merge(
+        axum::Router::new()
+            .route("/v1/test/guarded", axum::routing::post(guarded))
+            .with_state(state),
+    );
+    (w, outbox)
+}
+
+#[tokio::test]
+async fn a_step_up_asks_for_a_new_code_even_on_a_proven_sign_in() {
+    let (w, outbox) = guarded_world(None).await;
+    step_up(&w, &outbox, None).await;
+}
+
+#[tokio::test]
+async fn a_step_up_asks_for_a_new_code_from_the_shared_store() {
+    for mode in [ls_redis::Mode::Plain, ls_redis::Mode::Cluster] {
+        let valkey = Valkey::start(mode).await;
+        let store = Arc::new(
+            RedisSessions::new(
+                &valkey.url,
+                None,
+                mode,
+                None,
+                &SecretString::from("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
+            )
+            .unwrap(),
+        );
+        let (w, outbox) = guarded_world(Some(store)).await;
+        step_up(&w, &outbox, Some(&valkey)).await;
+    }
+}
+
+/// Asked when never proven or proven too long ago, let through after a new code, for this sign-in only.
+/// With the shared store (`valkey`), its resend wait is cleared after the first code, as `prove` does in Postgres.
+async fn step_up(w: &World, outbox: &Outbox, valkey: Option<&Valkey>) {
+    w.person("alice").await;
+
+    // Never proven: asked.
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:step-up-required")
+    );
+
+    // Proven just now: let through.
+    prove(w, outbox, "alice", 1).await;
+    if let Some(v) = valkey {
+        v.flush().await;
+    }
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    // Proven longer ago than 10 minutes: asked again, though the sign-in stays proven.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE proven_sign_ins SET proven_at = proven_at - interval '11 minutes'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // The plain route sends nothing to a proven sign-in; the step-up route does, and says it is not proven yet.
+    let before = outbox.sent().len();
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(true));
+    assert_eq!(outbox.sent().len(), before);
+    let r = w
+        .as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/step-up", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["proven"], json!(false));
+    assert_eq!(outbox.sent().len(), before + 1);
+    let code = outbox.last_code();
+    w.as_with("alice", sid(1))
+        .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+        .await
+        .expect(StatusCode::OK);
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    // Another sign-in of the same user is not stepped up by it.
+    w.as_with("alice", sid(2))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_account_without_an_email_address_is_told_a_step_up_cannot_reach_it() {
+    let (w, outbox) = guarded_world(None).await;
+    let r = w
+        .as_with(
+            "nomail",
+            json!({ "sid": "s-1", "email": null, "email_verified": true }),
+        )
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:forbidden"));
+    assert!(
+        r.body["detail"].as_str().unwrap().contains("no"),
+        "{}",
+        r.body
+    );
+    assert!(outbox.sent().is_empty());
+}
+
+#[tokio::test]
+async fn without_email_a_step_up_is_not_asked() {
+    let kept = Arc::new(Mutex::new(None));
+    let keep = kept.clone();
+    let mut w = World::start_with(move |s| {
+        *keep.lock().unwrap() = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.lock().unwrap().take().unwrap();
+    w.app = w.app.clone().merge(
+        axum::Router::new()
+            .route("/v1/test/guarded", axum::routing::post(guarded))
+            .with_state(state),
+    );
+    w.person("alice").await;
+    w.as_with("alice", sid(1))
+        .post("/v1/test/guarded", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}
+
+/// Making someone an admin or owner, by a role change or an invite, takes a code from the last 10 minutes; anything
+/// that gives no more does not, and who may not do it is told that, not asked for a code.
+#[tokio::test]
+async fn giving_the_admin_or_owner_role_takes_a_fresh_code() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let bob = w.person("bob").await.id;
+    let bob_path = format!("/v1/orgs/current/members/{}", w.user_public(bob).await);
+    let invites = "/v1/orgs/current/invites";
+    let alice = |n: u32| w.as_with("alice", sid(n)).org(org);
+    let asked = |r: common::people::Reply| {
+        let r = r.expect(StatusCode::FORBIDDEN);
+        assert_eq!(
+            r.body["type"],
+            json!("urn:locksmith:problem:step-up-required"),
+            "{}",
+            r.body
+        );
+    };
+    for role in ["admin", "owner"] {
+        asked(alice(1).patch(&bob_path, json!({ "role": role })).await);
+        asked(
+            alice(1)
+                .post(invites, json!({ "email": "z@example.com", "role": role }))
+                .await,
+        );
+    }
+    assert_eq!(w.role_of(org, bob).await.as_deref(), Some("member"));
+    // Bob may not at all, so he is not asked.
+    let r = w
+        .as_with("bob", sid(9))
+        .org(org)
+        .patch(&bob_path, json!({ "role": "admin" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:forbidden"));
+    // Nothing more is given: no code.
+    alice(1)
+        .patch(&bob_path, json!({ "role": "member" }))
+        .await
+        .expect(StatusCode::OK);
+    alice(1)
+        .post(
+            invites,
+            json!({ "email": "m@example.com", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+
+    prove(&w, &outbox, "alice", 1).await;
+    // Another sign-in of hers has not entered it.
+    asked(alice(2).patch(&bob_path, json!({ "role": "admin" })).await);
+    alice(1)
+        .post(
+            invites,
+            json!({ "email": "z@example.com", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    alice(1)
+        .patch(&bob_path, json!({ "role": "owner" }))
+        .await
+        .expect(StatusCode::OK);
+    // Taking a role down asks nothing, however long ago the code was.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE proven_sign_ins SET proven_at = proven_at - interval '11 minutes'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    alice(1)
+        .patch(&bob_path, json!({ "role": "admin" }))
+        .await
+        .expect(StatusCode::OK);
+    asked(alice(1).patch(&bob_path, json!({ "role": "owner" })).await);
+}
+
+/// A mailer the provider always refuses.
+struct Refusing;
+
+impl Mailer for Refusing {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, _mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            Err(ls_control_plane::notify::mailer::MailError {
+                code: ls_control_plane::notify::mailer::MailErrorCode::Rejected,
+                permanent: true,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_code_guessing_email_goes_once_to_a_verified_address_only() {
+    use ls_control_plane::notify::account::{SendError, send_sign_in_alert};
+    let (w, outbox) = world().await;
+    let ada = w.person("ada").await;
+    let db = w.pg.app_db(Default::default());
+    let at = time::OffsetDateTime::now_utc();
+    let mut c = w.pg.admin().await;
+    let verified = |on: bool| {
+        ls_control_plane::db::sql::query("UPDATE users SET email_verified = $2 WHERE id = $1")
+            .bind(ada.id)
+            .bind(on)
+    };
+
+    // No verified address: nothing is sent.
+    verified(false).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-1").await;
+    assert_eq!(sent, Ok(false));
+    assert!(outbox.sent().is_empty());
+
+    // Verified: one email, to that address, with the caller's key. The read runs with only Ada's account bound.
+    verified(true).execute(&mut c).await.unwrap();
+    let sent = send_sign_in_alert(&db, outbox.as_ref(), None, ada.id, 3, at, "k-2").await;
+    assert_eq!(sent, Ok(true));
+    let mails = outbox.sent();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to, "ada@acme.test");
+    assert_eq!(mails[0].idempotency_key, "k-2");
+    assert!(mails[0].subject.contains("Repeated failed sign-ins"));
+
+    // The provider refuses: the caller hears it by name.
+    let sent = send_sign_in_alert(&db, &Refusing, None, ada.id, 3, at, "k-3").await;
+    assert_eq!(sent, Err(SendError::Mail));
 }

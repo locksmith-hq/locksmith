@@ -19,7 +19,7 @@ sign = []
 [dependencies]
 ls-crypto = { path = "../ls-crypto" }
 # Same version ls-crypto uses; only for the random DEK id.
-getrandom = "0.2"
+getrandom = "0.4"
 # OpenBao transit client (design decision 3). TLS comes from `ls-http` (rustls with the aws-lc-rs
 # provider and hybrid post-quantum key exchange, X25519MLKEM768).
 ls-http = { path = "../ls-http", optional = true }
@@ -32,7 +32,7 @@ zeroize = "1.9.1"
 # SigV4 for the AWS KMS client (HMAC-SHA256, SHA-256); already the TLS provider in the workspace.
 ring = { version = "0.17", optional = true }
 # HPKE-wrapped DEK (t7 design decision 1): X-Wing (`alg_id` 4) or DHKEM(X25519) (`alg_id` 3, older
-# keys), HKDF-SHA256, AES-256-GCM. Its getrandom feature is off: randomness comes from getrandom 0.2.
+# keys), HKDF-SHA256, AES-256-GCM. Its getrandom feature is off: randomness comes from getrandom 0.4.
 hpke = { workspace = true }
 # Verify the hybrid seal-key signature (Ed25519 and ML-DSA-65, both must hold); verify only here.
 # ML-DSA is pure Rust so the same check runs in the browser build.
@@ -41,7 +41,7 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
 
 [dev-dependencies]
 # Fixed-nonce known-answer path only. As a dev-dependency it cannot reach a production build.
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 hex = "0.4"
 proptest = { workspace = true }
 serde = { workspace = true }

@@ -57,10 +57,15 @@ vectors are in `src/wire.rs` and `tests/`.
 ## Lifecycle
 
 - **Rotate** on demand or on a schedule (`rotation_days`); a due rotation happens on the next
-  read, so no job is needed. Old versions keep decrypting and verifying.
+  read, so no job is needed. Old versions keep decrypting and verifying. A new key made without
+  `rotation_days` takes the workspace's default rotation (90 days unless changed; `0` asks for
+  manual only).
 - **Retire** old versions by raising `min_version` (only up).
 - **Disable** to stop every use at once; **enable** to resume.
-- **Schedule deletion** 7 to 30 days out (default 30); cancel any time before.
+- **Schedule deletion** 7 to 30 days out (the workspace's default wait, 30 unless changed); cancel
+  any time before.
+- **Defaults**: `GET|PUT /v1/kms/defaults` hold the workspace's default rotation and deletion
+  wait; workspace owners and admins change them (KMS > Settings in the console).
 - **Public key** and **verify** need only the public key, so anyone with read access to the
   project can check a signature without a grant.
 

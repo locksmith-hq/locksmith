@@ -2,7 +2,7 @@
 //! migrated Postgres and the whole app, with requests made as a named person.
 //!
 //! A person is their token subject: `world.as_("alice")`. A first request signs them in, which
-//! creates their user and personal org. A subject that starts with `x` has an unverified email.
+//! creates their user and first workspace. A subject that starts with `x` has an unverified email.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,19 +42,21 @@ pub struct World {
     _issuer: MockServer,
 }
 
-/// A person's user id and personal org.
+/// A person's user id and the workspace they last opened.
 #[derive(Debug, Clone, Copy)]
 pub struct Person {
     pub id: Uuid,
     pub org: Uuid,
 }
 
-/// A response: status, headers and the JSON body (`Null` when empty).
+/// A response: status, headers and the JSON body (`Null` when empty or not JSON), and the body as text.
 #[derive(Debug)]
 pub struct Reply {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Value,
+    #[allow(dead_code)] // Each test binary uses its own subset of these helpers.
+    pub text: String,
 }
 
 impl Reply {
@@ -162,7 +164,7 @@ impl World {
         }
     }
 
-    /// Sign `subject` in (the first request creates the user and personal org) and read them back.
+    /// Sign `subject` in (the first request creates the user and their first workspace) and read them back.
     pub async fn person(&self, subject: &str) -> Person {
         self.as_(subject)
             .get("/v1/orgs/current")
@@ -170,13 +172,13 @@ impl World {
             .expect(StatusCode::OK);
         let row = self
             .row(
-                "SELECT id, personal_org_id FROM users WHERE subject = $1",
+                "SELECT id, last_org_id FROM users WHERE subject = $1",
                 subject,
             )
             .await;
         Person {
             id: row.get("id"),
-            org: row.get("personal_org_id"),
+            org: row.get("last_org_id"),
         }
     }
 
@@ -263,6 +265,18 @@ impl World {
     }
 
     /// The ledger of `org` as `(kind, actor, target, attrs)`, oldest first.
+    /// `user`'s own account log (migration 0122), oldest first: `(kind, actor, target, attrs)`.
+    pub async fn account_log(&self, user: Uuid) -> Vec<(String, String, Option<String>, String)> {
+        let mut c = self.pg.admin().await;
+        sql::query_as(
+            "SELECT kind, actor, target, attrs::text FROM account_events WHERE user_id = $1 ORDER BY seq",
+        )
+        .bind(user)
+        .fetch_all(&mut c)
+        .await
+        .unwrap()
+    }
+
     pub async fn ledger(&self, org: Uuid) -> Vec<(String, String, Option<String>, String)> {
         let mut c = self.pg.admin().await;
         sql::query_as(
@@ -361,6 +375,7 @@ impl Call<'_> {
             status,
             headers,
             body,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
 }

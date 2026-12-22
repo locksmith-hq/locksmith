@@ -3,7 +3,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { createUser } from "./keycloak";
 import { mailedLink } from "./mail";
 import { USERS, type User } from "./users";
-import { DEV } from "../stacks";
+import { TARGET } from "../stacks/target";
 
 /** Names what a run creates, so the suite can run again on the same database. */
 export const stamp = Date.now().toString(36);
@@ -33,7 +33,7 @@ export async function keycloakSignIn(page: Page, who: Who): Promise<number> {
   await page.locator("#username").fill(email);
   await page.locator("#password").fill(password);
   await page.locator("#kc-login").click();
-  await page.waitForURL((u) => u.origin === new URL(DEV.console).origin || u.search.includes("VERIFY_EMAIL"));
+  await page.waitForURL((u) => u.origin === new URL(TARGET.console).origin || u.search.includes("VERIFY_EMAIL"));
   if (page.url().includes("VERIFY_EMAIL")) await page.goto(await mailedLink(email, after));
   return after;
 }
@@ -79,6 +79,42 @@ export async function signOut(page: Page) {
 /** Opens a console page by its address, as a link would. */
 export async function open(page: Page, hash: string) {
   await page.evaluate((h) => (location.hash = h), hash);
+}
+
+/** Makes a project from the Projects page. The console then opens it. */
+export async function newProject(page: Page, name: string) {
+  await open(page, "#/projects");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByText(`Created ${name}`, { exact: true })).toBeVisible();
+}
+
+/** Makes an agent identity with no access from the Agents page, and stops where its access key is shown, once. */
+export async function newAgent(page: Page, name: string) {
+  await open(page, "#/access/agents");
+  await page.getByRole("button", { name: "New agent" }).first().click();
+  const form = page.getByRole("dialog", { name: "New agent" });
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByLabel("Purpose").fill("End-to-end test");
+  await form.getByRole("button", { name: "Next" }).click();
+  await form.getByRole("button", { name: "Skip" }).click(); // no project: workspace-wide
+  await form.getByRole("button", { name: "Skip" }).click(); // no access yet
+  await form.getByRole("button", { name: "Next" }).click();
+  await form.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByRole("heading", { name: `Connect ${name}` })).toBeVisible();
+}
+
+/** Makes a workspace and waits for the console to open it, which signs in again. */
+export async function newWorkspace(page: Page, name: string) {
+  await open(page, "#/welcome");
+  await page.getByLabel("Workspace name").fill(name);
+  const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/v1/orgs"));
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  expect((await created).status()).toBe(201);
+  await signInAgain(page);
+  await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
 }
 
 /**

@@ -5,6 +5,7 @@
 //! and the no-value schema check. Tools return ids, names, metadata and relay results, never a
 //! stored secret value (decision D-2).
 
+pub mod access;
 pub mod explain;
 pub mod upstream;
 
@@ -365,10 +366,31 @@ fn page_input(required: &[&str], extra: Value) -> Value {
     obj(required, props)
 }
 
-const UUID: &str = "uuid";
+fn project_out() -> Value {
+    obj(
+        &["project_id", "name", "description", "updated_at"],
+        json!({"project_id": id(), "name": {"type": "string"},
+               "description": {"type": "string"}, "updated_at": time()}),
+    )
+}
+
+fn environment_out() -> Value {
+    obj(
+        &[
+            "environment_id",
+            "project_id",
+            "name",
+            "production",
+            "updated_at",
+        ],
+        json!({"environment_id": id(), "project_id": id(), "name": {"type": "string"},
+               "description": {"type": "string"}, "production": {"type": "boolean"},
+               "updated_at": time()}),
+    )
+}
 
 fn id() -> Value {
-    json!({"type": "string", "format": UUID})
+    json!({"type": "string", "minLength": 1, "maxLength": 64})
 }
 
 /// A key as the agent tools name it: its public id (`sec_...`), or the uuid an older gateway
@@ -403,16 +425,16 @@ fn explain_block_tool() -> ToolDef {
     )
 }
 
-/// Hub tools: the ones this change builds (tasks 2.2 and 2.4). Read tools on, tools that change
-/// state off. Hub design section 6 also names list findings, list waiting requests, approve or
-/// deny a request and rotate a secret; those join the registry with the changes that build them
-/// (decision in design.md "Default tool tables").
+/// Hub tools, grouped in areas by [`access::HUB_TOOL_ACCESS`]. Every one ships on: the person who
+/// authorizes an app decides what it may do (change m2-hub-authorize), and the workspace switch
+/// only turns a tool off for everyone.
 pub fn hub_tools() -> Vec<ToolDef> {
     vec![
         schemas(
             tool(
                 "list_projects",
-                "Projects in your org, with their environments (ids and names).",
+                "Projects in the workspace, with their environments, and which of them this app \
+                 may work in.",
                 true,
             ),
             page_input(&[], json!({})),
@@ -422,14 +444,18 @@ pub fn hub_tools() -> Vec<ToolDef> {
                        "description": {"type": "string"},
                        "environments": {"type": "array", "items": obj(
                            &["id", "name"],
-                           json!({"id": id(), "name": {"type": "string"}}))}}),
+                           json!({"id": id(), "name": {"type": "string"},
+                                  "production": {"type": "boolean"},
+                                  "authorized": {"type": "boolean", "description":
+                                      "Whether this app may work in the environment. Calling a \
+                                       tool on one it may not asks the person to authorize it."}}))}}),
             )),
         ),
         schemas(
             tool(
-                "list_secret_names",
-                "Secret names and their versions (numbers and dates) in a project environment. \
-                 Never values.",
+                "list_secrets",
+                "Secrets in a project environment: names, descriptions and versions (numbers and \
+                 dates). Never values.",
                 true,
             ),
             page_input(
@@ -497,7 +523,11 @@ pub fn hub_tools() -> Vec<ToolDef> {
         ),
         explain_block_tool(),
         schemas(
-            tool("revoke_grant", "Revoke one grant.", false),
+            tool(
+                "revoke_grant",
+                "Take away one grant: the agent can no longer use that secret.",
+                true,
+            ),
             obj(&["grant_id"], json!({"grant_id": id()})),
             obj(
                 &["grant_id", "revoked_at"],
@@ -506,15 +536,86 @@ pub fn hub_tools() -> Vec<ToolDef> {
         ),
         schemas(
             tool(
-                "pause_agents",
-                "Pause every agent in your org, or the listed ones.",
-                false,
+                "create_project",
+                "Create a project. It starts with the workspace's default environments, and this \
+                 app may work in them.",
+                true,
             ),
-            obj(&[], json!({"agent_ids": {"type": "array", "items": id()}})),
             obj(
-                &["paused"],
-                json!({"paused": {"type": "integer", "minimum": 0},
-                       "not_available": {"type": "boolean"}}),
+                &["name"],
+                json!({"name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500}}),
+            ),
+            project_out(),
+        ),
+        schemas(
+            tool(
+                "update_project",
+                "Rename a project or change its description.",
+                true,
+            ),
+            obj(
+                &["project_id"],
+                json!({"project_id": id(),
+                       "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500}}),
+            ),
+            project_out(),
+        ),
+        schemas(
+            tool(
+                "create_environment",
+                "Add an environment to a project.",
+                true,
+            ),
+            obj(
+                &["project_id", "name"],
+                json!({"project_id": id(),
+                       "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500},
+                       "production": {"type": "boolean"}}),
+            ),
+            environment_out(),
+        ),
+        schemas(
+            tool(
+                "update_environment",
+                "Rename an environment, change its description or mark it as production.",
+                true,
+            ),
+            obj(
+                &["project_id", "environment_id"],
+                json!({"project_id": id(), "environment_id": id(),
+                       "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500},
+                       "production": {"type": "boolean"}}),
+            ),
+            environment_out(),
+        ),
+        schemas(
+            tool(
+                "create_secret",
+                "Create a secret in a project environment: its name and description only. A \
+                 person sets its value in the console; this app never sees or sends one.",
+                true,
+            ),
+            obj(
+                &["project_id", "environment_id", "name"],
+                json!({"project_id": id(), "environment_id": id(),
+                       "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500}}),
+            ),
+            obj(
+                &[
+                    "secret_id",
+                    "project_id",
+                    "environment_id",
+                    "name",
+                    "created_at",
+                ],
+                json!({"secret_id": id(), "project_id": id(), "environment_id": id(),
+                       "name": {"type": "string"}, "description": {"type": "string"},
+                       "created_at": time()}),
             ),
         ),
     ]
@@ -536,6 +637,8 @@ pub fn agent_tools() -> Vec<ToolDef> {
             page_of(obj(
                 &["secret_id", "name", "mode"],
                 json!({"secret_id": key_id(), "name": {"type": "string"},
+                       "project": {"type": ["string", "null"]},
+                       "environment": {"type": ["string", "null"]},
                        "mode": {"type": "string"},
                        "allowed_origin": {"type": ["string", "null"]},
                        "current_version": {"type": ["integer", "null"]},
@@ -824,20 +927,28 @@ mod tests {
     }
 
     #[test]
-    fn defaults_hub_reads_on_mutating_off() {
+    fn defaults_hub_every_tool_on() {
+        // The person's authorization of each app decides what it may do; the workspace switch
+        // only turns a tool off for everyone.
         let (on, off) = on_off(Layer::Hub);
         assert_eq!(
             on,
             [
+                "create_environment",
+                "create_project",
+                "create_secret",
                 "explain_block",
                 "list_agents",
                 "list_grants",
                 "list_projects",
-                "list_secret_names",
-                "read_activity"
+                "list_secrets",
+                "read_activity",
+                "revoke_grant",
+                "update_environment",
+                "update_project"
             ]
         );
-        assert_eq!(off, ["pause_agents", "revoke_grant"]);
+        assert!(off.is_empty());
     }
 
     #[test]
@@ -849,17 +960,18 @@ mod tests {
 
     #[test]
     fn off_tool_is_hidden_and_refused_and_switch_turns_it_on() {
-        let r = reg(Layer::Hub);
+        let r = reg(Layer::Agent);
         let none = HashMap::new();
-        assert!(!r.list(&none).iter().any(|t| t.name == "revoke_grant"));
+        assert!(!r.list(&none).iter().any(|t| t.name == SHORT_LIVED_TOOL));
         assert_eq!(
-            r.authorize("revoke_grant", &none).unwrap_err(),
+            r.authorize(SHORT_LIVED_TOOL, &none).unwrap_err(),
             Refusal::Disabled
         );
         assert_eq!(r.authorize("nope", &none).unwrap_err(), Refusal::Unknown);
-        let on = HashMap::from([("revoke_grant".to_string(), true)]);
-        assert!(r.list(&on).iter().any(|t| t.name == "revoke_grant"));
-        assert!(r.authorize("revoke_grant", &on).is_ok());
+        let on = HashMap::from([(SHORT_LIVED_TOOL.to_string(), true)]);
+        assert!(r.list(&on).iter().any(|t| t.name == SHORT_LIVED_TOOL));
+        assert!(r.authorize(SHORT_LIVED_TOOL, &on).is_ok());
+        let r = reg(Layer::Hub);
         let off = HashMap::from([("list_projects".to_string(), false)]);
         assert_eq!(
             r.authorize("list_projects", &off).unwrap_err(),

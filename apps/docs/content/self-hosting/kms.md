@@ -2,6 +2,7 @@
 description: Create encryption and signing keys that agents use through the gateway and never hold.
 nav: Keys (KMS)
 plans: [free, team, enterprise]
+runs: [self-hosted]
 ---
 
 # Keys (KMS)

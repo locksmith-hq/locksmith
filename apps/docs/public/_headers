@@ -1,0 +1,26 @@
+# Response headers of the docs site on Cloudflare (wrangler.jsonc). Not served as a file.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+
+# Vite's hashed bundles never change under one name.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Search engines index docs.<domain> only, never the *.workers.dev address.
+https://:worker.:subdomain.workers.dev/*
+  X-Robots-Tag: noindex
+
+# The Markdown copies, llms*.txt and docs-index.json repeat the pages for agents: search engines index the HTML page
+# only. The Markdown copies say they are Markdown, so agents read them as such.
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+/docs-index.json
+  X-Robots-Tag: noindex
+/llms.txt
+  X-Robots-Tag: noindex
+/llms-full.txt
+  X-Robots-Tag: noindex

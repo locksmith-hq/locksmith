@@ -14,6 +14,8 @@
 //!   secrets of the project, and values pasted on its page). Workspace owners and admins see and revoke every link,
 //!   a project's admins every link of that project, anyone else their own.
 //! - Revoking drops the data key sealed to the link (`wrapped_dek`), so the link can never open again.
+//! - The maker picks how long a link lives (a minute to five years, or no expiration) and how often it opens (1 to
+//!   999 views, or no view limit). A link stops at whichever limit it reaches first, and when it is revoked.
 //! - `POST /v1/shares/open` is the link's page: no sign-in, the lookup only. It counts a view and returns the
 //!   blobs, or `404` for every share that is unknown, expired, used up or revoked.
 //!
@@ -34,10 +36,11 @@ use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors};
-use super::{created, utc};
+use super::{created, utc, utc_opt};
 use crate::app::AppState;
 use crate::audit::{self, ShareFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::{
     bind_org,
     sql::{self, PgRow, Row},
@@ -47,9 +50,10 @@ use crate::problem::{ApiError, Kind};
 use crate::project_access::Access;
 use crate::share_rewrap::{LINK_PUBLIC_KEY_LEN, LINK_WRAP_LEN};
 
-/// How long a link may live: one hour, one day or seven days.
-const TTLS: [i64; 3] = [3600, 86_400, 604_800];
-const MAX_VIEWS: i32 = 100;
+/// How long a link may live, when it expires: one minute to five years.
+const MIN_TTL_SECS: i64 = 60;
+const MAX_TTL_SECS: i64 = 5 * 365 * 86_400;
+const MAX_VIEWS: i32 = 999;
 const MAX_LABEL_CHARS: usize = 200;
 /// A0-7 header(20) + nonce(12) + tag(16) around an empty payload.
 const MIN_PAYLOAD: usize = 48;
@@ -79,11 +83,14 @@ pub struct Share {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    pub expires_at: OffsetDateTime,
+    /// When the link stops opening; null when it has no expiration.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub expires_at: Option<OffsetDateTime>,
     pub views: i32,
-    pub max_views: i32,
+    /// How many times it can be opened; null when it has no view limit.
+    #[schema(required = true)]
+    pub max_views: Option<i32>,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub revoked_at: Option<OffsetDateTime>,
@@ -138,10 +145,14 @@ pub struct SharedSecret {
 pub struct NewShare {
     /// What it is, for the list (at most 200 characters). Not shown to whoever opens the link.
     pub label: String,
-    /// 3600, 86400 or 604800.
-    pub expires_in_seconds: i64,
-    /// How many times it can be opened, 1 to 100.
-    pub max_views: i32,
+    /// How long the link lives, in seconds: 60 to 157680000 (five years). `null`: no expiration.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true, minimum = 60, maximum = 157_680_000)]
+    pub expires_in_seconds: Option<i64>,
+    /// How many times it can be opened, 1 to 999. `null`: no view limit.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true, minimum = 1, maximum = 999)]
+    pub max_views: Option<i32>,
     /// The lookup the link's page will send: base64url (no padding) of 32 bytes, a hash of the link key.
     pub lookup: String,
     /// The link key's X-Wing public half, base64 (1216 bytes).
@@ -173,11 +184,13 @@ pub struct OpenedShare {
     pub ciphertext: String,
     #[schema(content_encoding = "base64")]
     pub wrapped_dek: String,
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    pub expires_at: OffsetDateTime,
-    /// Views left after this one.
-    pub views_left: i32,
+    /// Null when the link has no expiration.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub expires_at: Option<OffsetDateTime>,
+    /// Views left after this one; null when the link has no view limit.
+    #[schema(required = true)]
+    pub views_left: Option<i32>,
 }
 
 /// What the gateway needs to seal a saved secret's data key to a link. Ids and a public key only.
@@ -211,13 +224,21 @@ fn check(input: &NewShare) -> Result<([u8; 32], Vec<u8>), ApiError> {
     if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
         return Err(ApiError::validation("`label` must be 1 to 200 characters"));
     }
-    if !TTLS.contains(&input.expires_in_seconds) {
+    if input
+        .expires_in_seconds
+        .is_some_and(|t| !(MIN_TTL_SECS..=MAX_TTL_SECS).contains(&t))
+    {
         return Err(ApiError::validation(
-            "`expires_in_seconds` must be 3600, 86400 or 604800",
+            "`expires_in_seconds` must be 60 to 157680000 (five years), or null for no expiration",
         ));
     }
-    if !(1..=MAX_VIEWS).contains(&input.max_views) {
-        return Err(ApiError::validation("`max_views` must be 1 to 100"));
+    if input
+        .max_views
+        .is_some_and(|v| !(1..=MAX_VIEWS).contains(&v))
+    {
+        return Err(ApiError::validation(
+            "`max_views` must be 1 to 999, or null for no view limit",
+        ));
     }
     let hash = lookup_hash(&input.lookup)
         .ok_or_else(|| ApiError::validation("`lookup` is not 32 bytes of base64url"))?;
@@ -235,13 +256,13 @@ fn state_of(row: &PgRow, now: OffsetDateTime) -> sql::Result<String> {
     let revoked: Option<OffsetDateTime> = row.try_get("revoked_at")?;
     let wrapped: bool = row.try_get("has_key")?;
     let views: i32 = row.try_get("views")?;
-    let max: i32 = row.try_get("max_views")?;
-    let expires = utc(row, "expires_at")?;
+    let max: Option<i32> = row.try_get("max_views")?;
+    let expires = utc_opt(row, "expires_at")?;
     Ok(if revoked.is_some() || !wrapped {
         "revoked"
-    } else if expires <= now {
+    } else if expires.is_some_and(|t| t <= now) {
         "expired"
-    } else if views >= max {
+    } else if max.is_some_and(|m| views >= m) {
         "used"
     } else {
         "active"
@@ -280,7 +301,7 @@ fn from_row(r: &PgRow, now: OffsetDateTime) -> sql::Result<Share> {
         created_by: r.try_get("created_by_public_id")?,
         created_by_email: r.try_get("created_by_email")?,
         created_at: utc(r, "created_at")?,
-        expires_at: utc(r, "expires_at")?,
+        expires_at: utc_opt(r, "expires_at")?,
         views: r.try_get("views")?,
         max_views: r.try_get("max_views")?,
         revoked_at: r
@@ -292,7 +313,7 @@ fn from_row(r: &PgRow, now: OffsetDateTime) -> sql::Result<Share> {
 
 /// Workspace owners and admins (and the dev header) see and revoke every share.
 fn sees_all(org: &OrgBinding) -> bool {
-    org.manages_workspace()
+    org.has(Permission::SharesManage)
 }
 
 /// The projects whose every share the caller sees and revokes: those they manage (a project admin). Anyone sees and
@@ -384,7 +405,7 @@ pub async fn create(
 ) -> Result<Response, ApiError> {
     let (hash, public) = check(&input)?;
     let label = input.label.trim().to_owned();
-    let expires_in = Duration::seconds(input.expires_in_seconds);
+    let expires_in = input.expires_in_seconds.map(Duration::seconds);
     let max_views = input.max_views;
     let org_id = org.org_id;
     let actor = org.actor();
@@ -418,7 +439,7 @@ pub async fn create(
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO secret_shares (org_id, lookup_hash, label, bind_id, version, \
                              link_public_key, ciphertext, wrapped_dek, max_views, expires_at, created_by, project_id) \
-                         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, now() + $9, $10, $11) \
+                         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, now() + $9::interval, $10, $11) \
                          ON CONFLICT (lookup_hash) DO NOTHING RETURNING id",
                     )
                     .bind(org_id)
@@ -509,7 +530,7 @@ pub async fn create(
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO secret_shares (org_id, lookup_hash, label, project_id, environment_id, secret_id, \
                          bind_id, version, link_public_key, ciphertext, max_views, expires_at, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $10, now() + $11, $12) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $10, now() + $11::interval, $12) \
                      ON CONFLICT (lookup_hash) DO NOTHING RETURNING id",
                 )
                 .bind(org_id)
@@ -706,7 +727,8 @@ pub async fn open(
                 let row = sql::query(
                     "UPDATE secret_shares SET views = views + 1 \
                      WHERE lookup_hash = $1 AND revoked_at IS NULL AND wrapped_dek IS NOT NULL \
-                       AND expires_at > now() AND views < max_views \
+                       AND (expires_at IS NULL OR expires_at > now()) \
+                       AND (max_views IS NULL OR views < max_views) \
                      RETURNING id, org_id, label, project_id, environment_id, secret_id, bind_id, version, \
                                ciphertext, wrapped_dek, expires_at, max_views - views AS views_left",
                 )
@@ -724,7 +746,7 @@ pub async fn open(
                     version: row.try_get("version")?,
                     ciphertext: B64.encode(row.try_get::<Vec<u8>, _>("ciphertext")?),
                     wrapped_dek: B64.encode(row.try_get::<Vec<u8>, _>("wrapped_dek")?),
-                    expires_at: utc(&row, "expires_at")?,
+                    expires_at: utc_opt(&row, "expires_at")?,
                     views_left: row.try_get("views_left")?,
                 };
                 // The ledger event belongs to the share's org: its chain is only writable from inside that org.
@@ -795,8 +817,8 @@ mod tests {
     fn input() -> NewShare {
         NewShare {
             label: "Staging DB for Sam".into(),
-            expires_in_seconds: 86_400,
-            max_views: 1,
+            expires_in_seconds: Some(86_400),
+            max_views: Some(1),
             lookup: URL_SAFE_NO_PAD.encode([7u8; 32]),
             link_public_key: B64.encode([9u8; 1216]),
             pasted: None,
@@ -817,13 +839,51 @@ mod tests {
     }
 
     #[test]
+    fn any_lifetime_and_view_limit_in_range_passes_and_null_means_none() {
+        for (ttl, views) in [
+            (Some(60), Some(1)),
+            (Some(5_400), Some(999)),
+            (Some(MAX_TTL_SECS), Some(42)),
+            (None, Some(3)),
+            (Some(3_600), None),
+            (None, None),
+        ] {
+            let mut i = input();
+            i.expires_in_seconds = ttl;
+            i.max_views = views;
+            assert!(check(&i).is_ok(), "{ttl:?} {views:?}");
+        }
+    }
+
+    #[test]
+    fn both_limits_must_be_sent_even_when_null() {
+        let body = serde_json::json!({
+            "label": "x",
+            "lookup": URL_SAFE_NO_PAD.encode([7u8; 32]),
+            "link_public_key": B64.encode([9u8; 1216]),
+        });
+        let mut with_nulls = body.clone();
+        with_nulls["expires_in_seconds"] = serde_json::Value::Null;
+        with_nulls["max_views"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<NewShare>(with_nulls).is_ok());
+        let mut missing_ttl = body.clone();
+        missing_ttl["max_views"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<NewShare>(missing_ttl).is_err());
+        let mut missing_views = body;
+        missing_views["expires_in_seconds"] = serde_json::json!(3600);
+        assert!(serde_json::from_value::<NewShare>(missing_views).is_err());
+    }
+
+    #[test]
     fn bad_bodies_are_refused() {
-        let bad: [fn(&mut NewShare); 9] = [
+        let bad: [fn(&mut NewShare); 11] = [
             |i| i.label = "  ".into(),
             |i| i.label = "x".repeat(201),
-            |i| i.expires_in_seconds = 60,
-            |i| i.max_views = 0,
-            |i| i.max_views = 101,
+            |i| i.expires_in_seconds = Some(59),
+            |i| i.expires_in_seconds = Some(MAX_TTL_SECS + 1),
+            |i| i.expires_in_seconds = Some(-3600),
+            |i| i.max_views = Some(0),
+            |i| i.max_views = Some(1000),
             |i| i.lookup = "short".into(),
             |i| i.link_public_key = B64.encode([1u8; 31]),
             |i| i.secret = None,

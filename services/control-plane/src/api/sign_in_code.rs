@@ -3,6 +3,8 @@
 //!
 //! * `GET /v1/me/sign-in-code`: where this sign-in stands.
 //! * `POST /v1/me/sign-in-code`: email a code for this sign-in.
+//! * `POST /v1/me/sign-in-code/step-up`: email a code even when this sign-in is proven, for a change that asks for
+//!   a recent one (`403` step-up-required); entering it with `verify` proves the sign-in anew.
 //! * `POST /v1/me/sign-in-code/verify`: enter it.
 //! * `PUT /v1/me/sign-in-code/setting`: ask for a code at every sign-in, or stop asking.
 //! * `GET` and `PUT /v1/orgs/current/sign-in-rules`: the methods a workspace accepts and whether
@@ -21,12 +23,13 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use super::audit_append;
+use super::account_append;
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{HumanSession, OrgBinding, SignInMethod};
+use crate::authz::Permission;
 use crate::problem::{ApiError, Kind};
 use crate::second_step::{self, Checked, CodeState, Sent};
 use crate::users::SignInRules;
@@ -77,7 +80,7 @@ pub async fn get(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
     Ok(Json(view(&state, &s, code, s.email_code_on)))
 }
 
@@ -100,6 +103,38 @@ pub async fn send(
     State(state): State<AppState>,
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
+    send_code(&state, &s, false).await
+}
+
+/// `POST /v1/me/sign-in-code/step-up`: email a code for a change that asks for a recent one.
+#[utoipa::path(
+    post,
+    path = "/v1/me/sign-in-code/step-up",
+    operation_id = "send_step_up_code",
+    tag = "me",
+    summary = "Email a code to confirm a sensitive change",
+    description = "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).",
+    responses(
+        (status = 200, description = "Sent", body = SignInCode),
+        (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
+        WriteErrors,
+    ),
+    security(("bearer" = [])),
+)]
+pub async fn step_up(
+    State(state): State<AppState>,
+    s: HumanSession,
+) -> Result<Json<SignInCode>, ApiError> {
+    let mut sent = send_code(&state, &s, true).await?;
+    sent.0.proven = false;
+    Ok(sent)
+}
+
+async fn send_code(
+    state: &AppState,
+    s: &HumanSession,
+    again: bool,
+) -> Result<Json<SignInCode>, ApiError> {
     let mailer = state.mailer().cloned().ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
@@ -109,8 +144,17 @@ pub async fn send(
     let to = s.email.clone().ok_or_else(|| {
         ApiError::unprocessable("Your account has no email address to send a code to.")
     })?;
-    match second_step::issue(state.db(), s.org_id, s.user_id, to, s.sign_in).await? {
-        Sent::Proven(code) => Ok(Json(view(&state, &s, code, s.email_code_on))),
+    match second_step::issue(
+        state.db(),
+        state.code_store(),
+        s.user_id,
+        to,
+        s.sign_in,
+        again,
+    )
+    .await?
+    {
+        Sent::Proven(code) => Ok(Json(view(state, s, code, s.email_code_on))),
         Sent::TooSoon(code) => {
             let wait = code
                 .send_after
@@ -129,14 +173,10 @@ pub async fn send(
                     "The code could not be sent. Try again in a minute.",
                 ));
             }
-            let event = audit::auth_email_code(
-                ls_audit::kind::AUTH_EMAIL_CODE_SENT,
-                s.user_id,
-                s.org_id,
-                &s.issuer,
-            );
-            audit_append(&state, s.org_id, event).await?;
-            Ok(Json(view(&state, &s, code, s.email_code_on)))
+            let event =
+                audit::auth_email_code(ls_audit::kind::AUTH_EMAIL_CODE_SENT, s.user_id, &s.issuer);
+            account_append(state, s.user_id, event).await?;
+            Ok(Json(view(state, s, code, s.email_code_on)))
         }
     }
 }
@@ -171,16 +211,16 @@ pub async fn verify(
         return Err(ApiError::validation("Enter the 6 digits from the email."));
     };
     drop(body);
-    match second_step::check(state.db(), s.org_id, s.user_id, s.sign_in, code).await? {
+    match second_step::check(state.db(), state.code_store(), s.user_id, s.sign_in, code).await? {
         Checked::Proven => {
             let event = audit::auth_email_code(
                 ls_audit::kind::AUTH_EMAIL_CODE_PASSED,
                 s.user_id,
-                s.org_id,
                 &s.issuer,
             );
-            audit_append(&state, s.org_id, event).await?;
-            let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+            account_append(&state, s.user_id, event).await?;
+            let code =
+                second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
             Ok(Json(view(&state, &s, code, s.email_code_on)))
         }
         Checked::Wrong { tries_left } => Err(ApiError::validation(format!(
@@ -191,10 +231,9 @@ pub async fn verify(
             let event = audit::auth_email_code(
                 ls_audit::kind::AUTH_EMAIL_CODE_FAILED,
                 s.user_id,
-                s.org_id,
                 &s.issuer,
             );
-            audit_append(&state, s.org_id, event).await?;
+            account_append(&state, s.user_id, event).await?;
             Err(ApiError::validation(
                 "That code is not right, and it no longer works. Send a new one.",
             ))
@@ -229,15 +268,15 @@ pub async fn set(
     s: HumanSession,
     ApiJson(body): ApiJson<AskEverySignIn>,
 ) -> Result<Json<SignInCode>, ApiError> {
-    let code = second_step::state(state.db(), s.org_id, s.user_id, s.sign_in).await?;
+    let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
     if !code.proven {
         return Err(ApiError::second_step_required());
     }
     let on = body.ask_every_sign_in;
     if on != s.email_code_on {
         crate::users::set_email_code_on(state.db(), &s, on).await?;
-        let event = audit::auth_email_code_switched(s.user_id, s.org_id, on);
-        audit_append(&state, s.org_id, event).await?;
+        let event = audit::auth_email_code_switched(s.user_id, on);
+        account_append(&state, s.user_id, event).await?;
     }
     Ok(Json(view(&state, &s, code, on)))
 }
@@ -261,9 +300,6 @@ pub struct SignInRulesView {
     pub rules: SignInRulesBody,
     /// This Locksmith can send email; without it a code cannot be required.
     pub can_send: bool,
-    /// The workspace is the caller's personal one, which has no rules of its own: the caller's
-    /// own "ask every sign-in" setting applies there.
-    pub personal: bool,
 }
 
 impl From<SignInRules> for SignInRulesBody {
@@ -303,12 +339,12 @@ pub async fn get_rules(
     org: OrgBinding,
 ) -> Result<Json<SignInRulesView>, ApiError> {
     let user = org.user.ok_or_else(ApiError::unauthenticated)?;
-    let (_, rules) = crate::users::access_in(state.db(), user, org.org_id).await?;
-    let personal = org.member.is_none();
+    let rules = crate::users::access_in(&state, user, org.org_id)
+        .await?
+        .rules;
     Ok(Json(SignInRulesView {
         rules: rules.into(),
         can_send: state.mailer().is_some(),
-        personal,
     }))
 }
 
@@ -319,7 +355,7 @@ pub async fn get_rules(
     operation_id = "set_sign_in_rules",
     tag = "orgs",
     summary = "Change the workspace's sign-in rules",
-    description = "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).",
+    description = "Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required).",
     request_body = SignInRulesBody,
     responses((status = 200, description = "Saved", body = SignInRulesView), WriteErrors),
     security(("bearer" = [])),
@@ -330,12 +366,7 @@ pub async fn set_rules(
     s: HumanSession,
     ApiJson(body): ApiJson<SignInRulesBody>,
 ) -> Result<Json<SignInRulesView>, ApiError> {
-    let me = org.manager(true)?;
-    if org.member.is_none() {
-        return Err(ApiError::conflict(
-            "Your personal workspace has no sign-in rules. Turn on asking for a code in your own settings.",
-        ));
-    }
+    let me = org.require_user(Permission::SignInRules)?;
     let rules: SignInRules = body.into();
     if !(rules.allow_password || rules.allow_google || rules.allow_github) {
         return Err(ApiError::validation(
@@ -348,7 +379,7 @@ pub async fn set_rules(
             "You signed in this way, so you cannot turn it off. Sign in another way first.",
         ));
     }
-    let (_, before) = crate::users::access_in(state.db(), me, org.org_id).await?;
+    let before = crate::users::access_in(&state, me, org.org_id).await?.rules;
     // Admins may tighten the rules; only an owner loosens them. Dropping the workspace's code, or letting a sign-in
     // method back in, lowers every member's second step, owners' included, and would let an admin take over a
     // member with a reset link alone (no second person giving a pass).
@@ -356,7 +387,7 @@ pub async fn set_rules(
         || (rules.allow_password && !before.allow_password)
         || (rules.allow_google && !before.allow_google)
         || (rules.allow_github && !before.allow_github);
-    if loosens && org.role != Some(crate::auth::OrgRole::Owner) {
+    if loosens && !org.has(Permission::SignInLoosen) {
         return Err(ApiError::new(
             crate::problem::Kind::Forbidden,
             "Only a workspace owner turns off the sign-in code or lets a sign-in method back in.",
@@ -368,7 +399,7 @@ pub async fn set_rules(
                 "This Locksmith cannot send email, so it cannot require a code. Set up email first.",
             ));
         }
-        if !second_step::is_proven(state.db(), s.org_id, s.user_id, s.sign_in).await? {
+        if !second_step::is_proven(state.db(), s.user_id, s.sign_in).await? {
             return Err(ApiError::second_step_required());
         }
     }
@@ -399,7 +430,6 @@ pub async fn set_rules(
     Ok(Json(SignInRulesView {
         rules: rules.into(),
         can_send: state.mailer().is_some(),
-        personal: false,
     }))
 }
 
@@ -419,7 +449,7 @@ pub struct SignInPass {
     operation_id = "give_sign_in_pass",
     tag = "members",
     summary = "Let a member sign in without a code for 24 hours",
-    description = "For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
+    description = "For a member who cannot reach their email. Owners and admins, for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses((status = 201, description = "Given", body = SignInPass), WriteErrors),
     security(("bearer" = [])),
@@ -429,12 +459,7 @@ pub async fn give_pass(
     org: OrgBinding,
     ApiPath(target): ApiPath<String>,
 ) -> Result<(StatusCode, Json<SignInPass>), ApiError> {
-    let me = org.manager(true)?;
-    if org.member.is_none() {
-        return Err(ApiError::conflict(
-            "A personal workspace has no one else to give a sign-in pass to.",
-        ));
-    }
+    let me = org.require_user(Permission::SignInRecover)?;
     let member = super::resolve(&state, org, crate::public_id::Kind::User, &target).await?;
     if member == me {
         return Err(ApiError::conflict(
@@ -442,7 +467,7 @@ pub async fn give_pass(
         ));
     }
     let org_id = org.org_id;
-    let caller_is_owner = org.role == Some(crate::auth::OrgRole::Owner);
+    let caller_is_owner = org.has(Permission::OwnersManage);
     let (expires_at, email) = state
         .db()
         .with_org(org, move |c| {

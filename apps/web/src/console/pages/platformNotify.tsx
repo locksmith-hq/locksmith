@@ -12,9 +12,11 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
-import { live, viewer } from "../data";
+import { live } from "../data";
+import { can } from "../permissions";
 import { remote, write } from "../live";
-import { Crumbs, Empty, Head, Icon, NOW, ago, plural, type IconName, type PageProps, TabLoader } from "../kit";
+import { Crumbs, Empty, Head, Icon, NOW, ago, localDateTime, plural, type IconName, type PageProps } from "../kit";
+import { timeTitle } from "../time";
 import {
   CHANNEL_NAME,
   EVENTS,
@@ -49,8 +51,8 @@ const TABS: [string, string][] = [
   ["rules", "Rules"],
 ];
 
-/** Channels and rules are set by owners and admins; a member's notification center is the inbox alone. */
-const sets = () => !live.on || viewer()?.role === "Owner" || viewer()?.role === "Admin";
+/** Channels and rules are for whoever manages notifications; a member's notification center is the inbox alone. */
+const sets = () => !live.on || can("notifications.manage");
 const tabsFor = () => (sets() ? TABS : TABS.filter(([k]) => k === ""));
 
 const FALLBACK: NoticeMeta = {
@@ -82,7 +84,6 @@ export function Tabs({ at, unread }: { at: string; unread: number }) {
           ),
         }))}
       />
-      <TabLoader />
     </>
   );
 }
@@ -97,7 +98,7 @@ export function Notifications({ sub, say }: PageProps) {
   return (
     <section>
       {at === "detail" ? (
-        <Detail id={sub ?? ""} />
+        <Detail id={sub ?? ""} say={say} />
       ) : (
         <>
           {at === "" && <Inbox say={say} unread={unread} />}
@@ -106,7 +107,7 @@ export function Notifications({ sub, say }: PageProps) {
               <Channels say={say} unread={unread} />
             ) : (
               <>
-                <Head title="Notifications" sub="Where notifications can go. The in-app inbox is always on." />
+                <Head title="Notifications" />
                 <Tabs at="channels" unread={unread} />
                 <Locked feature="channels" />
               </>
@@ -192,70 +193,72 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     return (
       <li
         key={x.id}
-        className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border pf-row"
+        className="row grid grid-cols-[32px_minmax(0,1fr)] gap-3.5 px-4 py-3.5 not-first:border-t not-first:border-border pf-row"
         data-unread={!x.read}
         data-leaving={leaving.has(x.id) || undefined}
       >
-        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground mt-0.5">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
           <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
         </span>
-        <div>
+        <div className="pf-main">
+          {/* Where it came from and how urgent, then what happened; the actions sit beside the first line, or last on a phone. */}
+          <div className="pf-meta">
+            <span className="pf-when" title={timeTitle(x.at)}>
+              {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
+            </span>
+            {x.level === "urgent" && (
+              <span className="pf-flag" data-l="urgent">
+                Urgent
+              </span>
+            )}
+            {x.level === "action" && (
+              <span className="pf-flag" data-l="action">
+                Needs action
+              </span>
+            )}
+            {many && <span className="pf-flag">{many.count} times</span>}
+          </div>
           <a className="pf-title" href={`#/notifications/${x.id}`}>
             {x.title}
           </a>
-          {many && <span className="pf-flag">{many.count} times</span>}
-          {x.level === "urgent" && (
-            <span className="pf-flag" data-l="urgent">
-              Urgent
-            </span>
-          )}
-          {x.level === "action" && (
-            <span className="pf-flag" data-l="action">
-              Needs action
-            </span>
-          )}
-          <p>{x.body}</p>
-          <p className="pf-when">
-            {x.product} · {many ? `last ${ago(x.at)}` : ago(x.at)}
-          </p>
+          <p className="pf-body">{x.body}</p>
+          <span className="pf-acts">
+            {x.href && (
+              // One quiet button per row: the Urgent and Needs action flags carry the weight, not a column of fills.
+              <Button asChild size="sm" variant="outline">
+                <a href={x.href}>{meta.action}</a>
+              </Button>
+            )}
+            {many?.more}
+            {many && many.unread > 0 && (
+              <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
+                Mark all read
+              </Button>
+            )}
+            {/* Connected, read is for good: the API keeps no "mark unread". */}
+            {!many && !(live.on && x.read) && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
+                title={x.read ? "Move back to the inbox" : "Mark read"}
+                onClick={() => clear([x.id], !x.read)}
+              >
+                {x.read ? <Undo2 /> : <Check />}
+              </Button>
+            )}
+          </span>
         </div>
-        <span className="pf-acts">
-          {x.href && (
-            <Button asChild size="sm" variant={needsAction(x) ? "default" : "outline"}>
-              <a href={x.href}>{meta.action}</a>
-            </Button>
-          )}
-          {many?.more}
-          {many && many.unread > 0 && (
-            <Button variant="ghost" size="sm" type="button" onClick={many.readAll}>
-              Mark all read
-            </Button>
-          )}
-          {/* Connected, read is for good: the API keeps no "mark unread". */}
-          {!many && !(live.on && x.read) && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              type="button"
-              aria-label={x.read ? `Move back to the inbox: ${x.title}` : `Mark read: ${x.title}`}
-              title={x.read ? "Move back to the inbox" : "Mark read"}
-              onClick={() => clear([x.id], !x.read)}
-            >
-              {x.read ? <Undo2 /> : <Check />}
-            </Button>
-          )}
-        </span>
       </li>
     );
   };
 
   return (
     <>
-      <Head
-        title="Notifications"
-        sub="What needs your attention across every product, newest first. Open one to see who else was told."
-      >
+      <Head title="Notifications">
         <Button
+          variant="outline"
           type="button"
           disabled={unread === 0}
           onClick={() =>
@@ -277,7 +280,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
         <ToggleGroup type="single" value={String(view)} aria-label="Show">
           {(
             [
-              ["inbox", "Inbox", unread],
+              ["inbox", "Unread", unread],
               ["action", "Needs action", notices.filter((x) => !x.read && needsAction(x)).length],
               ["read", "Read", notices.length - unread],
             ] as const
@@ -304,24 +307,18 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
           </div>
         ))
       )}
-      {sets() && (
-        <p className="hint">
-          Rules decide what reaches this inbox and where else it goes:{" "}
-          <a href="#/notifications/rules">open the rules</a>.
-        </p>
-      )}
     </>
   );
 }
 
 /** One notice and who was told: the place to see that a Slack or webhook delivery failed. */
-function Detail({ id }: { id: string }) {
-  const [notices] = useNotices();
+function Detail({ id, say }: { id: string; say: PageProps["say"] }) {
+  const [notices, setNotices] = useNotices();
   const x = notices.find((v) => v.id === id);
   if (!x) {
     return (
       <>
-        <Head title="Notification not found" sub="It may have been removed, or the address is wrong." />
+        <Head title="Notification not found" />
         <Empty icon="search">
           <b>No notification with that address.</b> <a href="#/notifications">Back to the inbox</a>.
         </Empty>
@@ -333,13 +330,65 @@ function Detail({ id }: { id: string }) {
   return (
     <>
       <Crumbs trail={[["Notifications", "#/notifications"], [x.title]]} />
-      <Head title={x.title} sub={x.body}>
+      <Head title={x.title}>
+        {!x.read && (
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() =>
+              write(
+                (r) => r.readNotices(x.id),
+                () => {
+                  setNotices((ns) => ns.map((v) => (v.id === x.id ? { ...v, read: true } : v)));
+                  say("Marked read");
+                },
+                (m) => say(m),
+              )
+            }
+          >
+            <Check />
+            Mark read
+          </Button>
+        )}
         {x.href && (
           <Button asChild>
             <a href={x.href}>{meta.action}</a>
           </Button>
         )}
       </Head>
+      {/* What happened first, then who heard about it. */}
+      <Card variant="panel" className="panel block pf-block">
+        <p className="pf-detail-body">{x.body}</p>
+        <dl className="pf-facts">
+          <div>
+            <dt>Product</dt>
+            <dd>
+              <Icon name={PRODUCT_ICON[x.product] ?? "alert"} />
+              {x.product}
+            </dd>
+          </div>
+          <div>
+            <dt>Received</dt>
+            <dd title={timeTitle(x.at)}>{localDateTime(x.at)}</dd>
+          </div>
+          <div>
+            <dt>Urgency</dt>
+            <dd>
+              {x.level === "info" ? (
+                "For your information"
+              ) : (
+                <span className="pf-flag" data-l={x.level}>
+                  {x.level === "urgent" ? "Urgent" : "Needs action"}
+                </span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>{x.read ? "Read" : "Unread"}</dd>
+          </div>
+        </dl>
+      </Card>
       <Card variant="panel" className="panel block">
         <h2>Who was told</h2>
         <p className="text-muted-foreground">
@@ -359,8 +408,8 @@ function Detail({ id }: { id: string }) {
             <TableBody>
               {meta.sent.map((s) => (
                 <TableRow key={s.channel}>
-                  <TableCell className="strong">{CHANNEL_NAME[s.channel]}</TableCell>
-                  <TableCell className="wrap">{s.to}</TableCell>
+                  <TableCell className="font-medium">{CHANNEL_NAME[s.channel]}</TableCell>
+                  <TableCell className="[overflow-wrap:anywhere]">{s.to}</TableCell>
                   <TableCell>
                     <span className="pf-res" data-ok={s.ok}>
                       {s.ok ? "Delivered" : `Failed: ${s.note}`}
@@ -395,7 +444,7 @@ function Rules({ unread }: { unread: number }) {
   const setWho = (ev: string, who: Who) => setRules((r) => ({ ...r, [ev]: { on: r[ev]?.on ?? [], who } }));
   return (
     <>
-      <Head title="Notifications" sub="Which events are sent where, and to whom. Changes apply as you make them." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       <div className="table-wrap pf-scroll">
         <Table className="pf-matrix">
@@ -471,7 +520,7 @@ function RuleRows({
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>
@@ -578,6 +627,26 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A disconnected MCP server answers again. Owners and admins are told in the inbox.",
   },
   {
+    kind: "project.restored",
+    product: "Secret Management",
+    label: "Project restored",
+    about: "Someone restored a project to an earlier moment (point-in-time recovery).",
+  },
+  {
+    kind: "integration.sync_failing",
+    product: "Secret Management",
+    label: "Sync failing",
+    about:
+      "A sync failed and Locksmith will not retry it on its own. Told once until a run works again; owners and admins are told.",
+  },
+  {
+    kind: "lease.cleanup_failed",
+    product: "Secret Management",
+    label: "Dynamic secret cleanup failing",
+    about:
+      "A login made for an agent could not be removed after several tries. Locksmith keeps trying; owners and admins are told.",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",
@@ -619,7 +688,7 @@ function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
   const email = state?.channels.email;
   return (
     <>
-      <Head title="Notifications" sub="Which events reach the workspace owners, in the inbox and by email." />
+      <Head title="Notifications" />
       <Tabs at="rules" unread={unread} />
       {error ? (
         <Alert variant="destructive">
@@ -742,7 +811,7 @@ function LiveRuleRow(props: {
       )}
       <TableRow>
         <TableCell>
-          <span className="strong">{label}</span>
+          <span className="font-medium">{label}</span>
           <br />
           <span className="text-muted-foreground">{about}</span>
         </TableCell>

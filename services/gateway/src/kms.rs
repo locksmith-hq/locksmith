@@ -37,6 +37,7 @@ use ls_envelope::{Binding, Purpose, WrappedDek};
 use ls_kms::{KeyMaterial, KeyRing, KeySpec, KmsError, Operation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tracing::Instrument as _;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -756,14 +757,34 @@ pub async fn route(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match state.relay() {
-        Some(relay) => handle(relay, &key, &operation, headers, body).await,
-        None => error(
+    let Some(relay) = state.relay() else {
+        return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
             &Uuid::new_v4().to_string(),
-        ),
+        );
+    };
+    // An install without KMS keys answers 503 to every call: nothing is broken, so no flow.
+    if relay.kms().is_none() {
+        return handle(relay, &key, &operation, headers, body).await;
     }
+    // kms.operation (ls-flows), judged by the answer: a 5xx is a failure, a 4xx a refusal.
+    let flow = ls_flows::catalog::KMS_OPERATION.start();
+    let response = handle(relay, &key, &operation, headers, body)
+        .instrument(flow.span().clone())
+        .await;
+    let status = response.status();
+    if status.is_server_error() {
+        flow.fail_with(
+            "http_status",
+            &format_args!("kms operation answered {}", status.as_u16()),
+        );
+    } else if status.is_success() {
+        flow.ok();
+    } else {
+        flow.refused("client_error");
+    }
+    response
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
+ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -19,6 +19,11 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     npm run lint
     bash scripts/old-ui-check.sh
+
+# Fails on a high or critical advisory in the npm lockfile (gap H-24). A finding with no fix yet is accepted with an
+# override in package.json, or a reason in the pull request that adds it.
+npm-audit:
+    npm audit --package-lock-only --audit-level=high
 
 # a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:
@@ -77,8 +82,9 @@ test-rust-portable:
     cargo nextest run --workspace --profile portable
     cargo test --workspace --exclude ls-e2e --doc
 
-test-web:
-    npm run build && npm test
+# Extra args go to turbo, e.g. --filter=!@locksmith/desktop.
+test-web *args:
+    npm run build -- {{args}} && npm test -- {{args}}
 
 # Tauri app: not in the root workspace, so fmt/lint/test-rust skip it.
 desktop-test:
@@ -315,28 +321,49 @@ api:
 auth-e2e:
     python3 -I scripts/auth-e2e.py
 
-# Playwright end-to-end tests on the dev stack (tests/playwright: projects web, mobile, api, gateway): brings up the
-# stack, starts the API, runs them. Pass Playwright arguments: `just e2e-web --project=api`.
+# A stack is what is brought up (dev by default; selfhost, upgrade, docs), a project what is tested
+# (`--project=web|mobile|api|gateway`), a tag when it runs (`--grep-invert @slow`). Examples: `just e2e`,
+# `just e2e dev --project=gateway`, `just e2e -g "machines"`, `just e2e selfhost [version]`, `just e2e upgrade <from>`.
+# `just e2e up` keeps the dev stack running between runs (`just e2e down` stops it). `just e2e quick|full|review`
+# are presets with a short summary (.claude/skills/run-e2e); `just e2e on onprem review` runs one on a self-hosted
+# install of this checkout, `just e2e on dev review` on the deployed dev environment.
+# Playwright end-to-end tests (tests/playwright): just e2e [stack] [playwright args]
+e2e *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stack=dev
+    case "${1:-}" in dev|selfhost|upgrade|docs) stack=$1; shift ;; esac
+    on=()
+    if [ "$stack:${1:-}" = dev:on ]; then on=(--on "${2:?cloud, onprem or dev}"); shift 2; set -- "${@:-quick}"; fi
+    case "$stack:${1:-}" in
+      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look | dev:explore) preset=$1; shift; exec bash scripts/e2e-dev.sh ${on[@]+"${on[@]}"} "--$preset" "$@" ;;
+    esac
+    case "$stack" in
+      dev) exec bash scripts/e2e-dev.sh ${on[@]+"${on[@]}"} "$@" ;;
+      selfhost) exec bash scripts/bundle-smoke.sh --e2e "${1:-smoke}" ;;
+      upgrade) exec bash scripts/upgrade-smoke.sh --from "${1:?release to upgrade from}" --to "${2:-smoke}" ;;
+      docs) cd tests/playwright && E2E_STACK=docs exec npx playwright test --project=docs "$@" ;;
+    esac
+
+# Fetch and build everything `just e2e` needs (images, crates, Chromium) while online, so later runs work offline.
+e2e-prepare:
+    bash scripts/e2e-dev.sh --prepare
+
+# Older names, kept so existing docs and habits work: each is `just e2e <stack>`.
 e2e-web *args:
-    bash scripts/e2e-web.sh {{args}}
+    just e2e dev "$@"
 
-# Fetch and build everything `just e2e-web` needs (images, crates, Chromium) while online, so later runs work offline.
 e2e-web-prepare:
-    bash scripts/e2e-web.sh --prepare
+    just e2e-prepare
 
-# Playwright end-to-end test of the self-hosted bundle (tests/playwright, project selfhost): needs the images
-# ghcr.io/locksmith-hq/locksmith{,-keycloak}:<version> locally (the `image` workflow builds them as `smoke`).
 e2e-selfhost version="smoke":
-    bash scripts/bundle-smoke.sh --e2e {{version}}
+    just e2e selfhost {{version}}
 
-# Playwright test of the docs site (tests/playwright, project docs): builds apps/docs and serves it on :4322.
 e2e-docs *args:
-    cd tests/playwright && E2E_STACK=docs npx playwright test --project=docs {{args}}
+    just e2e docs "$@"
 
-# Upgrade test of the self-hosted bundle (tests/playwright, projects upgrade-before and upgrade-after): install the
-# published release <from>, upgrade it to the local images <to>, check its secret and invites, then refuse a downgrade.
 e2e-upgrade from to="smoke":
-    bash scripts/upgrade-smoke.sh --from {{from}} --to {{to}}
+    just e2e upgrade {{from}} {{to}}
 
 # M1 hub MCP sign-in: a scripted MCP client signs in on Keycloak (consent, PKCE, resource) and lists tools (needs `just up` and `just api`).
 mcp-e2e:

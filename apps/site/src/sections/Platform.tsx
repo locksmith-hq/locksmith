@@ -2,14 +2,15 @@ import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Avatar, AvatarFallback } from "@locksmith-hq/ui/avatar";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { PLATFORM } from "../content";
 
 // Made up for the pictures, like the other names in them.
 const MEMBERS = [
-  { name: "Dana Cohen", email: "dana@acme.example", role: "Owner" },
-  { name: "Omer Levi", email: "omer@acme.example", role: "Admin" },
-  { name: "Maya Katz", email: "maya@acme.example", role: "Member" },
+  { name: "Emily Carter", email: "emily@acme.example", role: "Owner" },
+  { name: "Jake Turner", email: "jake@acme.example", role: "Admin" },
+  { name: "Olivia Brooks", email: "olivia@acme.example", role: "Member" },
 ] as const;
 
 const initials = (name: string) =>
@@ -53,9 +54,9 @@ function Picture({ at }: { at: number }) {
       className="tier-trail"
       items={[
         {
-          title: "STRIPE_SECRET_KEY rotated to v5",
+          title: "STRIPE_SECRET_KEY updated to v5",
           when: "4 min ago",
-          children: "By Omer Levi, in payments-api / production",
+          children: "By Jake Turner, in payments-api / production",
         },
         {
           title: "GET /v1/charges relayed",
@@ -63,14 +64,19 @@ function Picture({ at }: { at: number }) {
           by: "agent",
           children: "Claude Code, with key stripe-live",
         },
-        { title: "Maya Katz joined as Member", when: "1 hour ago", tone: "live", children: "Invited by Dana Cohen" },
+        {
+          title: "Olivia Brooks joined as Member",
+          when: "1 hour ago",
+          tone: "live",
+          children: "Invited by Emily Carter",
+        },
       ]}
     />
   );
 }
 
-// Beyond agents: the secrets manager itself, for one developer, a team and an organization, side by side. Each
-// column says what it is, shows it, and lists what is built; a planned line says so.
+// Beyond agents: the secrets manager itself, as one stage that grows with a switch from one developer to a team
+// to an organization. Each size says what it is, lists what is built (a planned line says so), and shows it.
 export function Platform() {
   return (
     <section id="platform" aria-labelledby="platform-h">
@@ -78,25 +84,33 @@ export function Platform() {
         <div className="head">
           <h2 id="platform-h">{PLATFORM.title}</h2>
         </div>
-        <ul className="tiers">
+        <Tabs defaultValue="0" className="scale">
+          <TabsList className="scale-pick" aria-label="Workspace size">
+            {PLATFORM.tiers.map((t, i) => (
+              <TabsTrigger key={t.name} value={String(i)}>
+                {t.name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
           {PLATFORM.tiers.map((t, i) => (
-            <li key={t.name}>
-              <h3>{t.name}</h3>
-              <p className="tier-text">{t.text}</p>
-              <div className="panel tier-picture" data-ui inert>
+            <TabsContent key={t.name} value={String(i)} className="scale-stage">
+              <div className="scale-words">
+                <p className="scale-text">{t.text}</p>
+                <ul className="scale-items">
+                  {t.items.map((x) => (
+                    <li key={x.name} data-planned={("planned" in x && x.planned) || undefined}>
+                      {"planned" in x && x.planned ? <Pill>Planned</Pill> : <Check aria-hidden="true" />}
+                      <span>{x.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="panel scale-picture" data-ui inert>
                 <Picture at={i} />
               </div>
-              <ul className="tier-items">
-                {t.items.map((x) => (
-                  <li key={x.name} data-planned={("planned" in x && x.planned) || undefined}>
-                    {"planned" in x && x.planned ? <Pill>Planned</Pill> : <Check aria-hidden="true" />}
-                    <span>{x.name}</span>
-                  </li>
-                ))}
-              </ul>
-            </li>
+            </TabsContent>
           ))}
-        </ul>
+        </Tabs>
         <Button variant="outline" size="lg" asChild className="btn more">
           <a href="/products/">
             See every product

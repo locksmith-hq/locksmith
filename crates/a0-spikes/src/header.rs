@@ -199,7 +199,7 @@ fn seal_with_nonce(
     let header = Header::v1(key_id).encode();
     let ct = aes_gcm::Aes256Gcm::new(key.expose().into())
         .encrypt(
-            aes_gcm::Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: plaintext,
                 aad: aad(&header, binding).as_bytes(),

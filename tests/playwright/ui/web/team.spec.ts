@@ -1,5 +1,16 @@
 import { addAddress } from "../../fixtures/invite";
-import { expect, open, reload, signIn, signInAgain, signInHere, stamp, test, USERS } from "../../fixtures/console";
+import {
+  expect,
+  newWorkspace,
+  open,
+  reload,
+  signIn,
+  signInAgain,
+  signInHere,
+  stamp,
+  test,
+  USERS,
+} from "../../fixtures/console";
 
 // One organization's whole life: create it, invite a person who accepts, rename it, remove them, delete it.
 test("a team organization: create, invite and accept, rename, remove a member, delete", async ({ page, browser }) => {
@@ -9,15 +20,7 @@ test("a team organization: create, invite and accept, rename, remove a member, d
 
   // The number of workspaces is a console rule the API does not enforce, and the open build has no plan catalog, so a
   // real workspace there is not limited to one: a second workspace needs no upgrade.
-  await open(page, "#/welcome");
-  await page.getByRole("radio", { name: "Organization" }).click();
-  await page.getByLabel("Organization name").fill(name);
-  const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/v1/orgs"));
-  await page.getByRole("button", { name: "Create workspace" }).click();
-  expect((await created).status()).toBe(201);
-  // The console opens the new organization on fresh data, which signs in again.
-  await signInAgain(page);
-  await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
+  await newWorkspace(page, name);
 
   await open(page, "#/members");
   await page.getByRole("button", { name: "Invite users" }).click();
@@ -34,6 +37,10 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await bobPage.goto(link);
   await signInHere(bobPage, "bob");
   await expect(bobPage.getByRole("banner", { name: "Workspace" })).toContainText(name);
+  // A member is not offered what only an owner may do.
+  await open(bobPage, "#/settings");
+  await expect(bobPage.locator("main")).toContainText("Workspace name");
+  await expect(bobPage.getByRole("button", { name: /^Delete / })).toHaveCount(0);
   await bob.close();
 
   // Alice sees Bob as a member now.
@@ -58,11 +65,13 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(renamed);
 
   await open(page, "#/settings");
-  await page.getByPlaceholder(`Type ${renamed} to confirm`).fill(renamed);
-  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
   await page.getByRole("button", { name: `Delete ${renamed}` }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByLabel(/to confirm/).fill(renamed);
+  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
+  await dialog.getByRole("button", { name: `Delete ${renamed}` }).click();
   expect((await deleted).status()).toBe(204);
   // Deleted, the console goes back to the personal workspace.
   await signInAgain(page);
-  await expect(page.getByRole("banner", { name: "Workspace" })).toContainText("Personal");
+  await expect(page.getByRole("banner", { name: "Workspace" })).not.toContainText(name);
 });

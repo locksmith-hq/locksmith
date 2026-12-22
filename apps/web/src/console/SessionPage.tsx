@@ -19,7 +19,9 @@ import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentName, agentTitle } from "./agentName";
+import type { AuditFilter } from "@locksmith/control-plane-client";
 import type { Agent, Session } from "./data";
+import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
 import { isLive, refName, remote } from "./live";
 import {
@@ -27,13 +29,15 @@ import {
   ACTION_TYPES,
   actionFilterOf,
   extraOf,
+  filterSample,
   foldAttempts,
   resultOf,
+  sampleActions,
   titleOf,
   toneOf,
   type Action,
 } from "./session-actions";
-import { KIND, personOf } from "./Sessions";
+import { CREDENTIAL, KIND, capital, personOf } from "./Sessions";
 
 export interface SessionPageDb {
   sessions: Session[];
@@ -43,6 +47,12 @@ export interface SessionPageDb {
 
 /** The time of an action: hours, minutes and seconds today, with the date before that, in the zone the viewer chose. */
 const when = (ts: number) => shortWhen(ts, { seconds: true });
+
+/** The ledger reference of a sample session's secret, found by its name in the session's project and environment. */
+const secretRef = (s: Session) => (name: string) => {
+  const found = seed.secrets.find((x) => x.name === name && x.project === s.project && x.env === s.env);
+  return found ? `secret:${found.id}` : undefined;
+};
 
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
@@ -99,8 +109,11 @@ function item(a: Action, session: string) {
   };
 }
 
+/** One page of a session's actions for a filter, from the API or, on sample data, made up from the session. */
+type LoadActions = (filter: AuditFilter, cursor: string | null) => Promise<{ actions: Action[]; next: string | null }>;
+
 /** The actions, filtered by type and result on the server, newest first, page by page. */
-function Actions({ id }: { id: string }) {
+function Actions({ id, load }: { id: string; load: LoadActions }) {
   const [f, setF] = useState<FilterValue>({});
   const filter = actionFilterOf(f["type"] ?? [], f["result"] ?? []);
   const key = JSON.stringify(filter);
@@ -110,8 +123,7 @@ function Actions({ id }: { id: string }) {
   useEffect(() => {
     const n = ++asked.current;
     setBusy(true);
-    remote
-      .sessionActions(id, filter, null)
+    load(filter, null)
       .then(
         (page) => n === asked.current && setRows({ key, ...page }),
         (e: unknown) => warn(e instanceof Error ? e.message : String(e)),
@@ -124,8 +136,7 @@ function Actions({ id }: { id: string }) {
     if (!rows?.next) return;
     const at = rows;
     setBusy(true);
-    remote
-      .sessionActions(id, filter, at.next)
+    load(filter, at.next)
       .then(
         (page) =>
           setRows((r) => (r === at ? { key: at.key, actions: [...at.actions, ...page.actions], next: page.next } : r)),
@@ -213,30 +224,41 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
 
   const agent = db.agents.find((a) => a.name === s.agent);
   const p = agent?.profile;
-  const type = p?.type ?? (agent?.icon === "s_claude" ? "person" : "service");
+  const type = p?.type ?? (agent?.icon === "s_claude" ? "person" : "agent_identity");
   const isLiveSession = s.state === "active";
-  const uses = s.project ? `${s.secrets.join(", ")} in ${s.project} / ${s.env}` : (KIND[s.kind ?? ""] ?? s.kind ?? "");
+  const secretNames = s.secrets.filter((n) => n !== "Agent MCP");
+  const uses = s.project ? `${secretNames.join(", ")} in ${s.project} / ${s.env}` : secretNames.join(", ");
+  const kinds = s.kinds ?? (s.kind ? [s.kind] : []);
   const facts: { label: string; value: ReactNode }[] = [];
   const add = (label: string, value: ReactNode) => {
     if (value !== null && value !== undefined && value !== "") facts.push({ label, value });
   };
-  add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Service agent");
+  add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Agent identity");
   add(
     "Use",
-    s.kind ? (
-      <span className="inline-flex items-center gap-1.5">
-        <KindIcon kind={s.kind} className="size-3.5 text-muted-foreground" />
-        {KIND[s.kind] ?? s.kind}
+    kinds.length ? (
+      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+        {kinds.map((k) => (
+          <span key={k} className="inline-flex items-center gap-1.5">
+            <KindIcon kind={k} className="size-3.5 text-muted-foreground" />
+            {KIND[k] ?? k}
+          </span>
+        ))}
       </span>
     ) : null,
   );
-  add("Secret", s.project ? uses : null);
+  add("Authentication", s.credential ? (CREDENTIAL[s.credential] ?? s.credential) : null);
+  add(secretNames.length > 1 ? "Secrets" : "Secret", secretNames.length ? uses : null);
   add("Started", `${when(s.started)}, ${ago(s.started)}`);
   add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
   add(
-    isLiveSession ? "Token expires" : "Ended",
-    isLiveSession ? when(s.expires) : `${s.state} ${when(s.endedAt ?? s.expires)}`,
+    isLiveSession ? "Token expires" : s.state === "blocked" ? "Agent" : "Ended",
+    isLiveSession
+      ? when(s.expires)
+      : s.state === "blocked"
+        ? "Blocked for now: refused until the block ends"
+        : `${capital(s.state)} ${when(s.endedAt ?? s.expires)}`,
   );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
@@ -245,11 +267,8 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   return (
     <section>
       <Crumbs trail={trail} />
-      <Head
-        title={`Session of ${agentTitle(s.agent, agent)}`}
-        sub="What this agent did through Locksmith in this session: each call, the secret it used and how it ended. Values, request bodies, paths and tokens are never recorded."
-      >
-        {isLiveSession && (
+      <Head title={`Session of ${agentTitle(s.agent, agent)}`}>
+        {seed.isOpen(s) && (
           <Button
             variant="outline"
             className="text-(--destructive-text)"
@@ -308,11 +327,17 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
             <h2>Actions</h2>
           </SectionHead>
           {live ? (
-            <Actions id={s.id} />
+            <Actions id={s.id} load={(f, cursor) => remote.sessionActions(s.id, f, cursor)} />
           ) : (
-            <EmptyState kind="first-use" size="compact" title="Sample session">
-              Connected to a workspace, every call the agent makes in a session is listed here.
-            </EmptyState>
+            <>
+              <Actions
+                id={s.id}
+                load={(f) => Promise.resolve({ actions: filterSample(sampleActions(s, secretRef(s)), f), next: null })}
+              />
+              <p className="m-0 mt-3 text-xs text-muted-foreground">
+                Sample calls. Connected to a workspace, every call the agent makes in a session is listed here.
+              </p>
+            </>
           )}
         </div>
       </div>

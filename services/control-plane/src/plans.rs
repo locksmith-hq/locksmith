@@ -68,6 +68,12 @@ pub struct Limits {
     pub kms_keys: Option<i64>,
     #[schema(required = true)]
     pub kms_operations_per_month: Option<i64>,
+    /// Single sign-on connections (counted by the paid build, which has them).
+    #[schema(required = true)]
+    pub sso_connections: Option<i64>,
+    /// How far back a project can be restored, in days (point-in-time recovery, paid build).
+    #[schema(required = true)]
+    pub restore_days: Option<i64>,
 }
 
 impl Limits {
@@ -83,6 +89,8 @@ impl Limits {
             Limit::Decoys => self.decoys,
             Limit::KmsKeys => self.kms_keys,
             Limit::KmsOperationsPerMonth => self.kms_operations_per_month,
+            Limit::SsoConnections => self.sso_connections,
+            Limit::RestoreDays => self.restore_days,
         }
     }
 
@@ -98,6 +106,28 @@ impl Limits {
             Limit::Decoys => &mut self.decoys,
             Limit::KmsKeys => &mut self.kms_keys,
             Limit::KmsOperationsPerMonth => &mut self.kms_operations_per_month,
+            Limit::SsoConnections => &mut self.sso_connections,
+            Limit::RestoreDays => &mut self.restore_days,
+        }
+    }
+
+    /// A workspace's own limits (`org_plans.limits`, an Enterprise contract's quota) over its plan's: a key it names
+    /// replaces the plan's value, `null` making it unlimited; a key it leaves out keeps the plan's. Anything that is not
+    /// a non-negative whole number or `null` is ignored.
+    pub fn apply_overrides(&mut self, text: &str) {
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {
+            return;
+        };
+        for limit in Limit::ALL {
+            match map.get(limit.key()) {
+                Some(serde_json::Value::Null) => *self.slot(limit) = None,
+                Some(v) => {
+                    if let Some(n) = v.as_i64().filter(|n| *n >= 0) {
+                        *self.slot(limit) = Some(n);
+                    }
+                }
+                None => {}
+            }
         }
     }
 
@@ -187,12 +217,22 @@ impl Counted {
     }
 }
 
+/// The user limit of a workspace with `seats` bought on a plan whose user limit is `plan`: the seats, never more than
+/// the plan allows (Team is sold per seat up to its user limit); the plan's limit when no seats are set.
+pub fn seat_limit(seats: Option<i32>, plan: Option<i64>) -> Option<i64> {
+    match (seats.map(i64::from), plan) {
+        (Some(s), Some(cap)) => Some(s.min(cap)),
+        (Some(s), None) => Some(s),
+        (None, cap) => cap,
+    }
+}
+
 /// The plan of the workspace `org_id`, which `c` must be bound to.
 pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, ApiError> {
     // The workspace's own plan while it runs, else Free.
     let row = sql::query(
         "SELECT p.id, p.name, p.rank::int4 AS rank, p.features, p.limits::text AS limits, \
-                op.seats, op.source, op.ends_at \
+                op.seats, op.source, op.ends_at, coalesce(op.limits, '{}'::jsonb)::text AS own_limits \
          FROM plans p \
          LEFT JOIN org_plans op ON op.plan_id = p.id AND op.org_id = $1 \
               AND (op.ends_at IS NULL OR op.ends_at > now()) \
@@ -213,10 +253,10 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
     };
     let seats: Option<i32> = row.try_get("seats")?;
     let mut limits = Limits::from_json(&row.try_get::<String, _>("limits")?);
-    // A plan sold per seat: the seats bought are the user limit.
-    if let Some(seats) = seats {
-        limits.users = Some(i64::from(seats));
-    }
+    // The workspace's own limits (an Enterprise contract's quota) over the plan's.
+    limits.apply_overrides(&row.try_get::<String, _>("own_limits")?);
+    // A plan sold per seat: the seats bought are the user limit, up to what the plan allows.
+    limits.users = seat_limit(seats, limits.users);
     let features: Vec<String> = row.try_get("features")?;
     Ok(Entitlements {
         plan: Plan {
@@ -342,6 +382,11 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::Decoys => ("decoy secret", "decoy secrets"),
         Limit::KmsKeys => ("key", "keys"),
         Limit::KmsOperationsPerMonth => ("key operation a month", "key operations a month"),
+        Limit::SsoConnections => ("single sign-on connection", "single sign-on connections"),
+        Limit::RestoreDays => (
+            "day of project history to restore",
+            "days of project history to restore",
+        ),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the
@@ -383,6 +428,27 @@ pub async fn room(c: &mut PgConnection, org_id: Uuid, what: Counted) -> Result<(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn seats_are_the_user_limit_up_to_the_plans() {
+        use super::seat_limit;
+        assert_eq!(seat_limit(Some(5), Some(10)), Some(5));
+        assert_eq!(seat_limit(Some(15), Some(10)), Some(10));
+        assert_eq!(seat_limit(Some(200), None), Some(200));
+        assert_eq!(seat_limit(None, Some(3)), Some(3));
+        assert_eq!(seat_limit(None, None), None);
+    }
+
+    #[test]
+    fn a_workspaces_own_limits_replace_the_plans_named_keys_only() {
+        use super::Limits;
+        let mut l = Limits::from_json(r#"{"users": 10, "projects": 5, "audit_days": 90}"#);
+        l.apply_overrides(r#"{"users": 250, "projects": null, "agents": -1, "audit_days": "x"}"#);
+        assert_eq!(l.users, Some(250));
+        assert_eq!(l.projects, None);
+        assert_eq!(l.agents, None);
+        assert_eq!(l.audit_days, Some(90));
+    }
+
     use super::*;
 
     #[test]

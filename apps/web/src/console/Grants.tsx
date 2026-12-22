@@ -5,7 +5,7 @@
 import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, FolderOpen, KeyRound, Layers, Search, ShieldCheck, User, X } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
@@ -41,18 +41,10 @@ import { Item, ItemActions } from "@locksmith-hq/ui/item";
 import { Label } from "@locksmith-hq/ui/label";
 import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
-import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Dropdown, Option } from "../Dropdown";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import {
   agentScopeGrants,
   members,
@@ -183,7 +175,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             g,
             agent,
             person: personOf(agent),
-            type: agent?.profile?.type === "person" ? AGENT_TYPE.person : "Service",
+            type: agent?.profile?.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity,
             expiry: expiryOf(g.expires),
             access: g.mode === "delegate" ? "Delegated credentials" : "Relay",
           };
@@ -256,7 +248,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
       id: r.id,
       agent: (
         <a href={agentHref(r.g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo logo={agentLogoOf(r.agent)} name={r.g.agent} type={p?.type ?? "service"} size={28} />
+          <AgentLogo logo={agentLogoOf(r.agent)} name={r.g.agent} type={p?.type ?? "agent_identity"} size={28} />
           <span className="grid min-w-0 gap-0.5">
             <span className="truncate font-semibold" title={r.g.agent}>
               {label.name}
@@ -293,15 +285,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
           </span>
         );
       })(),
-      // A person's agent holds what its person may use now (GP-2); a service agent holds what it was given.
-      access: (
-        <span className="grid justify-items-start gap-0.5">
-          <Badge variant="secondary">{r.access}</Badge>
-          <span className="small text-muted-foreground">
-            {r.agent?.profile?.type === "person" ? "Through its user's access" : "Given to this agent"}
-          </span>
-        </span>
-      ),
+      access: <Badge variant="secondary">{r.access}</Badge>,
       given: <span className="text-muted-foreground">{r.g.given ? ago(r.g.given) : "Unknown"}</span>,
       expires: (
         <span
@@ -341,16 +325,13 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
 
   return (
     <section>
-      <Head
-        title="Grants"
-        sub="Who may use which secret: users and their agents, and service agents. A grant never hands anyone the value."
-      >
+      <Head title="Grants">
         <Button type="button" onClick={() => setGiving(true)}>
           <Icon name="plus" />
           Give access
         </Button>
       </Head>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="mb-4">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
         <TabsList variant="line" aria-label="Grants">
           <TabsTrigger value="agents">
             Agents{" "}
@@ -360,154 +341,156 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             Users <span className="n">{people.length}</span>
           </TabsTrigger>
         </TabsList>
-      </Tabs>
-      {tab === "people" ? (
-        <PeopleGrants
-          rows={project ? people.filter((g) => g.project === project) : people}
-          setRows={setPeople}
-          db={db}
-          place={place}
-          onGive={() => setGiving(true)}
-        />
-      ) : (
-        <>
-          {db.paused && (
-            <Alert className="mb-4">
-              <AlertDescription>
-                Agents are paused. Grants stay in place, but no agent can use them until you resume.{" "}
-                <a href="#/access/settings">Open settings</a>
-              </AlertDescription>
-            </Alert>
-          )}
-          <FilterBar
-            collapsed
-            className="mb-4"
-            defaultValue={start}
-            onChange={(v) => {
-              setFilters(v);
-              setPicked([]);
-            }}
-            filters={[
-              { key: "person", label: "User", options: options((r) => r.person) },
-              { key: "agent", label: "Agent", options: options((r) => r.g.agent) },
-              { key: "type", label: "Agent type", options: [AGENT_TYPE.person, "Service"] },
-              ...(project ? [] : [{ key: "project", label: "Project", options: options((r) => r.s.project) }]),
-              { key: "env", label: "Environment", options: options((r) => r.s.env) },
-              { key: "secret", label: "Secret", options: options((r) => r.s.name) },
-              {
-                key: "expiry",
-                label: "Expiry",
-                options: ["No expiry", "Ends within a day", "Has an end date", "Expired"],
-              },
-              { key: "access", label: "Access", options: ["Relay", "Delegated credentials"] },
-            ]}
-          >
-            <InputGroup className="h-8 w-full sm:w-64">
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                aria-label="Search grants"
-                placeholder="Agent, user, secret or project"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
+        <TabsContent value={tab} className="mt-4">
+          {tab === "people" ? (
+            <PeopleGrants
+              rows={project ? people.filter((g) => g.project === project) : people}
+              setRows={setPeople}
+              db={db}
+              place={place}
+              onGive={() => setGiving(true)}
+            />
+          ) : (
+            <>
+              {db.paused && (
+                <Alert className="mb-4">
+                  <AlertDescription>
+                    Agents are paused. Grants stay in place, but no agent can use them until you resume.{" "}
+                    <a href="#/access/settings">Open settings</a>
+                  </AlertDescription>
+                </Alert>
+              )}
+              <FilterBar
+                collapsed
+                className="mb-4"
+                defaultValue={start}
+                onChange={(v) => {
+                  setFilters(v);
                   setPicked([]);
                 }}
-              />
-            </InputGroup>
-          </FilterBar>
-          <ActionBar count={ticked.length} noun="grants" onClear={() => setPicked([])} className="mb-3">
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              onClick={() => {
-                setPick(DEFAULT_EXPIRY);
-                setChanging(ticked);
-              }}
-            >
-              Change expiry
-            </Button>
-            <Button variant="destructive" size="sm" type="button" onClick={() => setRevoking(ticked)}>
-              Revoke
-            </Button>
-          </ActionBar>
-          <ScopeGrants
-            rows={project ? scopes.filter((g) => g.project === project) : scopes}
-            setRows={setScopes}
-            db={db}
-          />
-          {all.length === 0 && scopes.length > 0 ? null : all.length === 0 ? (
-            <EmptyState
-              kind="first-use"
-              title="No agent has a grant yet"
-              action={
-                db.agents.length > 0 && (
-                  <Button type="button" onClick={() => setGiving(true)}>
-                    Give access
-                  </Button>
-                )
-              }
-            >
-              A user's agent can use what its user may use, through the user's projects. Give a service agent access to
-              the secrets it needs here.
-            </EmptyState>
-          ) : (
-            <div className="table-wrap">
-              <DataTable
-                selectable
-                selected={picked}
-                onSelectionChange={setPicked}
-                rowLabel={(row) => {
-                  const r = rowOf(row);
-                  return r ? `${agentLabel(r.g.agent).name} on ${where(r)}` : row.id;
-                }}
-                defaultSort={{ key: "expires", dir: "asc" }}
-                columns={[
-                  { key: "agent", label: "Agent", sortable: true, sortBy: (row) => rowOf(row)?.g.agent },
+                filters={[
+                  { key: "person", label: "User", options: options((r) => r.person) },
+                  { key: "agent", label: "Agent", options: options((r) => r.g.agent) },
+                  { key: "type", label: "Agent type", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
+                  ...(project ? [] : [{ key: "project", label: "Project", options: options((r) => r.s.project) }]),
+                  { key: "env", label: "Environment", options: options((r) => r.s.env) },
+                  { key: "secret", label: "Secret", options: options((r) => r.s.name) },
                   {
-                    key: "secret",
-                    label: "Secret",
-                    sortable: true,
-                    sortBy: (row) => {
-                      const r = rowOf(row);
-                      return r && `${r.s.project}/${r.s.env}/${r.s.name}`;
-                    },
+                    key: "expiry",
+                    label: "Expiry",
+                    options: ["No expiry", "Ends within a day", "Has an end date", "Expired"],
                   },
-                  { key: "host", label: "Sent to" },
-                  { key: "access", label: "How" },
-                  // Older grants carry no date: with none dated, a column of "Unknown" says nothing.
-                  ...(anyGiven
-                    ? [
-                        {
-                          key: "given",
-                          label: "Given",
-                          sortable: true,
-                          sortBy: (row: DataTableRow) => rowOf(row)?.g.given ?? 0,
-                        },
-                      ]
-                    : []),
-                  {
-                    key: "expires",
-                    label: "Expires",
-                    sortable: true,
-                    sortBy: (row) => rowOf(row)?.g.expires ?? Number.MAX_SAFE_INTEGER,
-                  },
-                  { key: "actions", label: "", num: true },
+                  { key: "access", label: "Access", options: ["Relay", "Delegated credentials"] },
                 ]}
-                rows={rows}
-                empty={
-                  <EmptyState kind="no-results" size="compact" title="No grant matches">
-                    Clear the filters or the search to see every grant.
-                  </EmptyState>
-                }
+              >
+                <InputGroup className="h-8 w-full sm:w-64">
+                  <InputGroupAddon>
+                    <Search />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    type="search"
+                    aria-label="Search grants"
+                    placeholder="Agent, user, secret or project"
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setPicked([]);
+                    }}
+                  />
+                </InputGroup>
+              </FilterBar>
+              <ActionBar count={ticked.length} noun="grants" onClear={() => setPicked([])} className="mb-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    setPick(DEFAULT_EXPIRY);
+                    setChanging(ticked);
+                  }}
+                >
+                  Change expiry
+                </Button>
+                <Button variant="destructive" size="sm" type="button" onClick={() => setRevoking(ticked)}>
+                  Revoke
+                </Button>
+              </ActionBar>
+              <ScopeGrants
+                rows={project ? scopes.filter((g) => g.project === project) : scopes}
+                setRows={setScopes}
+                db={db}
               />
-            </div>
+              {all.length === 0 && scopes.length > 0 ? null : all.length === 0 ? (
+                <EmptyState
+                  kind="first-use"
+                  title="No agent has a grant yet"
+                  action={
+                    db.agents.length > 0 && (
+                      <Button type="button" onClick={() => setGiving(true)}>
+                        Give access
+                      </Button>
+                    )
+                  }
+                >
+                  A user's agent can use what its user may use, through the user's projects. Give an agent identity
+                  access to the secrets it needs here.
+                </EmptyState>
+              ) : (
+                <div className="table-wrap">
+                  <DataTable
+                    selectable
+                    selected={picked}
+                    onSelectionChange={setPicked}
+                    rowLabel={(row) => {
+                      const r = rowOf(row);
+                      return r ? `${agentLabel(r.g.agent).name} on ${where(r)}` : row.id;
+                    }}
+                    defaultSort={{ key: "expires", dir: "asc" }}
+                    columns={[
+                      { key: "agent", label: "Agent", sortable: true, sortBy: (row) => rowOf(row)?.g.agent },
+                      {
+                        key: "secret",
+                        label: "Secret",
+                        sortable: true,
+                        sortBy: (row) => {
+                          const r = rowOf(row);
+                          return r && `${r.s.project}/${r.s.env}/${r.s.name}`;
+                        },
+                      },
+                      { key: "host", label: "Sent to" },
+                      { key: "access", label: "How" },
+                      // Older grants carry no date: with none dated, a column of "Unknown" says nothing.
+                      ...(anyGiven
+                        ? [
+                            {
+                              key: "given",
+                              label: "Given",
+                              sortable: true,
+                              sortBy: (row: DataTableRow) => rowOf(row)?.g.given ?? 0,
+                            },
+                          ]
+                        : []),
+                      {
+                        key: "expires",
+                        label: "Expires",
+                        sortable: true,
+                        sortBy: (row) => rowOf(row)?.g.expires ?? Number.MAX_SAFE_INTEGER,
+                      },
+                      { key: "actions", label: "", num: true },
+                    ]}
+                    rows={rows}
+                    empty={
+                      <EmptyState kind="no-results" size="compact" title="No grant matches">
+                        Clear the filters or the search to see every grant.
+                      </EmptyState>
+                    }
+                  />
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         danger
@@ -593,7 +576,18 @@ function ChangeExpiry({
               .finally(() => setBusy(false));
           }}
         >
-          <DialogHeader>
+          <DialogHeader
+            icon={
+              one && (
+                <AgentLogo
+                  logo={agentLogoOf(one.agent)}
+                  name={one.g.agent}
+                  type={one.agent?.profile?.type ?? "agent_identity"}
+                />
+              )
+            }
+            iconTone="plain"
+          >
             <DialogTitle>
               {one
                 ? `Change expiry of ${agentLabel(one.g.agent).name} on ${one.s.name}`
@@ -659,7 +653,7 @@ function ScopeGrants({
       id: g.id,
       agent: (
         <a href={agentHref(g.agent)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline">
-          <AgentLogo logo={agentLogoOf(agent)} name={g.agent} type={p?.type ?? "service"} size={28} />
+          <AgentLogo logo={agentLogoOf(agent)} name={g.agent} type={p?.type ?? "agent_identity"} size={28} />
           <span className="truncate font-semibold" title={g.agent}>
             {agentLabel(g.agent).name}
           </span>
@@ -936,7 +930,17 @@ function PeopleGrants({
               );
             }}
           >
-            <DialogHeader>
+            <DialogHeader
+              icon={
+                renewing && (
+                  <PictureAvatar
+                    name={personName(renewing.who)}
+                    src={members.find((m) => m.email === renewing.who)?.avatar}
+                  />
+                )
+              }
+              iconTone="plain"
+            >
               <DialogTitle>{renewing ? `Renew ${personName(renewing.who)}'s access` : "Renew"}</DialogTitle>
               <DialogDescription>
                 {renewing && `${targetOf(renewing, db.secrets)}. The new end is counted from now.`}
@@ -986,7 +990,7 @@ function RecipientRow({ r }: { r: Recipient }) {
       {r.kind === "user" ? (
         <PictureAvatar name={r.title} src={r.avatar} />
       ) : (
-        <AgentLogo logo={agentLogoOf(r.agent)} name={r.id} type={p?.type ?? "service"} size={32} />
+        <AgentLogo logo={agentLogoOf(r.agent)} name={r.id} type={p?.type ?? "agent_identity"} size={32} />
       )}
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="truncate font-semibold text-foreground">{r.title}</span>
@@ -1035,7 +1039,7 @@ export function Picked({
 }
 
 /** What a grant can cover: one key, every secret of one environment, or every secret of a whole project. */
-interface Target {
+export interface Target {
   /** `key:<secret id>`, `env:<project>/<env>` or `project:<project>`. */
   value: string;
   project: string;
@@ -1115,7 +1119,7 @@ export const everyWord = (value: string, search: string, keywords?: string[]) =>
 };
 
 /** How long what is given lasts. A user's access defaults to until removed, an agent's to 7 days. */
-const LASTS: [label: string, secs: number | null][] = [
+export const LASTS: [label: string, secs: number | null][] = [
   ["1 hour", HOUR],
   ["1 day", DAY],
   ["7 days", 7 * DAY],
@@ -1123,7 +1127,7 @@ const LASTS: [label: string, secs: number | null][] = [
   ["90 days", 90 * DAY],
   ["Until removed", null],
 ];
-const LASTS_AGENT = 2;
+export const LASTS_AGENT = 2;
 const LASTS_USER = 5;
 
 /** "Lea Park", "Lea Park and Sam Ito", "3 users". */
@@ -1173,24 +1177,44 @@ function summary(
   };
 }
 
+/** Adds what Give access gave to the console's copy of the grants, which the Grants page opens with. */
+export function keepGiven(given: { people: PersonGrant[]; scopes: AgentScopeGrant[] }) {
+  const keep = <T extends { id: string }>(rows: T[], more: T[]) => {
+    const ids = new Set(more.map((g) => g.id));
+    rows.splice(0, rows.length, ...rows.filter((r) => !ids.has(r.id)), ...more);
+  };
+  keep(personGrants, given.people);
+  keep(agentScopeGrants, given.scopes);
+}
+
 /**
  * Give access to any mix of users and agents, on any mix of keys, whole environments and whole projects, in one
  * call (PK-1). A whole environment or project includes secrets added later. A user's agents follow the user; an agent
- * here is a service agent (whose grants are all it can use).
+ * here is an agent identity (whose grants are all it can use).
  */
-function GiveAccess({
+export function GiveAccess({
   open,
   onClose,
   db,
   start,
+  first = [],
   onGiven,
 }: {
   open: boolean;
   onClose: () => void;
   db: GrantsDb;
   start: "person" | "agent";
+  /** What is chosen when it opens, such as `key:<secret id>`. Read once. */
+  first?: string[];
   onGiven: (given: { people: PersonGrant[]; scopes: AgentScopeGrant[] }) => void;
 }) {
+  // Not `autoFocus`: a second search list on the page takes the focus for itself as it draws its first row.
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => search.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
   const services = db.agents.filter((a) => a.profile?.type !== "person");
   const recipients: Recipient[] = [
     ...members
@@ -1211,7 +1235,7 @@ function GiveAccess({
       sub:
         a.profile?.type === "person"
           ? `${AGENT_TYPE.person}${a.profile.person?.email ? ` · ${a.profile.person.email}` : ""}`
-          : `Service agent${a.description ? ` · ${a.description}` : ""}`,
+          : `Agent identity${a.description ? ` · ${a.description}` : ""}`,
       agent: a,
     })),
   ];
@@ -1219,7 +1243,7 @@ function GiveAccess({
   const [picked, setShow] = useState<"all" | "user" | "agent" | null>(null);
   const show = picked ?? (start === "person" ? "user" : "all");
   const [who, setWho] = useState<string[]>([]);
-  const [what, setWhat] = useState<string[]>([]);
+  const [what, setWhat] = useState<string[]>(first);
   const [canWrite, setCanWrite] = useState(false);
   const [expiry, setExpiry] = useState<number | null>(null);
   const [reason, setReason] = useState("");
@@ -1350,248 +1374,247 @@ function GiveAccess({
       )
     );
   };
+  if (!open) return null;
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && close()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={give}>
-          <SheetHeader>
-            <SheetTitle>Give access</SheetTitle>
-            <SheetDescription>
-              Pick users and agents, then the keys, environments or projects they get. Nobody is handed a value: users
-              see the key, and agents use it through the gateway.
-            </SheetDescription>
-            <DocsLink topic="grants" />
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
-            <Field>
-              <div className="flex items-center justify-between gap-3">
-                <FieldLabel id="give-who">Who{chosen.length > 0 && ` (${chosen.length})`}</FieldLabel>
-                <ToggleGroup
-                  type="single"
-                  value={show}
-                  onValueChange={(v) => v && setShow(v as typeof show)}
-                  aria-label="Show"
-                  size="sm"
-                >
-                  <ToggleGroupItem value="all">All</ToggleGroupItem>
-                  <ToggleGroupItem value="user">Users</ToggleGroupItem>
-                  <ToggleGroupItem value="agent">Agents</ToggleGroupItem>
-                </ToggleGroup>
+    <Modal onClose={close} wide>
+      <form className="contents" onSubmit={give}>
+        <ModalHeader>
+          <ModalTitle>Give access</ModalTitle>
+          <ModalDescription>
+            Pick users and agents, then the keys, environments or projects they get. Nobody is handed a value: users see
+            the key, and agents use it through the gateway.
+          </ModalDescription>
+          <DocsLink topic="grants" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
+          <Field>
+            <div className="flex items-center justify-between gap-3">
+              <FieldLabel id="give-who">Who{chosen.length > 0 && ` (${chosen.length})`}</FieldLabel>
+              <ToggleGroup
+                type="single"
+                value={show}
+                onValueChange={(v) => v && setShow(v as typeof show)}
+                aria-label="Show"
+                size="sm"
+              >
+                <ToggleGroupItem value="all">All</ToggleGroupItem>
+                <ToggleGroupItem value="user">Users</ToggleGroupItem>
+                <ToggleGroupItem value="agent">Agents</ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+            {chosen.length > 0 && (
+              <div className="grid gap-1.5" aria-label="Chosen users and agents" role="list">
+                {chosen.map((r) => (
+                  <div role="listitem" key={r.value}>
+                    <Picked label={`Remove ${r.title}`} onRemove={() => toggle(setWho, r.value)}>
+                      <RecipientRow r={r} />
+                    </Picked>
+                  </div>
+                ))}
               </div>
-              {chosen.length > 0 && (
-                <div className="grid gap-1.5" aria-label="Chosen users and agents" role="list">
-                  {chosen.map((r) => (
-                    <div role="listitem" key={r.value}>
-                      <Picked label={`Remove ${r.title}`} onRemove={() => toggle(setWho, r.value)}>
+            )}
+            <Command
+              label="Search users and agents"
+              filter={everyWord}
+              className="h-auto rounded-md border shadow-none"
+            >
+              <CommandInput ref={search} placeholder="Search users and agents" />
+              <CommandList className="max-h-64">
+                <CommandEmpty>No user or agent matches.</CommandEmpty>
+                {userRows.length > 0 && (
+                  <CommandGroup heading="Users">
+                    {userRows.map((r) => (
+                      <CommandItem
+                        key={r.value}
+                        value={r.value}
+                        keywords={[r.title, r.sub, "user"]}
+                        onSelect={() => toggle(setWho, r.value)}
+                        className="gap-3"
+                      >
                         <RecipientRow r={r} />
-                      </Picked>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <Command
-                label="Search users and agents"
-                filter={everyWord}
-                className="h-auto rounded-md border shadow-none"
-              >
-                <CommandInput autoFocus placeholder="Search users and agents" />
-                <CommandList className="max-h-64">
-                  <CommandEmpty>No user or agent matches.</CommandEmpty>
-                  {userRows.length > 0 && (
-                    <CommandGroup heading="Users">
-                      {userRows.map((r) => (
-                        <CommandItem
-                          key={r.value}
-                          value={r.value}
-                          keywords={[r.title, r.sub, "user"]}
-                          onSelect={() => toggle(setWho, r.value)}
-                          className="gap-3"
-                        >
-                          <RecipientRow r={r} />
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  )}
-                  {agentRows.length > 0 && (
-                    <CommandGroup heading="Agents">
-                      {agentRows.map((r) => (
-                        <CommandItem
-                          key={r.value}
-                          value={r.value}
-                          keywords={[r.title, r.sub, "agent"]}
-                          onSelect={() => toggle(setWho, r.value)}
-                          className="gap-3"
-                        >
-                          <RecipientRow r={r} />
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  )}
-                </CommandList>
-              </Command>
-            </Field>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                )}
+                {agentRows.length > 0 && (
+                  <CommandGroup heading="Agents">
+                    {agentRows.map((r) => (
+                      <CommandItem
+                        key={r.value}
+                        value={r.value}
+                        keywords={[r.title, r.sub, "agent"]}
+                        onSelect={() => toggle(setWho, r.value)}
+                        className="gap-3"
+                      >
+                        <RecipientRow r={r} />
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                )}
+              </CommandList>
+            </Command>
+          </Field>
 
-            <Field>
-              <FieldLabel id="give-what">Access to{targets.length > 0 && ` (${targets.length})`}</FieldLabel>
-              {targets.length > 0 && (
-                <div className="grid gap-1.5" aria-label="Chosen keys, environments and projects" role="list">
-                  {targets.map((t) => (
-                    <div role="listitem" key={t.value}>
-                      <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
-                        <TargetRow t={t} />
-                      </Picked>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <Command
-                label="Search keys, environments and projects"
-                filter={everyWord}
-                className="h-auto rounded-md border shadow-none"
+          <Field>
+            <FieldLabel id="give-what">Access to{targets.length > 0 && ` (${targets.length})`}</FieldLabel>
+            {targets.length > 0 && (
+              <div className="grid gap-1.5" aria-label="Chosen keys, environments and projects" role="list">
+                {targets.map((t) => (
+                  <div role="listitem" key={t.value}>
+                    <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
+                      <TargetRow t={t} />
+                    </Picked>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Command
+              label="Search keys, environments and projects"
+              filter={everyWord}
+              className="h-auto rounded-md border shadow-none"
+            >
+              <CommandInput placeholder="Search keys, environments and projects" />
+              <CommandList className="max-h-64">
+                <CommandEmpty>Nothing matches.</CommandEmpty>
+                {projects.some((p) => free(`project:${p.id}`)) && (
+                  <CommandGroup heading="Whole projects">
+                    {projects
+                      .filter((p) => free(`project:${p.id}`))
+                      .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
+                  </CommandGroup>
+                )}
+                {envs.some((e) => free(`env:${e}`)) && (
+                  <CommandGroup heading="Whole environments">
+                    {envs
+                      .filter((e) => free(`env:${e}`))
+                      .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
+                  </CommandGroup>
+                )}
+                {keys.some((s) => free(`key:${s.id}`)) && (
+                  <CommandGroup heading="Keys">
+                    {keys
+                      .filter((s) => free(`key:${s.id}`))
+                      .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
+                  </CommandGroup>
+                )}
+              </CommandList>
+            </Command>
+            {targets.some((t) => !t.secret) && (
+              <FieldDescription>
+                Whole environments and projects stay current: secrets added later are included, and for a project, new
+                environments too.
+              </FieldDescription>
+            )}
+          </Field>
+
+          {users.length > 0 && targets.length > 0 && (
+            <FieldSet>
+              <FieldLegend variant="label">Users can</FieldLegend>
+              <RadioGroup
+                value={canWrite ? "write" : "use"}
+                onValueChange={(v) => setCanWrite(v === "write")}
+                aria-label="Users can"
+                className="grid-cols-2"
               >
-                <CommandInput placeholder="Search keys, environments and projects" />
-                <CommandList className="max-h-64">
-                  <CommandEmpty>Nothing matches.</CommandEmpty>
-                  {projects.some((p) => free(`project:${p.id}`)) && (
-                    <CommandGroup heading="Whole projects">
-                      {projects
-                        .filter((p) => free(`project:${p.id}`))
-                        .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
-                    </CommandGroup>
-                  )}
-                  {envs.some((e) => free(`env:${e}`)) && (
-                    <CommandGroup heading="Whole environments">
-                      {envs
-                        .filter((e) => free(`env:${e}`))
-                        .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
-                    </CommandGroup>
-                  )}
-                  {keys.some((s) => free(`key:${s.id}`)) && (
-                    <CommandGroup heading="Keys">
-                      {keys
-                        .filter((s) => free(`key:${s.id}`))
-                        .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
-                    </CommandGroup>
-                  )}
-                </CommandList>
-              </Command>
-              {targets.some((t) => !t.secret) && (
+                {(
+                  [
+                    ["use", "Use", "See the key; their agents use it."],
+                    ["write", "Use and change", "Also save new versions."],
+                  ] as const
+                ).map(([v, t, d]) => (
+                  <FieldLabel key={v} htmlFor={`give-can-${v}`}>
+                    <Field orientation="horizontal">
+                      <FieldContent>
+                        <FieldTitle>{t}</FieldTitle>
+                        <FieldDescription>{d}</FieldDescription>
+                      </FieldContent>
+                      <RadioGroupItem value={v} id={`give-can-${v}`} />
+                    </Field>
+                  </FieldLabel>
+                ))}
+              </RadioGroup>
+            </FieldSet>
+          )}
+
+          {sum && (
+            <Field>
+              <FieldLabel id="give-lasts">Lasts for</FieldLabel>
+              <ToggleGroup
+                type="single"
+                value={String(pickExpiry)}
+                onValueChange={(v) => v && setExpiry(Number(v))}
+                aria-labelledby="give-lasts"
+                className="w-full flex-wrap"
+              >
+                {LASTS.map(([l], i) => (
+                  <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
+                    {l}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              {agents.length > 0 && LASTS[pickExpiry]?.[1] === null && (
                 <FieldDescription>
-                  Whole environments and projects stay current: secrets added later are included, and for a project, new
-                  environments too.
+                  An agent identity's grant with no end lasts 6 months while the workspace policy for agent identity
+                  grants is on.
                 </FieldDescription>
               )}
             </Field>
+          )}
 
-            {users.length > 0 && targets.length > 0 && (
-              <FieldSet>
-                <FieldLegend variant="label">Users can</FieldLegend>
-                <RadioGroup
-                  value={canWrite ? "write" : "use"}
-                  onValueChange={(v) => setCanWrite(v === "write")}
-                  aria-label="Users can"
-                  className="grid-cols-2"
-                >
-                  {(
-                    [
-                      ["use", "Use", "See the key; their agents use it."],
-                      ["write", "Use and change", "Also save new versions."],
-                    ] as const
-                  ).map(([v, t, d]) => (
-                    <FieldLabel key={v} htmlFor={`give-can-${v}`}>
-                      <Field orientation="horizontal">
-                        <FieldContent>
-                          <FieldTitle>{t}</FieldTitle>
-                          <FieldDescription>{d}</FieldDescription>
-                        </FieldContent>
-                        <RadioGroupItem value={v} id={`give-can-${v}`} />
-                      </Field>
-                    </FieldLabel>
-                  ))}
-                </RadioGroup>
-              </FieldSet>
-            )}
+          {sum && (
+            <Field>
+              <FieldLabel htmlFor="give-reason">Reason</FieldLabel>
+              <Input
+                id="give-reason"
+                value={reason}
+                maxLength={256}
+                placeholder="Optional, kept with each grant"
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Field>
+          )}
 
-            {sum && (
-              <Field>
-                <FieldLabel id="give-lasts">Lasts for</FieldLabel>
-                <ToggleGroup
-                  type="single"
-                  value={String(pickExpiry)}
-                  onValueChange={(v) => v && setExpiry(Number(v))}
-                  aria-labelledby="give-lasts"
-                  className="w-full flex-wrap"
-                >
-                  {LASTS.map(([l], i) => (
-                    <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
-                      {l}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-                {agents.length > 0 && LASTS[pickExpiry]?.[1] === null && (
-                  <FieldDescription>
-                    A service agent's grant with no end lasts 6 months while the workspace policy for service grants is
-                    on.
-                  </FieldDescription>
-                )}
-              </Field>
-            )}
-
-            {sum && (
-              <Field>
-                <FieldLabel htmlFor="give-reason">Reason</FieldLabel>
-                <Input
-                  id="give-reason"
-                  value={reason}
-                  maxLength={256}
-                  placeholder="Optional, kept with each grant"
-                  onChange={(e) => setReason(e.target.value)}
-                />
-              </Field>
-            )}
-
-            {blocked && (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  {listed(followers.map((r) => r.title))} {followers.length === 1 ? "follows" : "follow"} the user who
-                  connected {followers.length === 1 ? "it" : "them"}, so{" "}
-                  {followers.length === 1 ? "it takes" : "they take"} keys only. Give that user the environment or
-                  project instead.
-                </AlertDescription>
-              </Alert>
-            )}
-            {sum && !blocked && (
-              <Alert>
-                <ShieldCheck />
-                <AlertTitle>{plural(sum.grants, "grant")} to give</AlertTitle>
-                <AlertDescription>
-                  {[
-                    sum.line,
-                    sum.later && "Secrets added later to these environments and projects are included.",
-                    sum.production && "This includes production.",
-                    users.length > 0 && "The users' agents follow their access.",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                </AlertDescription>
-              </Alert>
-            )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </SheetBody>
-          <SheetFooter>
-            <Button type="submit" disabled={busy || !sum || blocked}>
-              Give access
-            </Button>
-            <Button variant="outline" type="button" onClick={close} disabled={busy}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+          {blocked && (
+            <Alert variant="destructive">
+              <AlertDescription>
+                {listed(followers.map((r) => r.title))} {followers.length === 1 ? "follows" : "follow"} the user who
+                connected {followers.length === 1 ? "it" : "them"}, so{" "}
+                {followers.length === 1 ? "it takes" : "they take"} keys only. Give that user the environment or project
+                instead.
+              </AlertDescription>
+            </Alert>
+          )}
+          {sum && !blocked && (
+            <Alert>
+              <ShieldCheck />
+              <AlertTitle>{plural(sum.grants, "grant")} to give</AlertTitle>
+              <AlertDescription>
+                {[
+                  sum.line,
+                  sum.later && "Secrets added later to these environments and projects are included.",
+                  sum.production && "This includes production.",
+                  users.length > 0 && "The users' agents follow their access.",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              </AlertDescription>
+            </Alert>
+          )}
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !sum || blocked}>
+            Give access
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }

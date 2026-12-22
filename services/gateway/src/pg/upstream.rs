@@ -21,13 +21,14 @@
 //! The password lives only in `SecretBytes` and `Zeroizing` buffers; nothing here logs a
 //! message body, a parameter value or the password. Logs carry slugs and ids.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
+use ls_envelope::SecretBytes;
 use ls_proxy::db::is_loopback;
 use ls_proxy::db::postgres::md5_password;
 use ls_proxy::db::scram;
@@ -47,6 +48,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use zeroize::Zeroizing;
 
+use super::client::SqlState;
 use super::listener::{TlsSetupError, sqlstate};
 use super::{ClientIo, PgSession, PgUpstream, SessionStats};
 use crate::config::PgTls;
@@ -64,22 +66,22 @@ const MAX_NOTICE: usize = 1024 * 1024;
 /// `AuthenticationOk`.
 const AUTH_OK: [u8; 9] = [b'R', 0, 0, 0, 8, 0, 0, 0, 0];
 
-trait UpIo: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(super) trait UpIo: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> UpIo for T {}
 
 /// An open upstream leg.
-struct Upstream {
-    io: Box<dyn UpIo>,
+pub(super) struct Upstream {
+    pub(super) io: Box<dyn UpIo>,
     /// TLS with the certificate chain and host name verified (`verify-full`).
     verified: bool,
 }
 
 /// Where an upstream lives: the addresses the address guard accepted (no second resolution).
 #[derive(Clone)]
-struct Target {
-    addrs: Vec<SocketAddr>,
-    host: String,
-    tls: PgTls,
+pub(super) struct Target {
+    pub(super) addrs: Vec<SocketAddr>,
+    pub(super) host: String,
+    pub(super) tls: PgTls,
 }
 
 /// Opens upstream legs (and cancel connections) per TLS mode.
@@ -105,7 +107,7 @@ impl Connector {
         })
     }
 
-    async fn connect(&self, target: &Target) -> io::Result<Upstream> {
+    pub(super) async fn connect(&self, target: &Target) -> io::Result<Upstream> {
         let mut tcp = tcp_connect(&target.addrs).await?;
         let _ = tcp.set_nodelay(true);
         if target.tls == PgTls::Disable {
@@ -333,11 +335,11 @@ impl CancelMap {
 
 /// Why a session could not be relayed. Every variant has a fixed client-facing text: nothing the
 /// upstream said reaches the client except redacted `E`/`N` after authentication.
-enum Fail {
+pub(super) enum Fail {
     /// Could not connect (TCP, TLS, no TLS offered).
     Connect,
-    /// The upstream rejected the credentials or the SCRAM proof was refused.
-    Auth,
+    /// The upstream refused the session, with its SQLSTATE when it named one, or the SCRAM exchange failed.
+    Auth(Option<SqlState>),
     /// The upstream asked for a cleartext password on an unverified, non-loopback leg.
     Cleartext,
     /// The upstream broke the protocol.
@@ -352,7 +354,7 @@ impl Fail {
     fn slug(&self) -> &'static str {
         match self {
             Self::Connect => "upstream_connect",
-            Self::Auth => "upstream_auth",
+            Self::Auth(_) => "upstream_auth",
             Self::Cleartext => "cleartext_refused",
             Self::Protocol => "upstream_protocol",
             Self::Io => "upstream_io",
@@ -367,7 +369,7 @@ impl Fail {
                 sqlstate::UNABLE_TO_CONNECT,
                 "the upstream database is unavailable",
             )),
-            Self::Auth => Some((
+            Self::Auth(_) => Some((
                 sqlstate::UNABLE_TO_CONNECT,
                 "the gateway could not authenticate to the upstream database",
             )),
@@ -444,7 +446,14 @@ impl PgRelayUpstream {
             .connect(&target)
             .await
             .map_err(|_| Fail::Connect)?;
-        authenticate(&mut up, session).await?;
+        let login = Login {
+            host: &session.binding.host,
+            user: &session.user,
+            database: &session.binding.database,
+            parameters: &session.client_parameters,
+            password: &session.password,
+        };
+        authenticate(&mut up, &login).await?;
 
         let redactor = Redactor::new(&[Secret::new("pg-password", session.password.expose())]);
         client.write_all(&AUTH_OK).await?;
@@ -509,24 +518,33 @@ impl PgUpstream for PgRelayUpstream {
     }
 }
 
+/// Who signs in to an upstream. No `Debug`: it holds the password.
+pub(super) struct Login<'a> {
+    /// The upstream's name, as the binding has it.
+    pub(super) host: &'a str,
+    pub(super) user: &'a str,
+    pub(super) database: &'a str,
+    pub(super) parameters: &'a BTreeMap<String, String>,
+    pub(super) password: &'a SecretBytes,
+}
+
 /// Answer the upstream's authentication requests until `AuthenticationOk`.
-async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail> {
-    let binding = &session.binding;
+pub(super) async fn authenticate(up: &mut Upstream, login: &Login<'_>) -> Result<(), Fail> {
     let mut startup = Startup::new();
-    for (k, v) in &session.client_parameters {
+    for (k, v) in login.parameters {
         startup.parameters.insert(k.clone(), v.clone());
     }
     // Inserted last: the bound identity wins over any parameter of the same name.
     startup
         .parameters
-        .insert("user".to_owned(), binding.user.clone());
+        .insert("user".to_owned(), login.user.to_owned());
     startup
         .parameters
-        .insert("database".to_owned(), binding.database.clone());
+        .insert("database".to_owned(), login.database.to_owned());
     send_message(&mut up.io, &startup).await?;
 
-    let cleartext_ok = up.verified || is_loopback(&binding.host);
-    let password = session.password.expose();
+    let cleartext_ok = up.verified || is_loopback(login.host);
+    let password = login.password.expose();
     let mut sasl: Option<scram::Client> = None;
     loop {
         let (tag, body) = tokio::time::timeout(
@@ -536,7 +554,7 @@ async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail
         .await
         .map_err(|_| Fail::Io)??;
         match tag {
-            b'E' => return Err(Fail::Auth),
+            b'E' => return Err(Fail::Auth(SqlState::of(&body))),
             // Notices and version negotiation before authentication are not relayed.
             b'N' | b'v' => {}
             b'R' if body.len() >= 4 => {
@@ -553,7 +571,7 @@ async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail
                         write_secret_frame(&mut up.io, b'p', &p).await?;
                     }
                     5 if data.len() == 4 => {
-                        let hashed = md5_password(password, &binding.user, data);
+                        let hashed = md5_password(password, login.user, data);
                         write_secret_frame(&mut up.io, b'p', &hashed).await?;
                     }
                     10 => {
@@ -580,7 +598,7 @@ async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail
                     }
                     12 => {
                         let c = sasl.as_ref().ok_or(Fail::Protocol)?;
-                        c.verify(data).map_err(|_| Fail::Auth)?;
+                        c.verify(data).map_err(|_| Fail::Auth(None))?;
                     }
                     _ => return Err(Fail::Protocol),
                 }
@@ -648,7 +666,10 @@ where
 }
 
 /// One tagged message: its tag and body.
-async fn read_message<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> io::Result<(u8, Vec<u8>)> {
+pub(super) async fn read_message<R: AsyncRead + Unpin + ?Sized>(
+    r: &mut R,
+    max: usize,
+) -> io::Result<(u8, Vec<u8>)> {
     let tag = r.read_u8().await?;
     let len = r.read_u32().await? as usize;
     let body_len = len
@@ -677,7 +698,7 @@ async fn write_frame<W: AsyncWrite + Unpin + ?Sized>(
 }
 
 /// A message holding password material: the framed copy is zeroized.
-async fn write_secret_frame<W: AsyncWrite + Unpin + ?Sized>(
+pub(super) async fn write_secret_frame<W: AsyncWrite + Unpin + ?Sized>(
     w: &mut W,
     tag: u8,
     body: &[u8],

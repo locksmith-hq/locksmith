@@ -37,6 +37,7 @@ export function Meter({ label, value, max, unit = "", className, ...props }: Met
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={value}
+        aria-valuetext={`${value}${unit} of ${max}${unit}`}
       >
         <span style={{ width: `${Math.min(Math.max(r, 0), 1) * 100}%` }} />
       </div>

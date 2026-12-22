@@ -10,6 +10,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { toast } from "sonner";
 import { blockOf } from "./AgentBlock";
+import { AgentSignInCard } from "./AgentSignInCard";
 import { policies, type Agent, type PolicyState, type Secret } from "./data";
 import { Head, Icon, plural, warn } from "./kit";
 import { write } from "./live";
@@ -27,17 +28,26 @@ export interface GatewaySettingsDb {
 const POLICY_TEXT: Record<PolicyState["policy"], { title: string; on: string; off: string }> = {
   protect_production: {
     title: "Protect production",
-    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others from the project's Environments page. A user's access applies to all of their agents.",
+    on: "Members and their agents do not use or change secrets in production environments. Workspace owners and admins and a project's admins can, and they give production access to others on the project's Access > Production access tab. A user's access applies to all of their agents.",
     off: "Off: everyone who can use a project's secrets can use and change its production secrets too.",
   },
-  service_grants_expire: {
-    title: "Service agent grants expire",
-    on: "A grant lasts as long as chosen when it is given (7 days unless you pick another time). A grant to a service agent given with no end (Until removed) lasts 6 months instead, then is renewed in one click on the Grants page.",
-    off: "Off: a grant to a service agent given with no end (Until removed) lasts until it is revoked.",
+  agent_identity_grants_expire: {
+    title: "Agent identity grants expire",
+    on: "A grant lasts as long as chosen when it is given (7 days unless you pick another time). A grant to an agent identity given with no end (Until removed) lasts 6 months instead, then is renewed in one click on the Grants page.",
+    off: "Off: a grant to an agent identity given with no end (Until removed) lasts until it is revoked.",
   },
 };
 
-export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; owner?: boolean }) {
+export function GatewaySettings({
+  db,
+  owner = false,
+  admin = owner,
+}: {
+  db: GatewaySettingsDb;
+  owner?: boolean;
+  /** Owners and admins change how long an agent's sign-in lasts. */
+  admin?: boolean;
+}) {
   const [asking, setAsking] = useState(false);
   const [rules, setRules] = useState<PolicyState[]>(() => policies.items.map((p) => ({ ...p })));
   const turn = (policy: PolicyState["policy"], enabled: boolean) =>
@@ -53,16 +63,13 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
     );
   const isPerson = (name: string) => db.agents.find((a) => a.name === name)?.profile?.type === "person";
   const people = db.agents.filter((a) => isPerson(a.name)).length;
-  const services = db.agents.length - people;
+  const identities = db.agents.length - people;
   const blocked = db.agents.filter((a) => blockOf(a)).length;
-  // Grants given to service agents: a user's agent mostly uses its user's access instead.
+  // Grants given to agent identities: a user's agent mostly uses its user's access instead.
   const grants = db.secrets.reduce((n, s) => n + s.grants.filter((g) => !isPerson(g.agent)).length, 0);
   return (
     <section className="settings">
-      <Head
-        title="Policies"
-        sub="How the gateway treats agents in this workspace, and the switch that stops them all."
-      />
+      <Head title="Policies" />
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-access">
         <h2 id="gw-access">Who can use what</h2>
@@ -70,19 +77,24 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
           title="A user's agent"
           about="Claude Code, Cursor and other tools a user connects use what that user may use, through their projects and role. A viewer's agent sees secret names only."
         >
-          <Button asChild variant="outline" size="sm">
-            <a href="#/access/agents">{plural(people, "agent")}</a>
-          </Button>
+          {/* A count that opens the list it counts: a link, read the same way as "None" below, not a button. */}
+          <a
+            href="#/access/agents"
+            className="text-[13px] font-medium whitespace-nowrap underline decoration-border underline-offset-4 hover:decoration-foreground"
+          >
+            {plural(people, "agent")}
+          </a>
         </SettingRow>
         <SettingRow
-          title="A service agent"
+          title="An agent identity"
           about="CI jobs and services you enroll use only the secrets they are given on the Grants page."
         >
-          <Button asChild variant="outline" size="sm">
-            <a href="#/access/grants">
-              {plural(services, "agent")}, {plural(grants, "grant")}
-            </a>
-          </Button>
+          <a
+            href="#/access/grants"
+            className="text-[13px] font-medium whitespace-nowrap underline decoration-border underline-offset-4 hover:decoration-foreground"
+          >
+            {plural(identities, "agent")}, {plural(grants, "grant")}
+          </a>
         </SettingRow>
         <SettingRow
           title="Blocked agents"
@@ -94,7 +106,7 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-policies">
         <h2 id="gw-policies">Built-in rules</h2>
-        <p className="muted">
+        <p className="m-0 mb-2 text-[13px] text-muted-foreground">
           On for every workspace from the start, for users and their agents alike.
           {owner ? "" : " Only the workspace owner can turn one off."}
         </p>
@@ -115,7 +127,10 @@ export function GatewaySettings({ db, owner = false }: { db: GatewaySettingsDb; 
       </Card>
 
       <Card variant="panel" className="panel block" role="region" aria-labelledby="gw-tokens">
-        <h2 id="gw-tokens">Tokens and responses</h2>
+        <h2 id="gw-tokens">Sign-in and tokens</h2>
+        {/* How long an agent signed in from an MCP client stays signed in, next to how long its token lasts: where an
+            admin looks for how long agents keep access. It used to sit on Settings > Authentication, with people's sign-in. */}
+        <AgentSignInCard bare canManage={admin} say={(note) => toast.success(note)} />
         <SettingRow
           title="Session length"
           about="An agent's token lasts 15 minutes. A short token limits what a stolen one can do, and the agent gets a new one with no extra step."

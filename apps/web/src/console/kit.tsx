@@ -2,9 +2,12 @@
 // thin adapters over the design system, so the console's pages keep their own short call shapes while
 // everything on screen is a kit component. Sample data comes from ./data.
 import { Children, Fragment, createContext, useContext, useLayoutEffect, useSyncExternalStore } from "react";
-import { Loader } from "@locksmith-hq/ui/loader";
+import { Button } from "@locksmith-hq/ui/button";
 import type { ComponentType, ReactNode } from "react";
+import type { Agent } from "./data";
+import type { BlockEnd } from "./AgentBlock";
 import { cn } from "cn";
+import { useScope } from "./scope";
 import { toast } from "sonner";
 import {
   Activity,
@@ -19,6 +22,7 @@ import {
   Clock,
   Cloud,
   Code,
+  CreditCard,
   Database,
   FileBadge,
   FileText,
@@ -80,6 +84,7 @@ const ICONS = {
   shield: Shield,
   broken: Unlink,
   clock: Clock,
+  card: CreditCard,
   grid: LayoutGrid,
   relay: Repeat,
   doc: FileText,
@@ -132,6 +137,17 @@ export interface PageProps {
   project?: string;
   sub?: string;
   say: (note: string) => void;
+  /** The console's agents with its own block and unblock, for a page that offers them (Connect AI tools). */
+  agents?: { list: Agent[]; block: (name: string, end: BlockEnd) => void; unblock: (name: string) => void };
+  /** On a project's page, for one that makes secrets of its own. */
+  secrets?: PageSecrets;
+}
+/** The console's list of secrets, as a project's page may use it. */
+export interface PageSecrets {
+  /** Puts a secret the page just made in the list, so other pages know it without a reload. */
+  add: (s: { id: string; env: string; name: string; restricted?: boolean }) => void;
+  /** Opens Give access with one secret chosen. It has to be in the list. */
+  give: (id: string) => void;
 }
 export type Pages = Record<string, ComponentType<PageProps>>;
 
@@ -142,18 +158,18 @@ export type Pages = Record<string, ComponentType<PageProps>>;
 export const UnderTabs = createContext<string[] | null>(null);
 
 /**
- * Page title, one-line explanation, and the page's main action(s) on the right. An icon, such as a server's
- * logo, sits left of the title on its line, and the line under them starts at the icon's edge.
+ * Page title and the page's main action(s) on the right. An icon, such as a server's logo, sits left of the
+ * title on its line. `tools` (a filter bar, an environment switch) sit right of the title, before the actions.
  */
 export const Head = ({
   title,
-  sub,
   icon,
+  tools,
   children,
 }: {
   title: string;
-  sub?: ReactNode;
   icon?: ReactNode;
+  tools?: ReactNode;
   children?: ReactNode;
 }) => {
   const tabs = useContext(UnderTabs);
@@ -164,26 +180,29 @@ export const Head = ({
       {children}
     </span>
   );
-  if (!icon || repeats)
+  if (!icon && !tools)
     return (
-      <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1} lede={sub}>
+      <PageHeader title={repeats ? undefined : title} level={tabs ? 2 : 1}>
         {actions}
       </PageHeader>
     );
-  // The kit's header takes a plain title, so with an icon the same markup is built here: the icon and the title on
-  // one line, and the line under them starting at the icon's edge.
+  // The kit's header takes a plain title, so with an icon or tools the same markup is built here.
   const Heading = tabs ? "h2" : "h1";
   return (
     <div data-slot="page-header" data-level={tabs ? 2 : 1} className="ls-screen-head">
-      <div>
-        <div className="flex items-center gap-3">
-          <span data-slot="page-icon" className="flex shrink-0">
-            {icon}
-          </span>
-          <Heading>{title}</Heading>
+      {repeats ? null : (
+        <div>
+          <div className="flex items-center gap-3">
+            {icon && (
+              <span data-slot="page-icon" className="flex shrink-0">
+                {icon}
+              </span>
+            )}
+            <Heading>{title}</Heading>
+          </div>
         </div>
-        {sub ? <p className="ls-lede">{sub}</p> : null}
-      </div>
+      )}
+      {tools && <div className="ls-head-tools flex flex-wrap items-center gap-3">{tools}</div>}
       {actions}
     </div>
   );
@@ -297,17 +316,23 @@ export const Crumbs = ({ trail }: { trail: Trail }) => {
   );
 };
 
-/** True while the console waits on a tab of the page already open. Set by the Console. */
-export const TabBusy = createContext(false);
-
-// Goes right under a page's tabs. While that tab's content is on its way it shows the loader and hides what
-// follows it (console.css), so the page's heading and tabs stay where they are.
-export function TabLoader() {
-  return useContext(TabBusy) ? (
-    <div className="tab-busy">
-      <Loader />
-    </div>
-  ) : null;
+/**
+ * Says that a page shows one project only, when the header's switcher has one picked, with the way back to all of them:
+ * the pick is remembered, so without it a page reads as empty when it is only narrowed.
+ */
+export function ScopeNote({ what }: { what: string }) {
+  const { project, pick } = useScope();
+  if (!project) return null;
+  return (
+    <p className="m-0 mb-4 flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground" role="note">
+      <span>
+        Only the {what} of <b className="font-medium text-foreground">{project}</b> are shown.
+      </span>
+      <Button variant="link" size="sm" type="button" className="h-auto p-0" onClick={() => pick("all")}>
+        Show all projects
+      </Button>
+    </p>
+  );
 }
 
 /** A section heading with a quiet count or action beside it. `inset` lines it up with the overview's list rows. */
@@ -338,7 +363,7 @@ export function SectionHead({
 
 /**
  * The logo an agent shows: its profile's logo or client, else Claude's mark for an agent from before profiles. An
- * agent with a profile and no known client (a service agent, say) gets the neutral icon of its type.
+ * agent with a profile and no known client (an agent identity, say) gets the neutral icon of its type.
  */
 export const agentLogoOf = (a?: {
   icon?: string;

@@ -24,6 +24,7 @@
 //! changes the `kid` without any configuration.
 
 pub mod composite;
+pub mod limits;
 
 use std::time::Duration;
 
@@ -210,6 +211,8 @@ impl std::error::Error for SignerError {}
 /// A token minted for an agent. No `Debug` or `Clone`: the token is a bearer credential.
 pub struct MintedToken {
     pub token: String,
+    /// The token's `jti`, so the issuer can name the session the token belongs to. Not a secret.
+    pub jti: Uuid,
     pub expires_at: OffsetDateTime,
     pub ttl: Duration,
 }
@@ -305,17 +308,19 @@ impl AgentTokenSigner {
         let iat = now.unix_timestamp();
         let ttl_secs = i64::try_from(self.ttl.as_secs()).map_err(|_| SignerError::Key)?;
         let exp = iat + ttl_secs;
+        let jti = Uuid::now_v7();
         let token = self.sign(&AgentClaims {
             sub: agent_id,
             org: org_id,
             aud: AUDIENCE.to_owned(),
             iat,
             exp,
-            jti: Some(Uuid::now_v7()),
+            jti: Some(jti),
         })?;
         let expires_at = OffsetDateTime::from_unix_timestamp(exp).map_err(|_| SignerError::Key)?;
         Ok(MintedToken {
             token,
+            jti,
             expires_at,
             ttl: self.ttl,
         })

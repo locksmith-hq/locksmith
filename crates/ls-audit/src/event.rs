@@ -104,13 +104,20 @@ pub mod kind {
     pub const AGENT_DELETED: Code = Code::new("agent.deleted");
     pub const GRANT_CREATED: Code = Code::new("grant.created");
     pub const GRANT_REVOKED: Code = Code::new("grant.revoked");
+    /// Limits were set on, changed on or taken off an agent or one of its grants (agent data model v2, V5).
+    pub const AGENT_LIMITED: Code = Code::new("agent.limited");
+    pub const GRANT_LIMITED: Code = Code::new("grant.limited");
+    /// An agent's call waits for a person's yes (agent data model v2, V6), and a person decided it, or nobody did in
+    /// time (`decision`).
+    pub const AGENT_APPROVAL_REQUESTED: Code = Code::new("agent.approval_requested");
+    pub const AGENT_APPROVAL_DECIDED: Code = Code::new("agent.approval_decided");
     /// A workload identity trust policy was created or deleted (D4 task 1.3).
     pub const WORKLOAD_IDENTITY_CREATED: Code = Code::new("workload_identity.created");
     pub const WORKLOAD_IDENTITY_DELETED: Code = Code::new("workload_identity.deleted");
     /// An external workload token was exchanged for an agent token, or refused (D4 task 3.2).
     pub const WORKLOAD_IDENTITY_EXCHANGED: Code = Code::new("workload_identity.exchanged");
     pub const WORKLOAD_IDENTITY_DENIED: Code = Code::new("workload_identity.denied");
-    /// A human signed in (T1 task 5.1). Actor `user:<id>`, target the personal org.
+    /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
     /// A verified identity was refused (e.g. unverified email); `reason` says why.
@@ -132,8 +139,9 @@ pub mod kind {
     pub const AUTH_PASSWORD_RESET_EMAILED: Code = Code::new("auth.password_reset.emailed");
     /// A user chose a new password with a reset link; their sessions at the sign-in service ended.
     pub const AUTH_PASSWORD_RESET_DONE: Code = Code::new("auth.password_reset.done");
-    /// A first sign-in created the user's personal org.
-    pub const ORG_PERSONAL_CREATED: Code = Code::new("org.personal_created");
+    /// A new way to sign in was added to an existing user, by its verified email (`method`: `password`, `google`,
+    /// `github` or `other`). The user is told by email.
+    pub const AUTH_IDENTITY_LINKED: Code = Code::new("auth.identity_linked");
     /// A signed-in user created a team org and became its owner (T6).
     pub const ORG_CREATED: Code = Code::new("org.created");
     /// An owner or admin renamed the org (T6). The name itself is not recorded.
@@ -169,6 +177,19 @@ pub mod kind {
     pub const MCP_UPSTREAM_CALL: Code = Code::new("mcp.upstream_call");
     /// How a forwarded MCP upstream call ended (`ok` or `error`), linked by `attempt_id`.
     pub const MCP_UPSTREAM_OUTCOME: Code = Code::new("mcp.upstream_outcome");
+    /// An upstream tool call asked the agent's user a question through Smith MCP (MCP `input_required`): outcome
+    /// `ok` when relayed, `denied` when refused. Records the round, how many forms, links and fields it held and the
+    /// first link's host; never the question's words or the answers.
+    pub const MCP_INPUT_REQUIRED: Code = Code::new("mcp.input_required");
+    /// The agent's client came back with answers to a relayed question: outcome `ok` with the user's action
+    /// (`accept`, `decline`, `cancel`), or `denied` when the answers were refused. Never the answers.
+    pub const MCP_INPUT_ANSWERED: Code = Code::new("mcp.input_answered");
+    /// An agent loaded an upstream server's skill through Smith MCP (`skills/get`): `ok`, or `denied` when the rules
+    /// hide or deny it. Records the skill as `skill.<name>` in `tool`; never its content.
+    pub const MCP_SKILL_LOAD: Code = Code::new("mcp.skill_load");
+    /// An agent read one of a skill's files through Smith MCP: `ok`, `denied` (not an allowed skill's file, a file
+    /// that is not what its digest says, or one holding the server's credential), or `error`. Never the content.
+    pub const MCP_SKILL_FILE_READ: Code = Code::new("mcp.skill_file_read");
     /// The gateway issued a short-lived credential to an agent (MCP
     /// `issue_short_lived_credential`, decision H1-2). Records the credential's id, the secret it
     /// is scoped to and its expiry, never the credential.
@@ -199,8 +220,12 @@ pub mod kind {
     pub const MEMBER_AGENTS_BLOCKED: Code = Code::new("member.agents_blocked");
     /// A person's agents were unblocked before the block ended: `member_id`.
     pub const MEMBER_AGENTS_UNBLOCKED: Code = Code::new("member.agents_unblocked");
-    /// A person saved a secret's value from the console: a new version sealed in their browser (T7). Targets the
-    /// secret and records the version number; never the value or its ciphertext.
+    /// A secret was created (its name and description only; a value is a version). Targets the secret and records
+    /// `project_id` and `environment_id`; never its name.
+    pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
+    /// the API and encrypted there. Targets the secret and records the version number; never the value or its
+    /// ciphertext.
     pub const SECRET_VERSION_CREATED: Code = Code::new("secret.version_created");
     /// A secret was deleted (with all its versions). Targets the secret and records `project_id` and
     /// `environment_id`; never its name or value.
@@ -218,6 +243,14 @@ pub mod kind {
     pub const GROUP_CREATED: Code = Code::new("group.created");
     pub const GROUP_CHANGED: Code = Code::new("group.changed");
     pub const GROUP_DELETED: Code = Code::new("group.deleted");
+    /// An owner or admin created, changed or deleted a custom role (a paid build has them). Targets the org and
+    /// records `role_id` and the permissions; never the role's name.
+    pub const ROLE_CREATED: Code = Code::new("role.created");
+    pub const ROLE_CHANGED: Code = Code::new("role.changed");
+    pub const ROLE_DELETED: Code = Code::new("role.deleted");
+    /// A member got a custom role, another one, or lost it: `member_id`, `role_id` and `change` (`given`, `changed`
+    /// or `removed`).
+    pub const MEMBER_CUSTOM_ROLE_CHANGED: Code = Code::new("member.custom_role_changed");
     /// A member was added to or removed from a group: `group_id` and `member_id`.
     pub const GROUP_MEMBER_ADDED: Code = Code::new("group.member_added");
     pub const GROUP_MEMBER_REMOVED: Code = Code::new("group.member_removed");
@@ -233,6 +266,12 @@ pub mod kind {
     pub const PROJECT_RENAMED: Code = Code::new("project.renamed");
     /// A project was deleted with its environments. Targets the org and records `project_id`; never its name.
     pub const PROJECT_DELETED: Code = Code::new("project.deleted");
+    /// Someone previewed restoring a project to an earlier moment (point-in-time recovery). Targets the org and records
+    /// `project_id`, `restore_at` and `changes`; never a name or a value.
+    pub const PROJECT_RESTORE_PREVIEWED: Code = Code::new("project.restore_previewed");
+    /// A project was restored to an earlier moment. Targets the org and records `project_id`, `restore_id`,
+    /// `restore_at` and `changes`; each change it made is its own event with `restore_id`.
+    pub const PROJECT_RESTORED: Code = Code::new("project.restored");
     /// An environment was created, changed (renamed, or tagged or untagged production) or deleted. Targets the org
     /// and records `project_id` and `environment_id`, and `production` (`on` or `off`) when the tag is set or
     /// changed; never the environment's name.
@@ -276,14 +315,28 @@ pub mod kind {
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
     pub const INTEGRATION_CONNECTION_CHANGED: Code = Code::new("integration.connection_changed");
     pub const INTEGRATION_CONNECTION_DELETED: Code = Code::new("integration.connection_deleted");
+    /// A connection was shared with another project of the workspace, or stopped being shared: `project_id` is the
+    /// project it was shared with (or taken from), `connection_id` and `provider` as above.
+    pub const INTEGRATION_CONNECTION_SHARED: Code = Code::new("integration.connection_shared");
+    pub const INTEGRATION_CONNECTION_UNSHARED: Code = Code::new("integration.connection_unshared");
     /// A sync of an environment to another system was added, changed or removed: `project_id`, `environment_id`,
     /// `connection_id`, `sync_id` and `provider`.
+    /// An owner or admin started making the install's own GitHub App (GitHub's manifest flow). Targets the org and
+    /// records nothing else; never the app's key or secrets, which the API never sees.
+    pub const GITHUB_APP_SETUP: Code = Code::new("integration.github_app_setup_started");
     pub const INTEGRATION_SYNC_CREATED: Code = Code::new("integration.sync_created");
     pub const INTEGRATION_SYNC_CHANGED: Code = Code::new("integration.sync_changed");
     pub const INTEGRATION_SYNC_DELETED: Code = Code::new("integration.sync_deleted");
     /// A sync ran (outcome `ok` or `error`): the ids above, the counts written (`created`, `updated`, `deleted`,
     /// `failed`) and, when it failed, `reason`. Never a key name or a value.
     pub const INTEGRATION_SYNC_RAN: Code = Code::new("integration.sync_ran");
+    /// A person imported a sync's keys from the other system into its environment (outcome `ok` or `error`): the ids
+    /// above, the counts (`created`, `updated`, `failed`) and, when it failed, `reason`. Each value stored also has
+    /// its own `secret.created` and `secret.version_created`. Never a key name or a value.
+    pub const INTEGRATION_SYNC_IMPORTED: Code = Code::new("integration.sync_imported");
+    /// A sync failed and Locksmith will not try it again on its own (outcome `error`): the ids above, the provider
+    /// and `reason`. Written once until a run works again, so the workspace's owners and admins are told once.
+    pub const INTEGRATION_SYNC_FAILING: Code = Code::new("integration.sync_failing");
     /// A sync wrote one secret's value to another system (security review 2026-12-11, M2). Targets the secret;
     /// records the version sent, `change` (`created` or `updated` there), the sync's ids, the provider and the `host`
     /// written to. Never the key's name or its value.
@@ -311,6 +364,9 @@ pub mod kind {
     pub const KMS_KEY_ROTATED: Code = Code::new("kms.key_rotated");
     pub const KMS_KEY_DELETION_SCHEDULED: Code = Code::new("kms.key_deletion_scheduled");
     pub const KMS_KEY_DELETION_CANCELLED: Code = Code::new("kms.key_deletion_cancelled");
+    /// The workspace's KMS defaults changed: `rotation_days` a new key starts with (0: by hand only) and `days` a
+    /// scheduled deletion waits. Targets the org.
+    pub const KMS_DEFAULTS_CHANGED: Code = Code::new("kms.defaults_changed");
     /// An agent was given a key, its grant changed or removed: `project_id`, `kms_key_id`, `kms_grant_id`,
     /// `agent_id`, `operations` and `expires_at` when it ends by itself.
     pub const KMS_GRANT_GIVEN: Code = Code::new("kms.grant_given");
@@ -322,6 +378,24 @@ pub mod kind {
     /// An MCP server was connected, changed (its name, URL, credential, ceiling or on/off) or removed. Targets the
     /// org and records `server_id` and `secret_id` when it has one; never its URL, header or template.
     pub const MCP_SERVER_ADDED: Code = Code::new("mcp.server_added");
+    /// A person authorized an app on the hub MCP (Authorize page; again, to add access), changed what it may do, or
+    /// removed it (they or an owner or admin). Targets the org and records `connection_id`; never a token or code.
+    pub const MCP_CONNECTION_AUTHORIZED: Code = Code::new("mcp.connection_authorized");
+    pub const MCP_CONNECTION_CHANGED: Code = Code::new("mcp.connection_changed");
+    pub const MCP_CONNECTION_REMOVED: Code = Code::new("mcp.connection_removed");
+    /// A hub app's refresh token was used again after it was replaced, so a copy may be in someone else's hands: every
+    /// token of that sign-in was revoked, and the app must be authorized again. Targets the org and records
+    /// `connection_id`; never a token.
+    pub const MCP_CONNECTION_TOKEN_REUSED: Code = Code::new("mcp.connection_token_reused");
+    /// An owner or admin changed the workspace's limits on what authorized hub apps may have (paid
+    /// `mcp_app_limits`). Targets the org; the limits themselves are on the page, not in the event.
+    pub const MCP_LIMITS_CHANGED: Code = Code::new("mcp.limits_changed");
+    /// A change by an authorized hub app waited for approval (`held`), and a person approved or denied it (paid
+    /// `mcp_change_approvals`). Targets the org and records the approval (`hap_`) as `request_id`, plus `connection_id`
+    /// and `tool`; never the call's arguments.
+    pub const MCP_CALL_HELD: Code = Code::new("mcp.call_held");
+    pub const MCP_CALL_APPROVED: Code = Code::new("mcp.call_approved");
+    pub const MCP_CALL_DENIED: Code = Code::new("mcp.call_denied");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
     /// The gateway tried an MCP server with its credential before it was saved (Connect) or to check it: outcome
@@ -348,6 +422,15 @@ pub mod kind {
     /// reason or the note.
     pub const MCP_REQUEST_OPENED: Code = Code::new("mcp.request_opened");
     pub const MCP_REQUEST_DECIDED: Code = Code::new("mcp.request_decided");
+    /// An agent's sign-in by an MCP client ends soon (`agent_id` as target, `days_left`): written once per sign-in,
+    /// 7 days before it ends, and told to the agent's person.
+    pub const AGENT_SIGN_IN_ENDING: Code = Code::new("agent.sign_in_ending");
+    /// An owner or admin changed how long an MCP client's agent sign-in lasts (`days`).
+    pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
+    /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
+    pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
+    pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
     /// A certificate authority was made (`ca_id`, `algorithm`, `parent_id` for an intermediate), took the
     /// certificate an outside root signed for it, or was turned off. Never a key.
@@ -379,6 +462,27 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// A dynamic secret (one whose credential is made when it is used) was set up, changed or deleted. Targets the
+    /// secret and records `project_id` and `environment_id`; never the connection it uses.
+    pub const DYNAMIC_SECRET_CREATED: Code = Code::new("dynamic_secret.created");
+    pub const DYNAMIC_SECRET_CHANGED: Code = Code::new("dynamic_secret.changed");
+    pub const DYNAMIC_SECRET_DELETED: Code = Code::new("dynamic_secret.deleted");
+    /// A dynamic secret's credential was made for an agent. The actor is the agent; targets the secret and records
+    /// `lease_id`, `session_id` and `expires_at`. Never the credential.
+    pub const LEASE_STARTED: Code = Code::new("lease.started");
+    /// That credential is confirmed removed: `lease_id` and `reason` (why it ended).
+    pub const LEASE_ENDED: Code = Code::new("lease.ended");
+    /// That credential could not be removed after several tries, and removing it is still tried: `lease_id` and
+    /// `reason` (a short error code).
+    pub const LEASE_CLEANUP_FAILED: Code = Code::new("lease.cleanup_failed");
+    /// Diagnostics: an owner or admin exported operational logs from the Diagnostics page or the export API.
+    /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
+    /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
+    pub const DIAGNOSTICS_LOGS_EXPORTED: Code = Code::new("diagnostics.logs_exported");
+    /// Diagnostics: an owner or admin read operational logs on the Diagnostics page or through the search API.
+    /// Targets the org and records `records` (events in the first page read). Written at most once every ten
+    /// minutes per person and API process, so paging through the logs is one event. Never a log line.
+    pub const DIAGNOSTICS_LOGS_VIEWED: Code = Code::new("diagnostics.logs_viewed");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -398,6 +502,10 @@ pub mod kind {
         AGENT_DELETED,
         GRANT_CREATED,
         GRANT_REVOKED,
+        AGENT_LIMITED,
+        GRANT_LIMITED,
+        AGENT_APPROVAL_REQUESTED,
+        AGENT_APPROVAL_DECIDED,
         WORKLOAD_IDENTITY_CREATED,
         WORKLOAD_IDENTITY_DELETED,
         WORKLOAD_IDENTITY_EXCHANGED,
@@ -413,7 +521,7 @@ pub mod kind {
         AUTH_PASSWORD_RESET_LINK_MADE,
         AUTH_PASSWORD_RESET_EMAILED,
         AUTH_PASSWORD_RESET_DONE,
-        ORG_PERSONAL_CREATED,
+        AUTH_IDENTITY_LINKED,
         ORG_CREATED,
         ORG_RENAMED,
         ORG_DELETED,
@@ -428,6 +536,10 @@ pub mod kind {
         MCP_CALL,
         MCP_UPSTREAM_CALL,
         MCP_UPSTREAM_OUTCOME,
+        MCP_INPUT_REQUIRED,
+        MCP_INPUT_ANSWERED,
+        MCP_SKILL_LOAD,
+        MCP_SKILL_FILE_READ,
         CREDENTIAL_ISSUED,
         MCP_ISSUER_REVOKE,
         SESSION_REVOKED,
@@ -439,6 +551,7 @@ pub mod kind {
         AGENT_UNBLOCKED,
         MEMBER_AGENTS_BLOCKED,
         MEMBER_AGENTS_UNBLOCKED,
+        SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
         AGENT_REFUSED,
@@ -447,6 +560,10 @@ pub mod kind {
         GROUP_CREATED,
         GROUP_CHANGED,
         GROUP_DELETED,
+        ROLE_CREATED,
+        ROLE_CHANGED,
+        ROLE_DELETED,
+        MEMBER_CUSTOM_ROLE_CHANGED,
         GROUP_MEMBER_ADDED,
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
@@ -454,6 +571,8 @@ pub mod kind {
         PROJECT_CREATED,
         PROJECT_RENAMED,
         PROJECT_DELETED,
+        PROJECT_RESTORE_PREVIEWED,
+        PROJECT_RESTORED,
         ENVIRONMENT_CREATED,
         ENVIRONMENT_CHANGED,
         ENVIRONMENT_DELETED,
@@ -474,10 +593,15 @@ pub mod kind {
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,
+        INTEGRATION_CONNECTION_SHARED,
+        INTEGRATION_CONNECTION_UNSHARED,
+        GITHUB_APP_SETUP,
         INTEGRATION_SYNC_CREATED,
         INTEGRATION_SYNC_CHANGED,
         INTEGRATION_SYNC_DELETED,
         INTEGRATION_SYNC_RAN,
+        INTEGRATION_SYNC_IMPORTED,
+        INTEGRATION_SYNC_FAILING,
         SECRET_SYNCED,
         DECOY_CREATED,
         HONEY_TRIGGERED,
@@ -491,11 +615,20 @@ pub mod kind {
         KMS_KEY_ROTATED,
         KMS_KEY_DELETION_SCHEDULED,
         KMS_KEY_DELETION_CANCELLED,
+        KMS_DEFAULTS_CHANGED,
         KMS_GRANT_GIVEN,
         KMS_GRANT_CHANGED,
         KMS_GRANT_REMOVED,
         KMS_USED,
         MCP_SERVER_ADDED,
+        MCP_CONNECTION_AUTHORIZED,
+        MCP_CONNECTION_CHANGED,
+        MCP_CONNECTION_REMOVED,
+        MCP_CONNECTION_TOKEN_REUSED,
+        MCP_LIMITS_CHANGED,
+        MCP_CALL_HELD,
+        MCP_CALL_APPROVED,
+        MCP_CALL_DENIED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
         MCP_SERVER_CHECKED,
@@ -507,6 +640,10 @@ pub mod kind {
         MCP_STEWARD_CHANGED,
         MCP_REQUEST_OPENED,
         MCP_REQUEST_DECIDED,
+        AGENT_SIGN_IN_ENDING,
+        ORG_AGENT_SIGN_IN_CHANGED,
+        ORG_AGENT_IDLE_CHANGED,
+        ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
         CERTIFICATE_AUTHORITY_DISABLED,
@@ -520,6 +657,14 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        DYNAMIC_SECRET_CREATED,
+        DYNAMIC_SECRET_CHANGED,
+        DYNAMIC_SECRET_DELETED,
+        LEASE_STARTED,
+        LEASE_ENDED,
+        LEASE_CLEANUP_FAILED,
+        DIAGNOSTICS_LOGS_EXPORTED,
+        DIAGNOSTICS_LOGS_VIEWED,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -551,6 +696,18 @@ pub mod attr {
     pub const AGENT_ID: Code = Code::new("agent_id");
     pub const SECRET_ID: Code = Code::new("secret_id");
     pub const VERSION: Code = Code::new("version");
+    /// The older version whose value a restore brought back as `version` (point-in-time recovery).
+    pub const RESTORED_FROM: Code = Code::new("restored_from");
+    /// The secret whose version a copy brought into this one (restore into a new project).
+    pub const COPIED_FROM: Code = Code::new("copied_from");
+    /// The moment a project restore goes back to, in Unix seconds.
+    pub const RESTORE_AT: Code = Code::new("restore_at");
+    /// The restore a change belongs to, so Activity groups its events.
+    pub const RESTORE_ID: Code = Code::new("restore_id");
+    /// One use of a dynamic secret, from making its credential to removing it.
+    pub const LEASE_ID: Code = Code::new("lease_id");
+    /// How many changes a restore makes, or would make.
+    pub const CHANGES: Code = Code::new("changes");
     pub const MODE: Code = Code::new("mode");
     /// Unix seconds.
     pub const EXPIRES_AT: Code = Code::new("expires_at");
@@ -595,6 +752,8 @@ pub mod attr {
     pub const MEMBER_ID: Code = Code::new("member_id");
     /// The id of an invite (never its token).
     pub const INVITE_ID: Code = Code::new("invite_id");
+    /// A custom role of the org.
+    pub const ROLE_ID: Code = Code::new("role_id");
     /// A member role (`owner`, `admin`, `member`).
     pub const ROLE: Code = Code::new("role");
     /// The id of an agent session (T8), never its token or `jti`.
@@ -615,7 +774,7 @@ pub mod attr {
     pub const BINDING_ID: Code = Code::new("binding_id");
     /// A gateway binding's kind (`http`, `git`, `aws`, `mcp`).
     pub const BINDING_KIND: Code = Code::new("binding_kind");
-    /// A built-in policy's key (`protect_production`, `service_grants_expire`).
+    /// A built-in policy's key (`protect_production`, `agent_identity_grants_expire`).
     pub const POLICY: Code = Code::new("policy");
     /// Whether a policy is now on (`on`) or off (`off`).
     pub const ENABLED: Code = Code::new("enabled");
@@ -637,7 +796,7 @@ pub mod attr {
     pub const PRODUCTION: Code = Code::new("production");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
-    /// A connection to another system (secrets-provider integrations).
+    /// A connection to another system (secrets-provider integrations), or an app a person authorized on the hub MCP.
     pub const CONNECTION_ID: Code = Code::new("connection_id");
     /// A sync of an environment to another system.
     pub const SYNC_ID: Code = Code::new("sync_id");
@@ -649,7 +808,8 @@ pub mod attr {
     pub const UPDATED: Code = Code::new("updated");
     pub const DELETED: Code = Code::new("deleted");
     pub const FAILED: Code = Code::new("failed");
-    /// What a sync did to one entry on the other system: `created` or `updated`.
+    /// What a sync did to one entry on the other system: `created` or `updated`. For a member's custom role: `given`,
+    /// `changed` or `removed`.
     pub const CHANGE: Code = Code::new("change");
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
@@ -667,7 +827,7 @@ pub mod attr {
     pub const VIA: Code = Code::new("via");
     /// Security watch: the actor an alert is about (`agent:<uuid>`, `user:<uuid>`) as a
     /// [`Text`](super::Text), so a burst by a service or a person is named the same way. On an MCP access
-    /// rule: its subject kind (`everyone`, `user_agents`, `service_agents`, `user`, `group`, `project`,
+    /// rule: its subject kind (`everyone`, `user_agents`, `agent_identities`, `user`, `group`, `project`,
     /// `agent`).
     pub const SUBJECT: Code = Code::new("subject");
     /// Security watch: a security hook's name (a [`Text`](super::Text) the API checks against
@@ -688,6 +848,8 @@ pub mod attr {
     pub const OPERATIONS: Code = Code::new("operations");
     /// How many days until something happens (a KMS key's deletion), as an integer.
     pub const DAYS: Code = Code::new("days");
+    /// Days between a KMS key's automatic rotations, as an integer (0: by hand only).
+    pub const ROTATION_DAYS: Code = Code::new("rotation_days");
     /// One of the org's MCP servers (`mcp_servers`).
     pub const SERVER_ID: Code = Code::new("server_id");
     /// One MCP access rule; on an upstream call, the rule that decided it.
@@ -703,6 +865,21 @@ pub mod attr {
     /// The first and last ledger `seq` a streamed batch held, as integers.
     pub const FROM_SEQ: Code = Code::new("from_seq");
     pub const TO_SEQ: Code = Code::new("to_seq");
+    /// A diagnostics export: its format (`ndjson`, `otlp_json`, `csv`), the time range it covers as Unix
+    /// seconds, how many records and bytes it held, and how many values its second redaction scan changed.
+    pub const FORMAT: Code = Code::new("format");
+    pub const FROM_TIME: Code = Code::new("from_time");
+    pub const TO_TIME: Code = Code::new("to_time");
+    pub const RECORDS: Code = Code::new("records");
+    pub const BYTES: Code = Code::new("bytes");
+    pub const REDACTED: Code = Code::new("redacted");
+    /// A relayed MCP question: its round (from 1) and how many forms, links and form fields it held, as integers.
+    pub const ROUND: Code = Code::new("round");
+    pub const FORMS: Code = Code::new("forms");
+    pub const LINKS: Code = Code::new("links");
+    pub const FIELDS: Code = Code::new("fields");
+    /// What the user did with a relayed question (`accept`, `decline`, `cancel`).
+    pub const ACTION: Code = Code::new("action");
 
     /// Every code in this module: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -732,6 +909,7 @@ pub mod attr {
         CLAIMS,
         MEMBER_ID,
         INVITE_ID,
+        ROLE_ID,
         ROLE,
         SESSION_ID,
         SESSIONS_REVOKED,
@@ -777,14 +955,32 @@ pub mod attr {
         OPERATION,
         OPERATIONS,
         DAYS,
+        ROTATION_DAYS,
         SERVER_ID,
         RULE_ID,
         REQUEST_ID,
+        RESTORED_FROM,
+        COPIED_FROM,
+        RESTORE_AT,
+        RESTORE_ID,
+        LEASE_ID,
+        CHANGES,
         EFFECT,
         RISK,
         STREAM_ID,
         FROM_SEQ,
         TO_SEQ,
+        FORMAT,
+        FROM_TIME,
+        TO_TIME,
+        RECORDS,
+        BYTES,
+        REDACTED,
+        ROUND,
+        FORMS,
+        LINKS,
+        FIELDS,
+        ACTION,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

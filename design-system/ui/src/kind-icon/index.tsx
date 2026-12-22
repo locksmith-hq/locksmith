@@ -32,7 +32,7 @@ export function McpIcon({ className, ...props }: McpIconProps) {
 }
 
 /** An icon component: a lucide icon or `McpIcon`. */
-export type KindIconComponent = ComponentType<{ className?: string }>;
+export type KindIconComponent = ComponentType<Omit<ComponentProps<"svg">, "ref">>;
 
 /**
  * The icon for what a gateway session, binding or scope is for: `mcp` gets the MCP logo, `http` a globe,
@@ -58,7 +58,7 @@ export interface KindIconProps extends Omit<ComponentProps<"svg">, "ref"> {
 }
 
 // One kind's icon, as `KIND_ICONS` maps it. Decorative: name the kind in text or a label beside it.
-export function KindIcon({ kind, className }: KindIconProps) {
+export function KindIcon({ kind, ...props }: KindIconProps) {
   const Icon = kindIconFor(kind);
-  return <Icon className={className} />;
+  return <Icon {...props} />;
 }

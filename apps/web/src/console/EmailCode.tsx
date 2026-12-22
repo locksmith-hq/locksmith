@@ -12,6 +12,8 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
+/** A change that wants a code entered in the last few minutes (restoring a project, say), even on a proven sign-in. */
+export const STEP_UP = "urn:locksmith:problem:step-up-required";
 export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allowed";
 
 /** The problem type of an API error, if it has one. */
@@ -40,6 +42,17 @@ type Send = (method: "GET" | "POST", path: `/v1/${string}`, body?: unknown) => P
 export const codeApi = (send: Send): CodeApi => ({
   status: () => send("GET", "/v1/me/sign-in-code") as Promise<CodeStatus>,
   send: () => send("POST", "/v1/me/sign-in-code", {}) as Promise<CodeStatus>,
+  verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
+});
+
+/**
+ * The calls for a step-up: a new code even when this sign-in is proven (`POST /v1/me/sign-in-code/step-up`). The
+ * status reads as not proven, so the form asks for the code; entering it proves the sign-in anew. Use it with
+ * [`EmailCodeDialog`] when a change answers [`STEP_UP`], then make the change again.
+ */
+export const stepUpApi = (send: Send): CodeApi => ({
+  status: () => (send("GET", "/v1/me/sign-in-code") as Promise<CodeStatus>).then((s) => ({ ...s, proven: false })),
+  send: () => send("POST", "/v1/me/sign-in-code/step-up", {}) as Promise<CodeStatus>,
   verify: (code) => send("POST", "/v1/me/sign-in-code/verify", { code }) as Promise<CodeStatus>,
 });
 
@@ -187,7 +200,15 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
 }
 
 /** A page around the sign-in card: the mark, a title, a line and the content. */
-function CardPage({ title, lede, children }: { title: string; lede: React.ReactNode; children: React.ReactNode }) {
+export function CardPage({
+  title,
+  lede,
+  children,
+}: {
+  title: string;
+  lede: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <main className="relative grid min-h-screen place-items-center bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklab,var(--brand)_14%,transparent),transparent_70%)] p-6">
       <Card className="animate-in fade-in-0 duration-300 motion-reduce:animate-none w-full max-w-[400px] items-center gap-3.5 rounded-[18px] px-7 pt-9 pb-6 text-center shadow-md">
@@ -233,11 +254,12 @@ export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () =
 export function NotAllowedPage({
   detail,
   signOut,
-  openPersonal,
+  openOther,
 }: {
   detail: string;
   signOut: () => void;
-  openPersonal?: () => void;
+  /** Opens another workspace the user is in, which may accept this sign-in. */
+  openOther?: () => void;
 }) {
   return (
     <CardPage title="Sign in another way" lede={detail}>
@@ -245,9 +267,9 @@ export function NotAllowedPage({
         <Button size="lg" className="w-full" onClick={signOut}>
           Sign out
         </Button>
-        {openPersonal && (
-          <Button size="lg" variant="outline" className="w-full" onClick={openPersonal}>
-            Open your personal workspace
+        {openOther && (
+          <Button size="lg" variant="outline" className="w-full" onClick={openOther}>
+            Open another workspace
           </Button>
         )}
       </div>

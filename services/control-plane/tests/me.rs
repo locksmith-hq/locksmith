@@ -253,3 +253,66 @@ async fn the_browsers_time_zone_is_saved_checked_and_cleared() {
         .body;
     assert_eq!(me["time_zone"], json!(null));
 }
+
+#[tokio::test]
+async fn terms_acceptance_is_recorded_with_its_version_and_time() {
+    let w = World::start_with(|s| {
+        s.with_terms(ls_control_plane::terms::Terms {
+            version: "2027-02-01".into(),
+            url: "https://www.withlocksmith.com/terms/".into(),
+        })
+    })
+    .await;
+    w.person("alice").await;
+    let me = w
+        .as_("alice")
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        me["terms"],
+        json!({
+            "version": "2027-02-01",
+            "url": "https://www.withlocksmith.com/terms/",
+            "accepted": false,
+            "accepted_version": null,
+            "accepted_at": null,
+        })
+    );
+    // An older or made-up version is not the one on show: nothing is recorded.
+    w.as_("alice")
+        .post("/v1/me/terms", json!({ "version": "2026-01-01" }))
+        .await
+        .expect(StatusCode::CONFLICT);
+    let me = w
+        .as_("alice")
+        .post("/v1/me/terms", json!({ "version": "2027-02-01" }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(me["terms"]["accepted"], json!(true));
+    assert_eq!(me["terms"]["accepted_version"], json!("2027-02-01"));
+    assert!(me["terms"]["accepted_at"].is_string());
+    // Bob has his own row.
+    w.person("bob").await;
+    let bob = w.as_("bob").get("/v1/me").await.expect(StatusCode::OK).body;
+    assert_eq!(bob["terms"]["accepted"], json!(false));
+}
+
+#[tokio::test]
+async fn an_install_without_terms_asks_nothing() {
+    let w = World::start().await;
+    w.person("alice").await;
+    let me = w
+        .as_("alice")
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(me["terms"], json!(null));
+    w.as_("alice")
+        .post("/v1/me/terms", json!({ "version": "1" }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}

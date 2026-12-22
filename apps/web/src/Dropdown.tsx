@@ -20,6 +20,10 @@ export interface DropdownProps {
   onChange?: (value: string) => void;
   name?: string;
   disabled?: boolean;
+  /** Start with nothing chosen and show this, instead of choosing the first option. */
+  placeholder?: string;
+  /** The form cannot be sent until a choice is made. */
+  required?: boolean;
   autoFocus?: boolean;
   id?: string;
   className?: string;
@@ -29,7 +33,17 @@ export interface DropdownProps {
 // The kit's Select in the shape of a native select: Option children, `name` for a form, and the first option
 // chosen when no value is given. Values are always strings.
 // shortcut: an Option with an empty value is not supported (Radix refuses it); use a real value for "none".
-export function Dropdown({ children, value, defaultValue, onChange, name, disabled, ...trigger }: DropdownProps) {
+export function Dropdown({
+  children,
+  value,
+  defaultValue,
+  onChange,
+  name,
+  disabled,
+  placeholder,
+  required,
+  ...trigger
+}: DropdownProps) {
   const options = read(children).map((o) => ({
     ...o,
     value: String(o.value ?? Children.toArray(o.children).join("")),
@@ -38,13 +52,16 @@ export function Dropdown({ children, value, defaultValue, onChange, name, disabl
     <Select
       name={name}
       disabled={disabled}
+      required={required}
       onValueChange={onChange}
       {...(value !== undefined
         ? { value: String(value) }
-        : { defaultValue: String(defaultValue ?? options[0]?.value ?? "") })}
+        : defaultValue === undefined && placeholder !== undefined
+          ? {}
+          : { defaultValue: String(defaultValue ?? options[0]?.value ?? "") })}
     >
       <SelectTrigger {...trigger}>
-        <SelectValue />
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (

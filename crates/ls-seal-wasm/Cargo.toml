@@ -17,6 +17,7 @@ ls-envelope = { path = "../ls-envelope", default-features = false }
 # The JavaScript boundary; the CLI that generates the glue (`scripts/seal-wasm.sh`) pins the same version.
 wasm-bindgen = "=0.2.130"
 
-# The browser's CSPRNG for the DEK and the HPKE ephemeral key (getrandom 0.2, the version ls-crypto uses).
+# The browser's CSPRNG for the DEK and the HPKE ephemeral key (getrandom 0.4, the version ls-crypto and ls-envelope
+# use). getrandom asks libraries not to turn on wasm_js; this crate is the browser build and already uses wasm-bindgen.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.2", features = ["js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }

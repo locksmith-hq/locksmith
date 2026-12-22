@@ -128,7 +128,6 @@ async fn a_server_agents_keep_failing_to_reach_is_disconnected_and_owners_and_ad
     // a report of nothing.
     for (failures, successes, reason) in [
         (1, 0, Some("upstream_error")),
-        (1, 0, Some("upstream_unauthorized")),
         (0, 1, Some("upstream_unreachable")),
         (1, 0, None),
         (0, 0, None),
@@ -339,4 +338,53 @@ async fn check_now_never_disconnects_and_a_flapping_server_is_told_about_once_in
     drop(c);
     keeps_failing(w, x.id, server, ci).await;
     assert_eq!(count("mcp.server_needs_attention").await, 2);
+}
+
+/// A server that keeps refusing the token Locksmith holds for it is reachable: its own sign-in at its vendor ended,
+/// which has nothing to do with the agents' sign-in to Smith MCP. Owners and admins are told to renew the token in
+/// the server's settings.
+#[tokio::test]
+async fn a_server_that_keeps_refusing_its_credential_tells_owners_to_renew_it() {
+    let check = Arc::new(FakeCheck::default());
+    let w = world_checked(check.clone()).await;
+    let x = workspace(&w, "refused").await;
+    let [s1, _, _] = x.secrets;
+    member(&w, x.id, "adam", "admin").await;
+    member(&w, x.id, "carol", "member").await;
+    check.lists(&["get_issue"]);
+    let server = connect(&w, x.id, custom("linear", s1)).await;
+    let (ci, _) = agents(&w, x.id, server).await;
+
+    assert_eq!(
+        report(&w, x.id, server, ci, 2, 0, Some("upstream_unauthorized")).await,
+        StatusCode::NO_CONTENT
+    );
+    ago(&w, server, 61).await;
+    assert_eq!(
+        report(&w, x.id, server, ci, 1, 0, Some("upstream_unauthorized")).await,
+        StatusCode::NO_CONTENT
+    );
+    for who in ["olga", "adam"] {
+        let n = told(&w, who, x.id, "mcp.server_needs_attention").await;
+        assert_eq!(n.len(), 1, "{who}: {n:?}");
+        assert_eq!(n[0]["title"], "linear refused its credential");
+        assert_eq!(n[0]["level"], "urgent");
+        assert_eq!(n[0]["payload"]["reason"], "credential_refused");
+        assert_eq!(
+            n[0]["payload"]["link"],
+            format!("/access/mcp-servers/{server}/settings")
+        );
+        assert!(
+            n[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("separate from your agents' sign-in"),
+            "{n:?}"
+        );
+    }
+    assert!(
+        told(&w, "carol", x.id, "mcp.server_needs_attention")
+            .await
+            .is_empty()
+    );
 }

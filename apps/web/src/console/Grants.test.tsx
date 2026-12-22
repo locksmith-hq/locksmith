@@ -5,7 +5,7 @@ import { Grants } from "./Grants";
 import { projects, type Agent, type Secret } from "./data";
 import { NOW } from "./time";
 
-const agent = (name: string, type: "person" | "service", email?: string): Agent =>
+const agent = (name: string, type: "person" | "agent_identity", email?: string): Agent =>
   ({
     name,
     description: "",
@@ -41,7 +41,7 @@ function Page({ start, services = true }: { start: Secret[]; services?: boolean 
         secrets,
         agents: [
           agent("claude-code", "person", "ada@acme.example"),
-          ...(services ? [agent("ci-deploy", "service")] : []),
+          ...(services ? [agent("ci-deploy", "agent_identity")] : []),
         ],
         paused: false,
         setSecrets,

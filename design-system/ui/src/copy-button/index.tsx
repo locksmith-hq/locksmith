@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ComponentProps } from "react";
 import { cn } from "cn";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { useLabels } from "../labels";
 
 export interface CopyButtonProps extends Omit<ComponentProps<"button">, "children" | "value"> {
@@ -16,23 +16,38 @@ export interface CopyButtonProps extends Omit<ComponentProps<"button">, "childre
 
 export function CopyButton({ value, label = "id", className, onClick, ...props }: CopyButtonProps) {
   const t = useLabels();
-  const [done, set] = useState(false);
+  // The tick shows only once the clipboard took the text: it is missing on insecure origins and can be
+  // blocked in frames, and a false tick would make someone paste whatever was copied before.
+  const [state, set] = useState<"idle" | "ok" | "fail">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const t = setTimeout(() => set("idle"), 1400);
+    return () => clearTimeout(t);
+  }, [state]);
+  const said = state === "ok" ? t.copied : state === "fail" ? t.copyFailed : "";
   return (
     <button
       type="button"
       data-slot="copy-button"
-      aria-label={done ? t.copied : t.copy(label)}
-      className={cn("ls-copy-button", done && "ls-done", className)}
+      data-fail={state === "fail" || undefined}
+      aria-label={said || t.copy(label)}
+      className={cn("ls-copy-button", state === "ok" && "ls-done", className)}
       onClick={(e) => {
-        // the clipboard is missing on insecure origins and can be blocked in frames; the tick still shows
-        navigator.clipboard?.writeText(value).catch(() => {});
-        set(true);
-        setTimeout(() => set(false), 1400);
+        const p = navigator.clipboard?.writeText(value);
+        if (p)
+          p.then(
+            () => set("ok"),
+            () => set("fail"),
+          );
+        else set("fail");
         onClick?.(e);
       }}
       {...props}
     >
-      {done ? <Check /> : <Copy />}
+      {state === "ok" ? <Check /> : state === "fail" ? <X /> : <Copy />}
+      <span role="status" className="sr-only">
+        {said}
+      </span>
     </button>
   );
 }

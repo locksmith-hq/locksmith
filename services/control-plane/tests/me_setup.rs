@@ -18,7 +18,8 @@ async fn progress_starts_empty_and_is_saved() {
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(fresh["track"], json!("personal"));
+    // The workspace sign-up made is owned like any other: the owner's track (decision WA-2).
+    assert_eq!(fresh["track"], json!("workspace"));
     assert_eq!(fresh["panel"], json!("open"));
     assert_eq!(fresh["chapter"], json!(0));
     assert_eq!(fresh["celebrated"], json!([]));
@@ -98,15 +99,16 @@ async fn the_track_follows_the_role_in_the_workspace() {
         1
     );
 
-    // Alice's personal workspace keeps its own progress.
-    let personal = w
+    // Alice's own workspace keeps its own progress.
+    let own = w
         .as_("alice")
+        .org(alice.org)
         .get("/v1/me/setup")
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(personal["track"], json!("personal"));
-    assert_eq!(personal["chapter"], json!(0));
+    assert_eq!(own["track"], json!("workspace"));
+    assert_eq!(own["chapter"], json!(0));
 }
 
 #[tokio::test]

@@ -93,6 +93,9 @@ fn grant(secret_id: Uuid, mode: &str, scope: Option<AwsGrantScope>) -> Grant {
         scope,
         expires_at: None,
         current_version: None,
+        limits: Vec::new(),
+        agent_docs: 0,
+        limit_grants: Vec::new(),
     }
 }
 

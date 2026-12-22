@@ -106,7 +106,7 @@ export interface paths {
         put?: never;
         /**
          * Report the agent sessions the gateway saw (gateway only)
-         * @description Opens a session the first time a (`token_jti`, `kind`, `slug`) is reported and moves its `last_seen_at` on afterwards. A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
+         * @description Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
          */
         post: operations["report_agent_sessions"];
         delete?: never;
@@ -175,6 +175,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/connections/{connection_id}/oauth-credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store an OAuth connection's refreshed token set (gateway only) */
+        put: operations["store_refreshed_oauth_credential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/connections/{connection_id}/oauth-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to refresh an OAuth connection's expired access token (gateway only) */
+        post: operations["lease_oauth_refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/environments/{environment_id}/reseal-key": {
         parameters: {
             query?: never;
@@ -232,6 +266,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/held-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask what to do with a tool call that waits for a person (gateway only) */
+        post: operations["hold_mcp_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/mcp-servers/{server_id}/link-reports": {
         parameters: {
             query?: never;
@@ -283,6 +334,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/relay-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask what to do with a relay call that waits for a person (gateway only)
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.
+         */
+        post: operations["hold_relay_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/gateway/relay-approvals/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give back a one-call pass the call didn't use (gateway only)
+         * @description The held call failed before the gateway sent it (its binding or origin refused it, or the key couldn't be decrypted): the approval of that exact call lets it through once more, until the pass ends. Nothing for an approval of a rule, an unknown approval or a pass that has ended. `204` either way.
+         */
+        post: operations["release_relay_pass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/holds": {
         parameters: {
             query?: never;
@@ -295,6 +386,23 @@ export interface paths {
          * @description For a service that checks a stop name of its own, such as a feature that a hold stops by name. Never cache it longer than a few seconds.
          */
         get: operations["get_internal_workspace_holds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/integration-checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A connection being checked, for the gateway to sign in with (gateway only) */
+        get: operations["get_integration_check"];
         put?: never;
         post?: never;
         delete?: never;
@@ -460,6 +568,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/oauth-flows/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The provider sent a sign-in back: what to exchange its code with, once (gateway only) */
+        post: operations["exchange_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A sign-in's popup opened: its provider and PKCE challenge, once (gateway only) */
+        post: operations["start_oauth_flow_internal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store a sign-in's sealed token set, or why it failed (gateway only) */
+        put: operations["finish_oauth_flow"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/pki/issuances/{issuance_id}": {
         parameters: {
             query?: never;
@@ -548,6 +707,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/syncs/{sync_id}/imported": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store the values an import read from the other system (gateway only)
+         * @description Accepted only while a person's import of this sync runs. All or nothing: a name that is not new and not the environment's, a version that is not the next one, a key that already exists when the import keeps ours, or a key other than the environment's active X-Wing key refuses the whole set with `409`.
+         */
+        put: operations["store_imported_values"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/syncs/{sync_id}/spec": {
         parameters: {
             query?: never;
@@ -558,6 +737,27 @@ export interface paths {
         /** A running sync, for the gateway to carry out (gateway only) */
         get: operations["get_sync_spec"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/version-restores/{restore_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A version restore waiting for the gateway to re-seal it (gateway only) */
+        get: operations["get_version_restore_target"];
+        /**
+         * Store a restored value as the secret's next version (gateway only)
+         * @description The data key must be sealed to the environment's active X-Wing key and the version must still be the next one: `409` otherwise. Stored once; the restore then no longer waits.
+         */
+        put: operations["put_restored_version"];
         post?: never;
         delete?: never;
         options?: never;
@@ -625,6 +825,106 @@ export interface paths {
         head?: never;
         /** Renew a grant or change what it allows (workspace owners and admins, project admins) */
         patch: operations["change_access_grant"];
+        trace?: never;
+    };
+    "/v1/admin/diagnostics/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search recent log events. Needs diagnostics.export (owners and admins); self-hosted installs only.
+         * @description Newest first, from the in-memory ring of this API process (the last `LOCKSMITH_LOG_RING_SIZE` events it logged, 10,000 by default; the gateway and the core keep their own). Every value was redacted when it was logged. Reading is an audit-ledger event (`diagnostics.logs_viewed`), written at most once every ten minutes per caller and API process. A shared install answers 404.
+         */
+        get: operations["list_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/diagnostics/logs/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export recent log events as NDJSON, OTLP JSON or CSV. Needs diagnostics.export; written to the audit log.
+         * @description Oldest first, the events of this API process's ring that the filters find (see `GET /v1/admin/diagnostics/logs`). Each record is scanned for secrets a second time before it is sent. Every export is an audit-ledger event (`diagnostics.logs_exported`) with the caller, the time range, the format and the size. A shared install answers 404.
+         */
+        get: operations["export_diagnostic_logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agents' actions that wait for a person's yes
+         * @description Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered). An open approval past its end is closed (`expired`) first.
+         */
+        get: operations["list_agent_approvals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals/{approval_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let an agent's held call through
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
+         */
+        post: operations["approve_agent_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent-approvals/{approval_id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse an agent's held call
+         * @description The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.
+         */
+        post: operations["deny_agent_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/agent-profiles": {
@@ -782,7 +1082,7 @@ export interface paths {
         /** List agents */
         get: operations["list_agents"];
         put?: never;
-        /** Register a service agent; returns its enrollment secret once. Workspace owners and admins. */
+        /** Register an agent identity; returns its enrollment secret once. Workspace owners and admins. */
         post: operations["create_agent"];
         delete?: never;
         options?: never;
@@ -856,7 +1156,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List an agent's grants (including expired ones) */
+        /**
+         * List an agent's grants (including expired ones)
+         * @description Grants on one key. A person's agent reaches only what its person may use now: its own grants while its person may use their keys, and, when it follows its person, relay use of every other key its person may use. Those are computed when read, never copied, and each is named by the key's own id; revoking one gives the agent the rest as grants of its own.
+         */
         get: operations["list_agent_grants"];
         put?: never;
         /** Grant an agent relay use of a secret */
@@ -882,6 +1185,46 @@ export interface paths {
          * @description The gateway caches grants for at most 10 seconds; the revocation takes effect within that window.
          */
         delete: operations["delete_agent_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_id}/grants/{grant_id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit what an agent can do with one grant
+         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. Limits an owner or admin set on a whole environment or project also hold for a key in it that the agent has a grant of its own on, unless an owner or admin set limits on that grant too. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
+         */
+        put: operations["set_agent_grant_limits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit what an agent can do
+         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
+         */
+        put: operations["set_agent_limits"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -975,6 +1318,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Finish a cookie sign-in */
+        get: operations["auth_callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sign in to the console with a cookie session */
+        get: operations["auth_login"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the console's cookie session */
+        post: operations["auth_logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End all of the person's console sessions */
+        post: operations["auth_logout_all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/sign-in": {
         parameters: {
             query?: never;
@@ -1035,7 +1446,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Connect a project to another system (those who manage the project) */
+        /** Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins) */
         post: operations["create_connection"];
         delete?: never;
         options?: never;
@@ -1053,12 +1464,63 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a connection and its syncs; what they wrote stays in the other system (those who manage the project) */
+        /** Remove a connection and its syncs, in every project it is shared with; what they wrote stays in the other system (those who manage the project and each project with a sync on it) */
         delete: operations["delete_connection"];
         options?: never;
         head?: never;
         /** Rename a connection or change its settings or sign-in (those who manage the project) */
         patch: operations["update_connection"];
+        trace?: never;
+    };
+    "/v1/connections/{connection_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check now: the gateway signs in with the saved connection and records its status (those who manage the project) */
+        post: operations["check_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connections/{connection_id}/options/{field}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what a sync's target field may name, through the connection (those who manage the project) */
+        get: operations["connection_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connections/{connection_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Share a connection with other projects or every project, so their syncs use it (those who manage its project and each project added or taken off; for every project, owners and admins) */
+        put: operations["share_connection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/entitlements": {
@@ -1171,6 +1633,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/aws-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a role for an AWS connection must trust, and the template that makes it */
+        get: operations["get_integration_aws_role"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/github-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The install's GitHub App, and whether one can be made here */
+        get: operations["get_integration_github_app"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/github-app/setups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start making the install's own GitHub App */
+        post: operations["start_integration_github_app_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/oauth-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The providers this install can sign in to with OAuth */
+        get: operations["list_integration_oauth_apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/oauth-flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a sign-in with OAuth went (the person who started it) */
+        get: operations["get_oauth_flow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/providers": {
         parameters: {
             query?: never;
@@ -1225,6 +1772,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/kms/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rotation a new key starts with and how long a deletion waits */
+        get: operations["get_kms_defaults"];
+        /**
+         * Set the rotation a new key starts with and how long a deletion waits (workspace owners and admins)
+         * @description Each field is optional. The defaults apply to keys made and deletions scheduled from now on, when the request leaves them out; existing keys keep their schedules.
+         */
+        put: operations["set_kms_defaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/kms/keys": {
         parameters: {
             query?: never;
@@ -1236,7 +1804,7 @@ export interface paths {
         put?: never;
         /**
          * Create a key in a project (those who manage the project)
-         * @description Makes version 1 at once. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.
+         * @description Makes version 1 at once. Without `rotation_days` the key takes the workspace's default rotation. Every spec is available on every plan; a plan may limit how many keys a workspace keeps.
          */
         post: operations["create_kms_key"];
         delete?: never;
@@ -1274,7 +1842,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a key's deletion (those who manage the project)
-         * @description The key stops working at once. Until the date (7 to 30 days out, 30 by default) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
+         * @description The key stops working at once. Until the date (7 to 30 days out; the workspace's default wait when left out) the deletion can be cancelled; after it, nothing the key encrypted can be read again.
          */
         post: operations["schedule_kms_key_deletion"];
         /**
@@ -1688,6 +2256,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp/call-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List changes by apps authorized on the hub MCP that wait for approval */
+        get: operations["list_hub_call_approvals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp/clients": {
         parameters: {
             query?: never;
@@ -1719,6 +2304,74 @@ export interface paths {
          * @description Marks the client revoked. Its next call, and a fresh initialize, are refused. Revoking again keeps the first revoke time.
          */
         post: operations["revoke_mcp_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the apps people authorized on the hub MCP */
+        get: operations["list_hub_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp/connections/{connection_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change what an authorized app may do on the hub MCP */
+        patch: operations["update_hub_connection"];
+        trace?: never;
+    };
+    "/v1/mcp/connections/{connection_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove an app authorized on the hub MCP */
+        post: operations["revoke_hub_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's limits on what apps authorized on the hub MCP may do */
+        get: operations["get_hub_access_limits"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1778,6 +2431,26 @@ export interface paths {
         head?: never;
         /** Change the signed-in user's display name or time zone */
         patch: operations["patch_me"];
+        trace?: never;
+    };
+    "/v1/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the events of your own account
+         * @description Sign-ins and sign-outs, email codes, sign-in methods added and refused sign-ins of the signed-in user, newest first. They are kept in the user's own tamper-evident log, outside every workspace, so no workspace admin can read them.
+         */
+        get: operations["list_my_account_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/me/avatar": {
@@ -1857,6 +2530,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/sign-in-code/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a code to confirm a sensitive change
+         * @description Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).
+         */
+        post: operations["send_step_up_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/sign-in-code/verify": {
         parameters: {
             query?: never;
@@ -1871,6 +2564,40 @@ export interface paths {
          * @description `400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.
          */
         post: operations["verify_sign_in_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept the current terms of service */
+        post: operations["accept_terms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the workspace a request that names none acts in */
+        put: operations["set_my_default_workspace"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2032,6 +2759,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/oauth/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the Authorize page shows for an app signing in to the hub MCP */
+        get: operations["get_hub_consent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/hub/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorize an app on the hub MCP: makes or updates its connection and a one-time code */
+        post: operations["authorize_hub_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/jwks.json": {
         parameters: {
             query?: never;
@@ -2135,6 +2896,27 @@ export interface paths {
          * @description Resuming takes `agents` out of every admin hold (`admin.*`) that stops them: a hold that stopped only agents is lifted, one that also stops changes or relays keeps those. While a service's hold (billing, security) stops agents, resuming changes nothing and answers `423` with that hold's reason. The answer is the state after the change.
          */
         put: operations["set_agent_pause"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/current/agent-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How long an MCP client's agent sign-in lasts */
+        get: operations["get_agent_sign_in"];
+        /**
+         * Set how long an MCP client's agent sign-in lasts, its idle sign-out and the agent identity secret length
+         * @description Each field is optional. `days` applies to the next sign-in of each agent; agents signed in already keep their end. `idle_days` (0: off) applies at once. `agent_identity_credential_days` applies to secrets made or rotated from now on.
+         */
+        put: operations["set_agent_sign_in"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2249,7 +3031,10 @@ export interface paths {
         /** List the bound org's invites */
         get: operations["list_invites"];
         put?: never;
-        /** Invite a person to the bound org */
+        /**
+         * Invite a person to the bound org
+         * @description Inviting an admin or owner asks for an email code entered in this sign-in in the last 10 minutes, as making a member one does (`403` step-up-required).
+         */
         post: operations["create_invite"];
         delete?: never;
         options?: never;
@@ -2302,11 +3087,17 @@ export interface paths {
         get: operations["get_member"];
         put?: never;
         post?: never;
-        /** Remove a member, or leave */
+        /**
+         * Remove a member, or leave
+         * @description Also deletes the agents the person connected in this workspace, with their sessions and grants. Agent identities they registered stay with the workspace.
+         */
         delete: operations["remove_member"];
         options?: never;
         head?: never;
-        /** Change a member's role */
+        /**
+         * Change a member's role
+         * @description Making someone an admin or owner asks for an email code entered in this sign-in in the last 10 minutes (`403` step-up-required: send one with `POST /v1/me/sign-in-code/step-up`, verify it and try again). An install that cannot send email does not ask.
+         */
         patch: operations["set_member_role"];
         trace?: never;
     };
@@ -2359,9 +3150,26 @@ export interface paths {
         put?: never;
         /**
          * Let a member sign in without a code for 24 hours
-         * @description For a member who cannot reach their email. Owners and admins, in a team workspace (`409` in a personal one), for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.
+         * @description For a member who cannot reach their email. Owners and admins, for another member (`409` for yourself: ask another owner or admin); only an owner gives one to an owner (`403`), and not the person who made the member a password reset link in the last 24 hours (`409`). The pass covers this workspace only, stands in only for a code the workspace requires (never for one the member asks for themselves), and ends after 24 hours; it is audited, the owners are notified and the member is emailed.
          */
         post: operations["give_sign_in_pass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/current/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the caller may do in the bound workspace */
+        get: operations["get_my_permissions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2396,7 +3204,7 @@ export interface paths {
         get: operations["get_sign_in_rules"];
         /**
          * Change the workspace's sign-in rules
-         * @description Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required). Not for a personal workspace (`409`).
+         * @description Owners and admins tighten them; only owners turn the code off or let a method back in (`403`). At least one method stays on (`400`); the method the caller signed in with cannot be turned off (`409`), nor a code required while this Locksmith cannot send email (`409`). Requiring a code needs the caller's own sign-in to have entered one (`403` second-step-required).
          */
         put: operations["set_sign_in_rules"];
         post?: never;
@@ -2721,7 +3529,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A project's connections to other systems (those who manage the project) */
+        /** A project's connections to other systems: its own, those for every project and those shared with it (those who manage the project) */
         get: operations["list_connections"];
         put?: never;
         post?: never;
@@ -2766,6 +3574,23 @@ export interface paths {
         head?: never;
         /** Update an environment */
         patch: operations["update_environment"];
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a connection's token, sealed in the browser (those who manage the project) */
+        post: operations["create_integration_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
@@ -2911,6 +3736,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring back an older version's value as the newest version (the value is never returned)
+         * @description The older version's value becomes a new version on top; no version is changed or removed. The gateway re-seals the value, so the server never sees it. `409` when `version` is already the newest one.
+         */
+        post: operations["restore_secret_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/kms/keys": {
         parameters: {
             query?: never;
@@ -2922,6 +3767,23 @@ export interface paths {
         get: operations["list_kms_keys"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/oauth-flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in to another system with OAuth (those who manage the project) */
+        post: operations["start_oauth_flow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3082,12 +3944,32 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a sync; what it wrote stays in the other system (those who manage the project) */
+        /** Remove a sync, and with `remove_keys` the keys it wrote in the other system (those who manage the project) */
         delete: operations["delete_sync"];
         options?: never;
         head?: never;
         /** Rename a sync or change where and how it writes (those who manage the project) */
         patch: operations["update_sync"];
+        trace?: never;
+    };
+    "/v1/syncs/{sync_id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy the keys a sync's place in the other system holds into its environment (those who manage the project and may change the environment)
+         * @description The gateway reads the values there, seals each one to the environment key and stores it, so the API never sees a value. Keys whose names start and end with the sync's prefix and suffix are imported, without them; with no prefix or suffix, every key is. A key the environment already has keeps its value unless `overwrite` is set.
+         */
+        post: operations["import_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/syncs/{sync_id}/run": {
@@ -3180,6 +4062,11 @@ export interface components {
         AcceptInvite: {
             /** Format: password */
             token: string;
+        };
+        /** @description Body of `POST /v1/me/terms`. */
+        AcceptTerms: {
+            /** @description The version the user read and accepts: the current one, as `GET /v1/me` gives it. */
+            version: string;
         };
         AcceptedInvite: {
             /** @description The joined org's public id. */
@@ -3274,8 +4161,45 @@ export interface components {
             default_access?: components["schemas"]["McpDefaultAccess"] | null;
             remove_rule_id?: string | null;
         };
+        /** @description One event of the user's account log. */
+        AccountEvent: {
+            /**
+             * @description `user:<id>` when the user did it, `service:<code>` when the server did (a reset by whoever runs the install).
+             *     A user is named by public id.
+             */
+            actor: string;
+            /** Format: date-time */
+            at: string;
+            /** @description Identifier-typed attributes only: the issuer's host, the sign-in method, a reason code. */
+            attrs: Record<string, never>;
+            /** @description This event's SHA-256 chain digest, lowercase hex. */
+            digest: string;
+            /**
+             * @description Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
+             *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.
+             */
+            kind: string;
+            /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
+            outcome: string;
+            /**
+             * Format: int64
+             * @description Position in the user's chain, starting at 1 with no gaps.
+             */
+            seq: number;
+        };
+        /** @description A page of the account log, newest first. */
+        AccountEventPage: {
+            items: components["schemas"]["AccountEvent"][];
+            /** @description The cursor for the next (older) page; absent on the last one. */
+            next?: string | null;
+        };
         /** @description One unexpired grant, as the gateway needs it. Ids, a name and a mode: never a value. */
         ActiveGrant: {
+            /**
+             * @description How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
+             *     agent, whichever key the agent reaches, and the grant's by grant.
+             */
+            agent_docs: number;
             /**
              * Format: int32
              * @description The secret's newest version, so an agent can relay without naming one; `null` when the
@@ -3291,6 +4215,16 @@ export interface components {
             expires_at?: string | null;
             /** Format: uuid */
             grant_id: string;
+            /**
+             * @description The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
+             *     environment or project also hold for a key in it that the agent has a grant of its own on.
+             */
+            limit_grants: string[];
+            /**
+             * @description Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+             *     grant's, each present only when set. The gateway checks each and the strictest decides.
+             */
+            limits: components["schemas"]["AgentLimits"][];
             mode: components["schemas"]["GrantMode"];
             /** @description The secret's project and environment, by name, so two keys with one name can be told apart. */
             project_name: string;
@@ -3308,8 +4242,22 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
+            /**
+             * Format: date-time
+             * @description The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+             */
+            expires_at?: string | null;
             id: string;
+            kind: components["schemas"]["AgentKind"];
+            /**
+             * Format: date-time
+             * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+             */
+            last_used_at?: string | null;
+            limits: components["schemas"]["AgentLimits"] | null;
             name: string;
+            /** @description The user a `user` agent acts for; `null` for the other kinds. */
+            owner_user_id?: string | null;
             /** Format: date-time */
             updated_at: string;
         };
@@ -3337,6 +4285,45 @@ export interface components {
             removed_agents: string[];
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
+        };
+        /** @description One action of an agent that waits, or waited, for a person's yes. */
+        AgentApproval: {
+            agent_id: string;
+            agent_name: string;
+            approve_scope?: components["schemas"]["ApproveScope"] | null;
+            /**
+             * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+             *     asks first; they may still refuse.
+             */
+            can_approve: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: string | null;
+            decision_note: string;
+            /**
+             * Format: date-time
+             * @description An open approval closes unanswered then.
+             */
+            expires_at: string;
+            id: string;
+            /**
+             * Format: date-time
+             * @description An approval lets calls through until then; one call is used once (`spent_at`).
+             */
+            pass_until?: string | null;
+            preview: components["schemas"]["CallPreview"];
+            /** @description The person of a user's agent, who is told the answer; none for an agent identity. */
+            requested_by?: string | null;
+            /** @description The key the call would use. */
+            secret_id?: string | null;
+            secret_name?: string | null;
+            /** @description The connection the call came from, when known. */
+            session_id?: string | null;
+            /** Format: date-time */
+            spent_at?: string | null;
+            state: components["schemas"]["ApprovalState"];
         };
         /**
          * @description An agent's block. While `blocked`, the gateway refuses its every request (its tokens already
@@ -3375,6 +4362,7 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             id: string;
+            limits: components["schemas"]["AgentLimits"] | null;
             mode: components["schemas"]["GrantMode"];
             scope?: components["schemas"]["GrantScope"] | null;
             secret_id: string;
@@ -3385,6 +4373,20 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             items: components["schemas"]["ActiveGrant"][];
+        };
+        /**
+         * @description Whose agent it is (agent data model v2, DM-1).
+         * @enum {string}
+         */
+        AgentKind: "user" | "agent_identity" | "platform";
+        /** @description A limits document. */
+        AgentLimits: {
+            rules: components["schemas"]["LimitRule"][];
+            /**
+             * Format: int32
+             * @description Always 1.
+             */
+            v: number;
         };
         /** @description What an agent gets on every server, by slug. */
         AgentMcpAccess: {
@@ -3457,21 +4459,35 @@ export interface components {
             id: string;
             /** @description Restricted secrets are included (the giver managed the project); otherwise they are left out. */
             includes_restricted: boolean;
+            limits: components["schemas"]["AgentLimits"] | null;
             project_id: string;
             reason: string;
         };
         AgentScopeGrantList: {
             items: components["schemas"]["AgentScopeGrant"][];
         };
-        /** @description One agent session as the gateway reported it: live, or ended in the last day. */
+        /**
+         * @description One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
+         *     in the last day.
+         */
         AgentSession: {
             agent_id: string;
             agent_name: string;
+            /**
+             * @description It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
+             *     ends.
+             */
+            blocked: boolean;
             /**
              * Format: int64
              * @description Calls the gateway counted in this session.
              */
             calls: number;
+            /**
+             * @description How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
+             *     `public_key`. `null` for a session the gateway saw before its token was recorded.
+             */
+            credential_kind: string | null;
             /**
              * Format: date-time
              * @description When it was revoked, or when its token expired; `null` while live.
@@ -3479,8 +4495,7 @@ export interface components {
             ended_at: string | null;
             /**
              * Format: date-time
-             * @description When the session's token expires at the latest (when the gateway first saw it, plus a
-             *     token's lifetime).
+             * @description When the session's newest token expires; a refresh moves it on.
              */
             expires_at: string;
             /** @description The session's public id (`se_` and 14 characters). */
@@ -3490,15 +4505,13 @@ export interface components {
              *     admin.
              */
             ip: string | null;
-            /** @description `http`, `git`, `aws`, `pg` or `mcp`. */
-            kind: string;
             /** Format: date-time */
             last_seen_at: string;
-            /** @description The secret id the session uses, or `agent` for the agent MCP endpoint. */
-            slug: string;
             /** Format: date-time */
             started_at: string;
             state: components["schemas"]["SessionState"];
+            /** @description What it used so far, in the order first used: at most 16. The session's actions are its audit events. */
+            used: components["schemas"]["SessionUsed"][];
             /**
              * @description The caller's `User-Agent` on the last call. `null` unless the reader is a workspace owner
              *     or admin.
@@ -3507,6 +4520,37 @@ export interface components {
         };
         AgentSessionList: {
             items: components["schemas"]["AgentSession"][];
+        };
+        /** @description The workspace's agent sign-in length. */
+        AgentSignIn: {
+            /**
+             * Format: int32
+             * @description Days an agent identity's enrollment secret lasts from when it was made; rotating it renews it.
+             */
+            agent_identity_credential_days: number;
+            /** @description The lengths a workspace may pick: 90, 180, 365 or 730. */
+            agent_identity_credential_presets: number[];
+            /**
+             * Format: int32
+             * @description Days an MCP client's agent sign-in lasts, counted from the sign-in.
+             */
+            days: number;
+            /** Format: int32 */
+            default_days: number;
+            /**
+             * Format: int32
+             * @description Idle sign-out: days without a new token after which an MCP client's sign-in ends. `null`: off.
+             */
+            idle_days?: number | null;
+            /** @description The idle limits a workspace may pick: 14, 30, 60 or 90 (or off). */
+            idle_presets: number[];
+            /** @description The lengths a workspace may pick: 30, 60, 90, 180 or 365. */
+            presets: number[];
+            /**
+             * Format: int32
+             * @description Days before the end that the agent's person is told.
+             */
+            remind_days: number;
         };
         /**
          * @description A minted agent token (RFC 6749 section 5.1 shape). No `Debug`: the token is a bearer
@@ -3544,7 +4588,7 @@ export interface components {
             items: components["schemas"]["AgentToolSetting"][];
         };
         /** @enum {string} */
-        AgentType: "person" | "service";
+        AgentType: "person" | "agent_identity";
         /** @description One announcement, as a user sees it. */
         Announcement: {
             /** @description Plain text; a blank line starts a new paragraph. */
@@ -3591,6 +4635,23 @@ export interface components {
              */
             seq: number;
         };
+        /** @enum {string} */
+        ApprovalState: "open" | "approved" | "denied" | "expired" | "withdrawn";
+        /** @description A person's yes. */
+        ApproveInput: {
+            /**
+             * Format: int32
+             * @description For `rule`: 1 to 24 hours (default 1).
+             */
+            hours?: number | null;
+            note?: string | null;
+            scope?: components["schemas"]["ApproveScope"] | null;
+        };
+        /**
+         * @description What an approval lets through.
+         * @enum {string}
+         */
+        ApproveScope: "call" | "rule";
         /** @description Ask for a code at every sign-in, or stop asking. */
         AskEverySignIn: {
             ask_every_sign_in: boolean;
@@ -3811,6 +4872,19 @@ export interface components {
              */
             redirect_to: string;
         };
+        /** @description How to make the role a connection signs in with. */
+        AwsRoleSetup: {
+            /** @description Whether this install's gateway can assume a role: without a principal the role sign-in is not offered. */
+            available: boolean;
+            /** @description The external id the role requires: this workspace's public id. */
+            external_id: string;
+            /** @description The AWS identity the role trusts (an IAM role or user ARN, or an account id). */
+            principal?: string | null;
+            /** @description The CloudFormation template (YAML) that makes the role. */
+            template: string;
+            /** @description The template's published URL, for the AWS console's quick-create page. */
+            template_url?: string | null;
+        };
         /**
          * @description What a binding lets the gateway do.
          * @enum {string}
@@ -3879,6 +4953,54 @@ export interface components {
          * @enum {string}
          */
         BlockDuration: "1h" | "24h" | "indefinite";
+        CallApprovalList: {
+            items: components["schemas"]["CallApprovalView"][];
+        };
+        /** @description One change waiting for, or given, a person's decision. */
+        CallApprovalView: {
+            area: string;
+            /** @description The app, as it registered itself; may be empty. */
+            client_name: string;
+            connection_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            decided_by: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description The approval (`hap_...` in the API). */
+            id: string;
+            /** @description The arguments' names and short values, credentials masked. Never the full arguments. */
+            preview: Record<string, never>;
+            /** @description The call acts in a production environment. */
+            production: boolean;
+            /** @description `open`, `approved`, `denied` or `expired` (open past its day). */
+            state: string;
+            tool: string;
+            /** @description An approved call was made again and ran. */
+            used: boolean;
+            user_email?: string | null;
+            /** @description The person who authorized the app; they, or an owner or admin, decide. */
+            user_id: string;
+        };
+        /** @description What the person deciding sees of a held relay call. */
+        CallPreview: {
+            host: string;
+            /** @description Upper case. */
+            method: string;
+            /** @description The path only: no query. */
+            path: string;
+        };
+        /** @description What the caller may do across the workspace. */
+        CallerPermissions: {
+            /**
+             * @description The keys of the permissions the caller holds, such as `audit.view`, by their role and what their token allows.
+             *     What they may do in a project, and with what is their own, is not in the list.
+             */
+            permissions: string[];
+            role: components["schemas"]["OrgRole"] | null;
+        };
         /**
          * @description The directory's groups, in the order the console lists them.
          * @enum {string}
@@ -3898,6 +5020,45 @@ export interface components {
         };
         /** @enum {string} */
         Channel: "inbox" | "email" | "slack";
+        /** @description A connection being checked, as the gateway gets it: settings and sign-in secrets by id, never a value. */
+        CheckSpec: {
+            auth_method: string;
+            /** Format: uuid */
+            check_id: string;
+            config: {
+                [key: string]: string;
+            };
+            /**
+             * Format: uuid
+             * @description The saved connection it signs in as, when the check uses that connection's own sign-in: an OAuth sign-in's
+             *     expired token is refreshed for it.
+             */
+            connection_id?: string | null;
+            credentials: components["schemas"]["SpecCredential"][];
+            /**
+             * @description An owner or admin set where the connection points, so the gateway may reach a host on the install's internal
+             *     list for it.
+             */
+            internal_allowed: boolean;
+            /** @description Set when the run lists a picker's choices (`ops.options`) rather than checks the sign-in. */
+            options_field?: string | null;
+            /** @description The workspace's public id, for the gateway's log (never a uuid there). */
+            org_public_id: string;
+            provider: string;
+            /** @description The target the check signs in on, when the provider checks on one. */
+            scope: {
+                [key: string]: string;
+            };
+        };
+        /** @description One choice: what the scope field stores (the provider's id for it) and the name shown. */
+        Choice: {
+            id: string;
+            name: string;
+        };
+        /** @description A picker's choices: what a sync's scope field may name. */
+        ChoiceList: {
+            items: components["schemas"]["Choice"][];
+        };
         /** @description RFC 7591 client metadata. Unknown fields are ignored. */
         ClientRegistration: {
             client_name?: string | null;
@@ -3919,7 +5080,15 @@ export interface components {
             name: string;
         };
         Connection: {
+            /** @description Every project of the workspace may use it, those made later included; `shared_with` then adds nothing. */
+            all_projects: boolean;
             auth_method: string;
+            /**
+             * Format: date-time
+             * @description When the gateway last signed in with its current settings. Unset for a connection saved before connections
+             *     were checked.
+             */
+            checked_at?: string | null;
             /** @description The provider's settings (not secret). */
             config: {
                 [key: string]: string;
@@ -3935,8 +5104,27 @@ export interface components {
             project_id: string;
             provider: string;
             /**
+             * @description The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
+             *     or remove the connection.
+             */
+            shared_with: string[];
+            /**
+             * @description Whether the gateway can still sign in with it: `ok`, `failing` (see `status_reason`) or `unchecked`.
+             * @example ok
+             */
+            status: string;
+            /**
+             * Format: date-time
+             * @description When the status was last learned.
+             */
+            status_at?: string | null;
+            /** @description What to fix, in words, when it is failing. */
+            status_message?: string | null;
+            /** @description Why it is failing, as a fixed code (`auth`, `decrypt`, `not_found`...). */
+            status_reason?: string | null;
+            /**
              * Format: int64
-             * @description How many syncs use it.
+             * @description How many syncs use it, in every project it is shared with.
              */
             syncs: number;
             /** Format: date-time */
@@ -3947,8 +5135,26 @@ export interface components {
             /** @description More exist than one answer lists (at most 500). */
             truncated: boolean;
         };
+        /** @description The projects a connection is shared with, as a whole list. */
+        ConnectionProjects: {
+            /**
+             * @description Whether every project of the workspace may use it, those made later included. Without it, unchanged. Only
+             *     workspace owners and admins change it; turning it off is refused while a project that would lose it has syncs
+             *     on the connection.
+             */
+            all_projects?: boolean | null;
+            /** @description Projects of the workspace, other than the connection's home, whose syncs may use it. At most 100. */
+            project_ids: string[];
+        };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
+            /**
+             * @description As for a new connection. Without it, a provider that checks on a target is checked on the scope of the
+             *     connection's oldest sync.
+             */
+            check_scope?: {
+                [key: string]: string;
+            } | null;
             config?: {
                 [key: string]: string;
             } | null;
@@ -3957,8 +5163,57 @@ export interface components {
             } | null;
             name?: string | null;
         };
-        /** @description One sign-in field of a connection: a secret of the project, or a plain value for a field that is not secret. */
+        /** @description What the Authorize page shows. */
+        Consent: {
+            /** @description Only the areas the role can authorize something in. */
+            areas: components["schemas"]["ConsentArea"][];
+            current?: components["schemas"]["ConsentCurrent"] | null;
+            /** @description The projects the person can open, with their environments. */
+            projects: components["schemas"]["ConsentProject"][];
+            /** @description What the app asked for. */
+            requested: components["schemas"]["Requested"];
+            /** @description `owner`, `admin` or `member`. */
+            role: string;
+        };
+        ConsentArea: {
+            /** @description `projects`, `secrets`, `agent_access` or `audit_log`. */
+            area: string;
+            /** @description The levels the person's role can authorize, `none` first. */
+            levels: string[];
+            /** @description Whether the area deserves a second look (shown with a caution). */
+            sensitive: boolean;
+            summary: string;
+            title: string;
+        };
+        ConsentCurrent: {
+            connection_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            levels: {
+                [key: string]: string;
+            };
+            places: components["schemas"]["Place"][];
+        };
+        ConsentEnvironment: {
+            id: string;
+            name: string;
+            production: boolean;
+        };
+        ConsentProject: {
+            environments: components["schemas"]["ConsentEnvironment"][];
+            id: string;
+            name: string;
+        };
+        /**
+         * @description One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
+         *     value for a field that is not secret.
+         */
         CredentialRef: {
+            /**
+             * @description A token typed in for this project and sealed in the browser (`POST
+             *     .../integration-credentials`), by the ref it was sealed to (for a secret field).
+             */
+            credential_ref?: string | null;
             /** @description A secret of the same project whose current value is the field (for a secret field). */
             secret_id?: string | null;
             /** @description The field itself, for a field that is not secret (a user name, an account id). */
@@ -3982,6 +5237,45 @@ export interface components {
         /** @description The workspace's list of environments for new projects, in the order they are created. */
         DefaultEnvironments: {
             items: components["schemas"]["DefaultEnvironment"][];
+        };
+        /** @description The workspace to open by default. */
+        DefaultWorkspace: {
+            /** @description The workspace's public id (`org_...`). The user must be a member of it. */
+            workspace: string;
+        };
+        /** @description A person's no. */
+        DenyInput: {
+            note?: string | null;
+        };
+        /** @description One log event, redacted, with OpenTelemetry's field names. */
+        DiagnosticLog: {
+            /** @description The event's fields and those of the spans around it, redacted. */
+            attributes: Record<string, never>;
+            body: string;
+            /** @description Its position in the ring (increasing; a restart starts again at 1). */
+            id: string;
+            /** @description `service.name`. */
+            service: string;
+            /**
+             * Format: int32
+             * @description OTel severity number (`CRITICAL` is 21, `FATAL`).
+             */
+            severity_number: number;
+            /** @description `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`. */
+            severity_text: string;
+            span_id?: string | null;
+            /** @description RFC 3339, UTC. */
+            timestamp: string;
+            trace_id?: string | null;
+        };
+        /** @description One page of events, newest first. `next` is absent on the last page. */
+        DiagnosticLogPage: {
+            /** @description How many events it keeps at most (`LOCKSMITH_LOG_RING_SIZE`). */
+            capacity: number;
+            /** @description How many events this process's ring holds now, matching or not. */
+            held: number;
+            items: components["schemas"]["DiagnosticLog"][];
+            next?: string | null;
         };
         /**
          * @description `available` is false when the server has no mail transport configured; `delivery_failed` is
@@ -4068,6 +5362,42 @@ export interface components {
                 [key: string]: components["schemas"]["FlagValue"];
             };
         };
+        /** @description What the gateway exchanges the code with. */
+        FlowExchange: {
+            /** @description PKCE verifier (RFC 7636), for the token request only. */
+            code_verifier: string;
+            /**
+             * Format: uuid
+             * @description Where the token set is sealed to.
+             */
+            environment_id: string;
+            /** Format: uuid */
+            flow_id: string;
+            provider: string;
+        };
+        /** @description The state and the binding the console handed the popup. */
+        FlowOpen: {
+            binding: string;
+            state: string;
+        };
+        /** @description How the gateway's exchange ended: a sealed token set, or a fixed reason. */
+        FlowResult: {
+            /** @description `denied`, `exchange`, `seal`... (lowercase letters and `_`). */
+            reason?: string | null;
+            token_set?: components["schemas"]["SealedTokenSet"] | null;
+        };
+        /** @description What the gateway sends the browser to the provider with. */
+        FlowStart: {
+            /** @description PKCE `S256` challenge of the flow's verifier. */
+            code_challenge: string;
+            /** Format: uuid */
+            flow_id: string;
+            provider: string;
+        };
+        /** @description The state the popup carried back to the gateway. */
+        FlowState: {
+            state: string;
+        };
         GatewayBinding: {
             /** Format: date-time */
             created_at: string;
@@ -4096,6 +5426,34 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description A setup started: open `start_url` in a popup and hand it `binding`. */
+        GithubAppSetupStarted: {
+            /**
+             * @description Hand it to the popup only: when its page posts `{type: "locksmith-github-app-ready"}`, answer
+             *     `{type: "locksmith-github-app-binding", binding}` with `postMessage` to the gateway's origin. Never put it in a
+             *     URL.
+             */
+            binding: string;
+            /** @description The gateway's `/oauth/github-app/new` for this setup, valid for an hour, once. */
+            start_url: string;
+        };
+        /** @description Whether the install has a GitHub App, and whether one can be made from the console. */
+        GithubAppStatus: {
+            app?: components["schemas"]["GithubAppView"] | null;
+            /** @description A self-hosted install with no app, whose gateway can save one. */
+            can_create: boolean;
+        };
+        /** @description The install's GitHub App as the gateway reports it (`GET /internal/v1/github-app`). */
+        GithubAppView: {
+            /** @description The app's page on GitHub. */
+            html_url: string;
+            /** @description The account that owns it, for an app made from the console. */
+            owner?: string | null;
+            /** @description The app's URL name (`github.com/apps/<slug>`). */
+            slug: string;
+            /** @description `environment` (set in the gateway's settings) or `created` (made from the console). */
+            source: string;
+        };
         /** @description What one call gave. */
         GivenGrants: {
             /** @description Given to users (new or given again). */
@@ -4109,6 +5467,12 @@ export interface components {
              * @description Agent and key pairs left as they were: the agent already held relay use of the key.
              */
             unchanged: number;
+        };
+        /** @description What a grant's limits answer: its id and the limits now on it. */
+        GrantLimits: {
+            agent_id: string;
+            grant_id: string;
+            limits: components["schemas"]["AgentLimits"] | null;
         };
         /**
          * @description The most a project admin may give their own project on a server.
@@ -4141,6 +5505,59 @@ export interface components {
             project_id: string;
             secret_id?: string | null;
         };
+        HeldAnswer: {
+            outcome: components["schemas"]["HeldOutcome"];
+            /** @description The request a person decides (`mrq_...`), for `waiting` and `denied`. */
+            request_id: string | null;
+        };
+        /**
+         * @description A held call: who called which tool with what. Never the arguments themselves: their SHA-256, and a preview the
+         *     gateway made with anything that looks like a credential masked.
+         */
+        HeldCall: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The arguments' names and short values, for the person deciding. At most 20 names and 4000 characters. */
+            args_preview: Record<string, never>;
+            /** @description SHA-256 of the call's arguments as the agent sent them (JSON text), lowercase hex. */
+            args_sha256: string;
+            /** @description The tool's name. */
+            tool: string;
+        };
+        /** @enum {string} */
+        HeldOutcome: "pass" | "waiting" | "denied" | "no_approver" | "hidden" | "busy";
+        /** @description A relay call a limits rule holds for a person's yes. Never the call itself: its hash, and a preview. */
+        HeldRelay: {
+            /** Format: uuid */
+            agent_id: string;
+            /**
+             * @description The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
+             *     with another key is another approval.
+             */
+            operation_id?: string | null;
+            /** @description SHA-256 of the call: method, URL and body. Lowercase hex. */
+            payload_sha256: string;
+            preview: components["schemas"]["CallPreview"];
+            /** @description SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex. */
+            rule_sha256: string;
+            /** Format: uuid */
+            secret_id: string;
+            /**
+             * Format: uuid
+             * @description The verified token's `jti`, to name the session; absent for a short-lived credential.
+             */
+            token_jti?: string | null;
+        };
+        HeldRelayAnswer: {
+            /**
+             * @description The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
+             *     call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+             */
+            approval_id: string | null;
+            outcome: components["schemas"]["HeldRelayOutcome"];
+        };
+        /** @enum {string} */
+        HeldRelayOutcome: "pass" | "waiting" | "denied" | "busy";
         /** @description One live hold on a workspace. */
         Hold: {
             /** @description Who owns the hold and why: `admin.agents`, `billing.suspension`, `security.quarantine`. */
@@ -4153,6 +5570,109 @@ export interface components {
             reason: string;
             /** @description What it stops: `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
+        };
+        /** @description The person's Authorize on the Authorize page. */
+        HubAuthorizeRequest: {
+            client_id: string;
+            code_challenge: string;
+            /** @description Only `S256`. */
+            code_challenge_method?: string | null;
+            /** @description Area to level (`none`, `view`, `change_only` or `change`), each within what the person's role can authorize. */
+            levels: {
+                [key: string]: string;
+            };
+            /** @description The environments the app may work in. */
+            places: components["schemas"]["Place"][];
+            redirect_uri: string;
+            /** @description The hub MCP's URL, as the app sent it (RFC 8707). */
+            resource: string;
+            state?: string | null;
+        };
+        HubAuthorizeResult: {
+            connection_id: string;
+            /** @description Where to send the person: the app's redirect URI with the code, the state and the issuer (RFC 9207). */
+            redirect_to: string;
+        };
+        HubConnectionList: {
+            items: components["schemas"]["HubConnectionView"][];
+        };
+        /** @description A change to what an authorized app may do. Unset fields stay as they are. */
+        HubConnectionPatch: {
+            levels?: {
+                [key: string]: string;
+            } | null;
+            places?: components["schemas"]["Place"][] | null;
+        };
+        /** @description An app a person authorized on the hub MCP. Never carries a token. */
+        HubConnectionView: {
+            /** Format: date-time */
+            authorized_at: string;
+            /** @description As the app registered itself; may be empty. */
+            client_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            levels: {
+                [key: string]: string;
+            };
+            places: components["schemas"]["Place"][];
+            user_email?: string | null;
+            /** @description The person it acts for. */
+            user_id: string;
+        };
+        /** @description How an import went: counts, and a short code when it failed. */
+        ImportResult: {
+            /**
+             * Format: int32
+             * @description Keys that were not in the environment and are now.
+             */
+            created: number;
+            /** @description A short code when nothing was imported (`auth`, `unsupported`, `egress_denied`, ...). */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Keys left as they were: the environment already has them, or their name does not fit.
+             */
+            skipped: number;
+            /**
+             * Format: int32
+             * @description Keys whose value is the same in both places.
+             */
+            unchanged: number;
+            /**
+             * Format: int32
+             * @description Keys the environment had, given the other system's value as a new version.
+             */
+            updated: number;
+        };
+        /** @description One value the gateway imported: sealed to the environment's active X-Wing key, bound to `secret_id` and `version`. */
+        ImportedValue: {
+            /** @description Base64 of the AES-256-GCM payload. */
+            ciphertext: string;
+            /**
+             * Format: uuid
+             * @description The environment's active X-Wing seal key the data key is sealed to.
+             */
+            key_id: string;
+            /** @description The key's name in the environment. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description The environment's secret of that name, or a new id the gateway chose when it has none.
+             */
+            secret_id: string;
+            /**
+             * Format: int32
+             * @description The secret's next version (1 for a new one).
+             */
+            version: number;
+            /** @description Base64 of the data key sealed to `key_id`. */
+            wrapped_dek: string;
+        };
+        ImportedValues: {
+            entries: components["schemas"]["ImportedValue"][];
         };
         /** @description The running version and the newest release after it. */
         InstallUpdate: {
@@ -4178,6 +5698,10 @@ export interface components {
             latest: string | null;
             /** @description That release's page, with its notes; null with `latest`. */
             url: string | null;
+        };
+        /** @description A stored token, by the ref a connection's sign-in field names it with. Never a value. */
+        IntegrationCredential: {
+            credential_ref: string;
         };
         /** @description An invite as it is listed: never its token, nor the token's hash. */
         Invite: {
@@ -4212,7 +5736,7 @@ export interface components {
          */
         InviteCreated: {
             /**
-             * @description The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+             * @description The link was emailed to the invited address (a server that sends email). The inviter can still
              *     pass it on themselves.
              */
             emailed: boolean;
@@ -4312,7 +5836,33 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "notification.test";
+        /** @description What a new key and a deletion start with when the request leaves them out. */
+        KmsDefaults: {
+            /**
+             * Format: int32
+             * @description Days a scheduled deletion waits, 7 to 30.
+             */
+            deletion_days: number;
+            /**
+             * Format: int32
+             * @description Days between a new key's automatic rotations. `null`: new keys rotate by hand only.
+             */
+            rotation_days?: number | null;
+        };
+        /** @description Each field is optional; a field left out keeps its value. */
+        KmsDefaultsUpdate: {
+            /**
+             * Format: int32
+             * @description 7 to 30 days.
+             */
+            deletion_days?: number | null;
+            /**
+             * Format: int32
+             * @description 1 to 3650 days; `0`: new keys rotate by hand only.
+             */
+            rotation_days?: number | null;
+        };
         /** @description An agent's right to use a key. */
         KmsGrant: {
             agent_id: string;
@@ -4384,7 +5934,7 @@ export interface components {
         KmsKeyDeletion: {
             /**
              * Format: int32
-             * @description Days until the key is gone for good, 7 to 30. Defaults to 30.
+             * @description Days until the key is gone for good, 7 to 30. Leave out for the workspace's default (30 unless changed).
              */
             waiting_days?: number | null;
         };
@@ -4511,6 +6061,33 @@ export interface components {
          * @enum {string}
          */
         Level: "info" | "action" | "urgent";
+        /**
+         * @description What a matching rule does with the call.
+         * @enum {string}
+         */
+        LimitEffect: "allow" | "approve" | "deny";
+        /**
+         * @description The window of a rate limit.
+         * @enum {string}
+         */
+        LimitPer: "second" | "minute" | "hour";
+        /** @description At most `max` matching calls per window. */
+        LimitRate: {
+            /** Format: int32 */
+            max: number;
+            per: components["schemas"]["LimitPer"];
+        };
+        /** @description One rule. */
+        LimitRule: {
+            effect: components["schemas"]["LimitEffect"];
+            /** @description Upstream hosts: a name, or `*.` and a name for its subdomains. Empty: any. */
+            hosts?: string[];
+            /** @description HTTP methods, upper case. Empty: any. */
+            methods?: string[];
+            /** @description Paths: start with `/`, may end in `*`. Empty: any. */
+            paths?: string[];
+            rate?: components["schemas"]["LimitRate"] | null;
+        };
         /** @description One entry per limit key. Null is unlimited. */
         Limits: {
             /** Format: int64 */
@@ -4529,17 +6106,38 @@ export interface components {
             projects: number | null;
             /** Format: int64 */
             relayed_requests_per_month: number | null;
+            /**
+             * Format: int64
+             * @description How far back a project can be restored, in days (point-in-time recovery, paid build).
+             */
+            restore_days: number | null;
+            /**
+             * Format: int64
+             * @description Single sign-on connections (counted by the paid build, which has them).
+             */
+            sso_connections: number | null;
             /** Format: int64 */
             users: number | null;
             /** Format: int64 */
             workload_identities: number | null;
+        };
+        /** @description The limits as the API shows them. */
+        LimitsView: {
+            /** @description Areas whose changes wait for a person to approve them, anywhere (Enterprise). */
+            approve_areas: string[];
+            /** @description Changes in production wait for a person to approve them (Enterprise). */
+            approve_production: boolean;
+            /** @description Area to the most it may reach; an area left out has no limit. */
+            levels: Record<string, never>;
+            /** @description The same in production environments. */
+            production_levels: Record<string, never>;
         };
         /**
          * @description Why an agent could not reach a server: the gateway's reasons that say the server cannot be reached, never one
          *     tool's error, a refused credential or a status below 499.
          * @enum {string}
          */
-        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable";
+        LinkFailure: "upstream_unreachable" | "upstream_timeout" | "upstream_unavailable" | "upstream_unauthorized" | "upstream_oauth_required";
         /** @description What the gateway counted of agents' calls to a server since its last report. */
         LinkReport: {
             /**
@@ -4632,12 +6230,12 @@ export interface components {
             revoked_at?: string | null;
         };
         /**
-         * @description A server's defaults: what user agents and service agents get on a tool no exception covers. `Defaults::default()`
+         * @description A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`
          *     hides everything: no access until an admin opens it.
          */
         McpDefaultAccess: {
             /** @description Agents that run for the workspace with no person behind them. */
-            service_agents: components["schemas"]["McpTierDefaults"];
+            agent_identities: components["schemas"]["McpTierDefaults"];
             /** @description Agents a person connected (Claude Code, Cursor and the like). */
             user_agents: components["schemas"]["McpTierDefaults"];
         };
@@ -4647,6 +6245,28 @@ export interface components {
          */
         McpDefaultEffect: "allow" | "approve" | "hide";
         /**
+         * @description What the user did with a relayed question.
+         * @enum {string}
+         */
+        McpInputAction: "accept" | "decline" | "cancel";
+        /** @description Counts of a relayed MCP question, as the gateway records them. */
+        McpInputDetail: {
+            action?: components["schemas"]["McpInputAction"] | null;
+            /** Format: int32 */
+            fields: number;
+            /** Format: int32 */
+            forms: number;
+            /** @description The host of the first link (a DNS name or address). */
+            link_host?: string | null;
+            /** Format: int32 */
+            links: number;
+            /**
+             * Format: int32
+             * @description The round of the call, from 1.
+             */
+            round: number;
+        };
+        /**
          * @description Which MCP server a tool or client belongs to.
          * @enum {string}
          */
@@ -4655,7 +6275,7 @@ export interface components {
         McpMapAgent: {
             agent_id: string;
             name: string;
-            /** @description The person who connected it; `null` for a service agent. */
+            /** @description The person who connected it; `null` for an agent identity. */
             person_id: string | null;
         };
         /** @description What one agent gets on one server, counted by tool. */
@@ -4823,6 +6443,8 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             url: string;
+            /** @description What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP. */
+            user_input: components["schemas"]["UserInput"];
         };
         /** @description What an agent gets on one server. */
         McpServerAccess: {
@@ -4863,6 +6485,7 @@ export interface components {
             enabled?: boolean | null;
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             url?: string | null;
+            user_input?: components["schemas"]["UserInput"] | null;
         };
         /** @description One server, as the views that span servers name it. */
         McpServerRef: {
@@ -4963,14 +6586,14 @@ export interface components {
          * @description Which of the two upstream-call ledger events a request appends.
          * @enum {string}
          */
-        McpUpstreamPhase: "call" | "outcome";
+        McpUpstreamPhase: "call" | "outcome" | "input_required" | "input_answered" | "skill_load" | "skill_file_read";
         /**
          * @description Why an upstream call was refused or failed: a closed set of static codes. The first group is
          *     a refusal (phase `call`, outcome `denied`); the rest is a failure after the call was forwarded
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "secret_too_short" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret" | "skill_unknown" | "skill_changed" | "skill_too_large" | "skill_contains_secret";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -4992,12 +6615,31 @@ export interface components {
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
             /**
+             * Format: int32
+             * @description The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.
+             */
+            max_created_workspaces: number | null;
+            /** @description Every way the user can sign in, oldest first: one per provider their verified email was seen with. */
+            sign_in_methods: components["schemas"]["SignInWay"][];
+            /**
+             * @description The workspace (its public id) whose own single sign-on connection this sign-in came through; null for any
+             *     other sign-in. A console opens it first. Grants nothing.
+             */
+            single_sign_on_workspace: string | null;
+            terms: components["schemas"]["TermsState"] | null;
+            /**
              * @description The IANA time zone the console last saw in the user's browser (`Asia/Jerusalem`); emails
              *     show times in it. Null until a console saves one, and emails then show GMT.
              */
             time_zone: string | null;
             /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
+            /**
+             * Format: int32
+             * @description Workspaces the user created and still owns, not deleted: what `max_created_workspaces` limits. A workspace
+             *     joined by invite never counts.
+             */
+            workspaces_created: number;
         };
         /** @description One member of the bound org. `email` is null for an identity whose issuer gave none. */
         Member: {
@@ -5065,7 +6707,17 @@ export interface components {
             user_id: string;
         };
         NewAgent: {
+            /**
+             * @description Optional IP allow-list for the enrollment secret: addresses or CIDR ranges (`203.0.113.0/24`, `2001:db8::/32`),
+             *     at most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.
+             */
+            allowed_cidrs?: string[];
             description?: string;
+            /**
+             * Format: date-time
+             * @description Optional absolute end, in the future. After it the agent can never get a token again.
+             */
+            expires_at?: string | null;
             name: string;
         };
         /**
@@ -5084,7 +6736,7 @@ export interface components {
             /**
              * Format: date-time
              * @description Optional expiry (RFC 3339, in the future). Omitted: none for a person's agent; six months
-             *     for a service agent while the workspace's `service_grants_expire` policy is on (GP-7).
+             *     for an agent identity while the workspace's `agent_identity_grants_expire` policy is on (GP-7).
              */
             expires_at?: string | null;
             /** @description Defaults to `relay`. */
@@ -5139,6 +6791,24 @@ export interface components {
              */
             token_jti?: string | null;
         };
+        /** @description Each field is optional; a field left out keeps its value. */
+        NewAgentSignIn: {
+            /**
+             * Format: int32
+             * @description 90, 180, 365 or 730.
+             */
+            agent_identity_credential_days?: number | null;
+            /**
+             * Format: int32
+             * @description 30, 60, 90, 180 or 365.
+             */
+            days?: number | null;
+            /**
+             * Format: int32
+             * @description 14, 30, 60 or 90; 0 turns idle sign-out off.
+             */
+            idle_days?: number | null;
+        };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
             algorithm?: string | null;
@@ -5185,8 +6855,20 @@ export interface components {
             validity_days?: number | null;
         };
         NewConnection: {
+            /**
+             * @description Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
+             *     otherwise only `project_id`. Only owners and admins may set it.
+             */
+            all_projects?: boolean | null;
             /** @description One of the provider's sign-in methods. */
             auth_method: string;
+            /**
+             * @description Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's
+             *     scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
+             */
+            check_scope?: {
+                [key: string]: string;
+            };
             config?: {
                 [key: string]: string;
             };
@@ -5222,6 +6904,13 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        NewGithubAppSetup: {
+            /**
+             * @description The GitHub organization to make the app in (its login). Without it the app is made in the account of whoever
+             *     creates it, and only that account can install it.
+             */
+            organization?: string | null;
+        };
         NewGrants: {
             /** @description Agents to give to. */
             agents?: string[];
@@ -5229,8 +6918,8 @@ export interface components {
             can_write?: boolean;
             /**
              * Format: date-time
-             * @description Optional end (RFC 3339, in the future). Omit to keep it until removed; a service agent's grant then lasts
-             *     six months while `service_grants_expire` is on.
+             * @description Optional end (RFC 3339, in the future). Omit to keep it until removed; an agent identity's grant then lasts
+             *     six months while `agent_identity_grants_expire` is on.
              */
             expires_at?: string | null;
             /** @description Why, for the record (at most 256 characters). */
@@ -5245,6 +6934,27 @@ export interface components {
             reason: string;
             /** @description `changes`, `agents`, `relay`, or a name a feature checks. */
             stops: string[];
+        };
+        /** @description What to do with keys the environment already has when importing. */
+        NewImport: {
+            /** @description Replace a key the environment already has with the other system's value (a new version). Off: keep ours. */
+            overwrite?: boolean;
+        };
+        /**
+         * @description A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project
+         *     (`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key
+         *     sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the
+         *     token.
+         */
+        NewIntegrationCredential: {
+            /** @description A0-7 `secret-payload` blob, base64. */
+            ciphertext: string;
+            /** @description A fresh 16 bytes made in the browser before sealing, base64url: the token's id from now on. */
+            credential_ref: string;
+            /** @description The seal key the data key was sealed to (`SealKey.key_ref`). */
+            key_ref: string;
+            /** @description A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), 1188 bytes, base64. */
+            wrapped_dek: string;
         };
         NewInvite: {
             /** @description Trimmed and lower-cased before it is checked: an invite is bound to that exact form. */
@@ -5271,7 +6981,8 @@ export interface components {
             project_id: string;
             /**
              * Format: int32
-             * @description Rotate automatically every this many days (1 to 3650). Leave out for manual rotation only.
+             * @description Rotate automatically every this many days (1 to 3650); `0` for manual rotation only. Leave out for the
+             *     workspace's default (`GET /v1/kms/defaults`).
              */
             rotation_days?: number | null;
             /** @description One of the specs in [`KmsKey::spec`]. Defaults to `aes-256-gcm`. */
@@ -5369,6 +7080,7 @@ export interface components {
              */
             attempt_id?: string | null;
             decision: components["schemas"]["McpUpstreamDecision"];
+            input?: components["schemas"]["McpInputDetail"] | null;
             outcome: components["schemas"]["McpUpstreamOutcome"];
             phase: components["schemas"]["McpUpstreamPhase"];
             reason?: components["schemas"]["McpUpstreamReason"] | null;
@@ -5394,6 +7106,12 @@ export interface components {
         };
         NewNotificationChannels: {
             email: components["schemas"]["NewEmailChannel"];
+        };
+        NewOAuthFlow: {
+            /** @description The environment of the project whose seal key the token set is sealed to. */
+            environment_id: string;
+            /** @description A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`). */
+            provider: string;
         };
         NewOrg: {
             name: string;
@@ -5551,9 +7269,9 @@ export interface components {
         NewShare: {
             /**
              * Format: int64
-             * @description 3600, 86400 or 604800.
+             * @description How long the link lives, in seconds: 60 to 157680000 (five years). `null`: no expiration.
              */
-            expires_in_seconds: number;
+            expires_in_seconds: number | null;
             /** @description What it is, for the list (at most 200 characters). Not shown to whoever opens the link. */
             label: string;
             /** @description The link key's X-Wing public half, base64 (1216 bytes). */
@@ -5562,9 +7280,9 @@ export interface components {
             lookup: string;
             /**
              * Format: int32
-             * @description How many times it can be opened, 1 to 100.
+             * @description How many times it can be opened, 1 to 999. `null`: no view limit.
              */
-            max_views: number;
+            max_views: number | null;
             pasted?: components["schemas"]["PastedValue"] | null;
             secret?: components["schemas"]["SharedSecret"] | null;
         };
@@ -5669,6 +7387,11 @@ export interface components {
         NotificationTestResult: {
             state: components["schemas"]["TestState"];
         };
+        /** @description The providers a connection can sign in to with OAuth on this install. */
+        OAuthAppList: {
+            /** @description Provider ids, sorted. */
+            providers: string[];
+        };
         /**
          * @description An OAuth error object (RFC 6749 section 5.2, RFC 7591 section 3.2.2). Never carries request
          *     data.
@@ -5676,6 +7399,35 @@ export interface components {
         OAuthErrorBody: {
             error: string;
             error_description: string;
+        };
+        /** @description How a sign-in went. Never a token. */
+        OAuthFlow: {
+            /** @description Once done: the token set, for the connection's sign-in field (`{"credential_ref": ...}`). */
+            credential_ref?: string | null;
+            id: string;
+            provider: string;
+            /**
+             * @description Why it failed: `denied` (turned down at the provider), `expired`, `exchange` (the provider did not give a
+             *     token), `seal`, `store`...
+             */
+            reason?: string | null;
+            /** @description `pending`, `done` or `failed`. */
+            status: string;
+        };
+        /** @description A sign-in started: open `start_url` in a popup, then read the flow until it is done. */
+        OAuthFlowStarted: {
+            /**
+             * @description Hand it to the popup only: when its page posts `{type: "locksmith-oauth-ready"}`, answer
+             *     `{type: "locksmith-oauth-binding", binding}` with `postMessage` to the gateway's origin. The gateway sends the
+             *     browser on to the provider only with it, and takes it only from the console's origin, so a start link sent to
+             *     someone else goes nowhere. Never put it in a URL.
+             */
+            binding: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description The gateway's `/oauth/start` for this sign-in. Opened once, within two minutes. */
+            start_url: string;
         };
         /**
          * @description Authorization server metadata (RFC 8414), with the OpenID Connect discovery fields some
@@ -5742,8 +7494,11 @@ export interface components {
         OpenedShare: {
             bind_ref: string;
             ciphertext: string;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description Null when the link has no expiration.
+             */
+            expires_at: string | null;
             label: string;
             /** @description What the envelope is bound to (opaque sealing data: base64url of 16 bytes each), and its version. */
             org_ref: string;
@@ -5751,9 +7506,9 @@ export interface components {
             version: number;
             /**
              * Format: int32
-             * @description Views left after this one.
+             * @description Views left after this one; null when the link has no view limit.
              */
-            views_left: number;
+            views_left: number | null;
             wrapped_dek: string;
         };
         Org: {
@@ -5797,8 +7552,6 @@ export interface components {
             /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
             id: string;
             name: string;
-            /** @description The caller's own default org. */
-            personal: boolean;
             /** @description The caller's role in it. */
             role: components["schemas"]["OrgRole"];
         };
@@ -5813,10 +7566,66 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 description: string;
+                /**
+                 * Format: date-time
+                 * @description The agent's absolute end: at or after it no token is minted and nothing renews it. `null`: none.
+                 */
+                expires_at?: string | null;
                 id: string;
+                kind: components["schemas"]["AgentKind"];
+                /**
+                 * Format: date-time
+                 * @description The last gateway heartbeat for the agent (at most a minute old); `null` before its first use.
+                 */
+                last_used_at?: string | null;
+                limits: components["schemas"]["AgentLimits"] | null;
                 name: string;
+                /** @description The user a `user` agent acts for; `null` for the other kinds. */
+                owner_user_id?: string | null;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            next?: string | null;
+        };
+        /** @description One page of a list. `next` is absent on the last page. */
+        Paged_AgentApproval: {
+            items: {
+                agent_id: string;
+                agent_name: string;
+                approve_scope?: components["schemas"]["ApproveScope"] | null;
+                /**
+                 * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+                 *     asks first; they may still refuse.
+                 */
+                can_approve: boolean;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                decided_at?: string | null;
+                decided_by?: string | null;
+                decision_note: string;
+                /**
+                 * Format: date-time
+                 * @description An open approval closes unanswered then.
+                 */
+                expires_at: string;
+                id: string;
+                /**
+                 * Format: date-time
+                 * @description An approval lets calls through until then; one call is used once (`spent_at`).
+                 */
+                pass_until?: string | null;
+                preview: components["schemas"]["CallPreview"];
+                /** @description The person of a user's agent, who is told the answer; none for an agent identity. */
+                requested_by?: string | null;
+                /** @description The key the call would use. */
+                secret_id?: string | null;
+                secret_name?: string | null;
+                /** @description The connection the call came from, when known. */
+                session_id?: string | null;
+                /** Format: date-time */
+                spent_at?: string | null;
+                state: components["schemas"]["ApprovalState"];
             }[];
             next?: string | null;
         };
@@ -5829,6 +7638,7 @@ export interface components {
                 /** Format: date-time */
                 expires_at?: string | null;
                 id: string;
+                limits: components["schemas"]["AgentLimits"] | null;
                 mode: components["schemas"]["GrantMode"];
                 scope?: components["schemas"]["GrantScope"] | null;
                 secret_id: string;
@@ -5942,8 +7752,6 @@ export interface components {
                 /** @description The org's public id: the value of `X-Locksmith-Org` that selects it. */
                 id: string;
                 name: string;
-                /** @description The caller's own default org. */
-                personal: boolean;
                 /** @description The caller's role in it. */
                 role: components["schemas"]["OrgRole"];
             }[];
@@ -5980,6 +7788,11 @@ export interface components {
                  */
                 decoy: boolean;
                 description: string;
+                /**
+                 * @description A dynamic secret: its credential is made when it is used and removed after, so it has no
+                 *     stored value and no versions, and `POST .../versions` answers `409`.
+                 */
+                dynamic: boolean;
                 environment_id: string;
                 id: string;
                 /**
@@ -6162,6 +7975,11 @@ export interface components {
             secret_id: string;
             template: string;
         };
+        /** @description One environment a connection may work in. */
+        Place: {
+            environment_id: string;
+            project_id: string;
+        };
         /** @description A plan of the catalog. */
         Plan: {
             /** @description `free`, `team` or `enterprise`. */
@@ -6201,7 +8019,7 @@ export interface components {
          * @description A built-in policy.
          * @enum {string}
          */
-        PolicyKey: "protect_production" | "service_grants_expire";
+        PolicyKey: "protect_production" | "agent_identity_grants_expire";
         /** @description The JSON body of an error response. */
         Problem: {
             detail?: string | null;
@@ -6363,12 +8181,19 @@ export interface components {
             capabilities: components["schemas"]["ProviderCapabilities"];
             /** @description `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`. */
             category: string;
+            /**
+             * @description The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
+             *     connection gives them in `check_scope`. Empty when the sign-in is checked alone.
+             */
+            check_scope: string[];
             /** @description Settings of a connection that are not secret (an instance URL, a region). */
             config: components["schemas"]["ProviderField"][];
             docs?: string | null;
             /** @description The provider's id (`github`, `vercel`, ...). */
             id: string;
             name: string;
+            /** @description The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices. */
+            options: string[];
             /** @description What a sync picks on the provider's side (a repository, an app, a path). */
             scope: components["schemas"]["ProviderField"][];
         };
@@ -6422,6 +8247,31 @@ export interface components {
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
         };
+        /** @description The token set a run signed in with. */
+        RefreshAsk: {
+            credential_ref: string;
+            /**
+             * @description The run that held the lease could not refresh: give the lease up so the next run tries at once (and fails
+             *     with the real reason) rather than waiting it out. Answers `released`.
+             */
+            release?: boolean;
+        };
+        /**
+         * @description Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
+         *     `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
+         *     sign in with `credential_ref`). `released` answers a `release`.
+         */
+        RefreshLease: {
+            credential_ref?: string | null;
+            /** Format: uuid */
+            environment_id?: string | null;
+            status: string;
+        };
+        /** @description A refreshed token set, to take the place of `replaces` in the connection's sign-in. */
+        RefreshedTokenSet: {
+            replaces: string;
+            token_set: components["schemas"]["SealedTokenSet"];
+        };
         RegisteredClient: {
             client_id: string;
             /** Format: int64 */
@@ -6451,7 +8301,14 @@ export interface components {
          * @description The outcome of a relay event (the gateway's outcome codes, plus `pending` for an attempt).
          * @enum {string}
          */
-        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "credential_unavailable" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        /** @description A one-call pass the gateway set aside and didn't use. */
+        ReleasePass: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The approval `pass` named (`apv_...`). */
+            approval_id: string;
+        };
         /** @description One session the gateway saw since its last report. */
         ReportedSession: {
             /**
@@ -6477,6 +8334,18 @@ export interface components {
             token_jti: string;
             /** @description The caller's `User-Agent`, as sent; stored without control characters, at most 512. */
             user_agent?: string | null;
+        };
+        /**
+         * @description What an app asked for in its `scope`: `<area>:<level>`, `environment:<id>` and `project:<id>` (a whole project:
+         *     every environment of it). Unknown words are ignored, as OAuth allows.
+         */
+        Requested: {
+            environment_ids: string[];
+            /** @description Area to level, as asked. */
+            levels: {
+                [key: string]: string;
+            };
+            project_ids: string[];
         };
         /**
          * @description An environment's active X-Wing seal key, with its private half still KMS-wrapped. Never the
@@ -6506,6 +8375,24 @@ export interface components {
              * @description The X-Wing seal key it was sealed to (`ResealKey.key_id`).
              */
             key_id: string;
+            /** @description A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64. */
+            wrapped_dek: string;
+        };
+        /** @description The restored value, sealed by the gateway for the new version. Neither blob is secret. */
+        RestoredVersion: {
+            /** @description A0-7 `secret-payload` blob bound to the new version, base64. */
+            ciphertext: string;
+            /**
+             * Format: uuid
+             * @description The environment's active X-Wing seal key the data key was sealed to.
+             */
+            key_id: string;
+            /**
+             * Format: uuid
+             * @description The secret whose version the gateway opened. Required for a copy (`from_secret_id`), where it must be that
+             *     source: a gateway that does not send it cannot copy, and its value is refused rather than stored.
+             */
+            opened_secret_id?: string | null;
             /** @description A0-7 `dek-wrap` blob with `alg_id` 4 (HPKE with X-Wing), 1188 bytes, base64. */
             wrapped_dek: string;
         };
@@ -6565,6 +8452,20 @@ export interface components {
             /** @description A0-7 `dek-wrap` blob of the private half (KMS-wrapped), standard base64 with padding. */
             wrapped_key: string;
         };
+        /**
+         * @description A token set the gateway sealed: the A0-7 payload under a fresh data key bound to `credential_id` and version 1,
+         *     and that key sealed to the environment's active X-Wing key `key_id`.
+         */
+        SealedTokenSet: {
+            /** @description base64 */
+            ciphertext: string;
+            /** Format: uuid */
+            credential_id: string;
+            /** Format: uuid */
+            key_id: string;
+            /** @description base64 */
+            wrapped_dek: string;
+        };
         Secret: {
             /** Format: date-time */
             created_at: string;
@@ -6576,6 +8477,11 @@ export interface components {
              */
             decoy: boolean;
             description: string;
+            /**
+             * @description A dynamic secret: its credential is made when it is used and removed after, so it has no
+             *     stored value and no versions, and `POST .../versions` answers `409`.
+             */
+            dynamic: boolean;
             environment_id: string;
             id: string;
             /**
@@ -6709,6 +8615,17 @@ export interface components {
         };
         /** @enum {string} */
         SessionState: "live" | "expired" | "revoked";
+        /** @description One thing a session used. */
+        SessionUsed: {
+            /** @description `http`, `git`, `aws`, `pg` or `mcp`. */
+            kind: string;
+            /** @description The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone. */
+            slug: string;
+        };
+        /** @description Limits to set; `null` takes them off. */
+        SetLimits: {
+            limits?: components["schemas"]["AgentLimits"] | null;
+        };
         /** @description The token from the setup link. It travels in the body, never a query string. No `Debug`. */
         SetupClaim: {
             /** Format: password */
@@ -6746,7 +8663,7 @@ export interface components {
          * @description Which walkthrough a user gets, from their role in the workspace.
          * @enum {string}
          */
-        SetupTrack: "workspace" | "member" | "viewer" | "personal";
+        SetupTrack: "workspace" | "member" | "viewer";
         /** @description One share link, as its maker and the workspace's owners and admins see it. Never the link, its key or the value. */
         Share: {
             /** Format: date-time */
@@ -6755,8 +8672,11 @@ export interface components {
             created_by?: string | null;
             created_by_email?: string | null;
             environment_id?: string | null;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When the link stops opening; null when it has no expiration.
+             */
+            expires_at: string | null;
             id: string;
             /**
              * @description `secret` for a saved secret, `value` for a pasted value.
@@ -6765,8 +8685,11 @@ export interface components {
             kind: string;
             /** @description What it is, in the maker's words. */
             label: string;
-            /** Format: int32 */
-            max_views: number;
+            /**
+             * Format: int32
+             * @description How many times it can be opened; null when it has no view limit.
+             */
+            max_views: number | null;
             project_id?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;
@@ -6850,11 +8773,15 @@ export interface components {
         SignInRulesView: components["schemas"]["SignInRulesBody"] & {
             /** @description This Locksmith can send email; without it a code cannot be required. */
             can_send: boolean;
-            /**
-             * @description The workspace is the caller's personal one, which has no rules of its own: the caller's
-             *     own "ask every sign-in" setting applies there.
-             */
-            personal: boolean;
+        };
+        /** @description One way the user can sign in: an identity of theirs at the issuer (`user_identities`). */
+        SignInWay: components["schemas"]["LoginMethod"] & {
+            /** Format: date-time */
+            added_at: string;
+            /** @description It is the one this request's token comes from. */
+            current: boolean;
+            /** @description The address its provider gave. */
+            email: string | null;
         };
         /** @description Slack is not available yet, so it is only ever `configured: false`. */
         SlackChannel: {
@@ -6883,7 +8810,7 @@ export interface components {
             version: number;
         };
         /** @enum {string} */
-        SubjectKind: "everyone" | "user_agents" | "service_agents" | "user" | "group" | "project" | "agent";
+        SubjectKind: "everyone" | "user_agents" | "agent_identities" | "user" | "group" | "project" | "agent";
         Sync: {
             /**
              * Format: int32
@@ -6955,10 +8882,25 @@ export interface components {
             config: {
                 [key: string]: string;
             };
+            /**
+             * Format: uuid
+             * @description The connection it signs in with: an OAuth sign-in's expired token is refreshed for it.
+             */
+            connection_id: string;
             credentials: components["schemas"]["SpecCredential"][];
             /** @description The environment's keys to write, by secret id and version. */
             entries: components["schemas"]["SpecSecret"][];
+            /**
+             * Format: uuid
+             * @description The environment an import stores into (its seal key seals the values).
+             */
+            environment_id: string;
             environment_name: string;
+            /**
+             * @description Set while a person imports: `skip` keeps the environment's values, `overwrite` replaces them. The gateway then
+             *     reads the other system instead of writing to it, and `entries` are the keys the environment has.
+             */
+            import?: string | null;
             /**
              * @description An owner or admin set where the connection points, so the gateway may reach a host on the
              *     install's internal list for it (as it does for a binding an owner or admin saved).
@@ -6986,6 +8928,22 @@ export interface components {
             scope?: {
                 [key: string]: string;
             } | null;
+        };
+        /** @description The terms of service this install asks users to accept, and what the user accepted. */
+        TermsState: {
+            /** @description The user has accepted the current version. */
+            accepted: boolean;
+            /**
+             * Format: date-time
+             * @description When they accepted it.
+             */
+            accepted_at: string | null;
+            /** @description The last version the user accepted; null until they accept one. */
+            accepted_version: string | null;
+            /** @description Where they are published. */
+            url: string;
+            /** @description The current version of the terms. */
+            version: string;
         };
         /** @enum {string} */
         TestState: "queued" | "unavailable";
@@ -7041,12 +8999,57 @@ export interface components {
             /** Format: int64 */
             workload_identities: number;
         };
+        /** @description What a server may ask the agent's user through Smith MCP: forms, and links to the listed hosts. */
+        UserInput: {
+            /**
+             * @description Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
+             *     object replaces the stored one whole, so leaving it out never turns it off unnoticed.
+             */
+            dynamic_skills: boolean;
+            /** @description Pass the server's forms on (a form asking for a credential is always refused). */
+            forms: boolean;
+            /** @description `example.com` or `*.example.com` (any name under it), lowercase, at most 50. */
+            link_domains: string[];
+            /** @description Pass the server's links on, to the hosts in `link_domains` only. */
+            links: boolean;
+        };
         /** @description One secret version, by id. */
         VersionRef: {
             /** Format: uuid */
             secret_id: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A waiting restore, as the gateway needs it. Ids and numbers only. */
+        VersionRestoreTarget: {
+            /**
+             * Format: uuid
+             * @description Whose active X-Wing key the new data key is sealed to.
+             */
+            environment_id: string;
+            /**
+             * Format: uuid
+             * @description The secret whose version is opened: `secret_id` itself for a restore, another secret for a copy (restore into
+             *     a new project, migration 0120).
+             */
+            from_secret_id: string;
+            /**
+             * Format: int32
+             * @description The version whose value comes back.
+             */
+            from_version: number;
+            /** Format: uuid */
+            restore_id: string;
+            /**
+             * Format: uuid
+             * @description The secret the new version is written to.
+             */
+            secret_id: string;
+            /**
+             * Format: int32
+             * @description The version it becomes: the payload and the data key are bound to this number.
+             */
+            to_version: number;
         };
         /**
          * @description A trust policy. The `handle` is the non-secret routing value a workload sends to the
@@ -7606,6 +9609,170 @@ export interface operations {
             };
         };
     };
+    store_refreshed_oauth_credential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshedTokenSet"];
+            };
+        };
+        responses: {
+            /** @description The connection signs in with it from now on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The connection no longer signs in with `replaces` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lease_oauth_refresh: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshAsk"];
+            };
+        };
+        responses: {
+            /** @description Granted, busy or replaced */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshLease"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_reseal_key: {
         parameters: {
             query?: never;
@@ -7782,6 +9949,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecisionsAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    hold_mcp_call: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldCall"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswer"];
                 };
             };
             /** @description Invalid request */
@@ -8089,6 +10349,184 @@ export interface operations {
             };
         };
     };
+    hold_relay_call: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldRelay"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldRelayAnswer"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    release_relay_pass: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleasePass"];
+            };
+        };
+        responses: {
+            /** @description Given back, or nothing to give back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_internal_workspace_holds: {
         parameters: {
             query?: never;
@@ -8145,6 +10583,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_integration_check: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Check id */
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What to sign in with */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckSpec"];
+                };
+            };
+            /** @description No such check waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -8756,6 +11227,298 @@ export interface operations {
             };
         };
     };
+    exchange_oauth_flow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowState"];
+            };
+        };
+        responses: {
+            /** @description The flow and its verifier */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowExchange"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in at the provider in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_oauth_flow_internal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowOpen"];
+            };
+        };
+        responses: {
+            /** @description Where to send the browser */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowStart"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in waiting in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finish_oauth_flow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Flow id */
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowResult"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such sign-in being exchanged in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_certificate_issuance: {
         parameters: {
             query?: never;
@@ -9082,6 +11845,115 @@ export interface operations {
             };
         };
     };
+    store_imported_values: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportedValues"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No import of this sync is running in the org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused; nothing was stored */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_sync_spec: {
         parameters: {
             query?: never;
@@ -9112,6 +11984,177 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_version_restore_target: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Restore id */
+                restore_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret, its environment and both version numbers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionRestoreTarget"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_restored_version: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Restore id */
+                restore_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoredVersion"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such restore waiting in the org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret has a newer version, the key is not the environment's active X-Wing key, or a copy was opened from another secret than its source */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -9390,6 +12433,430 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description Page size, 1 to 500 (default 100). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of log events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticLogPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_diagnostic_logs: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339; events at or after it. */
+                from?: string;
+                /** @description RFC 3339; events before it. */
+                to?: string;
+                /** @description Levels, comma-separated: `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+                level?: string;
+                /** @description The service that logged it (`service.name`), exactly. */
+                service?: string;
+                /** @description The critical flow (`critical_flow` attribute), exactly, e.g. `secret.read`. */
+                flow?: string;
+                /** @description The trace id, 32 hex digits. */
+                trace_id?: string;
+                /** @description The console session id (`session_id` attribute), exactly. */
+                session_id?: string;
+                /** @description Text to find, case-insensitive, in the message or any attribute value. At most 200 characters. */
+                q?: string;
+                /** @description `ndjson` (one JSON record per line, the default), `otlp-json` (an OTLP/JSON logs request) or `csv`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export, as an attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_agent_approvals: {
+        parameters: {
+            query?: {
+                /** @description Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`). */
+                state?: string;
+                /** @description Only one agent's. */
+                agent_id?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of approvals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_AgentApproval"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approve_agent_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approval id */
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveInput"];
+            };
+        };
+        responses: {
+            /** @description The approval, approved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApproval"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deny_agent_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approval id */
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DenyInput"];
+            };
+        };
+        responses: {
+            /** @description The approval, denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentApproval"];
                 };
             };
             /** @description Invalid request */
@@ -10702,6 +14169,188 @@ export interface operations {
             };
         };
     };
+    set_agent_grant_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLimits"];
+            };
+        };
+        responses: {
+            /** @description The grant's limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantLimits"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLimits"];
+            };
+        };
+        responses: {
+            /** @description The agent with its limits */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_announcements: {
         parameters: {
             query?: never;
@@ -11072,6 +14721,173 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    auth_callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description Set by the issuer when the person did not sign in (cancelled, refused). */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_login: {
+        parameters: {
+            query?: {
+                /** @description Path on the console to come back to (`/…`); default `/`. */
+                return_to?: string;
+                /** @description Cognito: the provider to sign in with (`Google`). */
+                identity_provider?: string;
+                /** @description Keycloak: the provider to sign in with (`google`, `github`). */
+                kc_idp_hint?: string;
+                /** @description The email to fill in on the issuer's page. */
+                login_hint?: string;
+                /** @description `create` opens the issuer's sign-up page; `login` asks again even with a session there. */
+                prompt?: string;
+                /** @description The console's appearance for the issuer's page (`light`, `dark`, `system`). */
+                ls_theme?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the issuer's sign-in page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A hint or the return path is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out; the cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The CSRF header is missing */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_logout_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every session ended; the cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The CSRF header is missing */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cookie sign-in is not configured */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The session store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11454,6 +15270,216 @@ export interface operations {
                 };
             };
             /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checked; the connection with its status (a refused sign-in is `failing`, not an error) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway answered; the status is unchanged */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connection_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+                /** @description A scope field the provider lists in `options` */
+                field: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The choices, sorted by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    share_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionProjects"];
+            };
+        };
+        responses: {
+            /** @description Shared; the connection with its new list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A project taken off the list still has syncs on the connection */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12029,6 +16055,320 @@ export interface operations {
             };
         };
     };
+    get_integration_aws_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trust settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsRoleSetup"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integration_github_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app, if any */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppStatus"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_integration_github_app_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGithubAppSetup"];
+            };
+        };
+        responses: {
+            /** @description Open the popup */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GithubAppSetupStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_integration_oauth_apps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider ids */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Flow id */
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlow"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_integration_providers: {
         parameters: {
             query?: never;
@@ -12223,6 +16563,149 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_kms_defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsDefaults"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_kms_defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KmsDefaultsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KmsDefaults"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14716,6 +19199,71 @@ export interface operations {
             };
         };
     };
+    list_hub_call_approvals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approvals, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallApprovalList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_clients: {
         parameters: {
             query?: {
@@ -14805,6 +19353,274 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpClient"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_hub_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubConnectionList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HubConnectionPatch"];
+            };
+        };
+        responses: {
+            /** @description The connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubConnectionView"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Connection id */
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_hub_access_limits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits; an area left out has none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LimitsView"];
                 };
             };
             /** @description Missing or invalid org binding */
@@ -15127,6 +19943,67 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_my_account_events: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountEventPage"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15693,6 +20570,98 @@ export interface operations {
             };
         };
     };
+    send_step_up_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInCode"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too soon after the last code */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     verify_sign_in_code: {
         parameters: {
             query?: never;
@@ -15714,6 +20683,178 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SignInCode"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    accept_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTerms"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_my_default_workspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefaultWorkspace"];
+            };
+        };
+        responses: {
+            /** @description Set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {
@@ -16425,6 +21566,149 @@ export interface operations {
             };
         };
     };
+    get_hub_consent: {
+        parameters: {
+            query: {
+                /** @description The app's client id (from registration). */
+                client_id: string;
+                /** @description The app's `resource` (RFC 8707): the hub MCP's URL. Another resource is a `404`. */
+                resource: string;
+                /** @description The app's `scope`, as it sent it. */
+                scope?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page's data */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    authorize_hub_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HubAuthorizeRequest"];
+            };
+        };
+        responses: {
+            /** @description Authorized */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HubAuthorizeResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No role in the workspace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not configured, or a place the person cannot open */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_oauth_jwks: {
         parameters: {
             query?: never;
@@ -16806,6 +22090,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentPause"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_agent_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgentSignIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSignIn"];
                 };
             };
             /** @description Invalid request */
@@ -18286,6 +23713,62 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_my_permissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallerPermissions"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20683,6 +26166,89 @@ export interface operations {
             };
         };
     };
+    create_integration_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description The environment whose seal key sealed it */
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIntegrationCredential"];
+            };
+        };
+        responses: {
+            /** @description Stored; the ref only */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationCredential"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     set_environment_restricted: {
         parameters: {
             query?: never;
@@ -21402,7 +26968,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The seal key changed or `version` is not the next one: re-seal */
+            /** @description The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21642,6 +27208,127 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A dynamic secret: it has no stored value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_secret_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+                /** @description The version to bring back */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; the new version's metadata only */
+            201: {
+                headers: {
+                    /** @description URL of the secret's versions */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretVersion"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version` is already the newest one, or the secret changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Request body too large */
             413: {
                 headers: {
@@ -21738,6 +27425,87 @@ export interface operations {
                 };
             };
             /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOAuthFlow"];
+            };
+        };
+        responses: {
+            /** @description Started: open `start_url` */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlowStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway, or it did not answer */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -22463,7 +28231,10 @@ export interface operations {
     };
     delete_sync: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete, in the other system, every key this sync wrote. Without it they stay there. */
+                remove_keys?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Sync id */
@@ -22559,6 +28330,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Sync"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    import_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sync id */
+                sync_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewImport"];
+            };
+        };
+        responses: {
+            /** @description It ran; `error` says why when nothing was imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportResult"];
                 };
             };
             /** @description Invalid request */

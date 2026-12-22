@@ -2,14 +2,36 @@
 .ct-link { color: var(--foreground); text-decoration: none; }
 .ct-link:hover { text-decoration: underline; }
 .ct-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
-.ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .ct-wide { grid-column: 1 / -1; }
 .ct-issue-off { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
 .ct-card-h { margin: 0 0 4px; font-size: 15px; line-height: 22px; font-weight: 600; }
 .ct-card-sub { margin: 0 0 12px; }
-.ct-need { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
-.ct-need li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+/* A card's title with a link or a legend at its right. */
+.ct-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+/* What needs someone: one row each, the name over where it comes from, when it ends at the right. */
+.ct-need { display: grid; margin: 4px 0 0; padding: 0; list-style: none; }
+.ct-need li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.ct-need li:first-child { border-top: 0; }
+.ct-need li > [data-slot="pill"] { flex: none; }
+.ct-need-name { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.ct-need-when { display: grid; justify-items: end; gap: 1px; flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ct-left { color: var(--foreground); font-weight: 500; }
+.ct-left[data-near] { color: var(--warning-text); }
+/* The chart takes the height its card is given beside the list, never less than a readable 220px. */
+.ct-chart-card { display: flex; flex-direction: column; }
+.ct-chart { flex: 1 1 auto; min-height: 220px; aspect-ratio: auto; }
+/* Numbered steps, where the order is the point. */
+.ct-steps { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; counter-reset: ct-step; }
+.ct-steps li { display: flex; align-items: center; gap: 12px; font-size: 13px; counter-increment: ct-step; }
+.ct-steps li::before { content: counter(ct-step); display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 6px; background: var(--muted); color: var(--foreground); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ct-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted-foreground); font-size: 12px; }
+.ct-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.ct-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--chart-1); }
+.ct-legend i[data-k="soon"] { background: var(--warning); }
+.ct-more { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
 .ct-name, .ct-ends { display: inline-flex; flex-direction: column; gap: 2px; }
+.ct-name { overflow-wrap: anywhere; }
 .ct-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .ct-pager-btns { display: inline-flex; align-items: center; gap: 10px; }
 .ct-pem pre { max-height: 260px; overflow: auto; }
@@ -19,12 +41,17 @@
 .ct-chain li:not(:last-child)::after { content: ""; position: absolute; left: 6px; top: 18px; bottom: 2px; border-left: 1px solid var(--input); }
 .ct-dot { position: absolute; left: 0; top: 4px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--input); background: var(--popover); }
 .ct-dot-here { border-color: var(--brand); background: var(--brand); }
+.ct-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* The intermediates under the authority a page is about, hung from its place in the chain. */
+.ct-below { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.ct-chain .ct-below li { flex-direction: row; align-items: center; gap: 8px; padding: 0; }
+.ct-chain .ct-below li::after { content: none; }
+.ct-below .elbow { margin-top: -10px; }
 .ct-names { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
 .ct-names li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; overflow-wrap: anywhere; }
 .ct-cols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .ct-col { display: grid; gap: 16px; min-width: 0; }
 .ct-gap { margin-top: 12px; }
-.ct-dialog { max-width: 640px; max-height: calc(100vh - 48px); overflow-y: auto; }
 .ct-row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .ct-csr { min-height: 140px; font-size: 12px; }
 .ct-kind { justify-self: start; }
@@ -39,3 +66,15 @@
 @media (max-width: 600px) {
   .ct-row2 { grid-template-columns: minmax(0, 1fr); }
 }
+/* A field's hint sits inside its label: keep it at body weight, not the label's. */
+.ct-form label .small { font-weight: 400; }
+/* Every Certificates page: one width, centred, as on the KMS pages, so a very wide screen leaves even margins. */
+section.ct-page { width: 100%; max-width: 1280px; margin-inline: auto; }
+/* Two cards side by side that read as a pair: the same height, a form's button at the foot of its card. */
+.ct-cols.ct-even { align-items: stretch; }
+.ct-form-card { display: flex; flex-direction: column; }
+.ct-alert-form { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+.ct-form-end { display: flex; justify-content: flex-end; }
+/* A section of a page under the cards: its title with its one control at the right. */
+.ct-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 12px; }
+.ct-section-head .ct-card-h { margin: 0; }

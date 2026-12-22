@@ -24,6 +24,7 @@ use crate::auth::external::ExternalVerifier;
 use crate::auth::human::HumanAuth;
 use crate::auth::{OrgBinding, ServiceToken};
 use crate::db::Database;
+use crate::integration_check::IntegrationCheck;
 use crate::issuer_admin::IssuerAdmin;
 use crate::kms::DekWrapper;
 use crate::mcp_check::McpCheck;
@@ -93,6 +94,7 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
         (name = "notifications", description = "The caller's inbox, and the org's notification rules and channels (owners and admins)"),
         (name = "agents", description = "Agent identities, their relay grants, agent tokens and the token-signing JWKS"),
         (name = "workload-identities", description = "Workload identity trust policies and the exchange of an external OIDC token for an agent token"),
+        (name = "diagnostics", description = "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only"),
         (name = "internal", description = "Service-to-service routes for the gateway; service token only, never exposed to users or agents"),
     )
 )]
@@ -112,7 +114,7 @@ impl Modify for DevOrgSecurity {
                     .scheme(HttpAuthScheme::Bearer)
                     .bearer_format("JWT")
                     .description(Some(
-                        "A person's access token from the install's OIDC issuer. A person acts in their personal org, or in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it.",
+                        "A person's access token from the install's OIDC issuer. A person acts in the org named by the optional X-Locksmith-Org header (its public id, org_...) when they are a member of it, else in the one they last opened or another they are a member of; one who is in none gets 409 no-workspace.",
                     ))
                     .build(),
             ),
@@ -185,10 +187,15 @@ pub struct AppState {
     issuer_admin: Option<Arc<IssuerAdmin>>,
     web_origins: Vec<HeaderValue>,
     project_access: Arc<dyn ProjectAccessSource>,
+    roles: crate::authz::roles::Roles,
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
+    integration_check: Option<Arc<dyn IntegrationCheck>>,
+    oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
+    aws_trust: crate::api::aws_role::AwsTrustSetup,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -196,10 +203,17 @@ pub struct AppState {
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
     single: Option<Arc<crate::install::SingleWorkspace>>,
+    /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
+    max_owned_workspaces: Option<u32>,
     update_check: Option<crate::update_check::UpdateCheck>,
+    diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,
     holds: crate::holds::HoldGate,
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
+    console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
+    code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
+    terms: Option<Arc<crate::terms::Terms>>,
+    http_guard: Option<Arc<crate::http_guard::HttpGuard>>,
 }
 
 impl AppState {
@@ -219,10 +233,15 @@ impl AppState {
             issuer_admin: None,
             web_origins: Vec::new(),
             project_access: Arc::new(OpenAccess),
+            roles: crate::authz::roles::Roles::default(),
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            version_reseal: None,
             mcp_check: None,
+            integration_check: None,
+            oauth_apps: None,
+            aws_trust: Default::default(),
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -230,11 +249,28 @@ impl AppState {
             agent_oauth: None,
             mailer: None,
             single: None,
+            max_owned_workspaces: None,
             update_check: None,
+            diagnostics: None,
             holds: crate::holds::HoldGate::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
+            console_sessions: None,
+            code_store: None,
+            terms: None,
+            http_guard: None,
         }
+    }
+
+    /// The terms of service users accept here ([`crate::terms`]). Without them nothing is asked or recorded.
+    pub fn with_terms(mut self, terms: crate::terms::Terms) -> Self {
+        self.terms = Some(Arc::new(terms));
+        self
+    }
+
+    /// The terms of service users accept here, when this install has them.
+    pub fn terms(&self) -> Option<&crate::terms::Terms> {
+        self.terms.as_deref()
     }
 
     /// The key audit checkpoints are signed with, shown in `GET /v1/audit/status` so a copy of
@@ -320,6 +356,16 @@ impl AppState {
         self
     }
 
+    /// Per-caller rate limits and HSTS on every answer ([`crate::http_guard`]). Off until set.
+    pub fn with_http_guard(mut self, guard: crate::http_guard::HttpGuard) -> Self {
+        self.http_guard = Some(Arc::new(guard));
+        self
+    }
+
+    pub fn http_guard(&self) -> Option<&crate::http_guard::HttpGuard> {
+        self.http_guard.as_deref()
+    }
+
     /// Replace the default workload exchange limits (`jti` replay cache, rate limits).
     pub fn with_workload_limits(mut self, limits: AbuseLimits) -> Self {
         self.workload_abuse = Arc::new(AbuseGuard::new(limits));
@@ -380,6 +426,21 @@ impl AppState {
         self
     }
 
+    /// Take the roles members can hold beside the built-in ones, and the permissions the build adds, from `source`.
+    /// Without one, only the built-in roles exist.
+    ///
+    /// # Panics
+    /// When the source names a permission that exists already.
+    pub fn with_role_source(mut self, source: Arc<dyn crate::authz::roles::RoleSource>) -> Self {
+        self.roles = crate::authz::roles::Roles::new(source);
+        self
+    }
+
+    /// The permissions there are, and what a member's role gives.
+    pub fn roles(&self) -> &crate::authz::roles::Roles {
+        &self.roles
+    }
+
     /// Take paid sign-in rules (single sign-on connections) from `policy`. Without one, a workspace's own sign-in
     /// rules decide alone.
     pub fn with_sign_in_policy(
@@ -425,6 +486,20 @@ impl AppState {
         self.share_rewrap.as_ref()
     }
 
+    /// Where "Restore this version" re-seals an older value as a new version (the gateway). Without one, restoring
+    /// a version answers `503`.
+    pub fn with_version_reseal(
+        mut self,
+        source: Arc<dyn crate::version_restore::VersionReseal>,
+    ) -> Self {
+        self.version_reseal = Some(source);
+        self
+    }
+
+    pub fn version_reseal(&self) -> Option<&Arc<dyn crate::version_restore::VersionReseal>> {
+        self.version_reseal.as_ref()
+    }
+
     /// The gateway that tries an MCP server before it is saved (CV-1). Without one, no server can be connected.
     pub fn with_mcp_check(mut self, check: Arc<dyn McpCheck>) -> Self {
         self.mcp_check = Some(check);
@@ -433,6 +508,36 @@ impl AppState {
 
     pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
         self.mcp_check.as_ref()
+    }
+
+    /// The gateway that signs in with a connection before it is saved (CV-1). Without one, no connection can be made.
+    pub fn with_integration_check(mut self, check: Arc<dyn IntegrationCheck>) -> Self {
+        self.integration_check = Some(check);
+        self
+    }
+
+    pub fn integration_check(&self) -> Option<&Arc<dyn IntegrationCheck>> {
+        self.integration_check.as_ref()
+    }
+
+    /// The gateway's OAuth apps, for signing in to another system (S3). Without them, no OAuth sign-in starts.
+    pub fn with_oauth_apps(mut self, apps: Arc<dyn crate::oauth_apps::OAuthApps>) -> Self {
+        self.oauth_apps = Some(apps);
+        self
+    }
+
+    pub fn oauth_apps(&self) -> Option<&Arc<dyn crate::oauth_apps::OAuthApps>> {
+        self.oauth_apps.as_ref()
+    }
+
+    /// What a customer's AWS role trusts for an `aws-role` connection (S5b). Default: nothing, so no role sign-in.
+    pub fn with_aws_trust(mut self, trust: crate::api::aws_role::AwsTrustSetup) -> Self {
+        self.aws_trust = trust;
+        self
+    }
+
+    pub fn aws_trust(&self) -> &crate::api::aws_role::AwsTrustSetup {
+        &self.aws_trust
     }
 
     /// Where certificate authority keys are made (the core). Without one, making an authority answers `503`.
@@ -487,6 +592,33 @@ impl AppState {
         self
     }
 
+    /// Sign the console in with cookie sessions ([`crate::console_sessions::web`]). Without it the
+    /// `/v1/auth/login` routes answer `404` and a session cookie is ignored.
+    pub fn with_console_sessions(
+        mut self,
+        sessions: crate::console_sessions::web::ConsoleSessions,
+    ) -> Self {
+        self.console_sessions = Some(Arc::new(sessions));
+        self
+    }
+
+    /// The console's cookie sessions, if configured.
+    pub fn console_sessions(&self) -> Option<&crate::console_sessions::web::ConsoleSessions> {
+        self.console_sessions.as_deref()
+    }
+
+    /// Keep 2FA codes, and the sends their limits count, in the shared session store instead of
+    /// Postgres ([`crate::second_step`]).
+    pub fn with_code_store(mut self, store: Arc<crate::console_sessions::RedisSessions>) -> Self {
+        self.code_store = Some(store);
+        self
+    }
+
+    /// The shared store 2FA codes are kept in, if any.
+    pub fn code_store(&self) -> Option<&crate::console_sessions::RedisSessions> {
+        self.code_store.as_deref()
+    }
+
     /// The agent sign-in's addresses, if configured.
     pub fn agent_oauth(&self) -> Option<&AgentOAuth> {
         self.agent_oauth.as_deref()
@@ -528,6 +660,17 @@ impl AppState {
         self.console_url().filter(|u| !is_loopback_url(u))
     }
 
+    /// Cap how many workspaces one person may own (`LOCKSMITH_MAX_OWNED_WORKSPACES`): `POST /v1/orgs` refuses one more.
+    pub fn with_max_owned_workspaces(mut self, max: u32) -> Self {
+        self.max_owned_workspaces = Some(max);
+        self
+    }
+
+    /// The most workspaces one person may own, when capped.
+    pub fn max_owned_workspaces(&self) -> Option<u32> {
+        self.max_owned_workspaces
+    }
+
     /// Run as a self-hosted install with one workspace ([`crate::install`]): setup link, invite-only sign-up, no
     /// other orgs.
     pub fn with_single_workspace(mut self, single: Arc<crate::install::SingleWorkspace>) -> Self {
@@ -544,6 +687,23 @@ impl AppState {
     /// The update check, when this install runs one.
     pub fn update_check(&self) -> Option<&crate::update_check::UpdateCheck> {
         self.update_check.as_ref()
+    }
+
+    /// Serve this process's ring of recent log events to the workspace's owners and admins
+    /// (`/v1/admin/diagnostics/logs`). Only a self-hosted install with one workspace sets it: the
+    /// ring holds every request's events, so on a shared install it would show one workspace
+    /// another's.
+    pub fn with_diagnostics(mut self, ring: Arc<ls_service::telemetry::LogRing>) -> Self {
+        self.diagnostics = Some(ring);
+        self
+    }
+
+    /// The ring the diagnostics routes read, when this install serves them: only with one
+    /// workspace, even if a ring was set.
+    pub fn diagnostics(&self) -> Option<&Arc<ls_service::telemetry::LogRing>> {
+        self.diagnostics
+            .as_ref()
+            .filter(|_| self.single_workspace().is_some())
     }
 
     /// The single-workspace state, when this is such an install.
@@ -637,8 +797,13 @@ fn public_ids_in_spec(api: &utoipa::openapi::OpenApi) -> serde_json::Value {
 pub fn routes() -> Router<AppState> {
     let (router, api) = api_router().split_for_parts();
     let api = public_ids_in_spec(&api);
+    let needs = crate::authz::routes::Table::of(&api);
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
+        // On the routes only: an unknown path stays a `404`.
+        .route_layer(axum::middleware::from_fn(move |request, next| {
+            crate::authz::routes::gate(needs.clone(), request, next)
+        }))
         .fallback(fallback)
 }
 
@@ -670,6 +835,12 @@ fn cors(web: &[HeaderValue]) -> CorsLayer {
             HeaderName::from_static("authorization"),
             HeaderName::from_static("x-locksmith-dev-org"),
             HeaderName::from_static("x-locksmith-org"),
+            // W3C trace context from the console, so a browser trace continues here
+            // (`telemetry::continue_trace` keeps only the trace id and `ls.session_id`).
+            HeaderName::from_static("traceparent"),
+            HeaderName::from_static("tracestate"),
+            HeaderName::from_static("baggage"),
+            HeaderName::from_static("sentry-trace"),
         ])
 }
 
@@ -689,6 +860,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             )
             .layer(PropagateRequestIdLayer::new(id_header))
             .layer(axum::middleware::from_fn(timeout))
+            .layer(axum::middleware::from_fn_with_state(
+                edge.clone(),
+                crate::http_guard::guard,
+            ))
             .layer(RequestBodyLimitLayer::new(BODY_LIMIT_BYTES))
             .layer(cors),
     );
@@ -698,6 +873,11 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             edge.clone(),
             crate::public_id_layer::translate,
+        ))
+        // A console session cookie becomes the request's bearer token before anything reads it.
+        .layer(axum::middleware::from_fn_with_state(
+            edge.clone(),
+            crate::console_sessions::web::attach,
         ));
     #[cfg(feature = "test-uuid-responses")]
     let outer = outer.layer(axum::middleware::from_fn_with_state(
@@ -706,7 +886,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     ));
     #[cfg(not(feature = "test-uuid-responses"))]
     drop(edge);
-    outer
+    // Outermost: on Lambda, push the request's metrics before the function is frozen (no-op elsewhere).
+    outer.layer(axum::middleware::from_fn(
+        ls_service::telemetry::flush_metrics_after,
+    ))
 }
 
 /// The full application.
@@ -743,14 +926,16 @@ async fn readyz(State(state): State<AppState>) -> (axum::Extension<Probe>, Statu
 struct Probe;
 
 /// Server span named by route template (`GET /v1/projects/{id}`), never by the raw path.
-/// Records only method and route; status and org id are filled in later. No headers, no bodies.
+/// Records only method and route; status and org id are filled in later. No headers or bodies,
+/// apart from the W3C `traceparent` and `baggage` it continues (a valid `ls.session_id` becomes
+/// `session_id`).
 fn request_span(req: &Request) -> tracing::Span {
     let method = req.method().as_str();
     let route = req
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    tracing::info_span!(
+    let span = tracing::info_span!(
         "http.request",
         otel.name = %format_args!("{method} {route}"),
         otel.kind = "server",
@@ -758,7 +943,10 @@ fn request_span(req: &Request) -> tracing::Span {
         http.route = route,
         http.response.status_code = tracing::field::Empty,
         org.id = tracing::field::Empty,
-    )
+        session_id = tracing::field::Empty,
+    );
+    ls_service::telemetry::continue_trace(&span, req.headers());
+    span
 }
 
 fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span) {

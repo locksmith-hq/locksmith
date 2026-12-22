@@ -393,6 +393,10 @@ async fn mcp_relay_says_which_check_a_malformed_request_failed() {
             "version_required",
         ),
         (
+            json!({"secret_id": SECRET, "version": 1, "url": h.origin()}),
+            "method_required",
+        ),
+        (
             json!({"secret_id": SECRET, "version": 1, "method": "GET", "url": "ftp://x"}),
             "invalid_url",
         ),

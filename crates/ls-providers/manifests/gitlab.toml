@@ -23,6 +23,17 @@ label = "Access token"
 fields = [{ name = "token", label = "Project or personal access token", secret = true, help = "Settings > Access tokens, with the api scope and the Maintainer role." }]
 headers = { PRIVATE-TOKEN = "{{auth.token}}" }
 
+# Sign in with GitLab (https://docs.gitlab.com/api/oauth2/): gitlab.com only, since the OAuth app is registered there.
+[[auth]]
+method = "oauth2"
+label = "Sign in with GitLab"
+fields = [{ name = "token", label = "GitLab sign-in", secret = true }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+authorization_url = "https://gitlab.com/oauth/authorize"
+token_url = "https://gitlab.com/oauth/token"
+scopes = ["api"]
+scope_separator = " "
+
 [[config]]
 name = "instance_url"
 label = "GitLab URL"
@@ -34,6 +45,18 @@ fields = [
   { name = "project_id", label = "Project ID", pattern = "[0-9]+", example = "4815162342" },
   { name = "environment", label = "Environment scope", default = "*" },
 ]
+
+# Who the token signs in as: personal, project and group access tokens (a bot user) and OAuth sign-ins all answer it.
+[ops.check]
+request = { path = "/user" }
+
+# Projects the token may change variables of (Maintainer or more), for the Project picker (https://docs.gitlab.com/api/projects/#list-all-projects).
+[[ops.options]]
+field = "project_id"
+request = { path = "/projects", query = { membership = "true", min_access_level = "40", per_page = "100", order_by = "last_activity_at" } }
+items = "$[*]"
+value = "$.id"
+label = "$.path_with_namespace"
 
 [ops.list]
 request = { path = "/projects/{{scope.project_id}}/variables", query = { per_page = "100" } }

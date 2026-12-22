@@ -237,6 +237,66 @@ fn assert_problem(r: &Reply, status: StatusCode, slug: &str) {
     assert_no_canary(&r.raw, "problem body");
 }
 
+/// A dynamic secret has no stored value: a write answers `409` and stores nothing, it lists as `dynamic` with no
+/// versions, and the database refuses a row even when no check runs.
+#[tokio::test]
+async fn a_dynamic_secret_takes_no_version() {
+    let api = Api::start(Some(FakeKms::ok())).await;
+    let org = api.org("dynamic").await;
+    let s = api.secret(org).await;
+    let before = api.get(&s, org).await;
+    assert_eq!(before.body["dynamic"], false, "{}", before.raw);
+    let id = api
+        .pg
+        .internal_id(before.body["id"].as_str().unwrap())
+        .await;
+    let mut c = api.pg.admin().await;
+    sqlx_core::query::query("UPDATE secrets SET kind = 'dynamic' WHERE id = $1")
+        .bind(id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+
+    let r = api
+        .post(&format!("{s}/versions"), org, json!({ "value": CANARY }))
+        .await;
+    assert_problem(&r, StatusCode::CONFLICT, "conflict");
+    assert!(api.rows().await.is_empty());
+
+    let after = api.get(&s, org).await;
+    assert_eq!(after.body["dynamic"], true, "{}", after.raw);
+    assert_eq!(after.body["decoy"], false);
+    assert_eq!(after.body["version_count"], 0);
+
+    let e = sqlx_core::query::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, 1, '\\x00', '\\x00', 'k')",
+    )
+    .bind(org)
+    .bind(id)
+    .execute(&mut c)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("a dynamic secret has no stored value"), "{e}");
+
+    // Nor can a secret that has a value become one.
+    let s = api.secret(org).await;
+    let r = api
+        .post(&format!("{s}/versions"), org, json!({ "value": CANARY }))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let e = sqlx_core::query::query(
+        "UPDATE secrets SET kind = 'dynamic' WHERE id IN (SELECT secret_id FROM secret_versions)",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("cannot become dynamic"), "{e}");
+    c.close().await.unwrap();
+}
+
 /// Scenario: create a version. `201` with metadata only, `version_count` increases, the
 /// stored row holds only ciphertext and a wrapped DEK, and nothing echoes the value.
 #[tokio::test]
@@ -297,6 +357,34 @@ async fn create_version_returns_metadata_only_and_counts() {
     assert_eq!(rows[0].3.len(), 48 + CANARY.len());
     assert_ne!(rows[0].3[20..32], rows[1].3[20..32], "nonces differ");
     assert_no_canary(&api.dump_text().await, "database");
+
+    // The creation and each written version are in the audit ledger, targeting the secret (gap H-7).
+    let mut c = api.pg.admin().await;
+    let events: Vec<(String, String, String)> = query_as(
+        "SELECT kind, coalesce(target, ''), attrs::text FROM audit_events WHERE org_id = $1 \
+         AND kind LIKE 'secret.%' ORDER BY seq",
+    )
+    .bind(org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    let kinds: Vec<&str> = events.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "secret.created",
+            "secret.version_created",
+            "secret.version_created"
+        ]
+    );
+    for (kind, target, attrs) in &events {
+        assert!(
+            target.contains(&secret_id.to_string()),
+            "{kind} targets the secret: {target}"
+        );
+        assert_no_canary(attrs, "audit attrs");
+    }
 }
 
 /// Scenario: cross-org isolation. Org B gets `404` for org A's versions (read and write), the

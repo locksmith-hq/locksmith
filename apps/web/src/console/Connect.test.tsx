@@ -32,8 +32,8 @@ test("Allow approves in the chosen workspace and goes back to the app", async ()
   const approve = vi.fn(async () => ({ redirect_to: "http://localhost:53682/callback?code=c&state=st", granted: 2 }));
   const navigate = vi.fn();
   const orgs = [
-    { id: "p", name: "Tomer", personal: true },
-    { id: "o", name: "Acme", personal: false },
+    { id: "p", name: "Tomer" },
+    { id: "o", name: "Acme" },
   ];
   render(
     <Connect request={readRequest(query(good))} orgs={orgs} initialOrg="o" approve={approve} navigate={navigate} />,
@@ -41,13 +41,13 @@ test("Allow approves in the chosen workspace and goes back to the app", async ()
   expect(screen.getByRole("heading", { name: "Connect Claude Code" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("http://localhost:53682/callback?code=c&state=st"));
-  expect(approve).toHaveBeenCalledWith("o", false, expect.objectContaining({ clientId: good.client_id }));
+  expect(approve).toHaveBeenCalledWith("o", expect.objectContaining({ clientId: good.client_id }));
 });
 
 test("Cancel connects nothing; a bad request shows why", () => {
   const approve = vi.fn();
   const { unmount } = render(
-    <Connect request={readRequest(query(good))} orgs={[{ id: "p", name: "T", personal: true }]} approve={approve} />,
+    <Connect request={readRequest(query(good))} orgs={[{ id: "p", name: "T" }]} approve={approve} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByText(/Nothing was connected/)).toBeTruthy();
@@ -65,7 +65,7 @@ test("a person whose agents are blocked is told why nothing connects", async () 
   render(
     <Connect
       request={readRequest(query(good))}
-      orgs={[{ id: "o", name: "Acme", personal: false }]}
+      orgs={[{ id: "o", name: "Acme" }]}
       approve={approve}
       navigate={navigate}
     />,

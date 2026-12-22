@@ -2,7 +2,8 @@
 //! and the `smith run` path that goes through the daemon.
 
 use crate::input::{self, Opts};
-use crate::{Fail, run_cmd};
+use crate::util::{answer, sh};
+use crate::{Fail, binding, run_cmd};
 use clap::{Args, Subcommand};
 use ls_core::ExitCode;
 use ls_ipc::{Client, ErrorCode, Passphrase, Request, Response, RunSpec, Transport};
@@ -76,27 +77,59 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
     })?;
     // shortcut: own process group instead of a new session (setsid needs unsafe); enough to
     // survive terminal hangups.
+    let log = start_log();
     let mut daemon = Command::new(exe);
-    daemon
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    detach(&mut daemon)
+    daemon.stdin(Stdio::null()).stdout(Stdio::null()).stderr(
+        log.as_ref()
+            .and_then(|(_, f)| f.try_clone().ok())
+            .map_or_else(Stdio::null, Stdio::from),
+    );
+    let mut child = detach(&mut daemon)
         .spawn()
         .map_err(|e| fail(ExitCode::Failure, format!("cannot start locksmithd: {e}")))?;
     let t = Instant::now();
+    let mut exited = None;
     loop {
         if let Ok(c) = Client::connect_default() {
             return Ok(c);
         }
-        if t.elapsed() > Duration::from_secs(3) {
+        if exited.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
+            exited = Some(Instant::now());
+        }
+        // A daemon that lost the race to another one exits too, so the winner gets a moment.
+        let gave_up = exited.is_some_and(|e| e.elapsed() > Duration::from_millis(500));
+        if gave_up || t.elapsed() > Duration::from_secs(3) {
+            let why = log.as_ref().and_then(|(p, _)| last_line(p));
             return Err(fail(
                 ExitCode::Failure,
-                "locksmithd did not start within 3 s",
+                match why {
+                    Some(w) => format!("locksmithd did not start: {w}"),
+                    None => "locksmithd did not start within 3 s".into(),
+                },
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Where a daemon started on demand writes its few startup messages (it holds no secrets),
+/// emptied at each start. None: the folder is not writable, and the daemon starts without it.
+fn start_log() -> Option<(PathBuf, std::fs::File)> {
+    let dir = ls_core::config_dir();
+    ls_platform::fs::ensure_private_dir(&dir).ok()?;
+    let path = dir.join("locksmithd.log");
+    let f = ls_platform::fs::PrivateFile::new()
+        .truncate(true)
+        .open(&path)
+        .ok()?;
+    Some((path, f))
+}
+
+/// The last line locksmithd wrote, without its own name in front.
+fn last_line(log: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(log).ok()?;
+    let line = text.lines().rfind(|l| !l.trim().is_empty())?;
+    Some(line.trim_start_matches("locksmithd: ").to_owned())
 }
 
 /// One request; daemon errors become `Fail` with the matching exit code.
@@ -109,7 +142,7 @@ pub fn call(c: &mut Client, req: &Request) -> Result<Response, Fail> {
 }
 
 fn resolve(p: Option<String>, e: Option<String>) -> Result<(String, String), Fail> {
-    let b = run_cmd::bound()?;
+    let b = binding::bound()?;
     let b = b.as_ref().map(|(b, _)| b);
     Ok((
         p.or_else(|| b?.project.clone()).unwrap_or("default".into()),
@@ -169,7 +202,7 @@ pub fn session(o: &Opts, cmd: SessionCmd) -> Result<ExitCode, Fail> {
         env,
         scopes: a.scope,
         command: a.cmd.join(" "),
-        binding: run_cmd::bound()?.map(|(_, bytes)| bytes),
+        binding: binding::bound()?.map(|(_, bytes)| bytes),
     };
     let Response::Session { id, .. } = call(&mut c, &req)? else {
         return Err(fail(ExitCode::Failure, "unexpected daemon reply"));
@@ -262,9 +295,13 @@ pub fn status(json: bool) -> Result<ExitCode, Fail> {
     Ok(ExitCode::Ok)
 }
 
-pub fn revoke(id: Option<String>) -> Result<ExitCode, Fail> {
+pub fn revoke(json: bool, id: Option<String>) -> Result<ExitCode, Fail> {
     let Ok(mut c) = connect(false) else {
-        println!("locksmithd is not running; no sessions exist");
+        answer(
+            json,
+            "locksmithd is not running; no sessions exist",
+            json!({ "revoked": 0 }),
+        );
         return Ok(ExitCode::Ok);
     };
     let Response::Revoked { count } = call(&mut c, &Request::Revoke { id: id.clone() })? else {
@@ -273,18 +310,23 @@ pub fn revoke(id: Option<String>) -> Result<ExitCode, Fail> {
     if id.is_some() && count == 0 {
         return Err(fail(ExitCode::NotFound, "no such active session"));
     }
-    println!("revoked {count} session(s)");
+    answer(
+        json,
+        &format!("revoked {count} session(s)"),
+        json!({ "revoked": count }),
+    );
     Ok(ExitCode::Ok)
 }
 
-pub fn lock() -> Result<ExitCode, Fail> {
-    match connect(false) {
+pub fn lock(json: bool) -> Result<ExitCode, Fail> {
+    let (running, text) = match connect(false) {
         Ok(mut c) => {
             call(&mut c, &Request::Lock)?;
-            println!("locked");
+            (true, "locked")
         }
-        Err(_) => println!("locksmithd is not running; nothing to lock"),
-    }
+        Err(_) => (false, "locksmithd is not running; nothing to lock"),
+    };
+    answer(json, text, json!({ "daemon": running, "locked": true }));
     Ok(ExitCode::Ok)
 }
 
@@ -353,7 +395,7 @@ pub fn run_leased(
         env: env.clone(),
         scopes: vec!["run".into(), "http".into(), "aws".into()],
         command: format!("smith run -- {}", cmd.join(" ")),
-        binding: run_cmd::bound()?.map(|(_, bytes)| bytes),
+        binding: binding::bound()?.map(|(_, bytes)| bytes),
     };
     drop(pw);
     let Response::Session { .. } = call(&mut c, &req)? else {
@@ -394,7 +436,7 @@ fn run_spec_code(
         env,
         keys,
         all_keys,
-        binding: run_cmd::bound()?.map(|(_, bytes)| bytes),
+        binding: binding::bound()?.map(|(_, bytes)| bytes),
         cmd,
         cwd,
         environ: std::env::vars_os()
@@ -485,7 +527,9 @@ fn forward_signal_frames(c: &Client) -> Result<(), Fail> {
 pub enum DaemonCmd {
     /// Start locksmithd at login (LaunchAgent on macOS, systemd user unit on Linux).
     Install,
+    /// Stop starting locksmithd at login, and stop it now.
     Uninstall,
+    /// Show whether locksmithd runs, its version and its socket.
     Status,
 }
 
@@ -506,19 +550,6 @@ pub fn render_unit(bin: &Path) -> String {
     UNIT.replace("{{LOCKSMITHD}}", &format!("\"{}\"", bin.display()))
 }
 
-fn sh(prog: &str, args: &[&str]) -> Result<(), Fail> {
-    let ok = Command::new(prog)
-        .args(args)
-        .status()
-        .is_ok_and(|s| s.success());
-    ok.then_some(()).ok_or_else(|| {
-        fail(
-            ExitCode::Failure,
-            format!("`{prog} {}` failed", args.join(" ")),
-        )
-    })
-}
-
 fn unit_path() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -533,7 +564,7 @@ fn unit_path() -> PathBuf {
     }
 }
 
-pub fn daemon(cmd: DaemonCmd) -> Result<ExitCode, Fail> {
+pub fn daemon(json: bool, cmd: DaemonCmd) -> Result<ExitCode, Fail> {
     let mac = cfg!(target_os = "macos");
     let path = unit_path();
     // launchctl's per-user domain; only used on macOS.
@@ -564,7 +595,11 @@ pub fn daemon(cmd: DaemonCmd) -> Result<ExitCode, Fail> {
                 sh("systemctl", &["--user", "daemon-reload"])?;
                 sh("systemctl", &["--user", "enable", "--now", "locksmithd"])?;
             }
-            println!("installed {}", path.display());
+            answer(
+                json,
+                &format!("installed {}", path.display()),
+                json!({ "installed": true, "file": path }),
+            );
         }
         DaemonCmd::Uninstall => {
             if mac {
@@ -576,13 +611,19 @@ pub fn daemon(cmd: DaemonCmd) -> Result<ExitCode, Fail> {
             if !mac {
                 let _ = sh("systemctl", &["--user", "daemon-reload"]);
             }
-            println!("uninstalled");
+            answer(
+                json,
+                "uninstalled",
+                json!({ "installed": false, "file": path }),
+            );
         }
         DaemonCmd::Status => match connect(false).map(|mut c| c.call(&Request::Ping)) {
             Ok(Ok(Response::Pong { version })) => {
-                println!(
-                    "running (version {version}, socket {})",
-                    ls_ipc::socket_path().display()
+                let socket = ls_ipc::socket_path();
+                answer(
+                    json,
+                    &format!("running (version {version}, socket {})", socket.display()),
+                    json!({ "running": true, "version": version, "socket": socket }),
                 );
             }
             _ => return Err(fail(ExitCode::Failure, "not running")),

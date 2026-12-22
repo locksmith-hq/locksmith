@@ -22,14 +22,13 @@ import { Input } from "@locksmith-hq/ui/input";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
-import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import * as seed from "./data";
 import { write } from "./live";
 import { Crumbs, Head, Icon, Switch, warn } from "./kit";
-import { ago, plural } from "./time";
+import { ago, plural, timeTitle } from "./time";
 import { PictureTile } from "./WorkspaceIcon";
 
 type SetSecrets = (f: (ss: seed.Secret[]) => seed.Secret[]) => void;
@@ -107,10 +106,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
   };
   return (
     <section>
-      <Head
-        title="Environments"
-        sub="New projects start with these environments, in this order. Each project then keeps its own copy."
-      >
+      <Head title="Environments">
         <Button onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add environment
@@ -137,7 +133,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                   <TableCell className="font-mono text-muted-foreground">{i + 1}</TableCell>
                   <TableCell>
                     <span className="flex items-center gap-2">
-                      <a className="ls-link font-mono" href={href(e.name)}>
+                      <a className="ls-link min-w-0 wrap-anywhere font-mono" href={href(e.name)}>
                         {e.name}
                       </a>
                       {e.production && <Badge className="tag-prod">Production</Badge>}
@@ -151,7 +147,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
                       actions={[
                         { label: "View details", run: () => (location.hash = href(e.name)) },
                         {
-                          label: e.production ? "Unmark as production" : "Mark as production",
+                          label: e.production ? "Remove production tag" : "Tag as production",
                           run: () =>
                             save(
                               envs.map((x) => (x === e ? { ...x, production: !x.production } : x)),
@@ -172,7 +168,7 @@ function EnvironmentList({ secrets }: { secrets: seed.Secret[] }) {
           </TableBody>
         </Table>
       </div>
-      <p className="mt-3 text-muted-foreground small">
+      <p className="mt-3 text-pretty text-muted-foreground small">
         Changing this list does not change projects that already exist. To change one project's environments, open its
         settings.
       </p>
@@ -429,28 +425,8 @@ function EnvironmentPage({
   return (
     <section>
       <Crumbs trail={[["Environments", "#/environments"], [env]]} />
-      <Head
-        title={env}
-        sub={
-          <span className="flex flex-wrap items-center gap-2">
-            {production && <Badge className="tag-prod">Production</Badge>}
-            {isDefault
-              ? "A default environment: new projects start with it."
-              : "Not a default environment: only projects that added it have it."}
-          </span>
-        }
-      >
-        {!settings && (
-          <Button
-            onClick={() => setLinking(true)}
-            disabled={unlinked.length === 0}
-            title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
-          >
-            <Icon name="plus" />
-            Link projects
-          </Button>
-        )}
-      </Head>
+      {/* No action in the header: it stays the same height on both tabs, so the tabs do not move between them. */}
+      <Head title={env} />
       <PageTabs
         className="mb-5"
         label={env}
@@ -505,7 +481,20 @@ function EnvironmentPage({
           onDelete={() => setDeleting(true)}
         />
       ) : (
-        <EnvironmentProjects env={env} u={u} />
+        <EnvironmentProjects
+          env={env}
+          u={u}
+          action={
+            <Button
+              onClick={() => setLinking(true)}
+              disabled={unlinked.length === 0}
+              title={unlinked.length === 0 ? "Every project already has this environment." : undefined}
+            >
+              <Icon name="plus" />
+              Link projects
+            </Button>
+          }
+        />
       )}
     </section>
   );
@@ -525,20 +514,24 @@ function nextDefaults(env: string, next: EnvSettings): seed.DefaultEnv[] | null 
 
 const latest = (rows: seed.Secret[]) => (rows.length ? Math.max(...rows.map((s) => s.updated)) : null);
 
-function EnvironmentProjects({ env, u }: { env: string; u: ReturnType<typeof usage> }) {
+function EnvironmentProjects({ env, u, action }: { env: string; u: ReturnType<typeof usage>; action: ReactNode }) {
   return (
     <>
-      <div className="mb-4 grid grid-cols-3 gap-4 max-[860px]:grid-cols-1">
-        <Stat label="Projects" value={u.projects.length} note="Associated with this environment" />
-        <Stat label="Secrets" value={u.secrets.length} note="In this environment, across projects" />
-        <Stat
-          label="Last change"
-          value={(() => {
-            const t = latest(u.secrets);
-            return t ? ago(t) : "Never";
-          })()}
-          note="Newest secret change here"
-        />
+      {/* The tab's toolbar: the totals in one line at the left (the tab already counts the projects, and each row its
+          own secrets), the tab's action at the right. */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="m-0 text-[13px] text-muted-foreground">
+          {u.projects.length > 0 && (
+            <>
+              {plural(u.secrets.length, "secret")} across {plural(u.projects.length, "project")}.{" "}
+              {(() => {
+                const t = latest(u.secrets);
+                return t ? <span title={timeTitle(t)}>Last changed {ago(t)}.</span> : "Nothing changed here yet.";
+              })()}
+            </>
+          )}
+        </p>
+        {action}
       </div>
       {u.projects.length === 0 ? (
         <EmptyState size="compact" title="No project has this environment yet">
@@ -580,8 +573,8 @@ function EnvironmentProjects({ env, u }: { env: string; u: ReturnType<typeof usa
                         actions={[
                           { label: "View secrets", run: () => (location.hash = open) },
                           {
-                            label: "Project settings",
-                            run: () => (location.hash = `#/projects/${part(p.id)}/settings`),
+                            label: "Open project",
+                            run: () => (location.hash = `#/projects/${part(p.id)}`),
                           },
                         ]}
                       />
@@ -756,7 +749,7 @@ function LinkProjects({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader icon={<Icon name="s_layers" />}>
           <DialogTitle>Link projects to {env}</DialogTitle>
           <DialogDescription>Each project you pick gets an empty {env} environment of its own.</DialogDescription>
         </DialogHeader>

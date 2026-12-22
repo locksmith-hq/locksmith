@@ -5,8 +5,8 @@ import tailwindcss from "@tailwindcss/vite";
 import { pageMeta, readPages } from "./lib/pages.mjs";
 
 // The docs site. `npm run build` (build.mjs) runs this config twice, for the browser and for prerendering, then
-// writes one HTML file per page; `npm run dev` serves it as a single-page app. Where it is hosted is not decided
-// here (.github/workflows/docs-deploy.yml publishes it). DOCS_BASE is the path it is served under (default /).
+// writes one HTML file per page; `npm run dev` serves it as a single-page app. Cloudflare serves dist/
+// (wrangler.jsonc, public/_headers). DOCS_BASE is the path it is served under (default /).
 
 const VIRTUAL = "virtual:docs-pages";
 
@@ -28,9 +28,47 @@ function docsPages(): Plugin {
   };
 }
 
+/** `npm run dev` only: serve search.json and the section redirects that build.mjs writes as files, so dev matches the site. */
+function docsDev(): Plugin {
+  return {
+    name: "docs-dev",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const base = server.config.base;
+        const path = (req.url ?? "").split("?")[0]!;
+        if (!path.startsWith(base)) return next();
+        const route = `/${path.slice(base.length)}`;
+        // Only the index and bare section roots (/secrets/) need work; every module and asset passes straight on.
+        if (route !== "/search.json" && !/^\/[a-z-]+\/$/.test(route)) return next();
+        try {
+          const { searchIndex, sectionRedirects } = await import("./build.mjs");
+          const { SECTIONS } = (await server.ssrLoadModule("/src/nav.ts")) as typeof import("./src/nav");
+          const pages = readPages();
+          if (route === "/search.json") {
+            const sectionOf = (r: string) =>
+              SECTIONS.find((s) => s.groups.some((g) => g.items.some((i) => i.route === r)))?.title ?? "Docs";
+            res.setHeader("content-type", "application/json");
+            return res.end(JSON.stringify(searchIndex(pages, sectionOf)));
+          }
+          const hop = sectionRedirects(pages, SECTIONS).find((r: { from: string }) => r.from === route);
+          if (hop) {
+            res.statusCode = 302;
+            res.setHeader("location", `${base.replace(/\/$/, "")}${hop.to}`);
+            return res.end();
+          }
+        } catch (e) {
+          return next(e);
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: process.env.DOCS_BASE ?? "/",
-  plugins: [react(), tailwindcss(), docsPages()],
+  plugins: [react(), tailwindcss(), docsPages(), docsDev()],
   ssr: { noExternal: ["@locksmith-hq/ui"] },
   server: { port: 4321, strictPort: true },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },

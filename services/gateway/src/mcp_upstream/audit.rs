@@ -19,9 +19,11 @@ use ls_mcp_server::upstream::ToolDecision;
 use rmcp::ErrorData as McpError;
 use uuid::Uuid;
 
+use super::elicit::ElicitError;
 use super::hop::HopError;
 use crate::audit::{
-    AuditError, McpUpstreamEvent, McpUpstreamOutcome, McpUpstreamPhase, McpUpstreamReason,
+    AuditError, McpInputDetail, McpUpstreamEvent, McpUpstreamOutcome, McpUpstreamPhase,
+    McpUpstreamReason,
 };
 use crate::auth::AgentIdentity;
 use crate::relay::Relay;
@@ -79,6 +81,62 @@ impl<'a> CallAudit<'a> {
             attempt_id,
             token_jti: self.agent.jti,
             rule_id: self.rule_id,
+            input: None,
+        }
+    }
+
+    /// Append an `mcp.skill_load` or `mcp.skill_file_read` event for the skill entry `name` (`skill.<name>`): `ok`
+    /// with no reason, `denied` for a refusal, `error` when the hop failed. Best effort: a failed append is logged.
+    pub(super) async fn skill(
+        &self,
+        phase: McpUpstreamPhase,
+        name: &str,
+        reason: Option<McpUpstreamReason>,
+    ) {
+        let outcome = match reason {
+            None => McpUpstreamOutcome::Ok,
+            Some(McpUpstreamReason::Hop(e))
+                if e != crate::mcp_upstream::hop::HopError::SecretInSkill =>
+            {
+                McpUpstreamOutcome::Error
+            }
+            Some(_) => McpUpstreamOutcome::Denied,
+        };
+        let decision = match reason {
+            Some(McpUpstreamReason::Hide | McpUpstreamReason::UnknownTool) => ToolDecision::Hide,
+            Some(McpUpstreamReason::Deny) => ToolDecision::Deny,
+            _ => ToolDecision::Allow,
+        };
+        let ev = self.event(phase, name, decision, outcome, reason, None);
+        if let Err(e) = self.relay.audit().append_mcp_upstream(ev).await {
+            tracing::warn!(upstream = self.upstream, error = %e, "mcp skill event not appended");
+        }
+    }
+
+    /// Append an `mcp.input_required` or `mcp.input_answered` event: `ok`, or `denied` with the check that refused
+    /// it. Best effort, like a refusal: a failed append is logged.
+    pub(super) async fn input(
+        &self,
+        phase: McpUpstreamPhase,
+        tool: &str,
+        detail: McpInputDetail,
+        refused: Option<ElicitError>,
+    ) {
+        let mut ev = self.event(
+            phase,
+            tool,
+            ToolDecision::Allow,
+            if refused.is_some() {
+                McpUpstreamOutcome::Denied
+            } else {
+                McpUpstreamOutcome::Ok
+            },
+            refused.map(McpUpstreamReason::Input),
+            None,
+        );
+        ev.input = Some(detail);
+        if let Err(e) = self.relay.audit().append_mcp_upstream(ev).await {
+            tracing::warn!(upstream = self.upstream, error = %e, "mcp input event not appended");
         }
     }
 

@@ -45,8 +45,9 @@ use tracing_subscriber::EnvFilter;
 /// How often a running server fans out and sends notification email.
 const NOTIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info` ([`telemetry::stdout_filter`]).
 fn env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    telemetry::stdout_filter()
 }
 
 /// Another server that lives in this process next to the API (see [`Embedded::companion`]).
@@ -97,7 +98,7 @@ where
     E: FnOnce() -> F,
     F: Future<Output = Result<Embedded, StartFailed>>,
 {
-    let config = match config {
+    let mut config = match config {
         Ok(c) => c,
         Err(e) => {
             tracing_subscriber::fmt()
@@ -176,6 +177,14 @@ where
     };
 
     let mut state = AppState::new(config.dev_auth, readiness.clone(), database.clone());
+    // A customer's AWS role trusts the gateway's AWS identity (S5b); the console shows it and the template.
+    state = state.with_aws_trust(crate::api::aws_role::AwsTrustSetup {
+        principal: config.aws_trust_principal.clone(),
+        template_url: config.aws_template_url.clone(),
+    });
+    if let Some(terms) = &config.terms {
+        state = state.with_terms(terms.clone());
+    }
     let wrapper = match (&config.kms, &config.aws_kms, &config.local_kek) {
         (Some(k), _, _) => Some(("OpenBao transit", kms::openbao(k))),
         (None, Some(k), _) => Some(("AWS KMS", kms::aws(k))),
@@ -261,12 +270,38 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Restore this version: the gateway re-seals an older value as the secret's next version.
+        match crate::version_restore::GatewayVersionReseal::new(url, token) {
+            Ok(g) => state = state.with_version_reseal(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Connect means verified: the gateway reaches an MCP server and lists its tools before it is saved.
         match crate::mcp_check::GatewayMcpCheck::new(url, token) {
             Ok(g) => state = state.with_mcp_check(Arc::new(g)),
             Err(e) => {
                 tracing::error!(reason = e.reason(), "invalid gateway configuration");
                 return ExitCode::FAILURE;
+            }
+        }
+        // Connect means verified for integrations too: the gateway signs in to the other system before it is saved.
+        match crate::integration_check::GatewayIntegrationCheck::new(url, token) {
+            Ok(g) => state = state.with_integration_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
+        // Signing in to another system with OAuth: the gateway holds the apps and the browser opens its public URL.
+        if let Some(public) = &config.gateway_url {
+            match crate::oauth_apps::GatewayOAuthApps::new(url, public, token) {
+                Ok(g) => state = state.with_oauth_apps(Arc::new(g)),
+                Err(e) => {
+                    tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                    return ExitCode::FAILURE;
+                }
             }
         }
         // Certificate authorities sign after the root at the gateway, the only service that unwraps their keys.
@@ -292,6 +327,7 @@ where
             }
         }
     }
+    state = state.with_http_guard(crate::http_guard::HttpGuard::from_config(&config));
     match config.gateway_service_token {
         Some(token) => state = state.with_service_token(ServiceToken::new(token)),
         None => tracing::warn!(
@@ -406,6 +442,50 @@ where
             config::ENV_CONSOLE_URL
         ),
     }
+    if let Some(cs) = config.console_sessions.take() {
+        let Some(console) = state.console_url().map(str::to_owned) else {
+            tracing::error!("cookie sign-in needs the console URL");
+            return ExitCode::FAILURE;
+        };
+        let store: Arc<dyn crate::console_sessions::SessionStore> = match &config.redis {
+            None => {
+                tracing::info!("console sessions are kept in this process's memory");
+                Arc::new(crate::console_sessions::MemorySessions::default())
+            }
+            Some(s) => match crate::console_sessions::RedisSessions::new(
+                s.url.expose_secret(),
+                s.ca_pem.as_deref(),
+                s.mode,
+                s.iam.clone(),
+                &s.key,
+            ) {
+                Ok(r) => {
+                    tracing::info!(
+                        store = %ls_redis::host(s.url.expose_secret()),
+                        mode = ?s.mode,
+                        "console sessions and 2FA codes are kept in the shared Redis store"
+                    );
+                    let r = Arc::new(r);
+                    state = state.with_code_store(r.clone());
+                    r
+                }
+                Err(e) => {
+                    tracing::error!(setting = ?e, "invalid shared Redis store configuration");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        match crate::console_sessions::web::ConsoleSessions::new(store, cs.client, &console) {
+            Ok(sessions) => {
+                tracing::info!("cookie sign-in for the console configured (/v1/auth/login)");
+                state = state.with_console_sessions(sessions);
+            }
+            Err(what) => {
+                tracing::error!(setting = what, "invalid cookie sign-in configuration");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let Ok(embedded) = embed().await else {
         return ExitCode::FAILURE;
     };
@@ -495,6 +575,10 @@ where
         tracing::info!("{}=0: no MCP Registry mirror", config::ENV_MCP_REGISTRY);
         None
     };
+    // A server shared by many workspaces may cap the workspaces one person owns (abuse control).
+    if let Some(max) = config.max_owned_workspaces {
+        state = state.with_max_owned_workspaces(max);
+    }
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let mut update_check = None;
     let setup_announce = match &config.install {
@@ -502,6 +586,10 @@ where
         crate::install::Install::Single { workspace_name } => {
             let single = Arc::new(crate::install::SingleWorkspace::new(workspace_name.clone()));
             state = state.with_single_workspace(single.clone());
+            // Diagnostics: the install's own recent logs, for its owners and admins only.
+            if let Some(ring) = telemetry.ring() {
+                state = state.with_diagnostics(ring);
+            }
             let console = state.console_url().map_or_else(
                 || format!("http://localhost:{}", config.bind.port()),
                 str::to_owned,
@@ -651,14 +739,14 @@ where
     }
 }
 
-/// Until Ctrl-C, or until the companion ends (then `ended` is set).
+/// Until Ctrl-C or SIGTERM, or until the companion ends (then `ended` is set).
 async fn companion_or_signal(
     companion: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
     ended: Arc<AtomicBool>,
 ) {
     match companion {
         Some(task) => tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
+            () = ls_service::shutdown::signal() => {}
             result = task => {
                 ended.store(true, Ordering::SeqCst);
                 match result {
@@ -667,8 +755,6 @@ async fn companion_or_signal(
                 }
             }
         },
-        None => {
-            let _ = tokio::signal::ctrl_c().await;
-        }
+        None => ls_service::shutdown::signal().await,
     }
 }

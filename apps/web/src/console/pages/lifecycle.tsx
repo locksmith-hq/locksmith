@@ -1,8 +1,7 @@
 // Lifecycle pages inside one Secret Management project: dynamic secrets, history, rotation, syncs. Sample data only.
 // All four read one store per project (lifecycleStore), so a change on one page shows on the others.
 import { Badge } from "@locksmith-hq/ui/badge";
-import { Label } from "@locksmith-hq/ui/label";
-import { Card } from "@locksmith-hq/ui/card";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
@@ -30,6 +29,8 @@ import {
 import { RollbackAsk } from "./lifecycleUi";
 import { LiveSyncs } from "./syncs";
 import { isLive } from "../live";
+import { formatMoment, localDayStart, localTime, timeTitle } from "../time";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import "./lifecycle.css";
 
 /* ---------- History ---------- */
@@ -40,23 +41,28 @@ function History({ project, say }: PageProps) {
   const [env, setEnv] = useState("All");
   const [q, setQ] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
+  const asked = s.hist.find((h) => h.id === asking);
   const base = s.hist.filter((h) => h.name.toLowerCase().includes(q.trim().toLowerCase()));
   const shown = base.filter((h) => env === "All" || h.env === env);
   const filtered = env !== "All" || q !== "";
   const days: [string, Entry[]][] = [];
+  // Grouped by calendar day in the viewer's time zone, so each row can show its clock time under the right day.
+  const today = localDayStart(NOW);
   for (const r of shown) {
-    const n = Math.max(0, Math.floor((NOW - r.at) / DAY));
-    const label = n === 0 ? "Today" : n === 1 ? "Yesterday" : `${n} days ago`;
+    const n = Math.max(0, Math.round((today - localDayStart(r.at)) / DAY));
+    const label =
+      n === 0
+        ? "Today"
+        : n === 1
+          ? "Yesterday"
+          : formatMoment(r.at, { weekday: "long", month: "short", day: "numeric" });
     const g = days.find((d) => d[0] === label);
     if (g) g[1].push(r);
     else days.push([label, [r]]);
   }
   return (
     <section>
-      <Head
-        title="History"
-        sub={`Every change to the secrets and lifecycle settings in ${p}: who did it and what changed. Values are never shown.`}
-      />
+      <Head title="History" />
       <div className="mb-4 flex flex-wrap items-center gap-4 [&_.push]:ml-auto">
         <ToggleGroup type="single" value={String(env)} aria-label="Environment">
           {["All", ...envsOf(p)].map((e) => (
@@ -103,48 +109,33 @@ function History({ project, say }: PageProps) {
               {items.map((e) => (
                 <li
                   key={e.id}
-                  className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border lc-row"
+                  className="row grid items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border lc-row lc-hist"
                   data-undone={e.undone ? "true" : undefined}
                 >
                   <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground [&_svg]:size-4">
                     <Icon name={ACT_ICON[e.act]} />
                   </span>
-                  <div>
+                  <div className="min-w-0">
                     <b>{e.act}</b> <span className="mono">{e.name}</span>{" "}
                     {e.env && <Badge variant="secondary">{e.env}</Badge>}
+                    {e.undone && (
+                      <Badge variant="outline" className="lc-undone">
+                        Undone
+                      </Badge>
+                    )}
                     <p>
                       {e.who}: {e.note}
                     </p>
-                    {asking === e.id && (
-                      <RollbackAsk
-                        s={s}
-                        e={e}
-                        onCancel={() => setAsking(null)}
-                        onApply={() => {
-                          up((x) => rollback(x, p, e));
-                          setAsking(null);
-                          say(`Rolled back ${e.name} in ${e.env}`);
-                        }}
-                      />
-                    )}
                   </div>
-                  <span className="meta">
-                    <span title="Time of the change">{ago(e.at)}</span>
-                    {e.undone ? (
-                      <span className="lc-st">Undone</span>
-                    ) : (
-                      canRoll(s, e) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          type="button"
-                          aria-expanded={asking === e.id}
-                          aria-label={`Roll back ${e.name} in ${e.env} to here`}
-                          onClick={() => setAsking(asking === e.id ? null : e.id)}
-                        >
-                          Roll back to here
-                        </Button>
-                      )
+                  <span className="lc-when" title={timeTitle(e.at)}>
+                    {localTime(e.at)}
+                  </span>
+                  <span className="lc-act">
+                    {!e.undone && canRoll(s, e) && (
+                      <RowActions
+                        name={`${e.act.toLowerCase()} of ${e.name} in ${e.env}`}
+                        actions={[{ label: "Roll back to here", run: () => setAsking(e.id) }]}
+                      />
                     )}
                   </span>
                 </li>
@@ -152,6 +143,18 @@ function History({ project, say }: PageProps) {
             </ul>
           </Fragment>
         ))
+      )}
+      {asked && (
+        <RollbackAsk
+          s={s}
+          e={asked}
+          onCancel={() => setAsking(null)}
+          onApply={() => {
+            up((x) => rollback(x, p, asked));
+            setAsking(null);
+            say(`Rolled back ${asked.name} in ${asked.env}`);
+          }}
+        />
       )}
     </section>
   );
@@ -188,53 +191,55 @@ function Syncs({ project, say }: PageProps) {
   };
   return (
     <section>
-      <Head
-        title="Syncs"
-        sub={`Keep copies of ${p} secrets where your apps run. Locksmith pushes again each time a secret changes.`}
-      >
-        <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+      <Head title="Syncs">
+        <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add sync
         </Button>
       </Head>
       {adding && (
-        <Card variant="panel" className="panel form mb-4">
+        <Modal onClose={() => setAdding(false)}>
           <form className="contents" onSubmit={add} aria-label="Add sync">
-            <h2>Add a sync</h2>
-            <div className="add grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-4 lc-add">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Copy from
-                <Dropdown name="env">
+            <ModalHeader>
+              <ModalTitle>Add a sync</ModalTitle>
+              <ModalDescription>
+                The first push happens now. The destination then holds real values, so anyone who can read it can read
+                them. Locksmith reads them only to skip the ones that did not change, and never stores them.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody className="grid content-start gap-4">
+              <Field>
+                <FieldLabel>Copy from</FieldLabel>
+                <Dropdown name="env" aria-label="Copy from">
                   {envs.map((e) => (
                     <Option key={e}>{e}</Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                To connection
-                <Dropdown name="conn">
+              </Field>
+              <Field>
+                <FieldLabel>To connection</FieldLabel>
+                <Dropdown name="conn" aria-label="To connection">
                   {syncTargets.map((c) => (
                     <Option key={c.id} value={c.id}>
                       {c.name} ({dest(c)})
                     </Option>
                   ))}
                 </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Target
-                <Input name="target" required placeholder="acme/api-service" autoComplete="off" />
-              </Label>
-              <Button type="submit">Add and sync</Button>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="sync-target">Target</FieldLabel>
+                <Input id="sync-target" name="target" required placeholder="acme/api-service" autoComplete="off" />
+                <FieldDescription>The repository, project or path the secrets are written to.</FieldDescription>
+              </Field>
+            </ModalBody>
+            <ModalFooter>
               <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-            </div>
-            <p className="hint">
-              The first push happens now. The destination then holds real values, so anyone who can read it can read
-              them. Locksmith reads them only to skip the ones that did not change, and never stores them.
-            </p>
+              <Button type="submit">Add and sync</Button>
+            </ModalFooter>
           </form>
-        </Card>
+        </Modal>
       )}
       {s.syncs.length === 0 ? (
         <Empty icon="relay">

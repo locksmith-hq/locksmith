@@ -29,6 +29,17 @@ pattern = "[a-f0-9]{32}"
 [scope]
 fields = [{ name = "script", label = "Worker name", example = "api-worker" }]
 
+# The account's Worker scripts: proves the token and the account id.
+[ops.check]
+request = { path = "/accounts/{{config.account_id}}/workers/scripts" }
+
+# The account's Workers, for the Worker picker (https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/list/).
+[[ops.options]]
+field = "script"
+request = { path = "/accounts/{{config.account_id}}/workers/scripts" }
+items = "$.result[*]"
+value = "$.id"
+
 [ops.list]
 request = { path = "/accounts/{{config.account_id}}/workers/scripts/{{scope.script}}/secrets" }
 items = "$.result[*]"

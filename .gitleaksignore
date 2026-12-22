@@ -77,3 +77,24 @@ a4907bcc648aebaffe9fc098b27789f89930f8b6:crates/ls-envelope/vectors/hpke-v1.json
 f5514567638243d0d0917421a7d69bd029df2271:apps/site/src/content.ts:generic-api-key:27
 # Fake public ids in a test of trial-6 thread F (replaced in a later commit).
 2fbcb8ed76836d750f0f476524350cebda24bc6f:apps/web/src/console/live.test.ts:generic-api-key:958
+# Fake shape fixtures in a telemetry redaction branch commit (built in pieces in the next commit).
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/stage.rs:stripe-access-token:458
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:jwt:365
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:private-key:367
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:stripe-access-token:399
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:stripe-access-token:400
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:aws-access-token:380
+52260c6c5feff637e72b2934788a6d782de52303:crates/ls-service/src/telemetry/redact.rs:aws-access-token:381
+
+# Fake tokens in a test of the MCP argument preview (built at runtime in later commits).
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:jwt:429
+99462a4ffe2148a77575a768f0069cf1dc27fe9f:crates/ls-mcp-server/src/upstream.rs:github-pat:431
+# A test's 32-character hex string (a key too weak to accept, not a credential), in pre-squash commits of the cookie
+# sign-in branch (built from two halves in later commits).
+208e3d70f4d54dd555ead941002fdbf9bb0fbdf6:services/control-plane/src/config.rs:generic-api-key:1139
+5f054486f8b747cac4a0e941212b14bcad262476:services/control-plane/src/config.rs:generic-api-key:1147
+# Fake 32-character session-store key in a config test of a pre-squash branch commit (landed in #1189; history cannot be rewritten).
+a62d0ed30dcfb32b4b87d29a25592a064ae88e46:services/control-plane/src/config.rs:generic-api-key:1139
+# Made-up sealed-token ref in the typed-token console test (a fixed string, not a credential); replaced with a
+# low-entropy value in a later commit of the same branch.
+be7f56319a8c6dd5da0b45e16ba6554ae0242c24:apps/web/src/console/AddConnection.test.tsx:generic-api-key:84

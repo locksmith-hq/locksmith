@@ -13,6 +13,12 @@ import {
 
 export type Agent = components["schemas"]["Agent"];
 export type AgentEnrollment = components["schemas"]["AgentEnrollment"];
+export type AgentSignIn = components["schemas"]["AgentSignIn"];
+/** Rules on what an agent may call through the gateway (method, host, path): allow, wait for approval, or deny. */
+export type Limits = components["schemas"]["AgentLimits"];
+export type LimitRule = components["schemas"]["LimitRule"];
+/** One agent call that waits, or waited, for a person's yes. */
+export type AgentApproval = components["schemas"]["AgentApproval"];
 export type AgentGrant = components["schemas"]["AgentGrant"];
 export type NewAgent = components["schemas"]["NewAgent"];
 export type NewAgentGrant = components["schemas"]["NewAgentGrant"];
@@ -49,12 +55,45 @@ export interface AuditFilter {
   /** Text in the code, actor, target or attributes, or the agent's or secret's name or member's email. */
   q?: string;
 }
+/** One log event the API process kept in memory (`GET /v1/admin/diagnostics/logs`), redacted when it was logged. */
+export type DiagnosticLog = Omit<components["schemas"]["DiagnosticLog"], "attributes"> & {
+  /** The event's fields, redacted: strings, numbers and booleans. */
+  attributes: Record<string, unknown>;
+};
+export type DiagnosticLogPage = Omit<components["schemas"]["DiagnosticLogPage"], "items"> & { items: DiagnosticLog[] };
+/** Filters of the diagnostics routes; they combine with AND. */
+export interface DiagnosticLogFilter {
+  /** RFC 3339: events at or after it. */
+  from?: string;
+  /** RFC 3339: events before it. */
+  to?: string;
+  /** `trace`, `debug`, `info`, `warn`, `error`, `critical`. */
+  level?: string[];
+  service?: string;
+  /** The critical flow, e.g. `secret.read`. */
+  flow?: string;
+  trace_id?: string;
+  session_id?: string;
+  /** Text in the message or an attribute, case-insensitive. */
+  q?: string;
+}
+export type DiagnosticExportFormat = "ndjson" | "otlp-json" | "csv";
+/** A downloaded log export: the file's name as the server named it, its type and its text. */
+export interface DiagnosticExport {
+  name: string;
+  type: string;
+  text: string;
+}
 export type Org = components["schemas"]["Org"];
 /** A hold on the whole workspace: what it stops and why (billing, an admin, a security quarantine, a quota). */
 export type WorkspaceHold = components["schemas"]["Hold"];
 export type InstallUpdate = components["schemas"]["InstallUpdate"];
 type Items<P extends keyof paths> = paths[P] extends {
-  get: { responses: { 200: { content: { "application/json": { items: (infer T)[] } } } } };
+  get: {
+    responses: {
+      200: { content: { "application/json": { items: (infer T)[] } } };
+    };
+  };
 }
   ? T
   : never;
@@ -107,18 +146,31 @@ export type NewShare = components["schemas"]["NewShare"];
 export type OpenedShare = components["schemas"]["OpenedShare"];
 /** A system Locksmith can sync to, with the fields a connection and a sync ask for. */
 export type IntegrationProvider = components["schemas"]["ProviderInfo"];
+export type ConnectionChoice = components["schemas"]["Choice"];
+/** A connection's token sealed in the browser to an environment's seal key, bound to a fresh `credential_ref`. */
+export type NewIntegrationCredential = components["schemas"]["NewIntegrationCredential"];
+/** An OAuth sign-in started for a connection: open `start_url` in a popup, then read the flow until it is done. */
+export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
+export type GithubAppStatus = components["schemas"]["GithubAppStatus"];
+export type AwsRoleSetup = components["schemas"]["AwsRoleSetup"];
+export type GithubAppSetupStarted = components["schemas"]["GithubAppSetupStarted"];
+/** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
+export type OAuthFlow = components["schemas"]["OAuthFlow"];
 /** A project's sign-in to another system. Secret sign-in fields name secrets of the project, never a value. */
 export type Connection = components["schemas"]["Connection"];
 export type NewConnection = components["schemas"]["NewConnection"];
 export type ConnectionUpdate = components["schemas"]["ConnectionUpdate"];
 /** One environment copied to a place in a connected system, with its last run. */
 export type Sync = components["schemas"]["Sync"];
+export type ImportResult = components["schemas"]["ImportResult"];
 export type NewSync = components["schemas"]["NewSync"];
 export type SyncUpdate = components["schemas"]["SyncUpdate"];
 /** A KMS key: its spec, usage, state and versions. Never key material. */
 export type KmsKey = components["schemas"]["KmsKey"];
 export type NewKmsKey = components["schemas"]["NewKmsKey"];
 export type KmsKeyUpdate = components["schemas"]["KmsKeyUpdate"];
+export type KmsDefaults = components["schemas"]["KmsDefaults"];
+export type KmsDefaultsUpdate = components["schemas"]["KmsDefaultsUpdate"];
 export type KmsKeyVersion = components["schemas"]["KmsKeyVersion"];
 /** An agent's right to run some of a key's operations. */
 export type KmsGrant = components["schemas"]["KmsGrant"];
@@ -126,6 +178,8 @@ export type NewKmsGrant = components["schemas"]["NewKmsGrant"];
 export type KmsGrantUpdate = components["schemas"]["KmsGrantUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
+/** The caller's built-in role in the bound workspace, and the permissions they hold there by key. */
+export type MyPermissions = Json<paths["/v1/orgs/current/permissions"]["get"]["responses"][200]>;
 /** Release toggles, evaluated, by key. A `null` result means "use the default written in the code". */
 export type Flags = Json<paths["/v1/flags"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
@@ -139,8 +193,8 @@ export type NotifyKind = Notification["kind"];
 export type NotificationRule = Json<paths["/v1/notification-rules"]["get"]["responses"][200]>["rules"][number];
 /** The channels this deployment can deliver, and whether email is on for the org. */
 export type NotificationChannels = Json<paths["/v1/notification-channels"]["get"]["responses"][200]>;
-/** One live agent session (T8): ids, a kind, a slug and times; never a token. */
 export type AgentBlock = Json<paths["/v1/agents/{agent_id}/block"]["put"]["responses"][200]>;
+/** One agent session, one connection (agent data model v2, V3): ids, what it used and times; never a token. */
 export type AgentSession = Json<paths["/v1/agent-sessions"]["get"]["responses"][200]>["items"][number];
 export type AgentProfileList = Json<paths["/v1/agent-profiles"]["get"]["responses"][200]>;
 export type AgentProfile = AgentProfileList["items"][number];
@@ -171,6 +225,8 @@ export type WorkloadCondition = components["schemas"]["ConditionView"];
 export type McpLayer = components["schemas"]["McpLayer"];
 export type McpToolSetting = components["schemas"]["McpToolSetting"];
 export type McpClient = components["schemas"]["McpClient"];
+export type HubConnection = components["schemas"]["HubConnectionView"];
+export type HubConnectionPatch = components["schemas"]["HubConnectionPatch"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
 export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
@@ -291,7 +347,13 @@ export function buildWorkloadIdentity(f: WorkloadForm): NewWorkloadIdentity {
     add("repository", f.repository);
     add("ref", f.ref);
     add("environment", f.environment);
-    return { name: f.name.trim(), agent_id: f.agentId, audience: f.audience.trim(), issuer_kind: "github", conditions };
+    return {
+      name: f.name.trim(),
+      agent_id: f.agentId,
+      audience: f.audience.trim(),
+      issuer_kind: "github",
+      conditions,
+    };
   }
   const ns = f.namespace?.trim(),
     sa = f.serviceaccount?.trim();
@@ -340,7 +402,12 @@ export class ApiError extends LocksmithError {
    * rest of the API's problem (its `status` and any extra fields), so a page can tell one refusal from another.
    */
   constructor(status: number, message: string, type?: string, problem: ProblemFields = {}) {
-    super(status, { ...problem, status, detail: message, ...(type ? { type } : {}) });
+    super(status, {
+      ...problem,
+      status,
+      detail: message,
+      ...(type ? { type } : {}),
+    });
     this.name = "ApiError";
   }
 }
@@ -361,7 +428,7 @@ export interface Client {
   createOrg(name: string): Promise<Org>;
   /** Owner or admin. The request is bound to `orgId` itself, whichever org the client was created with. */
   renameOrg(orgId: string, name: string): Promise<Org>;
-  /** Owner only; refused (409) while the org holds a secret, and for a personal org. */
+  /** Owner only; refused (409) while the org holds a secret. */
   deleteOrg(orgId: string): Promise<void>;
   /** The orgs the signed-in person belongs to. With the dev org header: that org alone, as owner. */
   listOrgs(): Promise<OrgMembership[]>;
@@ -414,6 +481,8 @@ export interface Client {
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
   /** The caller's own project roles: one role on every project, and roles on single projects. */
   projectRoles(): Promise<ProjectRoles>;
+  /** What the caller may do in the bound workspace: their role, and each permission they hold. */
+  myPermissions(): Promise<MyPermissions>;
   /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
   entitlements(): Promise<Entitlements>;
   /** Release toggles. Empty on a build with no flag store: every flag uses its code default. */
@@ -459,15 +528,44 @@ export interface Client {
   listConnections(projectId: string): Promise<Connection[]>;
   createConnection(body: NewConnection): Promise<Connection>;
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
+  /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
+  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]>;
+  /** Check now: the gateway signs in with the saved connection; a refused sign-in comes back as status `failing`. */
+  checkConnection(connectionId: string): Promise<Connection>;
+  /**
+   * Sets the other projects whose syncs may use the connection (managers of its project and of each one), and with
+   * `allProjects` whether every project of the workspace may (owners and admins only).
+   */
+  shareConnection(connectionId: string, projectIds: string[], allProjects?: boolean): Promise<Connection>;
+  /**
+   * Stores a token typed in the connect dialog, sealed in this browser to the environment's seal key. Returns its
+   * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
+   */
+  createIntegrationCredential(projectId: string, envId: string, body: NewIntegrationCredential): Promise<string>;
+  /** The providers this install can sign in to with OAuth (an OAuth app is set up on its gateway). */
+  listOAuthApps(): Promise<string[]>;
+  /** Starts an OAuth sign-in for a connection; its token set is sealed to this environment's key. */
+  startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
+  /** How a sign-in this user started went. */
+  getOAuthFlow(flowId: string): Promise<OAuthFlow>;
+  /** What a role for an AWS connection must trust (the gateway's identity, this workspace as external id). */
+  getAwsRole(): Promise<AwsRoleSetup>;
+  /** The install's GitHub App, and whether one can be made here (owners and admins). */
+  getGithubApp(): Promise<GithubAppStatus>;
+  /** Starts making the install's own GitHub App, in `organization` or the creator's own account. */
+  startGithubAppSetup(organization?: string): Promise<GithubAppSetupStarted>;
   /** Removes the connection and its syncs; what they wrote stays in the other system. */
   deleteConnection(connectionId: string): Promise<void>;
   /** A project's syncs with their last run (those who manage the project). */
   listSyncs(projectId: string): Promise<Sync[]>;
   createSync(body: NewSync): Promise<Sync>;
   updateSync(syncId: string, body: SyncUpdate): Promise<Sync>;
-  deleteSync(syncId: string): Promise<void>;
+  /** Removes a sync; with `removeKeys` the gateway first deletes every key it wrote in the other system. */
+  deleteSync(syncId: string, removeKeys?: boolean): Promise<void>;
   /** Runs a sync now through the gateway; the answer carries the run's state and counts. */
   runSync(syncId: string): Promise<Sync>;
+  /** Copies the keys the sync's place in the other system holds into its environment, sealed by the gateway. */
+  importSync(syncId: string, overwrite: boolean): Promise<ImportResult>;
   /** A project's KMS keys, by name (the project's viewers). */
   listKmsKeys(projectId: string): Promise<KmsKey[]>;
   createKmsKey(body: NewKmsKey): Promise<KmsKey>;
@@ -476,7 +574,11 @@ export interface Client {
   updateKmsKey(keyId: string, body: KmsKeyUpdate): Promise<KmsKey>;
   /** Makes a new primary version; older ones still decrypt and verify until retired. */
   rotateKmsKey(keyId: string): Promise<KmsKey>;
-  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, default 30). */
+  /** What a new key and a deletion start with when left out (`rotation_days` null: manual only). */
+  getKmsDefaults(): Promise<KmsDefaults>;
+  /** Changes the KMS defaults (owners and admins); `rotation_days` 0 makes new keys manual only. */
+  setKmsDefaults(body: KmsDefaultsUpdate): Promise<KmsDefaults>;
+  /** Marks the key pending deletion; it is gone for good after `waitingDays` (7 to 30, the workspace's default). */
   scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey>;
   /** Takes a pending deletion back; the key comes back disabled. */
   cancelKmsKeyDeletion(keyId: string): Promise<KmsKey>;
@@ -498,6 +600,8 @@ export interface Client {
   listSecrets(projectId: string, envId: string): Promise<Secret[]>;
   getSecret(projectId: string, envId: string, secretId: string): Promise<Secret>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
+  /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
+  restoreSecretVersion(projectId: string, envId: string, secretId: string, version: number): Promise<SecretVersion>;
   createSecret(projectId: string, envId: string, body: NewSecret): Promise<Secret>;
   deleteSecret(projectId: string, envId: string, secretId: string): Promise<void>;
   /** What uses a secret (MCP servers, bindings, integrations, grants, shares), to confirm a delete knowingly. */
@@ -560,6 +664,10 @@ export interface Client {
   deleteGatewayBinding(bindingId: string): Promise<void>;
   /** Revoke a client by its row `id` (not the OAuth `client_id`). Idempotent. */
   revokeMcpClient(id: string): Promise<McpClient>;
+  /** The apps people authorized on the hub MCP: your own, or everyone's for an owner or admin. */
+  listHubConnections(): Promise<HubConnection[]>;
+  /** Narrow (or, for your own, change) what an authorized app may do. */
+  updateHubConnection(id: string, body: HubConnectionPatch): Promise<HubConnection>;
   /** The org's live agent sessions (T8), most recently seen first. */
   listAgentSessions(): Promise<AgentSession[]>;
   /** One session at any age (the session page); a member reads only their own agents' sessions. */
@@ -575,6 +683,18 @@ export interface Client {
   blockAgent(agentId: string, end: { duration: "1h" | "24h" | "indefinite" } | { until: string }): Promise<AgentBlock>;
   /** Ends an agent's block now. */
   unblockAgent(agentId: string): Promise<AgentBlock>;
+  /** Puts limits on every call the agent relays, or takes them off with `null`. */
+  setAgentLimits(agentId: string, limits: Limits | null): Promise<Agent>;
+  /** Agents' calls that wait, or waited, for a person's yes, newest first, every page (at most `max`). */
+  listAgentApprovals(filter?: { state?: AgentApproval["state"]; max?: number }): Promise<AgentApproval[]>;
+  /** Lets a held call through: once (`call`), or every call its rule holds for `hours` (`rule`). */
+  approveAgentApproval(
+    approvalId: string,
+    choice: { scope: "call" } | { scope: "rule"; hours: number },
+    note?: string,
+  ): Promise<AgentApproval>;
+  /** Refuses a held call. */
+  denyAgentApproval(approvalId: string, note?: string): Promise<AgentApproval>;
   /** Revoke every live session; returns how many. Agents keep their grants. */
   revokeAllAgentSessions(): Promise<number>;
   /** Whether every agent of the org is paused. */
@@ -582,6 +702,10 @@ export interface Client {
   /** Pause or resume every agent of the org. */
   setAgentPause(paused: boolean): Promise<boolean>;
   /** The holds on the workspace now; empty when nothing is held. */
+  /** How long an MCP client's agent sign-in lasts in this workspace, counted from the sign-in. */
+  getAgentSignIn(): Promise<AgentSignIn>;
+  /** Pick the agent sign-in length (30, 60, 90, 180 or 365 days; owners and admins). Applies to the next sign-in. */
+  setAgentSignIn(days: number): Promise<AgentSignIn>;
   listHolds(): Promise<WorkspaceHold[]>;
   /** Place or change an admin hold (`admin.*` keys only, owners and admins); returns the live holds. */
   placeHold(key: string, hold: { stops: string[]; reason: string }): Promise<WorkspaceHold[]>;
@@ -589,6 +713,17 @@ export interface Client {
   liftHold(key: string): Promise<void>;
   /** Whether a newer Locksmith release is out, as a self-hosted server last read it (owners and admins). */
   getInstallUpdate(): Promise<InstallUpdate>;
+  /**
+   * One page of the API process's recent log events, newest first (`diagnostics.export`: owners and admins, on a
+   * self-hosted install). Pass the previous page's `next` as `cursor`.
+   */
+  listDiagnosticLogs(opts?: {
+    cursor?: string | null;
+    limit?: number;
+    filter?: DiagnosticLogFilter;
+  }): Promise<DiagnosticLogPage>;
+  /** Every recent log event the filter finds, oldest first, as a file; the server records the export in the ledger. */
+  exportDiagnosticLogs(format: DiagnosticExportFormat, filter?: DiagnosticLogFilter): Promise<DiagnosticExport>;
   /** The caller's notifications, newest first (the server brings them up to date first). */
   listNotifications(opts?: { unread?: boolean }): Promise<NotificationPage>;
   /** Mark one of the caller's notifications read, or all of them when no id is given. */
@@ -622,12 +757,77 @@ export interface Client {
   setProjectAvatar(projectId: string, avatar: string | null): Promise<Project>;
 }
 
+/** The diagnostics filters as query values: lists joined with commas, empty ones left out. */
+export function diagnosticQuery(filter: DiagnosticLogFilter): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(filter))
+    if (Array.isArray(v) ? v.length : v) out[k] = Array.isArray(v) ? v.join(",") : String(v);
+  return out;
+}
+
+/**
+ * Requests in flight at once, over every client on the page. The cloud API runs on Lambda, where each open request
+ * takes one of the account's few runs; opening the console asks for more than that together.
+ */
+const MAX_IN_FLIGHT = 6;
+/** Waits before asking again when the platform had no free run, in milliseconds. */
+const BUSY_WAITS = [250, 500, 1000, 2000];
+
+let inFlight = 0;
+const queue: (() => void)[] = [];
+
+/** Runs `fn` once one of the `MAX_IN_FLIGHT` slots is free, first come, first served. */
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  // A finished request hands its slot to the next in the queue, so `inFlight` does not change then.
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((free) => queue.push(free));
+  else inFlight++;
+  try {
+    return await fn();
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else inFlight--;
+  }
+}
+
+/**
+ * True for a 429 from the platform in front of the API: the API never saw the request, so sending it again is safe
+ * for any method. The API's own refusals are problem documents, and those stand.
+ */
+const refusedBeforeApi = (res: Response) =>
+  res.status === 429 && !res.headers.get("content-type")?.startsWith("application/problem+json");
+
+/** `send`, in a slot, and again after a short wait (with jitter) while the platform has no free run. */
+const sendWhenFree = (send: () => Promise<Response>) =>
+  withSlot(async () => {
+    let res = await send();
+    for (const wait of BUSY_WAITS) {
+      if (!refusedBeforeApi(res)) break;
+      await new Promise((r) => setTimeout(r, wait * (0.5 + Math.random() / 2)));
+      res = await send();
+    }
+    return res;
+  });
+
+/** How a client signed in by the console's session cookie behaves (see `createClient`). */
+export interface CookieSession {
+  /** Called when the API answers 401: the session ended. */
+  onUnauthorized?: () => void;
+}
+
 /**
  * `getToken` supplies the human bearer token (read per request, so a renewed token is used).
  * With a token the dev org header is not sent: the control plane takes the person from the token,
  * and `orgId`, when not empty, is sent as `X-Locksmith-Org` to choose one of their organizations.
+ * `cookie` is the same for a console signed in by its session cookie (same origin only): the browser
+ * sends the cookie, and no token or dev header goes with it.
  */
-export function createClient(orgId: string, baseUrl = "", getToken?: () => string | undefined): Client {
+export function createClient(
+  orgId: string,
+  baseUrl = "",
+  getToken?: () => string | undefined,
+  cookie?: CookieSession,
+): Client {
   // openapi-fetch builds a Request, which needs an absolute URL: use a placeholder origin for a
   // relative base and strip it again, so the app still fetches `/v1/...` on its own origin.
   const origin = "http://relative.invalid";
@@ -638,20 +838,24 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     fetch: async (input) => {
       const r = input as Request; // openapi-fetch always passes a Request
       const body = (await r.text()) || undefined;
-      return globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
-        method: r.method,
-        headers: Object.fromEntries(r.headers),
-        body,
-        signal: r.signal,
-        cache: "no-store",
-      });
+      const res = await sendWhenFree(() =>
+        globalThis.fetch(baseUrl ? r.url : r.url.slice(origin.length), {
+          method: r.method,
+          headers: Object.fromEntries(r.headers),
+          body,
+          signal: r.signal,
+          cache: "no-store",
+        }),
+      );
+      if (cookie && res.status === 401) cookie.onUnauthorized?.();
+      return res;
     },
   });
   c.use({
     onRequest({ request }) {
       // With a token the control plane knows the person; `orgId` then names which of their
-      // organizations to act in (it checks the membership), and none means their personal one.
-      if (!getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
+      // organizations to act in (it checks the membership), and none means the one they last opened.
+      if (!cookie && !getToken?.()) request.headers.set("x-locksmith-dev-org", orgId);
       else if (orgId) request.headers.set("x-locksmith-org", orgId);
       return request;
     },
@@ -683,27 +887,62 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createAgent: (body) => run(c.POST("/v1/agents", { body })),
     deleteAgent: (agent_id) => run(c.DELETE("/v1/agents/{agent_id}", { params: { path: { agent_id } } })),
     rotateEnrollment: (agent_id) =>
-      run(c.POST("/v1/agents/{agent_id}/enrollment-secret", { params: { path: { agent_id } } })),
+      run(
+        c.POST("/v1/agents/{agent_id}/enrollment-secret", {
+          params: { path: { agent_id } },
+        }),
+      ),
     listGrants: (agent_id) =>
-      all((cursor) => run(c.GET("/v1/agents/{agent_id}/grants", { params: { path: { agent_id }, query: q(cursor) } }))),
+      all((cursor) =>
+        run(
+          c.GET("/v1/agents/{agent_id}/grants", {
+            params: { path: { agent_id }, query: q(cursor) },
+          }),
+        ),
+      ),
     createGrant: (agent_id, body) =>
-      run(c.POST("/v1/agents/{agent_id}/grants", { params: { path: { agent_id } }, body })),
+      run(
+        c.POST("/v1/agents/{agent_id}/grants", {
+          params: { path: { agent_id } },
+          body,
+        }),
+      ),
     revokeGrant: (agent_id, grant_id) =>
-      run(c.DELETE("/v1/agents/{agent_id}/grants/{grant_id}", { params: { path: { agent_id, grant_id } } })),
+      run(
+        c.DELETE("/v1/agents/{agent_id}/grants/{grant_id}", {
+          params: { path: { agent_id, grant_id } },
+        }),
+      ),
     listAuditEvents: ({ cursor, limit, filter = {} } = {}) => {
       const f: Record<string, string> = {};
       for (const [k, v] of Object.entries(filter))
         if (Array.isArray(v) ? v.length : v) f[k] = Array.isArray(v) ? v.join(",") : String(v);
       return run(
-        c.GET("/v1/audit/events", { params: { query: { ...f, ...(limit ? { limit } : {}), ...q(cursor ?? null) } } }),
+        c.GET("/v1/audit/events", {
+          params: {
+            query: { ...f, ...(limit ? { limit } : {}), ...q(cursor ?? null) },
+          },
+        }),
       );
     },
     auditStatus: () => run(c.GET("/v1/audit/status")),
     getOrg: (org_id) => run(c.GET("/v1/orgs/{org_id}", { params: { path: { org_id } } })),
     createOrg: (name) => run(c.POST("/v1/orgs", { body: { name } })),
     renameOrg: (org_id, name) =>
-      run(c.PATCH("/v1/orgs/{org_id}", { params: { path: { org_id } }, body: { name }, headers: inOrg(org_id) })),
-    deleteOrg: (org_id) => run(c.DELETE("/v1/orgs/{org_id}", { params: { path: { org_id } }, headers: inOrg(org_id) })),
+      run(
+        c.PATCH("/v1/orgs/{org_id}", {
+          params: { path: { org_id } },
+          body: { name },
+          headers: inOrg(org_id),
+        }),
+      ),
+    deleteOrg: (org_id) =>
+      run(
+        c.DELETE("/v1/orgs/{org_id}", {
+          params: { path: { org_id } },
+          headers: inOrg(org_id),
+        }),
+      ),
     listOrgs: () => all((cursor) => run(c.GET("/v1/orgs", { params: { query: q(cursor) } }))),
     send: <T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: `/v1/${string}`, body?: unknown) => {
       // The paths are not in the generated types, so call openapi-fetch untyped; its middleware still applies.
@@ -714,33 +953,88 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       return run<T>(call(path, body === undefined ? {} : { body }));
     },
     listMembers: () => all((cursor) => run(c.GET("/v1/orgs/current/members", { params: { query: q(cursor) } }))),
-    getMember: (user_id) => run(c.GET("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),
+    getMember: (user_id) =>
+      run(
+        c.GET("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+        }),
+      ),
     setMemberRole: (user_id, role) =>
-      run(c.PATCH("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } }, body: { role } })),
-    removeMember: (user_id) => run(c.DELETE("/v1/orgs/current/members/{user_id}", { params: { path: { user_id } } })),
+      run(
+        c.PATCH("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+          body: { role },
+        }),
+      ),
+    removeMember: (user_id) =>
+      run(
+        c.DELETE("/v1/orgs/current/members/{user_id}", {
+          params: { path: { user_id } },
+        }),
+      ),
     blockMemberAgents: (user_id, end) =>
-      run(c.PUT("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } }, body: end })),
+      run(
+        c.PUT("/v1/orgs/current/members/{user_id}/agent-block", {
+          params: { path: { user_id } },
+          body: end,
+        }),
+      ),
     unblockMemberAgents: (user_id) =>
-      run(c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", { params: { path: { user_id } } })),
+      run(
+        c.DELETE("/v1/orgs/current/members/{user_id}/agent-block", {
+          params: { path: { user_id } },
+        }),
+      ),
     createInvite: (email, role, access) =>
-      run(c.POST("/v1/orgs/current/invites", { body: { email, role, ...access } })),
+      run(
+        c.POST("/v1/orgs/current/invites", {
+          body: { email, role, ...access },
+        }),
+      ),
     listInvites: () => all((cursor) => run(c.GET("/v1/orgs/current/invites", { params: { query: q(cursor) } }))),
     findInviteCandidates: (text) =>
-      run(c.GET("/v1/orgs/current/invite-candidates", { params: { query: { q: text } } })),
+      run(
+        c.GET("/v1/orgs/current/invite-candidates", {
+          params: { query: { q: text } },
+        }),
+      ),
     revokeInvite: (invite_id) =>
-      run(c.DELETE("/v1/orgs/current/invites/{invite_id}", { params: { path: { invite_id } } })),
+      run(
+        c.DELETE("/v1/orgs/current/invites/{invite_id}", {
+          params: { path: { invite_id } },
+        }),
+      ),
     acceptInvite: (token) => run(c.POST("/v1/invites/accept", { body: { token } })),
     listProjects: () => all((cursor) => run(c.GET("/v1/projects", { params: { query: q(cursor) } }))),
     createProject: (body) => run(c.POST("/v1/projects", { body })),
     updateProject: (project_id, body) =>
-      run(c.PATCH("/v1/projects/{project_id}", { params: { path: { project_id } }, body })),
-    deleteProject: (project_id) => run(c.DELETE("/v1/projects/{project_id}", { params: { path: { project_id } } })),
+      run(
+        c.PATCH("/v1/projects/{project_id}", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
+    deleteProject: (project_id) =>
+      run(
+        c.DELETE("/v1/projects/{project_id}", {
+          params: { path: { project_id } },
+        }),
+      ),
     listEnvironments: (project_id) =>
       all((cursor) =>
-        run(c.GET("/v1/projects/{project_id}/environments", { params: { path: { project_id }, query: q(cursor) } })),
+        run(
+          c.GET("/v1/projects/{project_id}/environments", {
+            params: { path: { project_id }, query: q(cursor) },
+          }),
+        ),
       ),
     createEnvironment: (project_id, body) =>
-      run(c.POST("/v1/projects/{project_id}/environments", { params: { path: { project_id } }, body })),
+      run(
+        c.POST("/v1/projects/{project_id}/environments", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
     updateEnvironment: (project_id, environment_id, body) =>
       run(
         c.PATCH("/v1/projects/{project_id}/environments/{environment_id}", {
@@ -755,15 +1049,31 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
         }),
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
+    myPermissions: () => run(c.GET("/v1/orgs/current/permissions")),
     entitlements: () => run(c.GET("/v1/entitlements")),
     flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,
     listPolicies: async () => (await run(c.GET("/v1/policies"))).items,
-    setPolicy: (key, enabled) => run(c.PUT("/v1/policies/{key}", { params: { path: { key } }, body: { enabled } })),
+    setPolicy: (key, enabled) =>
+      run(
+        c.PUT("/v1/policies/{key}", {
+          params: { path: { key } },
+          body: { enabled },
+        }),
+      ),
     listProductionAccess: (project_id) =>
-      run(c.GET("/v1/projects/{project_id}/production-access", { params: { path: { project_id } } })),
+      run(
+        c.GET("/v1/projects/{project_id}/production-access", {
+          params: { path: { project_id } },
+        }),
+      ),
     giveProductionAccess: (project_id, body) =>
-      run(c.POST("/v1/projects/{project_id}/production-access", { params: { path: { project_id } }, body })),
+      run(
+        c.POST("/v1/projects/{project_id}/production-access", {
+          params: { path: { project_id } },
+          body,
+        }),
+      ),
     removeProductionAccess: (project_id, access_id) =>
       run(
         c.DELETE("/v1/projects/{project_id}/production-access/{access_id}", {
@@ -774,16 +1084,42 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       (await run(c.GET("/v1/access-grants", { params: { query: filter ?? {} } }))).items,
     giveAccessGrant: (body) => run(c.POST("/v1/access-grants", { body })),
     changeAccessGrant: (grant_id, body) =>
-      run(c.PATCH("/v1/access-grants/{grant_id}", { params: { path: { grant_id } }, body })),
-    removeAccessGrant: (grant_id) => run(c.DELETE("/v1/access-grants/{grant_id}", { params: { path: { grant_id } } })),
+      run(
+        c.PATCH("/v1/access-grants/{grant_id}", {
+          params: { path: { grant_id } },
+          body,
+        }),
+      ),
+    removeAccessGrant: (grant_id) =>
+      run(
+        c.DELETE("/v1/access-grants/{grant_id}", {
+          params: { path: { grant_id } },
+        }),
+      ),
     giveGrants: (body) => run(c.POST("/v1/grants", { body })),
     listAgentScopeGrants: async (agent_id) =>
-      (await run(c.GET("/v1/agent-scope-grants", { params: { query: agent_id ? { agent_id } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/agent-scope-grants", {
+            params: { query: agent_id ? { agent_id } : {} },
+          }),
+        )
+      ).items,
     revokeAgentScopeGrant: async (grant_id) => {
-      await run(c.DELETE("/v1/agent-scope-grants/{grant_id}", { params: { path: { grant_id } } }));
+      await run(
+        c.DELETE("/v1/agent-scope-grants/{grant_id}", {
+          params: { path: { grant_id } },
+        }),
+      );
     },
     listShares: async (project_id) =>
-      (await run(c.GET("/v1/shares", { params: { query: project_id ? { project_id } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/shares", {
+            params: { query: project_id ? { project_id } : {} },
+          }),
+        )
+      ).items,
     createShare: (body) => run(c.POST("/v1/shares", { body })),
     revokeShare: async (share_id) => {
       await run(c.DELETE("/v1/shares/{share_id}", { params: { path: { share_id } } }));
@@ -791,27 +1127,121 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
     listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,
     listConnections: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/connections", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/connections", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createConnection: (body) => run(c.POST("/v1/connections", { body })),
     updateConnection: (connection_id, body) =>
-      run(c.PATCH("/v1/connections/{connection_id}", { params: { path: { connection_id } }, body })),
+      run(
+        c.PATCH("/v1/connections/{connection_id}", {
+          params: { path: { connection_id } },
+          body,
+        }),
+      ),
+    connectionOptions: async (connection_id, field) =>
+      (
+        await run(
+          c.GET("/v1/connections/{connection_id}/options/{field}", {
+            params: { path: { connection_id, field } },
+          }),
+        )
+      ).items,
+    checkConnection: (connection_id) =>
+      run(
+        c.POST("/v1/connections/{connection_id}/check", {
+          params: { path: { connection_id } },
+        }),
+      ),
+    shareConnection: (connection_id, project_ids, all_projects) =>
+      run(
+        c.PUT("/v1/connections/{connection_id}/projects", {
+          params: { path: { connection_id } },
+          body: all_projects === undefined ? { project_ids } : { project_ids, all_projects },
+        }),
+      ),
+    listOAuthApps: async () => (await run(c.GET("/v1/integrations/oauth-apps"))).providers,
+    startOAuthFlow: (project_id, provider, environment_id) =>
+      run(
+        c.POST("/v1/projects/{project_id}/oauth-flows", {
+          params: { path: { project_id } },
+          body: { provider, environment_id },
+        }),
+      ),
+    getOAuthFlow: (flow_id) =>
+      run(
+        c.GET("/v1/integrations/oauth-flows/{flow_id}", {
+          params: { path: { flow_id } },
+        }),
+      ),
+    getAwsRole: () => run(c.GET("/v1/integrations/aws-role")),
+    getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
+    startGithubAppSetup: (organization) =>
+      run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),
+    createIntegrationCredential: async (project_id, environment_id, body) =>
+      (
+        await run(
+          c.POST("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials", {
+            params: { path: { project_id, environment_id } },
+            body,
+          }),
+        )
+      ).credential_ref,
     deleteConnection: async (connection_id) => {
-      await run(c.DELETE("/v1/connections/{connection_id}", { params: { path: { connection_id } } }));
+      await run(
+        c.DELETE("/v1/connections/{connection_id}", {
+          params: { path: { connection_id } },
+        }),
+      );
     },
     listSyncs: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/syncs", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/syncs", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createSync: (body) => run(c.POST("/v1/syncs", { body })),
     updateSync: (sync_id, body) => run(c.PATCH("/v1/syncs/{sync_id}", { params: { path: { sync_id } }, body })),
-    deleteSync: async (sync_id) => {
-      await run(c.DELETE("/v1/syncs/{sync_id}", { params: { path: { sync_id } } }));
+    deleteSync: async (sync_id, removeKeys) => {
+      await run(
+        c.DELETE("/v1/syncs/{sync_id}", {
+          params: { path: { sync_id }, query: removeKeys ? { remove_keys: true } : {} },
+        }),
+      );
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
+    importSync: (sync_id, overwrite) =>
+      run(c.POST("/v1/syncs/{sync_id}/import", { params: { path: { sync_id } }, body: { overwrite } })),
     listKmsKeys: async (project_id) =>
-      (await run(c.GET("/v1/projects/{project_id}/kms/keys", { params: { path: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/projects/{project_id}/kms/keys", {
+            params: { path: { project_id } },
+          }),
+        )
+      ).items,
     createKmsKey: (body) => run(c.POST("/v1/kms/keys", { body })),
     getKmsKey: (key_id) => run(c.GET("/v1/kms/keys/{key_id}", { params: { path: { key_id } } })),
-    updateKmsKey: (key_id, body) => run(c.PATCH("/v1/kms/keys/{key_id}", { params: { path: { key_id } }, body })),
-    rotateKmsKey: (key_id) => run(c.POST("/v1/kms/keys/{key_id}/rotate", { params: { path: { key_id } } })),
+    updateKmsKey: (key_id, body) =>
+      run(
+        c.PATCH("/v1/kms/keys/{key_id}", {
+          params: { path: { key_id } },
+          body,
+        }),
+      ),
+    rotateKmsKey: (key_id) =>
+      run(
+        c.POST("/v1/kms/keys/{key_id}/rotate", {
+          params: { path: { key_id } },
+        }),
+      ),
+    getKmsDefaults: () => run(c.GET("/v1/kms/defaults")),
+    setKmsDefaults: (body) => run(c.PUT("/v1/kms/defaults", { body })),
     scheduleKmsKeyDeletion: (key_id, waiting_days) =>
       run(
         c.POST("/v1/kms/keys/{key_id}/deletion", {
@@ -819,17 +1249,48 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
           body: waiting_days === undefined ? {} : { waiting_days },
         }),
       ),
-    cancelKmsKeyDeletion: (key_id) => run(c.DELETE("/v1/kms/keys/{key_id}/deletion", { params: { path: { key_id } } })),
+    cancelKmsKeyDeletion: (key_id) =>
+      run(
+        c.DELETE("/v1/kms/keys/{key_id}/deletion", {
+          params: { path: { key_id } },
+        }),
+      ),
     listKmsKeyVersions: async (key_id) =>
-      (await run(c.GET("/v1/kms/keys/{key_id}/versions", { params: { path: { key_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/kms/keys/{key_id}/versions", {
+            params: { path: { key_id } },
+          }),
+        )
+      ).items,
     listKmsGrants: async (key_id) =>
-      (await run(c.GET("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/kms/keys/{key_id}/grants", {
+            params: { path: { key_id } },
+          }),
+        )
+      ).items,
     createKmsGrant: (key_id, body) =>
-      run(c.POST("/v1/kms/keys/{key_id}/grants", { params: { path: { key_id } }, body })),
+      run(
+        c.POST("/v1/kms/keys/{key_id}/grants", {
+          params: { path: { key_id } },
+          body,
+        }),
+      ),
     updateKmsGrant: (key_id, grant_id, body) =>
-      run(c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } }, body })),
+      run(
+        c.PATCH("/v1/kms/keys/{key_id}/grants/{grant_id}", {
+          params: { path: { key_id, grant_id } },
+          body,
+        }),
+      ),
     deleteKmsGrant: async (key_id, grant_id) => {
-      await run(c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", { params: { path: { key_id, grant_id } } }));
+      await run(
+        c.DELETE("/v1/kms/keys/{key_id}/grants/{grant_id}", {
+          params: { path: { key_id, grant_id } },
+        }),
+      );
     },
     setSecretRestricted: async (project_id, environment_id, secret_id, restricted) => {
       await run(
@@ -853,7 +1314,10 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
       all((cursor) =>
         run(
           c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets", {
-            params: { path: { project_id, environment_id }, query: q(cursor) },
+            params: {
+              path: { project_id, environment_id },
+              query: q(cursor),
+            },
           }),
         ),
       ),
@@ -871,6 +1335,13 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
           }),
         )
       ).items,
+    restoreSecretVersion: (project_id, environment_id, secret_id, version) =>
+      run(
+        c.POST(
+          "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions/{version}/restore",
+          { params: { path: { project_id, environment_id, secret_id, version } } },
+        ),
+      ),
     createSecret: (project_id, environment_id, body) =>
       run(
         c.POST("/v1/projects/{project_id}/environments/{environment_id}/secrets", {
@@ -911,34 +1382,83 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     createWorkloadIdentity: (body) => run(c.POST("/v1/workload-identities", { body })),
     deleteWorkloadIdentity: (id) => run(c.DELETE("/v1/workload-identities/{id}", { params: { path: { id } } })),
     setMcpTool: (layer, tool, enabled) =>
-      run(c.PUT("/v1/mcp/tools/{layer}/{tool}", { params: { path: { layer, tool } }, body: { enabled } })),
+      run(
+        c.PUT("/v1/mcp/tools/{layer}/{tool}", {
+          params: { path: { layer, tool } },
+          body: { enabled },
+        }),
+      ),
     listBindings: async () => (await run(c.GET("/v1/bindings"))).items,
     listGatewayBindings: async () => (await run(c.GET("/v1/gateway-bindings"))).items,
     createGatewayBinding: (body) => run(c.POST("/v1/gateway-bindings", { body })),
     replaceGatewayBinding: (binding_id, body) =>
-      run(c.PUT("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } }, body })),
+      run(
+        c.PUT("/v1/gateway-bindings/{binding_id}", {
+          params: { path: { binding_id } },
+          body,
+        }),
+      ),
     deleteGatewayBinding: async (binding_id) => {
-      await run(c.DELETE("/v1/gateway-bindings/{binding_id}", { params: { path: { binding_id } } }));
+      await run(
+        c.DELETE("/v1/gateway-bindings/{binding_id}", {
+          params: { path: { binding_id } },
+        }),
+      );
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
     listMcpRegistry: async (search) =>
-      (await run(c.GET("/v1/mcp-registry", { params: { query: search ? { search } : {} } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-registry", {
+            params: { query: search ? { search } : {} },
+          }),
+        )
+      ).items,
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
-    getMcpServer: (server_id) => run(c.GET("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } })),
+    getMcpServer: (server_id) =>
+      run(
+        c.GET("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+        }),
+      ),
     createMcpServer: (body) => run(c.POST("/v1/mcp-servers", { body })),
     updateMcpServer: (server_id, body) =>
-      run(c.PATCH("/v1/mcp-servers/{server_id}", { params: { path: { server_id } }, body })),
+      run(
+        c.PATCH("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
     checkMcpServerConnection: (server_id) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/connection-check", { params: { path: { server_id } } })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/connection-check", {
+          params: { path: { server_id } },
+        }),
+      ),
     probeMcpServer: (url) => run(c.POST("/v1/mcp-servers/probe", { body: { url } })),
     setMcpServerIcon: (server_id, icon) =>
-      run(c.PUT("/v1/mcp-servers/{server_id}/icon", { params: { path: { server_id } }, body: { icon } })),
+      run(
+        c.PUT("/v1/mcp-servers/{server_id}/icon", {
+          params: { path: { server_id } },
+          body: { icon },
+        }),
+      ),
     deleteMcpServer: async (server_id) => {
-      await run(c.DELETE("/v1/mcp-servers/{server_id}", { params: { path: { server_id } } }));
+      await run(
+        c.DELETE("/v1/mcp-servers/{server_id}", {
+          params: { path: { server_id } },
+        }),
+      );
     },
     listMcpServerTools: async (server_id) =>
-      (await run(c.GET("/v1/mcp-servers/{server_id}/tools", { params: { path: { server_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-servers/{server_id}/tools", {
+            params: { path: { server_id } },
+          }),
+        )
+      ).items,
     reviewMcpTool: (server_id, tool, risk) =>
       run(
         c.PUT("/v1/mcp-servers/{server_id}/tools/{tool}/risk", {
@@ -947,57 +1467,184 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
         }),
       ),
     listMcpRules: async (server_id) =>
-      (await run(c.GET("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/mcp-servers/{server_id}/rules", {
+            params: { path: { server_id } },
+          }),
+        )
+      ).items,
     createMcpRule: (server_id, body) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/rules", { params: { path: { server_id } }, body })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/rules", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
     deleteMcpRule: async (server_id, rule_id) => {
-      await run(c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", { params: { path: { server_id, rule_id } } }));
+      await run(
+        c.DELETE("/v1/mcp-servers/{server_id}/rules/{rule_id}", {
+          params: { path: { server_id, rule_id } },
+        }),
+      );
     },
     checkMcpAccess: async (server_id, agent_id) =>
       (await run(
-        c.GET("/v1/mcp-servers/{server_id}/check", { params: { path: { server_id }, query: { agent_id } } }),
+        c.GET("/v1/mcp-servers/{server_id}/check", {
+          params: { path: { server_id }, query: { agent_id } },
+        }),
       )) as McpAccessCheck,
     previewMcpAccess: (server_id, body) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/access-preview", { params: { path: { server_id } }, body })),
-    getAgentMcpAccess: (agent_id) => run(c.GET("/v1/mcp-access/agents/{agent_id}", { params: { path: { agent_id } } })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/access-preview", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
+    getAgentMcpAccess: (agent_id) =>
+      run(
+        c.GET("/v1/mcp-access/agents/{agent_id}", {
+          params: { path: { agent_id } },
+        }),
+      ),
     getMcpAccessMap: ({ projectId, mine } = {}) =>
       run(
         c.GET("/v1/mcp-access/map", {
-          params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+          params: {
+            query: {
+              ...(projectId ? { project_id: projectId } : {}),
+              ...(mine ? { mine: true } : {}),
+            },
+          },
         }),
       ),
     listMcpRulesNaming: async ({ projectId, mine }) =>
       (
         await run(
           c.GET("/v1/mcp-rules", {
-            params: { query: { ...(projectId ? { project_id: projectId } : {}), ...(mine ? { mine: true } : {}) } },
+            params: {
+              query: {
+                ...(projectId ? { project_id: projectId } : {}),
+                ...(mine ? { mine: true } : {}),
+              },
+            },
           }),
         )
       ).items,
     revokeMcpClient: (client_row_id) =>
-      run(c.POST("/v1/mcp/clients/{client_row_id}/revoke", { params: { path: { client_row_id } } })),
+      run(
+        c.POST("/v1/mcp/clients/{client_row_id}/revoke", {
+          params: { path: { client_row_id } },
+        }),
+      ),
+    listHubConnections: async () => (await run(c.GET("/v1/mcp/connections"))).items,
+    updateHubConnection: (connection_id, body) =>
+      run(
+        c.PATCH("/v1/mcp/connections/{connection_id}", {
+          params: { path: { connection_id } },
+          body,
+        }),
+      ),
     listAgentSessions: async () => (await run(c.GET("/v1/agent-sessions"))).items,
     getAgentSession: (session_id) =>
-      run(c.GET("/v1/agent-sessions/{session_id}", { params: { path: { session_id } } })),
+      run(
+        c.GET("/v1/agent-sessions/{session_id}", {
+          params: { path: { session_id } },
+        }),
+      ),
     listAgentProfiles: () => run(c.GET("/v1/agent-profiles")),
     revokeAgentSession: async (session_id) => {
-      await run(c.POST("/v1/agent-sessions/{session_id}/revoke", { params: { path: { session_id } } }));
+      await run(
+        c.POST("/v1/agent-sessions/{session_id}/revoke", {
+          params: { path: { session_id } },
+        }),
+      );
     },
     blockAgent: (agent_id, end) =>
-      run(c.PUT("/v1/agents/{agent_id}/block", { params: { path: { agent_id } }, body: end })),
-    unblockAgent: (agent_id) => run(c.DELETE("/v1/agents/{agent_id}/block", { params: { path: { agent_id } } })),
+      run(
+        c.PUT("/v1/agents/{agent_id}/block", {
+          params: { path: { agent_id } },
+          body: end,
+        }),
+      ),
+    unblockAgent: (agent_id) =>
+      run(
+        c.DELETE("/v1/agents/{agent_id}/block", {
+          params: { path: { agent_id } },
+        }),
+      ),
+    setAgentLimits: (agent_id, limits) =>
+      run(c.PUT("/v1/agents/{agent_id}/limits", { params: { path: { agent_id } }, body: { limits } })),
+    listAgentApprovals: async (filter = {}) => {
+      const out: AgentApproval[] = [];
+      const max = filter.max ?? 500;
+      let cursor: string | undefined;
+      do {
+        const page = await run(
+          c.GET("/v1/agent-approvals", {
+            params: { query: { ...(filter.state ? { state: filter.state } : {}), limit: 100, cursor } },
+          }),
+        );
+        out.push(...page.items);
+        cursor = page.next ?? undefined;
+      } while (cursor && out.length < max);
+      return out.slice(0, max);
+    },
+    approveAgentApproval: (approval_id, choice, note) =>
+      run(
+        c.POST("/v1/agent-approvals/{approval_id}/approve", {
+          params: { path: { approval_id } },
+          body: { ...choice, ...(note ? { note } : {}) },
+        }),
+      ),
+    denyAgentApproval: (approval_id, note) =>
+      run(
+        c.POST("/v1/agent-approvals/{approval_id}/deny", {
+          params: { path: { approval_id } },
+          body: note ? { note } : {},
+        }),
+      ),
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
     getAgentPause: async () => (await run(c.GET("/v1/orgs/current/agent-pause"))).paused,
     setAgentPause: async (paused) => (await run(c.PUT("/v1/orgs/current/agent-pause", { body: { paused } }))).paused,
+    getAgentSignIn: () => run(c.GET("/v1/orgs/current/agent-sign-in")),
+    setAgentSignIn: (days) => run(c.PUT("/v1/orgs/current/agent-sign-in", { body: { days } })),
     listHolds: async () => (await run(c.GET("/v1/orgs/current/holds"))).items,
     placeHold: async (key, hold) =>
-      (await run(c.PUT("/v1/orgs/current/holds/{key}", { params: { path: { key } }, body: hold }))).items,
+      (
+        await run(
+          c.PUT("/v1/orgs/current/holds/{key}", {
+            params: { path: { key } },
+            body: hold,
+          }),
+        )
+      ).items,
     liftHold: async (key) => {
       await run(c.DELETE("/v1/orgs/current/holds/{key}", { params: { path: { key } } }));
     },
     getInstallUpdate: () => run(c.GET("/v1/install/update")),
+    listDiagnosticLogs: ({ cursor, limit, filter = {} } = {}) =>
+      run(
+        c.GET("/v1/admin/diagnostics/logs", {
+          params: { query: { ...diagnosticQuery(filter), ...(limit ? { limit } : {}), ...q(cursor ?? null) } },
+        }),
+      ),
+    exportDiagnosticLogs: async (format, filter = {}) => {
+      const r = await c.GET("/v1/admin/diagnostics/logs/export", {
+        params: { query: { ...diagnosticQuery(filter), format } },
+        parseAs: "text",
+      });
+      const text = await run(Promise.resolve(r));
+      const disposition = r.response.headers.get("content-disposition") ?? "";
+      const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `locksmith-logs.${format === "csv" ? "csv" : "json"}`;
+      return { name, type: r.response.headers.get("content-type") ?? "text/plain", text: text ?? "" };
+    },
     listNotifications: (opts) =>
-      run(c.GET("/v1/notifications", { params: { query: opts?.unread ? { unread: "true" } : {} } })),
+      run(
+        c.GET("/v1/notifications", {
+          params: { query: opts?.unread ? { unread: "true" } : {} },
+        }),
+      ),
     markNotificationsRead: async (id) => {
       if (id) await run(c.POST("/v1/notifications/{id}/read", { params: { path: { id } } }));
       else await run(c.POST("/v1/notifications/read-all"));
@@ -1017,6 +1664,11 @@ export function createClient(orgId: string, baseUrl = "", getToken?: () => strin
     setMyAvatar: (avatar) =>
       avatar === null ? run(c.DELETE("/v1/me/avatar")) : run(c.PUT("/v1/me/avatar", { body: { avatar } })),
     setProjectAvatar: (project_id, avatar) =>
-      run(c.PUT("/v1/projects/{project_id}/avatar", { params: { path: { project_id } }, body: { avatar } })),
+      run(
+        c.PUT("/v1/projects/{project_id}/avatar", {
+          params: { path: { project_id } },
+          body: { avatar },
+        }),
+      ),
   };
 }

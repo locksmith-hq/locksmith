@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Cloud, MailCheck } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
@@ -17,6 +17,9 @@ function Form({ url }: { url: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ email: string; check: boolean } | null>(null);
+  // Until the script runs, a submit would be a plain GET that puts the address in the URL: keep the button off.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
 
   if (done)
     return (
@@ -40,6 +43,7 @@ function Form({ url }: { url: string }) {
   return (
     <form
       className="doc-waitlist-form"
+      method="post"
       noValidate
       onSubmit={async (e) => {
         e.preventDefault();
@@ -52,7 +56,7 @@ function Form({ url }: { url: string }) {
         else setError(MESSAGES[result]);
       }}
     >
-      <Label htmlFor={`${id}-email`} className="sr-only">
+      <Label htmlFor={`${id}-email`} className="doc-waitlist-label">
         Email address
       </Label>
       <div className="doc-waitlist-row">
@@ -62,14 +66,17 @@ function Form({ url }: { url: string }) {
           name="email"
           autoComplete="email"
           inputMode="email"
-          placeholder="you@company.com"
+          placeholder="you@example.com"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (error) setError(null);
+          }}
           aria-invalid={error ? true : undefined}
           aria-describedby={`${id}-note`}
           required
         />
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy || !ready}>
           Join the waiting list
           {busy ? <Spinner /> : null}
         </Button>
@@ -93,6 +100,9 @@ function Form({ url }: { url: string }) {
       >
         {error ?? NOTE}
       </p>
+      <noscript>
+        <p className="doc-waitlist-note">Turn on JavaScript to join the waiting list.</p>
+      </noscript>
     </form>
   );
 }

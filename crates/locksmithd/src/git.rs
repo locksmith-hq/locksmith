@@ -154,7 +154,7 @@ fn norm(host: &str, repo: &str) -> String {
 
 fn new_token() -> String {
     let mut b = [0u8; 32];
-    getrandom::getrandom(&mut b).expect("OS RNG");
+    getrandom::fill(&mut b).expect("OS RNG");
     b.iter().fold(String::with_capacity(64), |mut s, x| {
         let _ = write!(s, "{x:02x}");
         s

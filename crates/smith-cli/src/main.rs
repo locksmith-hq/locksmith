@@ -32,9 +32,13 @@ mod mcp_bridge;
 mod precommit;
 mod run_cmd;
 mod scan_cmd;
+mod server_cmd;
 mod session;
+mod support_bundle;
 mod user_login;
+mod util;
 mod vault_cmds;
+mod whoami;
 
 // Keep the diagnostics crates linked so their `inventory` checks register.
 use ls_broker as _; // daemon/platform/audit doctor checks
@@ -48,10 +52,18 @@ const COMMIT: &str = env!("SMITH_COMMIT");
 const TARGET: &str = env!("SMITH_TARGET");
 const CHANNEL: &str = env!("SMITH_CHANNEL");
 
+const START_HERE: &str = "\
+Start here:
+  smith vault init                create the local vault
+  smith init                      set up this repository
+  smith run -- <command>          run a command with the project's secrets
+  smith session start -- <agent>  run an agent that never sees a credential";
+
 #[derive(Parser)]
 #[command(
     name = "smith",
     about = "Locksmith: credentials for AI agents without exposure",
+    after_help = START_HERE,
     disable_version_flag = true
 )]
 struct Cli {
@@ -82,7 +94,6 @@ enum Cmd {
     Run(run_cmd::RunArgs),
     /// Print KEY= lines (names only) for the bound or selected keys.
     EnvTemplate(run_cmd::TemplateArgs),
-    /// Create a project file (only `--binding-only` for now).
     /// Set up this project: binding, .env import, .gitignore, pre-commit scanner, agent hooks.
     Init {
         /// Only write `.locksmith.toml` in the current directory.
@@ -111,8 +122,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: git_cmd::GitCmd,
     },
-    /// Password-less local endpoints for the project's databases (inside a session), or the
-    /// hosted gateway's Postgres listener with `--gateway`.
+    /// Password-less endpoints for the project's databases.
+    ///
+    /// Local ones inside a session, or the hosted gateway's Postgres listener with `--gateway`.
     Db {
         #[command(subcommand)]
         cmd: db_cmd::DbCmd,
@@ -127,7 +139,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: http_cmd::HttpCmd,
     },
-    /// AWS helpers: short-lived STS credentials. `creds --contained -- <cmd>` runs a command with them;
+    /// Short-lived AWS credentials for a command or for the AWS CLI.
+    ///
+    /// `creds --contained -- <cmd>` runs a command with short-lived STS credentials;
     /// `setup`, `credential-process` and `teardown` give the AWS CLI keyless gateway-issued credentials
     /// (off unless the gateway binding allows it; the credentials are visible to the agent).
     Aws {
@@ -157,25 +171,44 @@ enum Cmd {
     },
     /// Lock the vault now.
     Lock,
+    /// Write a support bundle on this machine; nothing is uploaded.
+    ///
+    /// It holds recent logs, the doctor report, versions and settings, every secret removed.
+    SupportBundle(support_bundle::BundleArgs),
     /// Inspect the tamper-evident audit ledger.
     Audit {
         #[command(subcommand)]
         cmd: audit_cmds::AuditCmd,
     },
-    /// Log in as an agent (`--agent`, short-lived gateway token), as a CI or cluster workload with no stored secret (`--workload github|kubernetes`, OIDC token exchange), or as a human (`--user`, device grant, token in the OS keystore).
+    /// Sign in to a Locksmith server as an agent, a workload or a user.
+    ///
+    /// As an agent (`--agent`, short-lived gateway token), as a CI or cluster workload with no
+    /// stored secret (`--workload github|kubernetes`, OIDC token exchange), or as a user
+    /// (`--user`, approved in a browser, token in the OS keystore).
     Login(connector::LoginArgs),
+    /// Sign out on this machine: forget the user and agent sign-ins (or only one of them).
+    Logout(whoami::LogoutArgs),
+    /// Show who this machine is signed in as, and to which server.
+    Whoami,
+    /// List a server workspace's projects, secret names and agent sessions, and revoke sessions.
+    ///
+    /// Works as the user signed in with `smith login --user`. Secret values are never shown.
+    Server(server_cmd::ServerArgs),
     /// List the secrets this agent may use through the gateway (names and hosts, never values).
     Grants,
-    /// MCP gateway helpers: `smith mcp bridge <name>` serves an upstream MCP server that the
-    /// gateway holds the credential for, over stdio, with no credential in the agent's MCP file.
+    /// Use the gateway's MCP servers with no credential in the agent's MCP file.
+    ///
+    /// `smith mcp bridge <name>` serves an upstream MCP server over stdio; the gateway holds
+    /// its credential.
     Mcp {
         #[command(subcommand)]
         cmd: McpCmd,
     },
     /// Call an upstream through the gateway, which injects the granted secret; output is redacted.
     Relay(connector::RelayArgs),
-    /// Use a KMS key through the gateway (encrypt, decrypt, sign, verify, MAC); the key never
-    /// leaves it. Inputs and outputs are base64; the answer is JSON.
+    /// Use a KMS key through the gateway (encrypt, decrypt, sign, verify, MAC).
+    ///
+    /// The key never leaves the gateway. Inputs and outputs are base64; the answer is JSON.
     Kms(connector::KmsArgs),
     /// Print a shell completion script.
     Completions { shell: clap_complete::Shell },
@@ -259,6 +292,12 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
                 ExitCode::Ok
             })
         }
+        Some(Cmd::SupportBundle(a)) => support_bundle::run(
+            cli.json,
+            a,
+            json!({ "smith": { "version": VERSION, "commit": COMMIT, "target": TARGET, "channel": CHANNEL } }),
+            || serde_json::to_value(ls_diag::run_all(VERSION)).unwrap_or_default(),
+        ),
         Some(Cmd::Init {
             binding_only,
             yes,
@@ -267,6 +306,9 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
             dry_run,
         }) => init_cmd::run(&ro, binding_only, yes, hub.as_deref(), mcp_gateway, dry_run),
         Some(Cmd::Login(a)) => connector::login(cli.json, a),
+        Some(Cmd::Logout(a)) => whoami::logout(cli.json, &a),
+        Some(Cmd::Whoami) => whoami::whoami(cli.json),
+        Some(Cmd::Server(a)) => server_cmd::run(cli.json, a),
         Some(Cmd::Grants) => connector::grants(cli.json),
         Some(Cmd::Relay(a)) => connector::relay(cli.json, a),
         Some(Cmd::Kms(a)) => connector::kms(a),
@@ -282,24 +324,14 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Token { cmd }) => http_cmd::token(cli.json, cmd),
         Some(Cmd::Http { cmd }) => http_cmd::http(&ro, cmd),
         Some(Cmd::Run(a)) => run_cmd::run(&ro, a),
-        Some(Cmd::Daemon { cmd }) => session::daemon(cmd),
+        Some(Cmd::Daemon { cmd }) => session::daemon(cli.json, cmd),
         Some(Cmd::Session { cmd }) => session::session(&ro, cmd),
         Some(Cmd::Status) => session::status(cli.json),
-        Some(Cmd::Revoke { id, .. }) => session::revoke(id),
-        Some(Cmd::Lock) => session::lock(),
+        Some(Cmd::Revoke { id, .. }) => session::revoke(cli.json, id),
+        Some(Cmd::Lock) => session::lock(cli.json),
         Some(Cmd::Audit { cmd }) => audit_cmds::run(&ro, cmd),
         Some(Cmd::EnvTemplate(a)) => run_cmd::env_template(&ro, a),
-        Some(Cmd::Vault(c)) => {
-            let o = input::Opts {
-                json: cli.json,
-                passphrase_stdin: cli.passphrase_stdin,
-                #[cfg(debug_assertions)]
-                test_confirm: cli.test_confirm_words_from_stdin,
-                #[cfg(not(debug_assertions))]
-                test_confirm: false,
-            };
-            vault_cmds::run(c, &o)
-        }
+        Some(Cmd::Vault(c)) => vault_cmds::run(c, &ro),
         Some(Cmd::Completions { shell }) => {
             clap_complete::generate(shell, &mut Cli::command(), "smith", &mut std::io::stdout());
             Ok(ExitCode::Ok)
@@ -314,6 +346,9 @@ fn opts(cli: &Cli) -> input::Opts {
     input::Opts {
         json: cli.json,
         passphrase_stdin: cli.passphrase_stdin,
+        #[cfg(debug_assertions)]
+        test_confirm: cli.test_confirm_words_from_stdin,
+        #[cfg(not(debug_assertions))]
         test_confirm: false,
     }
 }
@@ -322,11 +357,16 @@ fn self_update(check: bool, json: bool) -> Result<ExitCode, Fail> {
     let fail = |e: ls_update::Error| Fail(ExitCode::Failure, e.to_string());
     let src =
         std::env::var("LOCKSMITH_UPDATE_URL").unwrap_or_else(|_| ls_update::DEFAULT_SOURCE.into());
+    let current = semver::Version::parse(VERSION).expect("crate version is semver");
+    let channel =
+        ls_update::Channel::resolve(std::env::var("LOCKSMITH_CHANNEL").ok().as_deref(), &current)
+            .map_err(fail)?;
     let updater = ls_update::Updater {
         source: ls_update::Source::parse(&src),
         pubkey_b64: ls_update::EMBEDDED_PUBKEY.into(),
         target: TARGET.into(),
-        current: semver::Version::parse(VERSION).expect("crate version is semver"),
+        current,
+        channel,
     };
     let outcome = if check {
         updater.check().map_err(fail)?
@@ -357,13 +397,10 @@ fn self_update(check: bool, json: bool) -> Result<ExitCode, Fail> {
             to,
         ),
     };
-    if json {
-        println!(
-            "{}",
-            json!({ "status": status, "current": current, "latest": latest })
-        );
-    } else {
-        println!("{msg}");
-    }
+    util::answer(
+        json,
+        &msg,
+        json!({ "status": status, "current": current, "latest": latest }),
+    );
     Ok(ExitCode::Ok)
 }

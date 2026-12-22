@@ -61,6 +61,8 @@ pub enum Outcome {
     MaterialError,
     /// The data key did not unwrap or the ciphertext did not open.
     DecryptFailed,
+    /// A credential made when it is used could not be made ([`crate::credential`]); no stored secret was involved.
+    CredentialUnavailable,
     /// The value cannot be placed in the binding's header.
     InjectFailed,
     /// DNS failed or the connection was refused.
@@ -84,6 +86,7 @@ impl Outcome {
             Self::DeniedAddress => "denied_address",
             Self::MaterialError => "material_error",
             Self::DecryptFailed => "decrypt_failed",
+            Self::CredentialUnavailable => "credential_unavailable",
             Self::InjectFailed => "inject_failed",
             Self::UpstreamUnreachable => "upstream_unreachable",
             Self::UpstreamTimeout => "upstream_timeout",
@@ -307,6 +310,15 @@ pub enum McpUpstreamPhase {
     Call,
     /// `mcp.upstream_outcome`: `ok` or `error`, linked to its call by `attempt_id`.
     Outcome,
+    /// `mcp.input_required`: the upstream (or the gateway) asked the agent's user something; `ok`, or `denied` when
+    /// the questions were refused before reaching the agent.
+    InputRequired,
+    /// `mcp.input_answered`: the agent came back with the user's answers; `ok`, or `denied` when they were refused.
+    InputAnswered,
+    /// `mcp.skill_load`: an agent loaded a skill (`skills/get`); `ok`, or `denied`.
+    SkillLoad,
+    /// `mcp.skill_file_read`: an agent read one of a skill's files; `ok`, `denied`, or `error` when the hop failed.
+    SkillFileRead,
 }
 
 impl McpUpstreamPhase {
@@ -314,8 +326,27 @@ impl McpUpstreamPhase {
         match self {
             Self::Call => "call",
             Self::Outcome => "outcome",
+            Self::InputRequired => "input_required",
+            Self::InputAnswered => "input_answered",
+            Self::SkillLoad => "skill_load",
+            Self::SkillFileRead => "skill_file_read",
         }
     }
+}
+
+/// What an `mcp.input_required` or `mcp.input_answered` event records: counts, a link's host and the user's action.
+/// Never the questions, the answers or a link's path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpInputDetail {
+    /// The round of the call, from 1.
+    pub round: u32,
+    pub forms: u32,
+    pub links: u32,
+    pub fields: u32,
+    /// The host of the first link.
+    pub link_host: Option<String>,
+    /// `accept`, `decline` or `cancel` (answers only).
+    pub action: Option<&'static str>,
 }
 
 /// How an upstream call stands.
@@ -353,6 +384,10 @@ pub enum McpUpstreamReason {
     CatalogueUnavailable,
     /// The hop failed after the call was forwarded (or while trying to).
     Hop(HopError),
+    /// Questions or answers were refused by the elicitation checks.
+    Input(crate::mcp_upstream::elicit::ElicitError),
+    /// A skill or its file was refused by the skill checks.
+    Skill(crate::mcp_upstream::skills::SkillError),
 }
 
 impl McpUpstreamReason {
@@ -365,6 +400,8 @@ impl McpUpstreamReason {
             Self::PolicyUnavailable => "policy_unavailable",
             Self::CatalogueUnavailable => "catalogue_unavailable",
             Self::Hop(e) => e.slug(),
+            Self::Input(e) => e.slug(),
+            Self::Skill(e) => e.slug(),
         }
     }
 }
@@ -388,6 +425,8 @@ pub struct McpUpstreamEvent {
     pub token_jti: Option<Uuid>,
     /// The access rule that decided the call, when the server's rules did.
     pub rule_id: Option<Uuid>,
+    /// On the input phases.
+    pub input: Option<McpInputDetail>,
 }
 
 #[derive(Serialize)]
@@ -406,6 +445,20 @@ struct WireMcpUpstream<'a> {
     token_jti: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input: Option<WireMcpInput<'a>>,
+}
+
+#[derive(Serialize)]
+struct WireMcpInput<'a> {
+    round: u32,
+    forms: u32,
+    links: u32,
+    fields: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_host: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
 }
 
 /// What happened to one `POST /v1/aws/credentials` call (D2).
@@ -681,6 +734,14 @@ impl HttpAudit {
             attempt_id: ev.attempt_id,
             token_jti: ev.token_jti,
             rule_id: ev.rule_id,
+            input: ev.input.as_ref().map(|i| WireMcpInput {
+                round: i.round,
+                forms: i.forms,
+                links: i.links,
+                fields: i.fields,
+                link_host: i.link_host.as_deref(),
+                action: i.action,
+            }),
         })
         .map_err(|_| AuditError::Rejected)?;
         // 201 appended; 200 an outcome already stored for this attempt (a retry).

@@ -59,7 +59,7 @@ The fix is not a better place to store the key. It is never giving the agent the
 
 📜 **A log that cannot lie.** Every use of every secret lands in an append-only, hash-chained audit log with signed checkpoints. `smith audit verify` proves nothing was edited, reordered or removed.
 
-🛑 **A kill switch in seconds.** Sessions are scoped, short-lived and revocable. Revoke one, revoke them all, or block every agent of a user, from the console, the desktop app or one command.
+🛑 **A kill switch in seconds.** Sessions are scoped, short-lived and revocable. Revoke one, revoke them all, or block every agent of a user, from the console or one command.
 
 ⚔️ **Attacked on every pull request.** Scripted extraction attempts hit the gateway on every change, live agents try to break it nightly, and a leak scan hunts every encoding of a canary secret through the database, logs, traces and transcripts.
 
@@ -129,7 +129,7 @@ curl -fsSL https://raw.githubusercontent.com/locksmith-hq/locksmith/main/install
 smith doctor
 ```
 
-The [installer](install.sh) picks your platform's binary from the newest release, checks its SHA-256 against the release manifest and, when `minisign` is installed, the manifest's signature. Set `LOCKSMITH_VERSION` to pin a release or `LOCKSMITH_BIN_DIR` to choose where it goes. To download and verify by hand, see [Install the CLI](apps/docs/content/get-started/install-the-cli.md). After that, `smith self update` finds, verifies and installs newer releases by itself.
+The [installer](install.sh) installs `smith` with the `locksmithd` daemon and `locksmith-mcp` server it runs beside it: it picks your platform's binaries from the newest release, checks each SHA-256 against the release manifest and, when `minisign` is installed, the manifest's signature. Set `LOCKSMITH_VERSION` to pin a release or `LOCKSMITH_BIN_DIR` to choose where it goes. To download and verify by hand, see [Install the CLI](apps/docs/content/get-started/install-the-cli.md). After that, `smith self update` finds, verifies and installs newer releases by itself.
 
 ### Connect an agent
 
@@ -177,7 +177,7 @@ just down     # stop the stack
 | 🔐 **Secrets** | Workspaces, projects and environments, with versioned secrets sealed in your browser or on your machine. Share a saved secret by link. A local vault on your machine for one developer. |
 | 🚪 **Agent gateway** | Relays for HTTP APIs, Git, Postgres and AWS (SigV4 and short-lived STS credentials), and an MCP gateway. Bindings map a secret to the hosts it may reach; responses are redacted. |
 | 🤖 **Agent connectors** | `smith`, a local MCP server, hooks for Claude Code, Cursor, Codex, Gemini CLI and GitHub Copilot, and a Claude plugin that connects to a gateway with OAuth. Workload identity for CI. |
-| 🧑‍💼 **Control** | Web console and desktop app (macOS and Linux): agents, grants, sessions and activity. Revoke one session or block every agent of a user. Secret values never render. |
+| 🧑‍💼 **Control** | Web console: agents, grants, sessions and activity (the desktop app is paused). Revoke one session or block every agent of a user. Secret values never render. |
 | 👥 **Teams** | Sign-in with email and password, Google or GitHub, with sign-in codes by email. Users, roles, invites, production environments only managers can change, and notifications. |
 | 📜 **Audit** | An append-only, hash-chained audit log per workspace, with verification and export. |
 | ⚛️ **Post-quantum** | Hybrid ML-KEM and ML-DSA for TLS, sealed values, share links, agent tokens and audit checkpoints. |
@@ -195,14 +195,14 @@ flowchart LR
     GW --> DB["Postgres"]
     GW --> AWS["AWS"]
     GW -. "every use" .-> L["Audit log"]
-    U["You: console, desktop app, smith"] -- "sign in, grant, revoke" --> CP
+    U["You: console, smith"] -- "sign in, grant, revoke" --> CP
 ```
 
 1. You store a secret. It is sealed before it leaves your browser or machine.
 2. You start a session for an agent, or connect the agent once, with the scopes and hosts it may use.
 3. The agent gets an opaque `lsk_` token, a relay address or an MCP tool, never the value.
 4. The gateway decrypts the key, makes the call, redacts the response and writes an audit record.
-5. You watch, revoke or block from the console, the desktop app or `smith revoke`.
+5. You watch, revoke or block from the console, or with `smith server revoke` (`smith revoke` for sessions on your own machine).
 
 ## Documentation
 
@@ -211,7 +211,8 @@ The documentation is at **[docs.withlocksmith.com](https://docs.withlocksmith.co
 - Get started: [introduction](apps/docs/content/get-started/introduction.md), [concepts](apps/docs/content/get-started/concepts.md), [cloud and self-hosted](apps/docs/content/get-started/cloud-and-self-hosted.md)
 - Secrets: [add and edit](apps/docs/content/secrets/add-and-edit-secrets.md), [projects and environments](apps/docs/content/secrets/projects-and-environments.md), [run with secrets](apps/docs/content/secrets/run-with-secrets.md), [share links](apps/docs/content/secrets/share-links.md)
 - Agent gateway: [how it works](apps/docs/content/agent-gateway/how-it-works.md), [HTTP relay](apps/docs/content/agent-gateway/http-relay.md), [Git, databases and AWS](apps/docs/content/agent-gateway/git-databases-and-aws.md), [sessions](apps/docs/content/agent-gateway/sessions.md), [agent policy](apps/docs/content/agent-gateway/agent-policy.md), [audit log](apps/docs/content/agent-gateway/audit-log.md)
-- Security: [security model](apps/docs/content/security/security-model.md), [post-quantum](apps/docs/content/security/post-quantum.md), [sign-in codes](apps/docs/content/security/sign-in-codes.md)
+- Security: [security model](apps/docs/content/security/security-model.md), [post-quantum](apps/docs/content/security/post-quantum.md)
+- Sign-in: [ways to sign in](apps/docs/content/sign-in/providers.md), [account linking](apps/docs/content/sign-in/account-linking.md), [single sign-on](apps/docs/content/sign-in/single-sign-on.md), [two-factor authentication](apps/docs/content/sign-in/two-factor-authentication.md)
 - Reference: [smith commands](apps/docs/content/reference/cli.md), [integrations](apps/docs/content/reference/integrations.md), [releases](apps/docs/content/reference/releases.md), [licensing](apps/docs/content/reference/licensing.md)
 
 ## Security
@@ -240,7 +241,7 @@ Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/rel
 |---|---|
 | `crates/` | Rust libraries and binaries (`smith`, `locksmithd`, `locksmith-mcp`, crypto, gateway, audit) |
 | `services/` | Rust backends: the API (`control-plane`), the gateway, and the `locksmith` server binary |
-| `apps/` | web console, docs, website, desktop app (Tauri) |
+| `apps/` | web console, docs, website, desktop app (Tauri, paused) |
 | `packages/` | shared TypeScript: SDK, API types, seal, emails |
 | `design-system/` | the UI component kit, `@locksmith-hq/ui` |
 | `integrations/` | agent plugins and hooks |

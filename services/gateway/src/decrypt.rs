@@ -30,6 +30,7 @@ use ls_envelope::{
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
+use tracing::Instrument as _;
 use url::Url;
 use uuid::Uuid;
 
@@ -212,6 +213,10 @@ impl ControlPlane {
             .client
             .request(method.clone(), url.clone())
             .header(ORG_HEADER, org.as_str());
+        // The control plane continues this trace (unsigned: not part of the SigV4 headers).
+        for (k, v) in ls_service::telemetry::inject_headers() {
+            req = req.header(k, v);
+        }
         let json = "application/json";
         if body.is_some() {
             req = req.header(reqwest::header::CONTENT_TYPE, json);
@@ -264,7 +269,8 @@ impl ControlPlane {
     /// `POST` a JSON body to an `/internal/v1` path with the service token and the org header.
     /// Returns the status and the body read up to `max` bytes; `Err` only when no answer
     /// arrived. Callers map the status; no error carries a response body.
-    pub(crate) async fn internal_post_json(
+    /// Public for a build's own [`crate::credential::CredentialSource`].
+    pub async fn internal_post_json(
         &self,
         path: &str,
         body: Vec<u8>,
@@ -581,7 +587,9 @@ impl std::fmt::Display for DecryptError {
 
 impl std::error::Error for DecryptError {}
 
-/// Fetch, unwrap (through the cache) and open one secret version for the gateway's org.
+/// Fetch, unwrap (through the cache) and open one secret version for the gateway's org. A clone shares
+/// the cache.
+#[derive(Clone)]
 pub struct Decryptor {
     org_id: Uuid,
     material: Arc<dyn MaterialSource>,
@@ -628,11 +636,27 @@ impl Decryptor {
         }
     }
 
+    /// One `secret.read` flow run (ls-flows): a version the control plane does not have is a
+    /// refusal; any other error is a failure.
     pub async fn decrypt(
         &self,
         secret_id: Uuid,
         version: u32,
     ) -> Result<SecretBytes, DecryptError> {
+        let flow = ls_flows::catalog::SECRET_READ.start();
+        let result = self
+            .open(secret_id, version)
+            .instrument(flow.span().clone())
+            .await;
+        match &result {
+            Ok(_) => flow.ok(),
+            Err(DecryptError::Material(MaterialError::NotFound)) => flow.refused("not_found"),
+            Err(e) => flow.fail_ref(e),
+        }
+        result
+    }
+
+    async fn open(&self, secret_id: Uuid, version: u32) -> Result<SecretBytes, DecryptError> {
         let material = self
             .material
             .fetch(secret_id, version)

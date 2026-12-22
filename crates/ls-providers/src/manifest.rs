@@ -119,6 +119,14 @@ pub enum AuthMode {
     VaultJwt,
 }
 
+impl AuthMode {
+    /// A sign-in made through the gateway's broker (an OAuth consent or a GitHub App install): what it keeps is sealed
+    /// by the gateway and named by a `credential_ref`, never typed in or picked from the project's secrets.
+    pub fn is_brokered(self) -> bool {
+        matches!(self, Self::Oauth2 | Self::GithubApp)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthMethod {
@@ -151,6 +159,18 @@ pub enum Adapter {
     #[default]
     Http,
     Native,
+}
+
+/// A native adapter's check and pickers, for the connect flow.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Native {
+    /// The scope fields its check is made on (as `[ops.check]`'s request names them).
+    #[serde(default)]
+    pub check_scope: Vec<String>,
+    /// The scope fields it offers a picker for (as `[[ops.options]]`).
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -226,9 +246,39 @@ pub struct WriteOp {
     pub failed: Option<String>,
 }
 
+/// A cheap call that proves a connection works before it is saved: any 2xx passes. It may use the connection's
+/// settings and sign-in only, never a sync's scope or a key, so it can run before any sync exists.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckOp {
+    pub request: Request,
+}
+
+/// Lists the choices for one of a sync's scope fields (a project, a repository), so the console offers a picker in
+/// place of a typed id. Like the check, it uses the connection's settings and sign-in only.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionsOp {
+    /// The scope field it fills.
+    pub field: String,
+    pub request: Request,
+    /// JSONPath to the entries in the answer.
+    pub items: String,
+    /// JSONPath, inside one entry, to what the scope field stores (an id).
+    pub value: String,
+    /// JSONPath, inside one entry, to the name shown. Without one the value is shown.
+    pub label: Option<String>,
+    pub paginate: Option<Paginate>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ops {
+    /// Proves the connection works (verified connections, CV1). Every HTTP provider has one.
+    pub check: Option<CheckOp>,
+    /// Pickers for scope fields, at most one per field.
+    #[serde(default)]
+    pub options: Vec<OptionsOp>,
     pub list: Option<ListOp>,
     pub get: Option<GetOp>,
     /// Create or update in one call.
@@ -268,6 +318,9 @@ pub struct Manifest {
     pub scope: ScopeSpec,
     #[serde(default)]
     pub adapter: Adapter,
+    /// What a native adapter can do beyond the four operations (HTTP providers say it in `[ops]`).
+    #[serde(default)]
+    pub native: Native,
     pub base_url: Option<String>,
     pub ops: Option<Ops>,
     #[serde(default)]
@@ -371,8 +424,18 @@ impl Manifest {
                 if self.ops.is_some() {
                     return Err(bad("a native adapter has no [ops]"));
                 }
+                for f in self.native.check_scope.iter().chain(&self.native.options) {
+                    if !names.scope.contains(f) {
+                        return Err(bad(format!("native: no scope field {f}")));
+                    }
+                }
             }
-            Adapter::Http => self.validate_ops(&names)?,
+            Adapter::Http => {
+                if !self.native.check_scope.is_empty() || !self.native.options.is_empty() {
+                    return Err(bad("[native] is for native adapters"));
+                }
+                self.validate_ops(&names)?
+            }
         }
         Ok(())
     }
@@ -433,6 +496,36 @@ impl Manifest {
             .ops
             .as_ref()
             .ok_or_else(|| bad("an http adapter needs [ops]"))?;
+        let check = ops.check.as_ref().ok_or_else(|| {
+            bad("an http adapter needs ops.check, so a connection is tested before it is saved")
+        })?;
+        // The check may name a sync's scope (a repository-scoped token can only be tried on its repository); the
+        // connect flow then asks for that target first. It never names a key or a value.
+        check_request(&check.request, names, false, "ops.check")?;
+        let mut picked = BTreeSet::new();
+        for o in &ops.options {
+            let what = format!("ops.options ({})", o.field);
+            if !self.scope.fields.iter().any(|f| f.name == o.field) {
+                return Err(bad(format!("{what}: not a scope field")));
+            }
+            if !picked.insert(o.field.as_str()) {
+                return Err(bad(format!("{what}: one picker per field")));
+            }
+            check_request(&o.request, names, false, &what)?;
+            // It runs before the sync's target is known, so it cannot name one.
+            if !scope_vars(&o.request).is_empty() {
+                return Err(bad(format!("{what}: a picker cannot use a sync's scope")));
+            }
+            for p in [Some(&o.items), Some(&o.value), o.label.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                jsonpath(p)?;
+            }
+            if let Some(pg) = &o.paginate {
+                jsonpath(&pg.next)?;
+            }
+        }
         let c = &self.capabilities;
         let reads_values =
             ops.get.is_some() || ops.list.as_ref().is_some_and(|l| l.value.is_some());
@@ -511,6 +604,58 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+impl Manifest {
+    /// The scope fields the connection check names: a connection to this provider is checked on a target, so the
+    /// connect flow asks for them. Empty when the check needs only the connection's settings and sign-in.
+    pub fn check_scope_fields(&self) -> BTreeSet<String> {
+        if self.adapter == Adapter::Native {
+            return self.native.check_scope.iter().cloned().collect();
+        }
+        self.ops
+            .as_ref()
+            .and_then(|o| o.check.as_ref())
+            .map(|c| scope_vars(&c.request))
+            .unwrap_or_default()
+    }
+
+    /// The scope fields the console can offer a picker for.
+    pub fn option_fields(&self) -> Vec<String> {
+        if self.adapter == Adapter::Native {
+            return self.native.options.clone();
+        }
+        self.ops
+            .as_ref()
+            .map(|o| o.options.iter().map(|x| x.field.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The scope fields a request names.
+fn scope_vars(r: &Request) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    {
+        let mut add = |t: &str| {
+            if let Ok(t) = Template::parse(t) {
+                for v in t.vars() {
+                    if let crate::template::Var::Scope(n) = v {
+                        out.insert(n.clone());
+                    }
+                }
+            }
+        };
+        add(&r.path);
+        r.query.values().for_each(|v| add(v));
+        r.headers.values().for_each(|v| add(v));
+        if let Some(b) = &r.body {
+            let _ = walk_strings(b, &mut |t| {
+                add(t);
+                Ok(())
+            });
+        }
+    }
+    out
 }
 
 impl Request {

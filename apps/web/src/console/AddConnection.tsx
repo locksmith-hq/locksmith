@@ -1,7 +1,7 @@
-// Add connection: a side panel that lists every system Locksmith syncs secrets to, by category, with each company's
+// Add connection: a dialog that lists every system Locksmith syncs secrets to, by category, with each company's
 // mark; picking one opens that company's own dialog. A built provider's dialog asks for exactly the fields its
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
-// name a secret the project already keeps, so no key is ever typed here.
+// are typed and encrypted in this browser, name a secret the project already keeps, or (OAuth) sign in in a popup.
 import { DocsLink } from "./docs";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -16,29 +16,54 @@ import {
   DialogTitle,
 } from "@locksmith-hq/ui/dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
-import type { IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
-import { SYNC_CATALOG, SYNC_CATEGORIES, providerIcon, type SyncTarget } from "@locksmith/integrations";
-import { useState, type FormEvent } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import type { AwsRoleSetup, IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
+import { SYNC_CATALOG, SYNC_CATEGORIES, SYNC_MOST_USED, providerIcon, type SyncTarget } from "@locksmith/integrations";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../Dropdown";
-import { Icon, secrets } from "./kit";
+import { AwsRoleTrust } from "./AwsRoleTrust";
+import { Icon } from "./kit";
+import { Modal, ModalBody, ModalDescription, ModalHeader, ModalTitle } from "./Modal";
+import { send } from "./live";
+import { selfHosted } from "./runtimeSettings";
+import { OAuthSignIn, TokenField, signInOf } from "./TokenField";
 
 type ProviderField = IntegrationProvider["config"][number];
 
-/** What the dialog sends: the project the connection belongs to and the API's body for it. */
+/** The sign-in method a manifest gives an OAuth sign-in. */
+/** Sign-ins made through the gateway (an OAuth consent, a GitHub App install): the form gets only their ref. */
+const BROKERED = new Set(["oauth2", "github-app"]);
+const brokered = (method: string) => BROKERED.has(method);
+/** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
+const keyless = (method: string) => brokered(method) || method === "aws-role";
+
+/**
+ * What the dialog sends: the project the connection belongs to (for a connection of the whole workspace, the one that
+ * keeps its typed-in token) and the API's body for it.
+ */
 export type ConnectionDraft = {
   project: string;
   body: Omit<NewConnection, "project_id">;
   provider: IntegrationProvider;
 };
 
+/**
+ * A company's mark in the header of a window about it. Without a mark it is the company's own initials, never those
+ * of the name a user gave the connection. Decorative: the title names it.
+ */
+export const companyIcon = (id: string) => (
+  <span className="text-foreground">
+    <CompanyMark id={id} name={SYNC_CATALOG.find((t) => t.id === id)?.name ?? id} size={18} />
+  </span>
+);
+
 /** A company's mark, or its initials on a tile when Simple Icons has no mark for it. Decorative: the name is beside it. */
 function CompanyMark({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
   const icon = providerIcon(id);
-  if (icon) return <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" />;
+  if (icon) return <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className="flex-none" data-provider={id} />;
   const letters = name
     .split(/[\s.-]+/)
     .filter((w) => /^[A-Za-z0-9]/.test(w))
@@ -73,6 +98,7 @@ export function AddConnection({
   providers,
   projects,
   project,
+  workspace = false,
   onClose,
   onConnect,
 }: {
@@ -81,27 +107,39 @@ export function AddConnection({
   projects: string[];
   /** The project to preselect, when the page is scoped to one. */
   project?: string;
+  /** The viewer is a workspace owner or admin: the connection is for every project, so no project is asked. */
+  workspace?: boolean;
   onClose: () => void;
   /** Makes the connection; rejects with a message to show in the dialog. */
   onConnect: (draft: ConnectionDraft) => Promise<void>;
 }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Entry | null>(null);
+  // Systems that connect today come first; the ones still being built wait under "Coming".
+  const [which, setWhich] = useState<"ready" | "coming">("ready");
   const entries = entriesOf(providers);
   const needle = q.trim().toLowerCase();
+  const coming = entries.filter((e) => !e.provider).length;
   const shown = entries.filter(
-    (e) => !needle || e.name.toLowerCase().includes(needle) || e.category.toLowerCase().includes(needle),
+    (e) =>
+      (which === "coming" ? !e.provider : !!e.provider) &&
+      (!needle || e.name.toLowerCase().includes(needle) || e.category.toLowerCase().includes(needle)),
   );
+  // The usual first picks, as tiles above the full list: only those this build connects, and not while searching.
+  const mostUsed =
+    which === "ready" && !needle
+      ? SYNC_MOST_USED.map((id) => entries.find((e) => e.id === id && e.provider)).filter((e) => e !== undefined)
+      : [];
   return (
     <>
-      <Sheet open={!picked} onOpenChange={(o) => !o && onClose()}>
-        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-          <SheetHeader>
-            <SheetTitle>Add a connection</SheetTitle>
-            <SheetDescription>Pick the system to sync secrets to.</SheetDescription>
+      {!picked && (
+        <Modal onClose={onClose}>
+          <ModalHeader>
+            <ModalTitle>Add a connection</ModalTitle>
+            <ModalDescription>Pick the system to sync secrets to.</ModalDescription>
             <DocsLink topic="integrations" />
-          </SheetHeader>
-          <SheetBody className="grid content-start gap-5">
+          </ModalHeader>
+          <ModalBody className="grid content-start gap-5">
             <InputGroup>
               <InputGroupAddon>
                 <Icon name="search" />
@@ -114,19 +152,50 @@ export function AddConnection({
                 aria-label="Search systems"
               />
             </InputGroup>
+            {coming > 0 && (
+              <ToggleGroup
+                type="single"
+                value={which}
+                onValueChange={(v) => v && setWhich(v as typeof which)}
+                aria-label="Show systems"
+                size="sm"
+                className="w-fit"
+              >
+                <ToggleGroupItem value="ready">Available</ToggleGroupItem>
+                <ToggleGroupItem value="coming">Coming ({coming})</ToggleGroupItem>
+              </ToggleGroup>
+            )}
             {shown.length === 0 && (
               <EmptyState kind="no-results" size="compact" title="No system matches">
-                Try another name.
+                {which === "ready" && coming > 0 ? "Try another name, or look under Coming." : "Try another name."}
               </EmptyState>
+            )}
+            {mostUsed.length > 0 && (
+              <section aria-label="Most used" className="grid gap-2">
+                <h3 className="m-0 px-2 pt-1 text-[13px] font-semibold text-muted-foreground">Most used</h3>
+                <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3">
+                  {mostUsed.map((e) => (
+                    <li key={e.id}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="flex h-auto w-full items-center justify-start gap-2.5 px-3 py-2.5 text-left font-medium"
+                        onClick={() => setPicked(e)}
+                      >
+                        <CompanyMark id={e.id} name={e.name} />
+                        <span className="truncate">{e.name}</span>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
             {SYNC_CATEGORIES.map((c) => {
               const list = shown.filter((e) => e.category === c);
               if (list.length === 0) return null;
               return (
                 <section key={c} aria-label={c} className="grid gap-1">
-                  <h3 className="m-0 px-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
-                    {c}
-                  </h3>
+                  <h3 className="m-0 px-2 pt-1 text-[13px] font-semibold text-muted-foreground">{c}</h3>
                   <ul className="m-0 grid list-none gap-0.5 p-0">
                     {list.map((e) => (
                       <li key={e.id}>
@@ -149,14 +218,15 @@ export function AddConnection({
                 </section>
               );
             })}
-          </SheetBody>
-        </SheetContent>
-      </Sheet>
+          </ModalBody>
+        </Modal>
+      )}
       {picked && (
         <ConnectDialog
           entry={picked}
           projects={projects}
           project={project}
+          workspace={workspace}
           onBack={() => setPicked(null)}
           onConnect={async (d) => {
             await onConnect(d);
@@ -212,78 +282,138 @@ function ConnectDialog({
   entry,
   projects,
   project: start,
+  workspace,
   onBack,
   onConnect,
 }: {
   entry: Entry;
   projects: string[];
   project?: string;
+  workspace: boolean;
   onBack: () => void;
   onConnect: (d: ConnectionDraft) => Promise<void>;
 }) {
   const p = entry.provider;
   const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
-  const [method, setMethod] = useState(p?.auth[0]?.method ?? "");
-  const auth = p?.auth.find((a) => a.method === method) ?? p?.auth[0];
+  // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
+  const [oauthApp, setOAuthApp] = useState(false);
+  const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
+  // A role sign-in (AWS) is offered only when the install's gateway has an AWS identity to be trusted.
+  const offersRole = !!p?.auth.some((a) => a.method === "aws-role");
+  const [awsRole, setAwsRole] = useState<AwsRoleSetup | null>(null);
+  const [method, setMethodNow] = useState(p?.auth.find((a) => !keyless(a.method))?.method ?? "");
+  // A method the user picked, or a form they started filling in, stays as it is when the OAuth apps answer late.
+  const touched = useRef(false);
+  const setMethod = (m: string) => {
+    touched.current = true;
+    setMethodNow(m);
+  };
+  useEffect(() => {
+    if (!p || !offersOAuth) return;
+    let live = true;
+    send((r) => r.listOAuthApps())
+      .then((apps) => {
+        if (!live || !apps?.includes(p.id)) return;
+        setOAuthApp(true);
+        if (!touched.current) setMethodNow(p.auth.find((a) => brokered(a.method))!.method);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [p, offersOAuth]);
+  useEffect(() => {
+    if (!offersRole) return;
+    let live = true;
+    send((r) => r.awsRole())
+      .then((setup) => {
+        if (!live || !setup?.available) return;
+        setAwsRole(setup);
+        if (!touched.current) setMethodNow("aws-role");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [offersRole]);
+  const methods =
+    p?.auth.filter((a) => (brokered(a.method) ? oauthApp : a.method === "aws-role" ? !!awsRole : true)) ?? [];
+  const auth = methods.find((a) => a.method === method) ?? methods[0];
+  const tokenMethod = methods.find((a) => !keyless(a.method));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const own = secrets.filter((s) => s.project === project);
   const id = `conn-${entry.id}`;
+  // The target fields the provider checks the sign-in on (a repository, a workspace): asked here so the connection
+  // is tested before it is saved.
+  const target = p?.scope.filter((f) => p.check_scope.includes(f.name)) ?? [];
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!p || !auth) return;
     const form = new FormData(e.currentTarget);
-    const credentials: Record<string, { secret_id?: string; text?: string }> = {};
-    for (const f of auth.fields) {
-      const v = String(form.get(`auth.${f.name}`) ?? "").trim();
-      if (v) credentials[f.name] = f.sealed ? { secret_id: v } : { text: v };
+    if (brokered(auth.method) && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
+      setError(
+        auth.method === "github-app" ? `Install the ${entry.name} App first.` : `Sign in with ${entry.name} first.`,
+      );
+      return;
     }
     setBusy(true);
     setError("");
-    onConnect({
-      project,
-      provider: p,
-      body: {
-        name: String(form.get("name") ?? "").trim(),
-        provider: p.id,
-        auth_method: auth.method,
-        config: valuesOf(form, p.config, "config"),
-        credentials,
-      },
-    }).catch((err: Error) => {
-      setError(err.message);
-      setBusy(false);
-    });
+    signInOf(form, auth.fields, project)
+      .then((credentials) =>
+        onConnect({
+          project,
+          provider: p,
+          body: {
+            name: String(form.get("name") ?? "").trim(),
+            provider: p.id,
+            auth_method: auth.method,
+            config: valuesOf(form, p.config, "config"),
+            credentials,
+            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
+          },
+        }),
+      )
+      .catch((err: Error) => {
+        setError(err.message);
+        setBusy(false);
+      });
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onBack()}>
       <DialogContent className="sm:max-w-lg">
-        <form className="grid gap-5" onSubmit={submit} aria-label={`Connect ${entry.name}`}>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2.5">
-              <CompanyMark id={entry.id} name={entry.name} size={24} />
-              Connect {entry.name}
-            </DialogTitle>
+        <form
+          className="grid gap-5"
+          onSubmit={submit}
+          // Typing into the form before the OAuth apps answer keeps the sign-in the user is filling in.
+          onChange={() => (touched.current = true)}
+          aria-label={`Connect ${entry.name}`}
+        >
+          <DialogHeader icon={companyIcon(entry.id)}>
+            <DialogTitle>Connect {entry.name}</DialogTitle>
             <DialogDescription>
               {p
-                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith signs in with a secret you already keep in the project.`
+                ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith checks the sign-in before saving. Your token is encrypted before it reaches Locksmith.`
                 : `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`}
             </DialogDescription>
             <DocsLink topic="integrations" />
           </DialogHeader>
           {p && auth && (
             <div className="grid max-h-[60vh] gap-5 overflow-y-auto pr-1">
-              <Field>
-                <FieldLabel>Project</FieldLabel>
-                <Dropdown value={project} onChange={setProject} aria-label="Project">
-                  {projects.map((x) => (
-                    <Option key={x}>{x}</Option>
-                  ))}
-                </Dropdown>
-                <FieldDescription>
-                  The connection belongs to this project and signs in with its secrets.
-                </FieldDescription>
-              </Field>
+              {workspace ? (
+                <FieldDescription>Every project in this workspace can use it, including new ones.</FieldDescription>
+              ) : (
+                <Field>
+                  <FieldLabel>Project</FieldLabel>
+                  <Dropdown value={project} onChange={setProject} aria-label="Project">
+                    {projects.map((x) => (
+                      <Option key={x}>{x}</Option>
+                    ))}
+                  </Dropdown>
+                  <FieldDescription>
+                    Only this project can use it. A workspace owner or admin can open it to every project.
+                  </FieldDescription>
+                </Field>
+              )}
               <Field>
                 <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
                 <Input
@@ -291,16 +421,16 @@ function ConnectDialog({
                   name="name"
                   required
                   maxLength={100}
-                  defaultValue={`${entry.name} for ${project}`}
+                  defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
                   key={project}
                   autoComplete="off"
                 />
               </Field>
-              {p.auth.length > 1 && (
+              {methods.length > 1 && (
                 <Field>
                   <FieldLabel>Sign in with</FieldLabel>
                   <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                    {p.auth.map((a) => (
+                    {methods.map((a) => (
                       <Option key={a.method} value={a.method}>
                         {a.label ?? a.method}
                       </Option>
@@ -308,33 +438,45 @@ function ConnectDialog({
                   </Dropdown>
                 </Field>
               )}
+              {!oauthApp && selfHosted() && p?.auth.some((a) => a.method === "github-app") && (
+                <FieldDescription>
+                  To connect without a token, an owner or admin can create this install's GitHub App in{" "}
+                  <a href="#/settings/github-app">Settings, GitHub App</a>.
+                </FieldDescription>
+              )}
+              {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
               {auth.fields.map((f) =>
-                f.sealed ? (
-                  <Field key={`${project}.${method}.${f.name}`}>
-                    <FieldLabel>{f.label}</FieldLabel>
-                    {own.length === 0 ? (
-                      <FieldError>
-                        Add the {f.label.toLowerCase()} to {project} as a secret first.
-                      </FieldError>
-                    ) : (
-                      <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
-                        {own.map((s) => (
-                          <Option key={s.id} value={s.id}>
-                            {s.env} / {s.name}
-                          </Option>
-                        ))}
-                      </Dropdown>
+                brokered(auth.method) && f.sealed ? (
+                  <div key={`${project}.${method}.${f.name}`} className="grid gap-2">
+                    <OAuthSignIn
+                      f={f}
+                      project={project}
+                      provider={p.id}
+                      name={entry.name}
+                      install={auth.method === "github-app"}
+                    />
+                    {tokenMethod && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto justify-self-start p-0 text-[13px]"
+                        onClick={() => setMethod(tokenMethod.method)}
+                      >
+                        Use a token instead
+                      </Button>
                     )}
-                    <FieldDescription>
-                      {f.help ? `${f.help} ` : ""}The secret that holds it. Syncs never copy it.
-                    </FieldDescription>
-                  </Field>
+                  </div>
+                ) : f.sealed ? (
+                  <TokenField key={`${project}.${method}.${f.name}`} f={f} project={project} />
                 ) : (
                   <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} />
                 ),
               )}
               {p.config.map((f) => (
                 <PlainField key={f.name} f={f} prefix="config" id={id} />
+              ))}
+              {target.map((f) => (
+                <PlainField key={f.name} f={f} prefix="check" id={id} />
               ))}
               {p.docs && (
                 <p className="m-0 text-[13px] text-muted-foreground">
@@ -356,7 +498,7 @@ function ConnectDialog({
             </Button>
             {p && (
               <Button type="submit" disabled={busy || !project}>
-                Connect
+                {busy ? "Checking…" : "Connect"}
               </Button>
             )}
           </DialogFooter>

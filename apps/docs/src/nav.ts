@@ -34,6 +34,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/get-started/concepts/" },
           { route: "/get-started/install-the-cli/" },
           { route: "/get-started/connect-an-agent/" },
+          { route: "/get-started/authorize-an-app/" },
           { route: "/get-started/cloud-and-self-hosted/" },
           { route: "/get-started/locksmith-cloud/" },
         ],
@@ -52,6 +53,8 @@ export const SECTIONS: NavSection[] = [
           { route: "/secrets/add-and-edit-secrets/" },
           { route: "/secrets/run-with-secrets/" },
           { route: "/secrets/share-links/" },
+          { route: "/secrets/point-in-time-recovery/" },
+          { route: "/secrets/dynamic-secrets/" },
         ],
       },
     ],
@@ -103,7 +106,6 @@ export const SECTIONS: NavSection[] = [
           { route: "/self-hosting/reverse-proxy/" },
           { route: "/self-hosting/internal-services/" },
           { route: "/self-hosting/enterprise/" },
-          { route: "/self-hosting/single-sign-on/" },
           { route: "/self-hosting/audit-streaming/" },
           { route: "/self-hosting/kms/" },
           { route: "/self-hosting/certificates/" },
@@ -112,9 +114,27 @@ export const SECTIONS: NavSection[] = [
       {
         title: "Operate",
         items: [
+          { route: "/self-hosting/database-roles/" },
           { route: "/self-hosting/backup/" },
           { route: "/self-hosting/upgrade/" },
+          { route: "/self-hosting/observability/" },
           { route: "/self-hosting/troubleshooting/" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "sign-in",
+    title: "Sign-in",
+    blurb: "Ways to sign in, one account across them, single sign-on (SSO) and two-factor authentication (2FA).",
+    groups: [
+      {
+        title: "Sign-in",
+        items: [
+          { route: "/sign-in/providers/" },
+          { route: "/sign-in/account-linking/" },
+          { route: "/sign-in/single-sign-on/" },
+          { route: "/sign-in/two-factor-authentication/" },
         ],
       },
     ],
@@ -122,13 +142,15 @@ export const SECTIONS: NavSection[] = [
   {
     id: "reference",
     title: "Reference",
-    blurb: "The smith command line, agent integrations, releases and licences.",
+    blurb: "The smith command line, the HTTP API, agent integrations, releases and licences.",
     groups: [
       {
         title: "Reference",
         items: [
           { route: "/reference/cli/" },
+          { route: "/reference/http-api/" },
           { route: "/reference/integrations/" },
+          { route: "/reference/docs-for-agents/" },
           { route: "/reference/releases/" },
           { route: "/reference/licensing/" },
         ],
@@ -138,14 +160,13 @@ export const SECTIONS: NavSection[] = [
   {
     id: "security",
     title: "Security",
-    blurb: "How secrets stay sealed, post-quantum keys, sign-in codes and how to report a problem.",
+    blurb: "How secrets stay sealed, post-quantum keys and how to report a problem.",
     groups: [
       {
         title: "Security",
         items: [
           { route: "/security/security-model/" },
           { route: "/security/post-quantum/" },
-          { route: "/security/sign-in-codes/" },
           { route: "/security/report-a-vulnerability/" },
         ],
       },

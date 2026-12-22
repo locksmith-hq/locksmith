@@ -4,8 +4,8 @@
 //! The rule: you can only give what you can use yourself, and only the workspace's owners and
 //! admins act on the whole workspace.
 //!
-//! * Workspace managers: owners and admins, the owner of a personal workspace, and the dev org
-//!   header (no person). They act on every agent, grant and switch.
+//! * Holders of the workspace permission for it ([`crate::authz::Permission`], `agents.*`): owners and admins, and the dev
+//!   org header (no person). They act on every agent, grant and switch.
 //! * An agent's own people: the person who connected it (a person's agent) and the person who
 //!   registered it (`agents.created_by`). They manage that agent: delete it, reset its enrollment
 //!   secret, block it, end its sessions, revoke its grants.
@@ -19,6 +19,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql;
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
@@ -45,15 +46,11 @@ pub async fn agent_people(
     c: &mut PgConnection,
     agent_id: Uuid,
 ) -> Result<Option<AgentPeople>, ApiError> {
-    let row: Option<(Option<Uuid>, Option<Uuid>)> = sql::query_as(
-        "SELECT coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)), a.created_by \
-         FROM agents a LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE a.id = $1",
-    )
-    .bind(agent_id)
-    .fetch_optional(c)
-    .await?;
+    let row: Option<(Option<Uuid>, Option<Uuid>)> =
+        sql::query_as("SELECT a.owner_user_id, a.created_by FROM agents a WHERE a.id = $1")
+            .bind(agent_id)
+            .fetch_optional(c)
+            .await?;
     Ok(row.map(|(person, registered_by)| AgentPeople {
         person,
         registered_by,
@@ -64,38 +61,71 @@ pub async fn agent_people(
 /// person is no longer a member of its workspace: the same rule as [`person_left`] and the
 /// gateway's `blocked_agents`. List routes leave such agents, their sessions and their clients out,
 /// so a removed member's agents leave other members' lists and the live-session counts. A service
-/// agent (no person) never matches.
+/// agent (no person) never matches. Removing a member now deletes their agents
+/// ([`delete_person_agents`], migration 0096 for older ones); this stays as the guard for any path
+/// that ends a membership without it.
 macro_rules! agent_person_left {
     () => {
-        "EXISTS (SELECT 1 FROM (SELECT coalesce( \
-           (SELECT lp.connected_by FROM agent_profiles lp \
-            WHERE lp.org_id = a.org_id AND lp.agent_id = a.id), \
-           (SELECT lo.created_by FROM agent_oauth_codes lo \
-            WHERE lo.agent_id = a.id ORDER BY lo.created_at LIMIT 1)) AS person) lw \
-         WHERE lw.person IS NOT NULL AND NOT EXISTS ( \
+        "(a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
            SELECT 1 FROM memberships lm \
-           WHERE lm.org_id = a.org_id AND lm.user_id = lw.person))"
+           WHERE lm.org_id = a.org_id AND lm.user_id = a.owner_user_id))"
     };
 }
 pub(crate) use agent_person_left;
 
 /// Whether the agent is a person's agent and that person is no longer a member of the bound
 /// workspace. Their agents end with their membership: no token is minted for them, and the gateway
-/// refuses them. A service agent (no person) never counts.
+/// refuses them. An agent identity (no person) never counts.
 pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, sql::Error> {
     sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents a \
-           LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-           CROSS JOIN LATERAL (SELECT coalesce(p.connected_by, (SELECT o.created_by \
-             FROM agent_oauth_codes o WHERE o.agent_id = a.id \
-             ORDER BY o.created_at LIMIT 1)) AS person) w \
-           WHERE a.id = $1 AND w.person IS NOT NULL AND NOT EXISTS ( \
+           WHERE a.id = $1 AND a.owner_user_id IS NOT NULL AND NOT EXISTS ( \
              SELECT 1 FROM memberships m \
-             WHERE m.org_id = a.org_id AND m.user_id = w.person))",
+             WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id))",
     )
     .bind(agent_id)
     .fetch_one(c)
     .await
+}
+
+/// Delete every agent `person` connected in workspace `org_id`, when their membership there ends
+/// (owner decision 2026-12-14: removing a member deletes their agents). Called right after the
+/// membership row goes: by a removal or a person leaving (`DELETE /v1/orgs/current/members/{id}`)
+/// and by a directory deactivating them (SCIM, in a paid build). Everything that hangs off an
+/// agent (sessions, grants, profile, OAuth codes, tokens' sessions) goes with it by
+/// `ON DELETE CASCADE`, and the delete triggers keep a copy of each row in `deleted_rows` until
+/// the purge. Each agent gets an `agent.deleted` event that names the member. Agent identities the
+/// person registered belong to the workspace and stay. Returns how many agents were deleted.
+pub async fn delete_person_agents(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+    actor: ls_audit::Actor,
+) -> Result<usize, ApiError> {
+    let agents: Vec<(Uuid, i64)> = sql::query_as(
+        "SELECT a.id, (SELECT count(*) FROM agent_grants g WHERE g.agent_id = a.id) \
+           FROM agents a \
+          WHERE a.org_id = $1 AND a.owner_user_id = $2 \
+          ORDER BY a.created_at, a.id",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_all(&mut *c)
+    .await?;
+    if agents.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<Uuid> = agents.iter().map(|(id, _)| *id).collect();
+    sql::query("DELETE FROM agents WHERE org_id = $1 AND id = ANY($2)")
+        .bind(org_id)
+        .bind(&ids)
+        .execute(&mut *c)
+        .await?;
+    for (agent_id, grants) in &agents {
+        let event = crate::audit::member_agent_deleted(actor, *agent_id, *grants, person);
+        crate::audit::append(c, org_id, &event).await?;
+    }
+    Ok(agents.len())
 }
 
 /// When the person's agents are blocked in the bound workspace (`memberships.agents_blocked_until`):
@@ -122,27 +152,28 @@ pub fn owns(org: &OrgBinding, people: &AgentPeople) -> bool {
     org.user.is_some_and(|me| people.includes(me))
 }
 
-/// `404` for an unknown agent, `403` unless the caller manages the workspace or the agent is
-/// theirs. Returns the agent's people.
+/// `404` for an unknown agent, `403` unless the agent is the caller's or they hold `everyone`, the permission to do
+/// this to any agent. Returns the agent's people.
 pub async fn require_own_agent(
     c: &mut PgConnection,
     org: &OrgBinding,
     agent_id: Uuid,
+    everyone: Permission,
 ) -> Result<AgentPeople, ApiError> {
     let people = agent_people(c, agent_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    if org.manages_workspace() || owns(org, &people) {
+    if org.has(everyone) || owns(org, &people) {
         Ok(people)
     } else {
         Err(ApiError::forbidden())
     }
 }
 
-/// `403` unless the caller manages the workspace: only owners and admins enroll a service agent
+/// `403` unless the caller manages the workspace: only owners and admins enroll an agent identity
 /// (the Roles page: "Enroll and remove agents", members no).
 pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
-    if org.manages_workspace() {
+    if org.has(Permission::AgentsManage) {
         Ok(())
     } else {
         Err(not_an_enroller())
@@ -152,13 +183,13 @@ pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
 fn not_an_enroller() -> ApiError {
     ApiError::new(
         crate::problem::Kind::Forbidden,
-        "Only workspace owners and admins enroll and remove service agents.",
+        "Only workspace owners and admins enroll and remove agent identities.",
     )
 }
 
 /// `404` for an unknown agent, `403` unless the caller manages the workspace or the agent is the
 /// one the caller connected from their own client. Removing an agent and resetting its enrollment
-/// secret are enrolling: a member who registered a service agent before this rule does not keep
+/// secret are enrolling: a member who registered an agent identity before this rule does not keep
 /// them. Returns the agent's people.
 pub async fn require_agent_remover(
     c: &mut PgConnection,
@@ -169,18 +200,93 @@ pub async fn require_agent_remover(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let own_client = people.person.is_some() && people.person == org.user;
-    if org.manages_workspace() || own_client {
+    if manages_agent(org, &people) || own_client {
         Ok(people)
     } else {
         Err(not_an_enroller())
     }
 }
 
+/// Whether the caller manages this agent by permission: `agents.manage` covers agent identities, and an agent another
+/// user connected takes `agents.others`.
+pub fn manages_agent(org: &OrgBinding, people: &AgentPeople) -> bool {
+    org.has(Permission::AgentsManage)
+        && (people.person.is_none() || org.has(Permission::AgentsOthers))
+}
+
+/// `Ok` when the caller may set limits on the agent (or on one of its grants) that carry `by_admin`, and whether the
+/// new ones are marked as an owner's or admin's. Limits marked so are only theirs to change; the ones a member with
+/// `agents.manage` sets are not marked.
+pub fn may_limit(org: &OrgBinding, people: &AgentPeople, by_admin: bool) -> Result<bool, ApiError> {
+    let admin = org.has(Permission::AgentsOthers);
+    if !(admin || manages_agent(org, people) || owns(org, people)) {
+        return Err(ApiError::forbidden());
+    }
+    if by_admin && !admin {
+        return Err(ApiError::owner_or_admin_only());
+    }
+    Ok(admin)
+}
+
+/// `Ok` when the caller may get a new way to sign in as this agent identity (a new enrollment secret, a workload that
+/// is trusted as it). Whoever holds that may do all the agent may, so without `agents.others` every grant it has must
+/// be one the caller could give, and it must have no MCP rule of its own that allows a tool.
+pub async fn require_may_sign_in_as(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    access: &Access,
+    agent_id: Uuid,
+) -> Result<(), ApiError> {
+    if org.has(Permission::AgentsOthers) {
+        return Ok(());
+    }
+    let more = || {
+        ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "This agent can use more than you can give. Ask a workspace owner or admin.",
+        )
+    };
+    let allowed: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM mcp_access_rules WHERE agent_id = $1 AND effect <> 'deny' \
+         AND (expires_at IS NULL OR expires_at > now()))",
+    )
+    .bind(agent_id)
+    .fetch_one(&mut *c)
+    .await?;
+    if allowed {
+        return Err(more());
+    }
+    let grants: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sql::query_as(
+        "SELECT DISTINCT project_id, environment_id, secret_id FROM agent_grants \
+         WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(agent_id)
+    .fetch_all(&mut *c)
+    .await?;
+    let reach = access.reach(c).await?;
+    let caller = access.caller();
+    for (project, environment, secret) in grants {
+        let could = match secret {
+            Some(s) => crate::api::agents::check_give_secret(c, &reach, &caller, s).await,
+            None => {
+                crate::api::grant_batch::check_give_scope(c, &reach, &caller, project, environment)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        if let Err(e) = could {
+            // A refusal names nothing about a secret the caller may not see; a failure stays a failure.
+            return Err(if e.is_refusal() { more() } else { e });
+        }
+    }
+    Ok(())
+}
+
 /// A grant may go to this agent: a workspace manager gives to any agent; anyone else to their
-/// own agent or to a service agent (one no person connected). A person's agent never gets
+/// own agent or to an agent identity (one no person connected). A person's agent never gets
 /// another person's access.
 pub fn may_grant_to(org: &OrgBinding, people: &AgentPeople) -> Result<(), ApiError> {
-    if org.manages_workspace() || owns(org, people) || people.person.is_none() {
+    if org.has(Permission::AgentsGrant) || owns(org, people) || people.person.is_none() {
         Ok(())
     } else {
         Err(ApiError::forbidden())
@@ -222,14 +328,15 @@ pub async fn could_give(
     Ok(Some(true))
 }
 
-/// The projects whose grants and events the caller sees: `None` for all of them (a workspace
-/// manager, or a role on every project).
+/// The projects whose grants and events the caller sees: `None` for all of them (a holder of
+/// `everything`, or a role on every project).
 pub async fn visible_projects(
     c: &mut PgConnection,
     org: &OrgBinding,
     access: &Access,
+    everything: Permission,
 ) -> Result<Option<Vec<Uuid>>, ApiError> {
-    if org.manages_workspace() {
+    if org.has(everything) {
         return Ok(None);
     }
     Ok(access.scope(c).await?.visible())
@@ -238,10 +345,7 @@ pub async fn visible_projects(
 /// The agents that are the caller's own, as ledger actors and targets (`agent:<id>`).
 pub async fn own_agent_refs(c: &mut PgConnection, user: Uuid) -> Result<Vec<String>, ApiError> {
     let ids: Vec<Uuid> = sql::query_scalar(
-        "SELECT a.id FROM agents a \
-         LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE a.created_by = $1 OR p.connected_by = $1 \
-            OR EXISTS (SELECT 1 FROM agent_oauth_codes o WHERE o.agent_id = a.id AND o.created_by = $1)",
+        "SELECT a.id FROM agents a WHERE a.created_by = $1 OR a.owner_user_id = $1",
     )
     .bind(user)
     .fetch_all(c)
@@ -263,28 +367,13 @@ mod tests {
             role,
             member: None,
             user: user.then(Uuid::now_v7),
+            dev: false,
+            held: crate::authz::roles::Held::NONE,
         }
     }
 
     #[test]
-    fn owners_admins_personal_owners_and_the_dev_header_manage_the_workspace() {
-        assert!(org(false, None).manages_workspace());
-        assert!(org(true, None).manages_workspace());
-        assert!(org(true, Some(OrgRole::Owner)).manages_workspace());
-        assert!(org(true, Some(OrgRole::Admin)).manages_workspace());
-        assert!(!org(true, Some(OrgRole::Member)).manages_workspace());
-        assert!(org(true, Some(OrgRole::Member)).require_manager().is_err());
-        assert!(org(true, None).require_manager().is_ok());
-        // Owner-or-admin is narrower: a personal workspace's person is not one.
-        assert!(org(false, None).is_owner_or_admin());
-        assert!(org(true, Some(OrgRole::Admin)).is_owner_or_admin());
-        assert!(!org(true, None).is_owner_or_admin());
-        assert!(!org(true, Some(OrgRole::Member)).is_owner_or_admin());
-        assert!(org(true, None).require_owner_or_admin().is_err());
-    }
-
-    #[test]
-    fn a_member_grants_to_their_own_agent_or_a_service_agent_only() {
+    fn a_member_grants_to_their_own_agent_or_a_agent_identity_only() {
         let member = org(true, Some(OrgRole::Member));
         let me = member.user.unwrap();
         let someone = Uuid::now_v7();

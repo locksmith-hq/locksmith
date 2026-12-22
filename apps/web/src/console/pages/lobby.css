@@ -1,5 +1,41 @@
 /* Secret Management lobby pages. Class names start with lb- so nothing leaks. */
-.lb-row { align-items: start; }
-.lb-row .meta { flex-wrap: wrap; justify-content: flex-end; }
-.lb-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--destructive-text) !important; font-weight: 500; }
-@media (max-width: 860px) { .lb-row .meta { justify-content: flex-start; } }
+/* Needs attention at the left, the evidence for it at the right; one column below 1100px. */
+.lb-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.lb-side { display: grid; gap: 16px; }
+.lb-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.lb-card-head .lb-legend { margin-left: auto; }
+.lb-card-h { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.lb-card-sub { margin: 2px 0 12px; }
+.lb-chart { height: 200px; aspect-ratio: auto; }
+.lb-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted-foreground); font-size: 12px; }
+.lb-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.lb-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--chart-1); }
+.lb-legend i[data-k="open"] { background: var(--warning); }
+
+/* One item a row: what it is and why, the fix at the right. */
+.lb-need { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
+.lb-need li {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 12px;
+  padding: 12px 0; border-top: 1px solid var(--border); font-size: 13px;
+}
+.lb-need li:first-child { border-top: 0; }
+.lb-need p { margin: 2px 0 0; color: var(--muted-foreground); }
+.lb-name { color: var(--foreground); text-decoration: none; overflow-wrap: anywhere; }
+.lb-name:hover { text-decoration: underline; }
+.lb-mark {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px;
+  background: var(--muted); color: var(--muted-foreground);
+}
+.lb-mark svg { width: 14px; height: 14px; }
+.lb-fix { display: flex; justify-content: flex-end; }
+.lb-fix:empty { display: none; }
+.lb-more { margin-top: 4px; padding-inline: 0; }
+
+@media (max-width: 1100px) {
+  .lb-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* On a phone the fix goes under the text, so a long secret name keeps the full width. */
+@media (max-width: 600px) {
+  .lb-need li { grid-template-columns: 28px minmax(0, 1fr); }
+  .lb-need .lb-fix { grid-column: 2; justify-content: flex-start; }
+}

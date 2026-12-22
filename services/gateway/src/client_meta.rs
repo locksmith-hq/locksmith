@@ -46,41 +46,8 @@ pub async fn scope<F: std::future::Future>(meta: ClientMeta, f: F) -> F::Output 
     CURRENT.scope(meta, f).await
 }
 
-/// Whether a request from `peer` came through a proxy we run (and so its `X-Forwarded-For` holds
-/// the caller).
-fn behind_proxy(peer: IpAddr) -> bool {
-    match peer {
-        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
-        IpAddr::V6(a) => {
-            a.is_loopback()
-                || a.is_unique_local()
-                || a.is_unicast_link_local()
-                || a.to_ipv4_mapped()
-                    .is_some_and(|m| behind_proxy(IpAddr::V4(m)))
-        }
-    }
-}
-
-/// The right-most `X-Forwarded-For` address, across every such header.
-fn last_forwarded(headers: &HeaderMap) -> Option<IpAddr> {
-    headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .filter_map(|s| s.trim().parse::<IpAddr>().ok())
-        .next_back()
-}
-
-/// The caller's address: see the module docs.
-pub fn client_ip(peer: Option<IpAddr>, headers: &HeaderMap) -> Option<IpAddr> {
-    match peer {
-        Some(p) if !behind_proxy(p) => Some(p),
-        Some(p) => last_forwarded(headers).or(Some(p)),
-        // No socket address (a test router, or a runtime that gives none): the proxy's header.
-        None => last_forwarded(headers),
-    }
-}
+/// The caller's address: see the module docs. Shared with the rate limits.
+pub use ls_service::rate_limit::client_ip;
 
 /// The `User-Agent`, printable characters only, capped at [`USER_AGENT_MAX`].
 pub fn user_agent(headers: &HeaderMap) -> Option<String> {

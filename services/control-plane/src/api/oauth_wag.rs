@@ -286,12 +286,45 @@ async fn run(
     }
     let agent_id = platform_agent(state, org_id, reg, &issuer, &claims).await?;
     span.record("agent.id", tracing::field::display(agent_id));
+    // Past the agent's absolute end no token is minted (agent data model v2).
+    // ... and while its `platform` credential is live (agent data model v2).
+    let (expired, revoked): (bool, bool) = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                sql::query_as(
+                    "SELECT coalesce(a.expires_at <= now(), false), \
+                       NOT EXISTS (SELECT 1 FROM agent_credentials cr WHERE cr.agent_id = a.id \
+                         AND cr.kind = 'platform' AND cr.revoked_at IS NULL \
+                         AND coalesce(cr.expires_at > now(), true)) \
+                     FROM agents a WHERE a.id = $1",
+                )
+                .bind(agent_id)
+                .fetch_optional(c)
+                .await
+            })
+        })
+        .await?
+        .unwrap_or((false, true));
+    if expired {
+        denied(state, org_id, reg, &issuer, "agent_expired", &pairs).await;
+        return Err(grant("agent_expired", "this agent has ended; register a new one").into());
+    }
+    if revoked {
+        denied(state, org_id, reg, &issuer, "credential_revoked", &pairs).await;
+        return Err(grant(
+            "credential_revoked",
+            "this platform agent's sign-in was revoked",
+        )
+        .into());
+    }
     let minted = signer
         .mint(agent_id, org_id, OffsetDateTime::now_utc())
         .map_err(|_| ApiError::bare(Kind::Internal))?;
     // The token is only returned once the sign-in is on the ledger (fail closed).
     let event = audit::workload_identity_exchanged(reg.id, agent_id, &issuer, &pairs);
     let policy_id = reg.id;
+    let (jti, token_expires_at) = (minted.jti, minted.expires_at);
     state
         .db()
         .with_org(org_id, move |c| {
@@ -302,6 +335,25 @@ async fn run(
                 )
                 .bind(policy_id)
                 .execute(&mut *c)
+                .await?;
+                // Every platform proof is a connection of its own: a new session on the
+                // platform credential.
+                let credential: Option<Uuid> = sql::query_scalar(
+                    "SELECT id FROM agent_credentials WHERE agent_id = $1 AND kind = 'platform' \
+                       AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                super::agent_sessions::open_for_token(
+                    &mut *c,
+                    org_id,
+                    agent_id,
+                    credential,
+                    false,
+                    jti,
+                    token_expires_at,
+                )
                 .await?;
                 audit::append(c, org_id, &event).await?;
                 Ok::<_, ApiError>(())
@@ -422,7 +474,6 @@ async fn platform_agent(
     let platform_workspace = display_claim(claims, "workspace", 256);
     let nickname = display_claim(claims, "nickname", 64);
     let new_id = Uuid::now_v7();
-    let (_, enrollment_hash) = super::agents::new_enrollment(org_id, new_id).await?;
     let (registration, issuer) = (reg.id, issuer.to_owned());
     state
         .db()
@@ -486,23 +537,23 @@ async fn platform_agent(
                     .and_then(|u| u.host_str().map(str::to_owned))
                     .unwrap_or_default();
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, kind) \
+                     VALUES ($1, $2, $3, $4, 'platform')",
                 )
                 .bind(new_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Signs in with grants from {host}"))
-                .bind(enrollment_hash)
                 .execute(&mut *c)
                 .await?;
                 let actor = Actor::Service(ls_audit::Code::new("control_plane"));
                 audit::append(c, org_id, &audit::agent_created(actor, new_id)).await?;
                 // It starts with the access set on the platform it signed in through.
                 let scopes: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
-                    "INSERT INTO agent_scope_grants \
-                     (org_id, agent_id, project_id, environment_id, reason) \
-                     SELECT org_id, $2, project_id, environment_id, $3 FROM platform_access \
+                    "INSERT INTO agent_grants \
+                     (public_id, org_id, agent_id, project_id, environment_id, mode, reason) \
+                     SELECT new_public_id('sgr'), org_id, $2, project_id, environment_id, 'relay', $3 \
+                     FROM platform_access \
                      WHERE workload_identity_id = $1 ORDER BY created_at, id \
                      ON CONFLICT DO NOTHING \
                      RETURNING id, project_id, environment_id",

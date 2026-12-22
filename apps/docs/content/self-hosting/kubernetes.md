@@ -1,14 +1,15 @@
 ---
 description: Run Locksmith on Kubernetes with the Helm chart each release publishes.
 nav: Kubernetes (Helm)
+runs: [self-hosted]
 ---
 
 # Kubernetes (Helm)
 
 Each release publishes a Helm chart next to its images, at `oci://ghcr.io/locksmith-hq/charts/locksmith`. The chart's
 version is the release's version, and it runs the images of that release. It runs the same services as the compose
-bundle: the server and its gateway in one pod sharing the `data` volume, sign-in (Keycloak), and Postgres unless you
-bring your own.
+bundle: the server, its gateway and Valkey in one pod sharing the `data` volume, sign-in (Keycloak), and Postgres unless
+you bring your own.
 
 ## Install
 
@@ -40,7 +41,7 @@ The ones most installs change:
 |---|---|
 | `urls.console`, `urls.auth`, `urls.gateway` | The addresses people and agents use. Use `https://` addresses on anything but `localhost`. |
 | `ingress.*` | One host each for the console, sign-in and the gateway, and their TLS Secret. |
-| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres. |
+| `postgresql.bundled`, `postgresql.external.*` | `false` and a host to use your own Postgres (18 or later; `sslMode: require` for TLS). Its user needs the rights in [Database roles](database-roles.md#your-own-postgres). |
 | `smtp.*` | Email for invites and two-factor authentication (2FA) codes. |
 | `gateway.internalHosts` | Internal services agents may use (see [Internal services](internal-services.md)). |
 | `updateCheck` | `false` turns off the update check (see [Upgrade](upgrade.md)). |

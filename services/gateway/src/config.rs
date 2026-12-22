@@ -71,8 +71,7 @@ pub const ENV_CONTROL_PLANE_SIGV4: &str = "LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4
 /// Whose requests the gateway serves: `fixed` (default; one org and its bindings from
 /// [`ENV_BINDINGS`] or [`ENV_BINDINGS_TOML`], tokens of any other org refused: self-hosted and
 /// on-premise) or `token` (the cloud: every org, each request in the org of its verified agent
-/// token, that org's bindings read from the control plane; no bindings setting and no Postgres
-/// listener). Owner decision GW-1, change g1-multi-tenant-gateway.
+/// token, that org's bindings read from the control plane; no bindings setting). Owner decision GW-1, change g1-multi-tenant-gateway.
 pub const ENV_ORG_MODE: &str = "LOCKSMITH_GATEWAY_ORG_MODE";
 /// Self-hosted key store (decision SH-1): the local key-encryption key (32 bytes, standard base64) that unwraps data
 /// keys when neither OpenBao nor AWS KMS is set. The same variable the API and the core read. Secret value.
@@ -80,9 +79,23 @@ pub const ENV_LOCAL_KEK: &str = "LOCKSMITH_LOCAL_KEK";
 /// The API's install mode (`ls_control_plane::install`): `single` for a self-hosted install with
 /// one workspace. The gateway reads it only to accept [`ENV_INTERNAL_HOSTS`] in [`OrgMode::Token`].
 pub const ENV_INSTALL: &str = "LOCKSMITH_INSTALL";
+/// The console's address (`https://console.example`). Set, Smith MCP sends an agent's user links of its own: to the
+/// request of a call that waits for an approval, and to a server's settings when its credential is missing. Unset, no
+/// such link is sent. Optional.
+pub const ENV_CONSOLE_URL: &str = "LOCKSMITH_GATEWAY_CONSOLE_URL";
+/// Key material (32 bytes or more, base64) the state of a Smith MCP call between rounds is sealed with; every
+/// instance of one deployment must have the same. Unset, the key is derived from [`ENV_LOCAL_KEK`] on a self-hosted
+/// install, else from the service token. Optional.
+pub const ENV_MCP_STATE_KEY: &str = "LOCKSMITH_GATEWAY_MCP_STATE_KEY";
 /// Comma- or space-separated hosts and networks a self-hosted gateway may reach although they
 /// are not public ([`crate::internal_hosts`]). Empty by default: nothing internal is reachable.
 pub const ENV_INTERNAL_HOSTS: &str = "LOCKSMITH_GATEWAY_INTERNAL_HOSTS";
+/// Requests a minute from one address without a credential, or with a refused one (`0` disables).
+pub const ENV_RATE_LIMIT_PER_IP: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP";
+/// Requests a minute with one agent credential (`0` disables).
+pub const ENV_RATE_LIMIT_PER_TOKEN: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN";
+/// Requests a minute from one address to the OAuth routes (`0` disables).
+pub const ENV_RATE_LIMIT_SIGN_IN: &str = "LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN";
 
 /// Shortest accepted bearer token, in bytes. Shorter values are rejected, not accepted as a
 /// guessable credential.
@@ -118,6 +131,10 @@ pub enum ConfigError {
     InternalHost(crate::internal_hosts::BadEntry),
     /// [`ENV_INTERNAL_HOSTS`] is set on the hosted (multi-workspace) gateway.
     InternalHostsNotSingle,
+    /// An OAuth app's client id or secret is set without the other: names the missing variable.
+    OAuthAppHalf(String),
+    /// The GitHub App file ([`crate::github_app_setup::ENV_FILE`]) is there but cannot be read: names it.
+    GithubAppFile(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -143,6 +160,15 @@ impl fmt::Display for ConfigError {
             Self::InternalHost(bad) => write!(
                 f,
                 "{ENV_INTERNAL_HOSTS} (LOCKSMITH_INTERNAL_HOSTS in the compose .env): {bad}"
+            ),
+            Self::OAuthAppHalf(var) => write!(
+                f,
+                "environment variable {var} is not set or not valid, but the rest of that app's settings are"
+            ),
+            Self::GithubAppFile(path) => write!(
+                f,
+                "the GitHub App file {path} cannot be read or its key does not parse; fix it, or move it away and \
+                 create the app again"
             ),
             Self::InternalHostsNotSingle => write!(
                 f,
@@ -187,6 +213,36 @@ pub struct Config {
     pub control_plane_sigv4: Option<String>,
     /// [`ENV_INTERNAL_HOSTS`]: what a self-hosted install may reach besides public addresses.
     pub internal_hosts: crate::internal_hosts::InternalHosts,
+    /// Per-caller rate limits ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
+    pub rate_limits: ls_service::rate_limit::RateLimits,
+    /// The store short-lived credentials share across instances
+    /// ([`crate::short_lived_redis::ENV_URL`]); `None`: this process's memory.
+    pub short_lived_store: Option<crate::short_lived_redis::StoreSettings>,
+    /// [`ENV_CONSOLE_URL`].
+    pub console_url: Option<Url>,
+    /// [`ENV_MCP_STATE_KEY`], decoded.
+    pub mcp_state_key: Option<SecretBytes>,
+    /// [`ENV_PUBLIC_URL`]: where browsers reach this gateway (the OAuth broker's redirect URI is under it).
+    pub public_url: Option<Url>,
+    /// The install's OAuth apps for connections (`LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`).
+    pub oauth_apps: crate::oauth_broker::Apps,
+    /// Making the install's own GitHub App ([`crate::github_app_setup::ENV_FILE`]).
+    pub github_setup: crate::github_app_setup::Setup,
+}
+
+/// Bytes that are a secret: never printed.
+pub struct SecretBytes(zeroize::Zeroizing<Vec<u8>>);
+
+impl SecretBytes {
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretBytes(..)")
+    }
 }
 
 /// [`ENV_ORG_MODE`].
@@ -451,6 +507,43 @@ pub struct McpUpstream {
     /// Per-tool decisions (config-file upstreams); keys are exact, case-sensitive tool names.
     #[serde(default)]
     pub tools: BTreeMap<String, ToolDecision>,
+    /// What the server may ask the agent's user (elicitation) and which skills it may serve.
+    #[serde(default)]
+    pub user_input: McpUserInput,
+}
+
+/// An upstream's user input settings (design smith-mcp-elicitation-and-skills, ES-2): forms on, links off with an
+/// empty domain allowlist, dynamic skills off.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpUserInput {
+    /// The server may ask the user to fill in a form.
+    #[serde(default = "yes")]
+    pub forms: bool,
+    /// The server may send the user to a web page.
+    #[serde(default)]
+    pub links: bool,
+    /// Hosts a link may point to (exact host, or `*.example.com` for its subdomains). Empty: none.
+    #[serde(default)]
+    pub link_domains: Vec<String>,
+    /// Skills whose files are `dynamic` (no digests to check) are served.
+    #[serde(default)]
+    pub dynamic_skills: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for McpUserInput {
+    fn default() -> Self {
+        Self {
+            forms: true,
+            links: false,
+            link_domains: Vec::new(),
+            dynamic_skills: false,
+        }
+    }
 }
 
 /// The credential an upstream sends: which secret, and how it is rendered.
@@ -551,6 +644,15 @@ impl McpUpstream {
         // An org's server is decided by its rules alone.
         if self.server_id.is_some() && !self.tools.is_empty() {
             return Err("tools");
+        }
+        if self.user_input.link_domains.len() > 50
+            || !self
+                .user_input
+                .link_domains
+                .iter()
+                .all(|d| crate::mcp_upstream::elicit::valid_domain_pattern(d))
+        {
+            return Err("user_input");
         }
         Ok(())
     }
@@ -884,10 +986,6 @@ impl Config {
 
         let pg_listen = match get(ENV_PG_LISTEN).filter(|v| !v.trim().is_empty()) {
             None => None,
-            // Postgres bindings are per org; the shared gateway has none to listen for.
-            Some(_) if org_mode == OrgMode::Token => {
-                return Err(ConfigError::Invalid(ENV_PG_LISTEN));
-            }
             Some(v) => Some(PgListenConfig {
                 addr: v.parse().map_err(|_| ConfigError::Invalid(ENV_PG_LISTEN))?,
                 cert_path: required(ENV_PG_TLS_CERT)?,
@@ -960,6 +1058,15 @@ impl Config {
 
         // Internal hosts are for a self-hosted install only: a fixed-org gateway, or the shared
         // gateway of a single-workspace install. The hosted service refuses to start with them.
+        let rate_limits = ls_service::rate_limit::RateLimits::from_lookup(
+            &get,
+            [
+                ENV_RATE_LIMIT_PER_IP,
+                ENV_RATE_LIMIT_PER_TOKEN,
+                ENV_RATE_LIMIT_SIGN_IN,
+            ],
+        )
+        .map_err(ConfigError::Invalid)?;
         let internal_hosts = match get(ENV_INTERNAL_HOSTS).filter(|v| !v.trim().is_empty()) {
             None => crate::internal_hosts::InternalHosts::default(),
             Some(v) => {
@@ -973,7 +1080,77 @@ impl Config {
             }
         };
 
+        let short_lived_store = crate::short_lived_redis::StoreSettings::from_lookup(&get)
+            .map_err(|e| match e {
+                crate::short_lived_redis::SettingsError::Missing(v) => ConfigError::Missing(v),
+                crate::short_lived_redis::SettingsError::Invalid(v) => ConfigError::Invalid(v),
+            })?;
+
+        let console_url = match nonempty(ENV_CONSOLE_URL) {
+            None => None,
+            Some(v) => {
+                let url = Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_CONSOLE_URL))?;
+                let ok = matches!(url.scheme(), "https" | "http")
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none();
+                if !ok {
+                    return Err(ConfigError::Invalid(ENV_CONSOLE_URL));
+                }
+                Some(url)
+            }
+        };
+        let mcp_state_key = match nonempty(ENV_MCP_STATE_KEY) {
+            None => None,
+            Some(v) => {
+                use base64::Engine as _;
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(v.as_bytes())
+                    .map_err(|_| ConfigError::Invalid(ENV_MCP_STATE_KEY))?;
+                if raw.len() < 32 {
+                    return Err(ConfigError::Invalid(ENV_MCP_STATE_KEY));
+                }
+                Some(SecretBytes(zeroize::Zeroizing::new(raw)))
+            }
+        };
+
+        let public_url = match nonempty(ENV_PUBLIC_URL) {
+            None => None,
+            Some(v) => Some(Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_PUBLIC_URL))?),
+        };
+        let oauth_apps =
+            crate::oauth_broker::Apps::from_lookup(&get).map_err(ConfigError::OAuthAppHalf)?;
+        // With no app in the environment, the one the manifest flow saved.
+        let github_setup = crate::github_app_setup::Setup::new(
+            // Only a self-hosted install makes its own app; the hosted gateway never reads or writes one.
+            nonempty(crate::github_app_setup::ENV_FILE)
+                .filter(|_| {
+                    get(ENV_INSTALL).is_some_and(|m| m.trim().eq_ignore_ascii_case("single"))
+                })
+                .map(std::path::PathBuf::from),
+            oauth_apps.github().is_some(),
+        );
+        github_setup
+            .load(&oauth_apps)
+            .map_err(ConfigError::GithubAppFile)?;
+        // An OAuth app needs a redirect URI on this gateway.
+        if !oauth_apps.is_empty() && public_url.is_none() {
+            return Err(ConfigError::Missing(ENV_PUBLIC_URL));
+        }
+        // ...and the console's origin: a sign-in goes on to the provider only with the binding the console hands the
+        // popup from that origin.
+        if !oauth_apps.is_empty() && console_url.is_none() {
+            return Err(ConfigError::Missing(ENV_CONSOLE_URL));
+        }
+
         Ok(Self {
+            public_url,
+            oauth_apps,
+            github_setup,
+            console_url,
+            mcp_state_key,
             bind,
             otlp_endpoint,
             control_plane_url,
@@ -989,6 +1166,8 @@ impl Config {
             upkeep,
             control_plane_sigv4,
             internal_hosts,
+            rate_limits,
+            short_lived_store,
         })
     }
 }
@@ -1148,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn org_mode_token_takes_no_bindings_and_no_pg_listener() {
+    fn org_mode_token_takes_no_bindings() {
         let toml = bindings_toml("");
         let mut e = env();
         e.insert(ENV_ORG_MODE, "token".to_owned());
@@ -1166,11 +1345,15 @@ mod tests {
             Some(ConfigError::Invalid(ENV_BINDINGS_TOML))
         );
         e.remove(ENV_BINDINGS_TOML);
+        // The Postgres listener takes the org from each connection's agent token.
         e.insert(ENV_PG_LISTEN, "127.0.0.1:5433".to_owned());
         assert_eq!(
             load(&e, &toml).err(),
-            Some(ConfigError::Invalid(ENV_PG_LISTEN))
+            Some(ConfigError::Missing(ENV_PG_TLS_CERT))
         );
+        e.insert(ENV_PG_TLS_CERT, "/etc/pg.crt".to_owned());
+        e.insert(ENV_PG_TLS_KEY, "/etc/pg.key".to_owned());
+        assert!(load(&e, &toml).unwrap().pg_listen.is_some());
         let mut e = env();
         e.insert(ENV_ORG_MODE, "shared".to_owned());
         assert_eq!(

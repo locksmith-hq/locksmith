@@ -24,6 +24,8 @@ export interface Action {
   upstream?: string;
   decision?: string;
   reason?: string;
+  /** On an answered question: `accept`, `decline` or `cancel`. */
+  action?: string;
   region?: string;
   durationSecs?: number;
   durationMs?: number;
@@ -82,6 +84,7 @@ export function toAction(e: AuditEvent): Action {
   set("upstream", str(attrs, "upstream"));
   set("decision", str(attrs, "decision"));
   set("reason", str(attrs, "reason"));
+  set("action", str(attrs, "action"));
   set("region", str(attrs, "region"));
   set("durationSecs", num(attrs, "duration_secs"));
   set("durationMs", num(attrs, "duration_ms"));
@@ -163,6 +166,14 @@ export function titleOf(a: Action): string {
     case "mcp.upstream_call":
     case "mcp.upstream_outcome":
       return `${a.upstream ?? "Upstream"} MCP tool ${a.tool ?? "unknown"}`;
+    case "mcp.input_required":
+      return `${a.upstream ?? "Upstream"} MCP tool ${a.tool ?? "unknown"} asked the user`;
+    case "mcp.input_answered":
+      return `User answered ${a.upstream ?? "upstream"} MCP tool ${a.tool ?? "unknown"}`;
+    case "mcp.skill_load":
+      return `${a.upstream ?? "Upstream"} MCP skill ${(a.tool ?? "unknown").replace(/^skill\./, "")}`;
+    case "mcp.skill_file_read":
+      return `${a.upstream ?? "Upstream"} MCP skill ${(a.tool ?? "unknown").replace(/^skill\./, "")} file`;
     case "credential.issued":
       return "Short-lived credential issued";
     case "agent.refused":
@@ -182,6 +193,15 @@ export function resultOf(a: Action): string {
     if (a.decision === "hold") return "Held, not run: the tool changed since its review, or a rule asks for approval";
     return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
   }
+  if ((a.kind === "mcp.skill_load" || a.kind === "mcp.skill_file_read") && a.outcome !== "ok") {
+    const why = a.reason ? `: ${clause(callReason(a.reason))}` : "";
+    return a.outcome === "error" ? `Failed${why}` : `Refused${why}`;
+  }
+  if ((a.kind === "mcp.input_required" || a.kind === "mcp.input_answered") && a.outcome === "denied")
+    return a.reason ? `Refused: ${clause(callReason(a.reason))}` : "Refused";
+  if (a.kind === "mcp.input_required" && a.outcome === "ok") return "Question passed to the user";
+  if (a.kind === "mcp.input_answered" && a.outcome === "ok")
+    return a.action === "accept" ? "Answered" : a.action === "decline" ? "Declined" : "Cancelled";
   if (a.kind === "mcp.upstream_outcome" && a.outcome === "error")
     return a.reason ? `Failed: ${clause(callReason(a.reason))}` : "Failed";
   if (a.kind === "relay.attempt" || a.kind === "mcp.upstream_call") {
@@ -219,4 +239,69 @@ export function extraOf(a: Action): string[] {
   // An MCP upstream call's decision is already in its result.
   if (a.decision && a.decision !== "allow" && !a.kind.startsWith("mcp.upstream_")) out.push(`policy: ${a.decision}`);
   return out;
+}
+
+/** Where a sample secret is sent, by its name: the host a relay call reaches, or a Git or Postgres use. */
+const SAMPLE_USE: Record<string, { kind: string; host?: string; methods?: string[] }> = {
+  STRIPE_SECRET_KEY: { kind: "relay.outcome", host: "api.stripe.com", methods: ["GET", "POST", "GET"] },
+  OPENAI_API_KEY: { kind: "relay.outcome", host: "api.openai.com", methods: ["POST"] },
+  GITHUB_DEPLOY_TOKEN: { kind: "git.fetch", host: "github.com" },
+  DATABASE_URL: { kind: "db.session.opened" },
+};
+
+/**
+ * What a sample session did, made up from the session itself (its secrets, its use, its first and last call), so the
+ * session page shows its timeline without a workspace. Newest first, as the ledger answers. Labelled as sample data
+ * by the page.
+ */
+export function sampleActions(
+  s: {
+    id: string;
+    secrets: string[];
+    started: number;
+    lastSeen?: number;
+    expires: number;
+    calls?: number;
+    kind?: string;
+  },
+  secretRef: (name: string) => string | undefined,
+): Action[] {
+  const end = s.lastSeen ?? Math.min(s.expires, s.started + 600);
+  const count = Math.max(2, Math.min(s.calls ?? 6, 10));
+  const step = Math.max(1, Math.floor((end - s.started) / (count - 1)));
+  const out: Action[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = end - i * step;
+    const seq = 9000 - i;
+    const base = { id: `${s.id}_${i}`, seq, at, digest: `sample-${s.id}-${i}`, attrs: {} };
+    if (s.kind === "mcp" && i % 3 === 2) {
+      out.push({ ...base, kind: "mcp.call", outcome: "ok", tool: i % 2 ? "list_keys" : "start_session" });
+      continue;
+    }
+    const name = s.secrets[i % Math.max(1, s.secrets.length)];
+    const use = (name ? SAMPLE_USE[name] : undefined) ?? { kind: "relay.outcome", methods: ["GET"] };
+    const secret = name ? secretRef(name) : undefined;
+    const method = use.methods?.[i % use.methods.length];
+    out.push({
+      ...base,
+      kind: use.kind,
+      outcome: "ok",
+      ...(secret ? { secret } : {}),
+      ...(use.host ? { host: use.host } : {}),
+      ...(method ? { method } : {}),
+      ...(use.kind === "relay.outcome" ? { status: method === "POST" ? 201 : 200 } : {}),
+      ...(use.kind === "db.session.opened" ? { durationMs: 4200 + i * 300 } : {}),
+    });
+  }
+  return out;
+}
+
+/** The server's filter, applied to sample actions: kinds by their glob (`relay.*`), results as the API groups them. */
+export function filterSample(actions: readonly Action[], filter: AuditFilter): Action[] {
+  const kinds = filter.kind ?? [];
+  const results = (filter.result ?? []) as string[];
+  const kindOk = (k: string) =>
+    !kinds.length || kinds.some((g) => (g.endsWith(".*") ? k.startsWith(g.slice(0, -1)) : k === g));
+  const resultOf = (a: Action) => (a.outcome === "ok" ? "ok" : a.outcome === "pending" ? "pending" : "failed");
+  return actions.filter((a) => kindOk(a.kind) && (!results.length || results.includes(resultOf(a))));
 }

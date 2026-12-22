@@ -30,7 +30,7 @@ async fn org_with_agent(w: &World, name: &str) -> (Uuid, Uuid) {
 async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, $2, '$argon2id$stub') \
+        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
          RETURNING id",
     )
     .bind(org)
@@ -40,8 +40,8 @@ async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     .unwrap()
 }
 
-/// A session as the gateway would report it: last seen `ago` seconds ago, first seen `started`
-/// seconds ago.
+/// A session as the token mint and the gateway would record it: last seen `ago` seconds ago, opened `started` seconds
+/// ago with one 15-minute token, used for `kind` (the agent MCP endpoint).
 async fn session(
     w: &World,
     at: (Uuid, Uuid),
@@ -52,9 +52,10 @@ async fn session(
 ) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agent_sessions (org_id, agent_id, token_jti, kind, slug, started_at, last_seen_at) \
-         VALUES ($1, $2, $3, $4, 'agent', now() - make_interval(secs => $6), \
-                 now() - make_interval(secs => $5)) RETURNING id",
+        "INSERT INTO agent_sessions (org_id, agent_id, token_jti, used, started_at, last_seen_at, expires_at) \
+         VALUES ($1, $2, $3, ARRAY[$4 || ':agent'], now() - make_interval(secs => $6), \
+                 now() - make_interval(secs => $5), now() - make_interval(secs => $6) + interval '15 minutes') \
+         RETURNING id",
     )
     .bind(at.0)
     .bind(at.1)
@@ -152,7 +153,8 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
     let first = find(live);
     assert_eq!(first["agent_id"], x.1.to_string());
     assert_eq!(first["agent_name"], "list-x-agent");
-    assert_eq!(first["kind"], "mcp");
+    assert_eq!(first["used"], json!([{ "kind": "mcp", "slug": "agent" }]));
+    assert_eq!(first["credential_kind"], Value::Null);
     assert_eq!(first["ended_at"], Value::Null);
     let old = find(expired);
     assert_eq!(old["ended_at"], old["expires_at"]);
@@ -171,16 +173,17 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
         [
             "agent_id",
             "agent_name",
+            "blocked",
             "calls",
+            "credential_kind",
             "ended_at",
             "expires_at",
             "id",
             "ip",
-            "kind",
             "last_seen_at",
-            "slug",
             "started_at",
             "state",
+            "used",
             "user_agent"
         ]
     );
@@ -233,10 +236,7 @@ async fn revoking_a_session_revokes_its_token_is_recorded_and_refuses_what_is_no
     let w = World::start().await;
     let x = org_with_agent(&w, "rev-x").await;
     let y = org_with_agent(&w, "rev-y").await;
-    let token = Uuid::new_v4();
-    let one = session(&w, x, token, "mcp", 0.0, 0.0).await;
-    // The same token, used for another kind.
-    session(&w, x, token, "http", 0.0, 0.0).await;
+    let one = fresh(&w, x, "mcp").await;
     let keep = fresh(&w, x, "pg").await;
     let theirs = fresh(&w, y, "mcp").await;
 
@@ -259,8 +259,7 @@ async fn revoking_a_session_revokes_its_token_is_recorded_and_refuses_what_is_no
 
     let left = listed(&w, x.0).await;
     assert_eq!(ids(&left, "live"), sorted(&[keep]));
-    // Both rows of the revoked token.
-    assert_eq!(ids(&left, "revoked").len(), 2);
+    assert_eq!(ids(&left, "revoked"), sorted(&[one]));
     assert_eq!(ids(&listed(&w, y.0).await, "live"), sorted(&[theirs]));
     assert_eq!(
         events(&w, x.0).await,
@@ -382,7 +381,7 @@ async fn pausing_and_resuming_every_agent_is_recorded_once_per_change() {
 }
 
 #[tokio::test]
-async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() {
+async fn blocking_an_agent_holds_its_live_sessions_and_each_change_is_recorded() {
     let w = World::start().await;
     let x = org_with_agent(&w, "block-x").await;
     let y = org_with_agent(&w, "block-y").await;
@@ -397,7 +396,15 @@ async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() 
     assert_eq!(hour.body["blocked"], true);
     let ends = (time(&hour.body["until"]) - OffsetDateTime::now_utc()).whole_minutes();
     assert!((55..=65).contains(&ends), "{ends}");
-    assert_eq!(ids(&listed(&w, x.0).await, "revoked"), sorted(&[live]));
+    // Refused, not ended: its token is on no revoked list, so it works again when the block ends.
+    let held = listed(&w, x.0).await;
+    assert_eq!(ids(&held, "live"), sorted(&[live]));
+    assert!(held.iter().all(|s| s["blocked"] == (s["state"] == "live")));
+    assert_eq!(
+        w.count("agent_sessions", x.0, "revoked_at IS NOT NULL")
+            .await,
+        0
+    );
     assert_eq!(ids(&listed(&w, y.0).await, "live"), sorted(&[other]));
 
     let ever = put(json!({ "duration": "indefinite" })).await;
@@ -417,6 +424,9 @@ async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() 
             json!({ "blocked": false, "until": null })
         );
     }
+    let back = listed(&w, x.0).await;
+    assert_eq!(ids(&back, "live"), sorted(&[live]));
+    assert!(back.iter().all(|s| s["blocked"] == false));
     assert_eq!(
         events(&w, x.0).await,
         ["agent.blocked", "agent.blocked", "agent.unblocked"].map(|kind| (
@@ -460,6 +470,51 @@ async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() 
     nobody.expect(StatusCode::UNAUTHORIZED);
 }
 
+/// Blocking a user's agents holds the sessions of every agent they own, and no one else's, until it ends.
+#[tokio::test]
+async fn blocking_a_members_agents_holds_their_sessions_until_it_ends() {
+    let w = World::start().await;
+    let bob = w.person("bob").await;
+    let noah = w.person("noah").await;
+    let org = bob.org;
+    w.plant(org, noah.id, "member").await;
+    let noahs = agent(&w, org, "Noah's Claude").await;
+    let ci = agent(&w, org, "ci").await;
+    {
+        let mut c = w.pg.admin().await;
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(noahs)
+            .bind(noah.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+    let his = fresh(&w, (org, noahs), "mcp").await;
+    let other = fresh(&w, (org, ci), "http").await;
+    let path = format!(
+        "/v1/orgs/current/members/{}/agent-block",
+        w.user_public(noah.id).await
+    );
+    let held = async || {
+        let items = listed(&w, org).await;
+        assert_eq!(ids(&items, "live"), sorted(&[his, other]));
+        let of: Vec<Value> = items.into_iter().filter(|s| s["blocked"] == true).collect();
+        ids(&of, "live")
+    };
+    let body = json!({ "duration": "1h" });
+    let r = w.as_("bob").org(org).put(&path, body).await;
+    r.expect(StatusCode::OK);
+    assert_eq!(held().await, sorted(&[his]));
+    let r = w.as_("bob").org(org).delete(&path).await;
+    r.expect(StatusCode::OK);
+    assert!(held().await.is_empty());
+    assert_eq!(
+        w.count("agent_sessions", org, "revoked_at IS NOT NULL")
+            .await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_from_members() {
     let w = World::start().await;
@@ -500,6 +555,13 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
         .execute(&mut c)
         .await
         .unwrap();
+        // Agent data model v2: migration 0103 gave such agents their owner from that code.
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(old)
+            .bind(carol.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
     }
     w.exec(
         "UPDATE agents SET blocked_until = 'infinity' WHERE id = $1",
@@ -558,7 +620,7 @@ async fn a_profile_says_who_connected_an_agent_from_what_and_hides_addresses_fro
     assert_eq!(before["usage"]["calls"], 0);
 
     let service = &named(&mine, "ci");
-    assert_eq!(service["type"], "service");
+    assert_eq!(service["type"], "agent_identity");
     assert_eq!(service["credential"], "enrollment_secret");
     assert_eq!(service["person"], Value::Null);
     assert_eq!(service["product"], Value::Null);
@@ -674,7 +736,7 @@ async fn agents_used(w: &World, org: Uuid) -> Value {
 
 /// Trial 7 (L2): once a member is removed, the agents they connected leave every list: the
 /// Agents page, the sessions (so the Home page's live counts) and the MCP clients, and they stop
-/// counting toward the plan's agent limit. A service agent
+/// counting toward the plan's agent limit. An agent identity
 /// and the agents of people still in the workspace stay. The session page still opens by id.
 #[tokio::test]
 async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
@@ -714,6 +776,13 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
         .execute(&mut c)
         .await
         .unwrap();
+        // Agent data model v2: migration 0103 gave such agents their owner from that code.
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(old)
+            .bind(noah.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
         for (agent, name) in [
             (noahs, "noah-client"),
             (mias, "mia-client"),
@@ -783,7 +852,7 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
     .await;
 
     // Removed: his agents, their live sessions and their clients leave the owner's and an
-    // admin's lists alike. The service agent and Mia's agent stay.
+    // admin's lists alike. The agent identity and Mia's agent stay.
     for who in ["bob", "mia"] {
         let (agents, live, clients) = lists(who).await;
         assert_eq!(agents, ["Mia's Claude", "ci"], "{who}");
@@ -804,4 +873,292 @@ async fn a_removed_members_agents_leave_the_agent_session_and_client_lists() {
         one.expect(StatusCode::OK).body["agent_name"],
         "Noah's Claude"
     );
+}
+
+/// The person an agent was connected by (its profile), planted as the superuser.
+async fn connected_by(w: &World, org: Uuid, agent: Uuid, person: Uuid) {
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO agent_profiles (org_id, agent_id, connected_by, connected_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(org)
+    .bind(agent)
+    .bind(person)
+    .execute(&mut c)
+    .await
+    .unwrap();
+}
+
+/// The person an agent was connected by, known only from its first sign-in code (connected
+/// before profiles existed), planted as the superuser.
+async fn signed_in_by(w: &World, org: Uuid, agent: Uuid, person: Uuid) {
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "INSERT INTO agent_oauth_codes (org_id, agent_id, code_hash, client_id, redirect_uri, \
+         code_challenge, created_by, expires_at) \
+         VALUES ($1, $2, repeat('c', 64), 'c', 'cursor://cb', repeat('A', 43), $3, now())",
+    )
+    .bind(org)
+    .bind(agent)
+    .bind(person)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    // Agent data model v2: migration 0103 gave such agents their owner from that code.
+    sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(person)
+        .execute(&mut c)
+        .await
+        .unwrap();
+}
+
+/// A grant of a new secret to `agent`, planted as the superuser.
+async fn grant_one(w: &World, org: Uuid, agent: Uuid) {
+    let mut c = w.pg.admin().await;
+    let project: Uuid =
+        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
+            .bind(org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    let env: Uuid = sql::query_scalar(
+        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let secret: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name) \
+         VALUES ($1, $2, $3, 'one') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query("INSERT INTO agent_grants (org_id, agent_id, secret_id) VALUES ($1, $2, $3)")
+        .bind(org)
+        .bind(agent)
+        .bind(secret)
+        .execute(&mut c)
+        .await
+        .unwrap();
+}
+
+/// Owner decision 2026-12-14: removing a member deletes the agents they connected, with their
+/// sessions and grants (kept in `deleted_rows`), and writes an `agent.deleted` event per agent
+/// that names the member. Agent identities and other people's agents stay. Adding the person again
+/// does not bring them back. Leaving does the same.
+#[tokio::test]
+async fn removing_a_member_deletes_their_agents_and_sessions() {
+    let w = World::start().await;
+    let bob = w.person("bob").await;
+    let noah = w.person("noah").await;
+    let mia = w.person("mia").await;
+    let org = bob.org;
+    w.plant(org, noah.id, "member").await;
+    w.plant(org, mia.id, "member").await;
+    let noahs = agent(&w, org, "Noah's Claude").await;
+    let mias = agent(&w, org, "Mia's Claude").await;
+    let ci = agent(&w, org, "ci").await;
+    connected_by(&w, org, noahs, noah.id).await;
+    connected_by(&w, org, mias, mia.id).await;
+    // Connected before profiles existed: found through its first sign-in code.
+    let old = agent(&w, org, "Noah's Cursor").await;
+    signed_in_by(&w, org, old, noah.id).await;
+    grant_one(&w, org, noahs).await;
+    let noahs_session = fresh(&w, (org, noahs), "mcp").await;
+    fresh(&w, (org, ci), "http").await;
+
+    let public = w.user_public(noah.id).await;
+    w.as_("bob")
+        .org(org)
+        .delete(&format!("/v1/orgs/current/members/{public}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    assert_eq!(w.count("agents", org, &format!("id = '{noahs}'")).await, 0);
+    assert_eq!(
+        w.count("agent_sessions", org, &format!("agent_id = '{noahs}'"))
+            .await,
+        0
+    );
+    assert_eq!(w.count("agents", org, "true").await, 2, "Mia's and ci stay");
+    assert_eq!(
+        w.count(
+            "deleted_rows",
+            org,
+            &format!("table_name = 'agents' AND deleted_rows.row ->> 'id' = '{noahs}'")
+        )
+        .await,
+        1,
+        "the agent is kept until the purge"
+    );
+    assert_eq!(
+        w.count(
+            "deleted_rows",
+            org,
+            &format!(
+                "table_name = 'agent_sessions' AND deleted_rows.row ->> 'id' = '{noahs_session}'"
+            )
+        )
+        .await,
+        1
+    );
+    let mut c = w.pg.admin().await;
+    assert_eq!(w.count("agents", org, &format!("id = '{old}'")).await, 0);
+    assert_eq!(
+        w.count("agent_grants", org, &format!("agent_id = '{noahs}'"))
+            .await,
+        0
+    );
+    let events: Vec<(String, String)> = sql::query_as(
+        "SELECT target, attrs::text FROM audit_events \
+         WHERE org_id = $1 AND kind = 'agent.deleted' ORDER BY at, seq",
+    )
+    .bind(org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    for (target, attrs) in &events {
+        assert!(attrs.contains(&noah.id.to_string()), "{events:?}");
+        let grants = if *target == format!("agent:{noahs}") {
+            "1"
+        } else {
+            assert_eq!(*target, format!("agent:{old}"), "{events:?}");
+            "0"
+        };
+        let attrs: Value = serde_json::from_str(attrs).unwrap();
+        assert_eq!(
+            attrs["grants_revoked"]["int"].to_string(),
+            grants,
+            "{events:?}"
+        );
+    }
+
+    // Added again: he starts with no agents.
+    w.plant(org, noah.id, "member").await;
+    let agents = w.as_("bob").org(org).get("/v1/agents").await;
+    let body = agents.expect(StatusCode::OK).body;
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"Noah's Claude"), "{names:?}");
+
+    // Leaving deletes the leaver's agents too.
+    let public = w.user_public(mia.id).await;
+    w.as_("mia")
+        .org(org)
+        .delete(&format!("/v1/orgs/current/members/{public}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(w.count("agents", org, &format!("id = '{mias}'")).await, 0);
+    assert_eq!(w.count("agents", org, "true").await, 1, "only ci stays");
+}
+
+/// Migration 0096 deletes the agents of members removed before removal deleted them, and keeps
+/// agent identities and the agents of people still in the workspace.
+#[tokio::test]
+async fn the_upgrade_deletes_agents_left_by_removed_members() {
+    let w = World::start().await;
+    let bob = w.person("bob").await;
+    let noah = w.person("noah").await;
+    let org = bob.org;
+    w.plant(org, noah.id, "member").await;
+    let noahs = agent(&w, org, "Noah's Claude").await;
+    let bobs = agent(&w, org, "Bob's Claude").await;
+    agent(&w, org, "ci").await;
+    connected_by(&w, org, noahs, noah.id).await;
+    connected_by(&w, org, bobs, bob.id).await;
+    let old = agent(&w, org, "Noah's Cursor").await;
+    signed_in_by(&w, org, old, noah.id).await;
+    // Removed as before this change: the membership goes, the agent stays.
+    w.exec(
+        "DELETE FROM memberships WHERE org_id = $1 AND user_id = $2",
+        &[org, noah.id],
+    )
+    .await;
+    assert_eq!(w.count("agents", org, "true").await, 4);
+
+    let mut c = w.pg.admin().await;
+    for stmt in ["BEGIN", "SET LOCAL ROLE locksmith_owner"] {
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    for stmt in include_str!("../migrations/0096_delete_removed_members_agents.sql")
+        .split(';')
+        .map(|s| {
+            s.lines()
+                .filter(|l| !l.trim_start().starts_with("--"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .filter(|s| !s.trim().is_empty())
+    {
+        // A test-only leak: the query API takes static SQL text.
+        let stmt: &'static str = Box::leak(stmt.into_boxed_str());
+        sql::query(stmt).execute(&mut c).await.unwrap();
+    }
+    sql::query("COMMIT").execute(&mut c).await.unwrap();
+
+    assert_eq!(w.count("agents", org, &format!("id = '{noahs}'")).await, 0);
+    assert_eq!(w.count("agents", org, &format!("id = '{old}'")).await, 0);
+    assert_eq!(w.count("agents", org, "true").await, 2, "Bob's and ci stay");
+}
+
+/// Agent data model v2, slice V5 (review): limits an owner or admin put on an agent, or on one of its grants, can't
+/// be changed or taken off by the agent's own user; limits that user set stay theirs to change.
+#[tokio::test]
+async fn limits_an_admin_set_are_the_admins_to_change() {
+    let w = World::start().await;
+    let owner = w.person("olivia").await;
+    let member = w.person("mia").await;
+    w.plant(owner.org, member.id, "member").await;
+    let agent = agent(&w, owner.org, "mias-agent").await;
+    w.exec(
+        "UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1",
+        &[agent, member.id],
+    )
+    .await;
+    let uri = format!("/v1/agents/{agent}/limits");
+    let only_get = json!({"limits": {"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]}});
+    let off = json!({ "limits": null });
+
+    // The user's own limits are theirs to change.
+    let r = w
+        .as_("mia")
+        .org(owner.org)
+        .put(&uri, only_get.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = w.as_("mia").org(owner.org).put(&uri, off.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Once the owner sets them, the user can neither loosen nor take them off.
+    let r = w
+        .as_("olivia")
+        .org(owner.org)
+        .put(&uri, only_get.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for body in [
+        off.clone(),
+        json!({"limits": {"v": 1, "rules": [{"effect": "allow"}]}}),
+    ] {
+        let r = w.as_("mia").org(owner.org).put(&uri, body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    let r = w.as_("olivia").org(owner.org).put(&uri, off).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body["limits"].is_null(), "{}", r.body);
+    let r = w.as_("mia").org(owner.org).put(&uri, only_get).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }

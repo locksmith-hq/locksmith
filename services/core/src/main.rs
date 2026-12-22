@@ -4,8 +4,9 @@ use ls_core_service::config::Config;
 use ls_core_service::{server, telemetry};
 use tracing_subscriber::EnvFilter;
 
+/// The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info`.
 fn env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
+    telemetry::stdout_filter()
 }
 
 #[tokio::main]
@@ -25,7 +26,7 @@ async fn main() -> ExitCode {
         service_name: "locksmith-core",
         ..telemetry::Options::default()
     };
-    let _telemetry = match telemetry::init(
+    let telemetry = match telemetry::init(
         config.otlp_endpoint.as_deref(),
         env_filter(),
         std::io::stdout,
@@ -53,7 +54,10 @@ async fn main() -> ExitCode {
         }
     };
     tracing::info!(%bind, "core service listening");
-    if server::serve(listener, state).await.is_err() {
+    let served = server::serve(listener, state).await;
+    // Flush what is queued (blocking, bounded by the export timeout).
+    let _ = tokio::task::spawn_blocking(move || telemetry.shutdown()).await;
+    if served.is_err() {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

@@ -1,6 +1,6 @@
 //! Who may act on agents, grants, workspace-wide switches and Activity (owner decision
 //! 2026-12-05): members act on their own agents, owners and admins on all of them; a grant goes
-//! only to your own agent or a service agent; a grant is revoked by whoever could give it or the
+//! only to your own agent or an agent identity; a grant is revoked by whoever could give it or the
 //! agent's own person; members read the Activity of their projects, themselves and their agents.
 
 mod common;
@@ -109,7 +109,7 @@ impl Team {
         }
     }
 
-    /// A service agent `who` registered. Only owners and admins enroll one now, so for bob it is
+    /// An agent identity `who` registered. Only owners and admins enroll one now, so for bob it is
     /// one he registered before that rule: the owner enrolls it and it is recorded as his.
     async fn register(&self, who: &str, name: &str) -> Uuid {
         let agent = id(&self
@@ -304,7 +304,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         .expect(StatusCode::FORBIDDEN);
     t.unblock("olga", bob_bot).await.expect(StatusCode::OK);
 
-    // Enrolling and removing service agents is for owners and admins (the Roles page): bob
+    // Enrolling and removing agent identities is for owners and admins (the Roles page): bob
     // neither resets nor deletes the one he registered, and enrolls no new one, even with a body
     // that would not do.
     let bobs = format!("/v1/agents/{bob_bot}");
@@ -323,7 +323,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
         assert_eq!(
             r.body["detail"],
-            "Only workspace owners and admins enroll and remove service agents."
+            "Only an owner or admin of this workspace can do this."
         );
     }
     // A block with a bad body on someone else's agent is refused for who asks first.
@@ -357,7 +357,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
 }
 
 #[tokio::test]
-async fn a_grant_goes_only_to_your_own_agent_or_a_service_agent() {
+async fn a_grant_goes_only_to_your_own_agent_or_a_agent_identity() {
     let t = Team::new().await;
     let olga_agent = t.connect("olga").await;
     let bob_agent = t.connect("bob").await;
@@ -367,7 +367,7 @@ async fn a_grant_goes_only_to_your_own_agent_or_a_service_agent() {
     t.grant("bob", olga_agent, t.dev_key)
         .await
         .expect(StatusCode::FORBIDDEN);
-    // A service agent, or his own agent, does.
+    // An agent identity, or his own agent, does.
     t.grant("bob", service, t.dev_key)
         .await
         .expect(StatusCode::CREATED);
@@ -525,8 +525,8 @@ async fn members_see_only_their_own_agents_sessions() {
     let (olga_session, bob_session) = (Uuid::now_v7(), Uuid::now_v7());
     for (session, agent) in [(olga_session, olga_bot), (bob_session, bob_bot)] {
         t.w.exec(
-            "INSERT INTO agent_sessions (id, org_id, agent_id, token_jti, kind, slug) \
-             VALUES ($1, $2, $3, $4, 'mcp', 'agent')",
+            "INSERT INTO agent_sessions (id, org_id, agent_id, token_jti, used) \
+             VALUES ($1, $2, $3, $4, ARRAY['mcp:agent'])",
             &[session, t.org, agent, Uuid::new_v4()],
         )
         .await;
@@ -538,7 +538,7 @@ async fn members_see_only_their_own_agents_sessions() {
 
     let r = t.session("bob", bob_session).await.expect(StatusCode::OK);
     assert_eq!(r.body["agent_id"], json!(bob_bot));
-    assert_eq!(r.body["kind"], "mcp");
+    assert_eq!(r.body["used"], json!([{ "kind": "mcp", "slug": "agent" }]));
     t.session("bob", olga_session)
         .await
         .expect(StatusCode::NOT_FOUND);
@@ -555,7 +555,7 @@ async fn blocking_a_persons_agents_covers_the_ones_they_connect_again() {
     let t = Team::new().await;
     let first = t.connect("bob").await;
     let olga_agent = t.connect("olga").await;
-    // A service agent bob registered is not his: it is not blocked with him.
+    // An agent identity bob registered is not his: it is not blocked with him.
     t.register("bob", "bob-service").await;
     let ada = t.w.person("ada").await.id;
     t.w.plant(t.org, ada, "admin").await;
@@ -744,9 +744,10 @@ async fn exchange(t: &Team, client_id: &str, code: &str, verifier: &str) -> comm
 }
 
 /// A person's agents end with their membership: once removed from the workspace (by an owner, or
-/// by their company's directory), the gateway refuses every agent they connected, none of them
-/// gets a new token, and a code they approved before leaving is refused, even with grants still on
-/// record. A service agent they registered keeps working.
+/// by their company's directory), every agent they connected is deleted (owner decision
+/// 2026-12-14), the gateway keeps refusing them as removed while a token minted before can still
+/// verify, none of them gets a new token, and a code they approved before leaving is refused. A
+/// agent identity they registered keeps working. Adding them back does not bring the agents back.
 #[tokio::test]
 async fn removing_a_member_ends_the_agents_they_connected() {
     let t = Team::new().await;
@@ -777,7 +778,7 @@ async fn removing_a_member_ends_the_agents_they_connected() {
         .await
         .expect(StatusCode::NO_CONTENT);
 
-    // His connected agents are refused at the gateway and get no new token; his service agent is
+    // His connected agents are refused at the gateway and get no new token; his agent identity is
     // not his. The code he approved before leaving is refused, and stays unused.
     let mut his = vec![bobs_agent, later_agent];
     his.sort();
@@ -792,12 +793,18 @@ async fn removing_a_member_ends_the_agents_they_connected() {
     assert_eq!(r.body["error"], "invalid_grant");
     assert!(!t.blocked_agents().await.contains(&service));
 
-    // Back as a member, his agents work again (a block of its own stays an owner's call).
+    // Back as a member, his old agents stay gone: no token for them, and he connects again.
     t.w.plant(t.org, t.bob, "member").await;
-    assert!(t.blocked_agents().await.is_empty());
-    assert!(t.removed_agents().await.is_empty());
-    refresh_once().await.expect(StatusCode::OK);
-    exchange(&t, &later_client, &later_code, &later_verifier)
+    assert_eq!(t.removed_agents().await, his);
+    let r = refresh_once().await.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let r = exchange(&t, &later_client, &later_code, &later_verifier)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let (client_id, code, verifier, fresh) = approve(&t, "bob").await;
+    exchange(&t, &client_id, &code, &verifier)
         .await
         .expect(StatusCode::OK);
+    assert!(!t.blocked_agents().await.contains(&fresh));
 }

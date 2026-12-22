@@ -3,9 +3,28 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
-import { useState } from "react";
+import { Label } from "@locksmith-hq/ui/label";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { Fragment, useState } from "react";
 import { Crumbs, Empty, Head, Icon, ago } from "../kit";
+import { isoUtc, localDateTime, timeTitle } from "../time";
 import { dismiss, href, mask, reopen, resolve, sevLabel, useWorld } from "./securityStore";
+
+/** A path that may wrap after each slash, never inside a file name or a line number. */
+export const Path = ({ p }: { p: string }) => (
+  <>
+    {p.split("/").map((part, i, all) => (
+      <Fragment key={i}>
+        {part}
+        {i < all.length - 1 && (
+          <>
+            /<wbr />
+          </>
+        )}
+      </Fragment>
+    ))}
+  </>
+);
 
 export function FindingView({ id, say }: { id: string; say: (note: string) => void }) {
   const [w, setW] = useWorld();
@@ -32,7 +51,7 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
   return (
     <section>
       <Crumbs trail={[["Findings", href("findings")], [f.kind]]} />
-      <Head title={f.kind} sub={`Found in ${f.srcName}, first seen ${ago(f.first)}. The value is always hidden here.`}>
+      <Head title={f.kind}>
         {open ? (
           <Button
             type="button"
@@ -66,10 +85,18 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                     "Where",
                     <>
                       {f.srcName}
-                      <div className="mono text-muted-foreground">{f.spot}</div>
+                      <div className="mono text-muted-foreground">
+                        <Path p={f.spot} />
+                      </div>
                     </>,
                   ],
                   ["Added by", f.who],
+                  [
+                    "First seen",
+                    <time key="f" dateTime={isoUtc(f.first)} title={timeTitle(f.first)}>
+                      {localDateTime(f.first)} <span className="text-muted-foreground">· {ago(f.first)}</span>
+                    </time>,
+                  ],
                   [
                     "Severity",
                     <span key="s" className="sev" data-sev={f.sev.toLowerCase()}>
@@ -134,35 +161,21 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
           </Card>
           <Card variant="panel" className="panel block" role="region" aria-labelledby="fd-act">
             <h2 id="fd-act">Not a real secret?</h2>
-            {asking ? (
-              <form
-                className="flex flex-wrap items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setW(dismiss(w, f.id, String(new FormData(e.currentTarget).get("reason"))));
-                  setAsking(false);
-                  say("Marked as not a secret");
-                }}
-              >
-                <Input
-                  name="reason"
-                  aria-label="Why is this not a secret?"
-                  placeholder="Why is this not a secret?"
-                  required
-                  autoFocus
-                  autoComplete="off"
-                />
-                <Button variant="outline" size="sm" type="submit">
-                  Save reason
+            {open ? (
+              <>
+                <p className="small text-muted-foreground">
+                  If this is test data or an example value, dismiss it with a reason.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => setAsking(true)}
+                >
+                  Not a secret
                 </Button>
-                <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(false)}>
-                  Cancel
-                </Button>
-              </form>
-            ) : open ? (
-              <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(true)}>
-                Not a secret
-              </Button>
+              </>
             ) : (
               <p className="small text-muted-foreground">
                 {f.status === "Resolved" ? "This finding is resolved." : "This finding was dismissed."} Reopen it if
@@ -172,6 +185,45 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
           </Card>
         </div>
       </div>
+      {asking && (
+        <Modal onClose={() => setAsking(false)} label="Mark as not a secret">
+          <form
+            className="contents"
+            aria-label="Mark as not a secret"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setW(dismiss(w, f.id, String(new FormData(e.currentTarget).get("reason")).trim()));
+              setAsking(false);
+              say("Marked as not a secret");
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle>Mark as not a secret?</ModalTitle>
+              <ModalDescription>
+                The finding moves to Not a secret with your reason. You can reopen it later.
+              </ModalDescription>
+            </ModalHeader>
+            <ModalBody>
+              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
+                Reason
+                <Input
+                  name="reason"
+                  placeholder="A test fixture, not a real key"
+                  required
+                  autoFocus
+                  autoComplete="off"
+                />
+              </Label>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="outline" type="button" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Mark as not a secret</Button>
+            </ModalFooter>
+          </form>
+        </Modal>
+      )}
     </section>
   );
 }

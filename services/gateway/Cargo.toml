@@ -21,6 +21,7 @@ path = "src/main.rs"
 # Telemetry, readiness and bearer helpers (architecture change list, item 9). The gateway links
 # no control-plane or database code: it reaches the control plane only over HTTP.
 ls-service = { path = "../../crates/ls-service" }
+ls-flows = { path = "../../crates/ls-flows" }
 # Agent-token claims and verification, shared with the issuer.
 ls-agent-token = { path = "../../crates/ls-agent-token" }
 axum = "0.8.9"
@@ -32,6 +33,7 @@ serde = { workspace = true }
 toml = "1.2"
 uuid = { workspace = true, features = ["serde", "v4"] }
 url = "2"
+psl = "2"
 # The internal hosts of a self-hosted install (networks); already in the tree through reqwest.
 ipnet = "2.12"
 # S3 task 3: decrypt (envelope + OpenBao transit), redaction and the network guard, reused as
@@ -40,6 +42,8 @@ ls-envelope = { path = "../../crates/ls-envelope" }
 ls-kms = { path = "../../crates/ls-kms" }
 ls-pki = { path = "../../crates/ls-pki" }
 ls-redact = { path = "../../crates/ls-redact" }
+# Sealed MCP request state (AES-256-GCM, HKDF-SHA256): design smith-mcp-elicitation-and-skills.
+ls-crypto = { path = "../../crates/ls-crypto" }
 ls-proxy = { path = "../../crates/ls-proxy" }
 # TLS policy lives in ls-http.
 ls-http = { path = "../../crates/ls-http" }
@@ -60,14 +64,21 @@ ls-mcp-server = { path = "../../crates/ls-mcp-server" }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "client", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 # M1 task 3.3: short-lived credentials are random tokens (OS RNG) kept only as SHA-256 hashes.
 # Same versions the workspace already uses (ls-crypto, ls-envelope, ls-audit).
-getrandom = "0.2"
-sha2 = "0.10"
+getrandom = "0.4"
+sha2 = "0.11"
 tower = { version = "0.5", features = ["util"] }
+# The short-lived credential store's backends are async (a shared store answers over the network).
+async-trait = "0.1.92"
+# Short-lived credentials shared by every gateway instance (Lambda): a Redis/Valkey store, through
+# the connection shared with the console's sessions (TLS with the workspace's rustls policy).
+ls-redis = { path = "../../crates/ls-redis" }
+hmac = "0.13"
 
 [dev-dependencies]
 # Tests only: the relay ledger tests run a real control plane in-process.
 ls-control-plane = { path = "../control-plane" }
 proptest = { workspace = true }
+tempfile = "3.27"
 http-body-util = "0.1"
 wiremock = { workspace = true }
 ls-pg-test = { path = "../../crates/ls-pg-test" }

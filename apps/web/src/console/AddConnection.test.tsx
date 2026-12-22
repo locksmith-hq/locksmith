@@ -1,33 +1,378 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
-import { AddConnection } from "./AddConnection";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { AddConnection, companyIcon } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
+
+// A typed token is sealed in the browser (live's `sealConnectionToken`); here the seal answers with a fixed ref. An
+// OAuth sign-in is started and read through live too; here GitLab has an OAuth app and each read of the flow takes the
+// next answer from `oauth.reads` (the last one repeats).
+type Read = { status: string; credential_ref?: string; reason?: string } | { error: number };
+const sealed = vi.hoisted(() => [] as string[]);
+// The install's AWS trust settings (`awsRole`): `null` is an install whose gateway has no AWS identity.
+const aws = vi.hoisted(() => ({
+  setup: null as null | {
+    available: boolean;
+    principal?: string;
+    external_id: string;
+    template: string;
+    template_url?: string;
+  },
+}));
+const oauth = vi.hoisted(() => ({
+  apps: ["gitlab"] as string[],
+  appsGate: null as Promise<void> | null,
+  reads: [] as Read[],
+  started: [] as string[],
+}));
+vi.mock("./live", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./live")>()),
+  send: async (call: (r: Record<string, (...a: string[]) => Promise<unknown>>) => Promise<unknown>) =>
+    call({
+      sealConnectionToken: async (project, value) => {
+        sealed.push(`${project}:${value}`);
+        return "sealed-ref";
+      },
+      awsRole: async () => aws.setup ?? { available: false, external_id: "org_test", template: "" },
+      listOAuthApps: async () => {
+        await oauth.appsGate;
+        return oauth.apps;
+      },
+      startOAuthSignIn: async (project, provider) => {
+        oauth.started.push(`${project}:${provider}`);
+        return {
+          id: "oaf_1",
+          start_url: "https://gw.example/oauth/start?state=s",
+          binding: "the-binding",
+          expires_at: "",
+        };
+      },
+      oauthSignIn: async () => {
+        const next = (oauth.reads.length > 1 ? oauth.reads.shift() : oauth.reads[0])!;
+        if ("error" in next) throw Object.assign(new Error(`HTTP ${next.error}`), { status: next.error });
+        return { id: "oaf_1", provider: "gitlab", ...next };
+      },
+    }),
+}));
+
+beforeEach(() => {
+  oauth.apps = ["gitlab"];
+  oauth.appsGate = null;
+  oauth.reads = [{ status: "pending" }, { status: "done", credential_ref: "oauth-ref" }];
+  oauth.started = [];
+  sealed.length = 0;
+  aws.setup = null;
+});
 
 const open = (onConnect = vi.fn(async () => {})) =>
   render(
     <AddConnection providers={sampleProviders} projects={["acme-api"]} onClose={() => {}} onConnect={onConnect} />,
   );
 
-it("lists built and planned systems, and searches them", () => {
+const showComing = () => fireEvent.click(screen.getByRole("radio", { name: /Coming/ }));
+/** A system's row in the full list (a most-used one also has a tile above it, which comes first). */
+const system = (name: RegExp) => screen.getAllByRole("button", { name }).at(-1)!;
+
+it("puts the most used systems this build connects first, as tiles, and hides them while searching", () => {
   open();
-  expect(screen.getByRole("button", { name: /Vercel/ })).toBeTruthy();
+  const row = screen.getByRole("region", { name: "Most used" });
+  const tiles = within(row)
+    .getAllByRole("button")
+    .map((b) => b.textContent);
+  // Only built ones, in the catalog's order: planned ones (Netlify in these samples) wait for their manifest.
+  expect(tiles.length).toBeGreaterThan(0);
+  expect(tiles).not.toContain("Netlify");
+  expect(tiles.indexOf("GitHub")).toBeLessThan(tiles.indexOf("Vercel"));
+  fireEvent.click(within(row).getByRole("button", { name: "Vercel" }));
+  expect(screen.getByRole("dialog", { name: /Connect Vercel/ })).toBeTruthy();
+});
+
+it("leaves the most used row out while searching", () => {
+  open();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search systems" }), { target: { value: "ver" } });
+  expect(screen.queryByRole("region", { name: "Most used" })).toBeNull();
+});
+
+it("lists the systems that connect today, keeps planned ones under Coming, and searches them", () => {
+  open();
+  expect(system(/Vercel/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Netlify/ })).toBeNull();
+  showComing();
   expect(screen.getByRole("button", { name: /Netlify.*Soon/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Vercel/ })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Available" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Search systems" }), { target: { value: "gitl" } });
   expect(screen.queryByRole("button", { name: /Vercel/ })).toBeNull();
-  expect(screen.getByRole("button", { name: /GitLab/ })).toBeTruthy();
+  expect(system(/GitLab/)).toBeTruthy();
 });
 
 it("opens a dialog with the company's own fields", () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /Vercel/ }));
+  fireEvent.click(system(/Vercel/));
   expect(screen.getByRole("dialog", { name: /Connect Vercel/ })).toBeTruthy();
   expect(screen.getByLabelText("Team ID")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
 });
 
+it("asks a project's admin which project it is for, and connects the whole workspace for an owner or admin", async () => {
+  open();
+  fireEvent.click(system(/Vercel/));
+  expect(screen.getByRole("combobox", { name: "Project" })).toBeTruthy();
+  expect(screen.getByText(/Only this project can use it/)).toBeTruthy();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for acme-api");
+  cleanup();
+  const onConnect = vi.fn(async () => {});
+  render(
+    <AddConnection
+      providers={sampleProviders}
+      projects={["acme-api", "billing"]}
+      workspace
+      onClose={() => {}}
+      onConnect={onConnect}
+    />,
+  );
+  fireEvent.click(system(/Bitbucket/));
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
+  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
+  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ project: string }];
+  expect(draft.project).toBe("acme-api");
+});
+
 it("says a planned system is not available yet", () => {
   open();
-  fireEvent.click(screen.getByRole("button", { name: /Netlify/ }));
+  showComing();
+  fireEvent.click(system(/Netlify/));
   expect(screen.getByText(/Syncing to Netlify is not available yet/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+});
+
+it("asks for the target the sign-in is checked on and sends it", async () => {
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/Bitbucket/));
+  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
+  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+  expect(screen.getByRole("button", { name: "Checking…" })).toBeTruthy();
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { check_scope?: Record<string, string> } }];
+  expect(draft.body.check_scope).toEqual({ workspace: "acme", repo_slug: "web" });
+});
+
+it("shows the check's answer when the sign-in is refused", async () => {
+  const onConnect = vi.fn(async () => {
+    throw new Error("CircleCI refused the sign-in");
+  });
+  open(onConnect);
+  fireEvent.click(system(/CircleCI/));
+  fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
+  expect(await screen.findByText("CircleCI refused the sign-in")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
+it("encrypts a typed token in the browser and sends only its ref", async () => {
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/CircleCI/));
+  const token = screen.getByLabelText(/API token/);
+  expect(token.getAttribute("type")).toBe("password");
+  fireEvent.change(token, { target: { value: "  circle-token-for-test  " } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  expect(sealed).toEqual(["acme-api:circle-token-for-test"]);
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { credentials: Record<string, unknown> } }];
+  expect(JSON.stringify(draft.body)).not.toContain("circle-token-for-test");
+  expect(Object.values(draft.body.credentials)).toEqual([{ credential_ref: "sealed-ref" }]);
+});
+
+type Popup = { closed: boolean; close: () => void; location: { href: string }; postMessage: ReturnType<typeof vi.fn> };
+const fakePopup = (): Popup => ({ closed: false, close: vi.fn(), location: { href: "" }, postMessage: vi.fn() });
+const fromGateway = (type: string, source: unknown) => {
+  const e = new MessageEvent("message", { origin: "https://gw.example", data: { type } });
+  Object.defineProperty(e, "source", { value: source });
+  window.dispatchEvent(e);
+};
+/** Opens GitLab's form and starts the OAuth sign-in in `popup`. */
+const startSignIn = async (popup: Popup, onConnect = vi.fn(async () => {})) => {
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  open(onConnect);
+  fireEvent.click(system(/GitLab/));
+  fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitLab" }));
+  await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
+  return onConnect;
+};
+
+it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", async () => {
+  const popup = fakePopup();
+  const onConnect = vi.fn(async () => {});
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  open(onConnect);
+  fireEvent.click(system(/GitLab/));
+  // Without a sign-in yet, Connect asks for one.
+  fireEvent.submit(await screen.findByRole("form", { name: /Connect GitLab/ }));
+  expect(await screen.findByText("Sign in with GitLab first.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with GitLab" }));
+  await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
+  expect(oauth.started).toEqual(["acme-api:gitlab"]);
+  // The gateway's start page asks for the binding; only the popup this dialog opened gets it, and only once.
+  fromGateway("locksmith-oauth-ready", window);
+  expect(popup.postMessage).not.toHaveBeenCalled();
+  fromGateway("locksmith-oauth-ready", popup);
+  fromGateway("locksmith-oauth-ready", popup);
+  expect(popup.postMessage.mock.calls).toEqual([
+    [{ type: "locksmith-oauth-binding", binding: "the-binding" }, "https://gw.example"],
+  ]);
+  // The popup's last page tells the dialog to read the flow now.
+  fromGateway("locksmith-oauth", popup);
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("Signed in to GitLab")).toBeTruthy();
+  fireEvent.submit(screen.getByRole("form", { name: /Connect GitLab/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("oauth2");
+  expect(draft.body.credentials).toEqual({ token: { credential_ref: "oauth-ref" } });
+  vi.restoreAllMocks();
+});
+
+it("says why an OAuth sign-in was turned down", async () => {
+  oauth.reads = [{ status: "failed", reason: "denied" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("The sign-in was turned down.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in with GitLab" })).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("stops waiting when the sign-in window is closed", async () => {
+  oauth.reads = [{ status: "pending" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  popup.closed = true;
+  fromGateway("locksmith-oauth", popup);
+  await waitFor(() => expect(oauth.reads).toHaveLength(1));
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("The sign-in window was closed. Try again.")).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("reads the sign-in again after a server error", async () => {
+  oauth.reads = [{ error: 503 }, { status: "done", credential_ref: "oauth-ref" }];
+  const popup = fakePopup();
+  await startSignIn(popup);
+  fromGateway("locksmith-oauth", popup);
+  await waitFor(() => expect(oauth.reads).toHaveLength(1));
+  expect(screen.queryByText("HTTP 503")).toBeNull();
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("Signed in to GitLab")).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("keeps the sign-in method the user picked when the OAuth apps answer late", async () => {
+  let answer = () => {};
+  oauth.appsGate = new Promise((r) => (answer = r));
+  open();
+  fireEvent.click(system(/GitLab/));
+  expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Project or personal access token/), { target: { value: "typed" } });
+  answer();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Sign in with" })).toBeTruthy());
+  expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in with GitLab" })).toBeNull();
+});
+
+it("offers a token instead of OAuth", async () => {
+  open();
+  fireEvent.click(system(/GitLab/));
+  fireEvent.click(await screen.findByRole("button", { name: "Use a token instead" }));
+  expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
+});
+
+it("shows only the token sign-in when the install has no OAuth app for the provider", async () => {
+  oauth.apps = [];
+  open();
+  fireEvent.click(system(/GitLab/));
+  expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Sign in with GitLab" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Use a token instead" })).toBeNull();
+});
+
+it("connects GitHub by installing the GitHub App and sends only the installation's ref", async () => {
+  oauth.apps = ["github"];
+  oauth.reads = [{ status: "done", credential_ref: "install-ref" }];
+  const popup = fakePopup();
+  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/GitHub/));
+  fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
+  await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
+  expect(oauth.started).toEqual(["acme-api:github"]);
+  fromGateway("locksmith-oauth", popup);
+  expect(await screen.findByText("Installed on GitHub")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect GitHub/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("github-app");
+  expect(draft.body.credentials).toEqual({ token: { credential_ref: "install-ref" } });
+  vi.restoreAllMocks();
+});
+
+it("connects AWS with an IAM role: shows what the role trusts and sends only the role's ARN", async () => {
+  aws.setup = {
+    available: true,
+    principal: "arn:aws:iam::111122223333:role/locksmith-gateway",
+    external_id: "org_7Hq2Lm",
+    template: "AWSTemplateFormatVersion: 2010-09-09",
+    template_url: "https://templates.s3.amazonaws.com/locksmith-sync-role.yaml",
+  };
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/AWS Secrets Manager/));
+  expect(await screen.findByLabelText("Trusted principal")).toHaveProperty(
+    "value",
+    "arn:aws:iam::111122223333:role/locksmith-gateway",
+  );
+  expect(screen.getByLabelText("External ID")).toHaveProperty("value", "org_7Hq2Lm");
+  const link = screen.getByRole("link", { name: "Create the role in AWS" }).getAttribute("href")!;
+  const params = new URLSearchParams(link.split("#/stacks/quickcreate?")[1]);
+  expect(params.get("param_ExternalId")).toBe("org_7Hq2Lm");
+  expect(params.get("param_TrustedPrincipal")).toBe("arn:aws:iam::111122223333:role/locksmith-gateway");
+  expect(params.get("param_Service")).toBe("secretsmanager");
+  expect(params.get("templateURL")).toBe("https://templates.s3.amazonaws.com/locksmith-sync-role.yaml");
+  expect(screen.queryByLabelText(/Secret access key/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Role ARN/), {
+    target: { value: "arn:aws:iam::444455556666:role/locksmith-sync" },
+  });
+  fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect AWS Secrets Manager/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("aws-role");
+  expect(draft.body.credentials).toEqual({ role_arn: { text: "arn:aws:iam::444455556666:role/locksmith-sync" } });
+  expect(sealed).toEqual([]);
+});
+
+it("offers only the access key when the gateway has no AWS identity", async () => {
+  open();
+  fireEvent.click(system(/AWS Secrets Manager/));
+  expect(await screen.findByLabelText(/Secret access key/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByLabelText("Sign in with")).toBeNull());
+  expect(screen.queryByLabelText("Trusted principal")).toBeNull();
+});
+
+it("a company without a mark shows its own initials in a window's header", () => {
+  const { container } = render(companyIcon("aws-secrets-manager"));
+  expect(container.textContent).toBe("AS");
 });

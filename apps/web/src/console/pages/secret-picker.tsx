@@ -14,9 +14,12 @@ function SecretRow({ s }: { s: Secret }) {
         <KeyRound className="size-4" />
       </span>
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="mono truncate text-sm font-medium">{s.name}</span>
+        <span className="mono truncate text-sm font-medium" title={s.name}>
+          {s.name}
+        </span>
         <span className="truncate text-xs text-muted-foreground">
           {s.project} · {s.env}
+          {s.version === 0 && <span className="text-(--warning-text)"> · No value yet</span>}
         </span>
       </span>
     </>

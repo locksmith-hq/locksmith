@@ -56,6 +56,8 @@ select {
 .cell-btn[aria-expanded="true"] svg { transform: rotate(90deg); }
 .detail-cols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 32px; }
 .panel.form .add { margin-top: 14px; display: flex; flex-wrap: wrap; }
+/* A panel's heading stands apart from its first setting row, which the kit starts with no top padding. */
+.panel > h2 + .ls-set-row { padding-top: 12px; }
 .hint { margin: 12px 0 0 !important; max-width: 72ch; color: var(--muted-foreground); font-size: 13px; }
 .once { margin-bottom: 16px; border-color: var(--warning-border); background: var(--warning-weak); }
 .once code.block { background: var(--card); font-size: 13px; }
@@ -68,7 +70,7 @@ select {
   /* Phone: no sidebar; the menu button in the top bar opens it as a sheet (Console's phone menu). */
   .app, .app[data-folded] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   aside.side { display: none; }
-  main { padding: 20px 16px 32px; }
+  main { padding: 20px 16px calc(32px + var(--onb-h, 0px)); }
   .table-wrap { overflow-x: auto; }
   .detail-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .tl-list { --tl-cols: minmax(0, 1fr) 56px 76px; }
@@ -132,8 +134,17 @@ a.brand { text-decoration: none; border-radius: 8px; }
 .crumbbar .org { width: auto; height: 34px; gap: 8px; padding: 0 6px 0 4px; border-color: transparent; background: none; box-shadow: none; font-size: 14px; white-space: nowrap; }
 .crumbbar .org:hover, .crumbbar .ws[open] > .org { background: var(--accent); border-color: var(--border); }
 .crumbbar .org small { display: none; }
+/* A long project name ends in an ellipsis instead of pushing the breadcrumbs onto a second line. */
+.crumbbar .org > span:not(.av) { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; }
 .crumbbar .org svg.sel { margin-left: 2px; }
-.crumbbar .org .av, .crumbbar .org .pic { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.crumbbar .org .av, .crumbbar .org .pic { flex: none; width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+/* On a phone the switcher takes what the header's buttons leave, so a long name ends in an ellipsis before them. */
+@media (max-width: 860px) {
+  .crumbbar { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
+  .crumbbar .ws { min-width: 0; }
+  .crumbbar .org { max-width: 100%; }
+  .crumbbar .org > span:not(.av) { flex: 0 1 auto; min-width: 0; }
+}
 /* The project scope is not a brand tile: a quiet outlined chip, so the switcher reads as a breadcrumb step. */
 .org .av.scope, .ws-menu .av.scope { background: transparent; border: 1px solid var(--border); color: var(--muted-foreground); }
 .crumbbar .org .av.scope svg { width: 13px; height: 13px; }
@@ -200,7 +211,7 @@ a.brand .ls-wordmark { font-size: 1em; }
 .matrix input:disabled { opacity: 0.7; }
 
 /* The one echo of the wordmark inside the app: sidebar group headings in spaced capitals. */
-.nav .nav-h { font-size: 10.5px; letter-spacing: 0.13em; text-transform: uppercase; }
+.nav .nav-h { font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; }
 
 /* Integrations: each connection lists the products that depend on it. */
 .conns .row { align-items: start; }
@@ -209,13 +220,29 @@ a.brand .ls-wordmark { font-size: 1em; }
 .conns .use b { color: var(--foreground); font-weight: 500; }
 .conns .warn { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--warning-text); font-weight: 600; }
 .conns .warn svg { width: 14px; height: 14px; }
+/* On a phone a connection's scope, status and actions go under its name, as a project's counts do. */
+@media (max-width: 640px) {
+  .conns .row { grid-template-columns: 32px minmax(0, 1fr); row-gap: 8px; }
+  .conns .row .meta { grid-column: 2; flex-wrap: wrap; gap: 6px 12px; }
+}
 .conns .alert { flex-wrap: wrap; font-weight: 500; font-size: 13px; }
 .conns .alert .btn:first-of-type { margin-left: auto; }
 
-/* Phone: the page action drops under the heading, and request rows stack. */
-@media (max-width: 860px) {
+/* A filter bar in a page header's tools sits on the actions' row, with no gap of its own under it. */
+.ls-screen-head .ls-filter-bar { margin-bottom: 0; }
+/* A page header's actions stay on the right, also when they wrap under the title on a narrow screen. */
+.ls-screen-head > [data-tour="actions"] { margin-left: auto; }
+/* A header's tools take only their own width, so they sit just before the actions. */
+.ls-screen-head > .ls-head-tools { flex: 0 1 auto; margin-right: 0; }
+
+/* Phone: the page action drops under the heading. Wider, it stays on the title's row while there is room. */
+@media (max-width: 640px) {
   :is(.screen-head, .ls-screen-head) { flex-wrap: wrap; align-items: flex-start; }
-  :is(.screen-head, .ls-screen-head) > div { flex-basis: 100%; }
+  /* The title takes its own row; a header's tools and actions share the next one. */
+  :is(.screen-head, .ls-screen-head) > div:not(:empty, .ls-head-tools) { flex-basis: 100%; }
+}
+/* Request rows stack on a narrow screen. */
+@media (max-width: 860px) {
   .req .row { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -232,7 +259,7 @@ a.brand .ls-wordmark { font-size: 1em; }
 }
 
 /* The unread count on the notification bell in the top bar. */
-.bell-n { position: absolute; top: 4px; right: 3px; min-width: 11px; height: 11px; padding: 0 2px; border-radius: 6px; background: var(--destructive); color: #fff; font-size: 8px; font-weight: 700; line-height: 11px; text-align: center; }
+.bell-n { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--destructive-text); color: var(--background); font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; }
 
 /* Tab bars scroll sideways inside themselves when there are more tabs than room. */
 .tabs { overflow-x: auto; scrollbar-width: none; }
@@ -240,17 +267,13 @@ a.brand .ls-wordmark { font-size: 1em; }
 
 .matrix .yes { color: var(--live-text); font-weight: 600; }
 
-/* A tab's content on its way: the loader under the tabs, and nothing of the tab that was there before. */
-.tab-busy { display: grid; place-items: center; min-height: 240px; }
-.tab-busy ~ * { display: none; }
-
 /* ---------- No sideways scrolling ----------
    A page is as wide as its column. Table cells wrap (the kit's cells do not by default), headings stay on one
    line, and a value with no spaces in it (an id, a path, a key name) may break anywhere. Code and command
    blocks wrap too. */
-main :is([data-slot="table-cell"], [data-slot="table-head"]) { white-space: normal; }
+main [data-slot="table-cell"] { white-space: normal; }
 main [data-slot="table-cell"] { overflow-wrap: anywhere; }
-main [data-slot="table-cell"] :is(button, [data-slot="badge"], time) { white-space: nowrap; }
+main [data-slot="table-cell"] :is(button, [data-slot="badge"], [data-slot="pill"], time) { white-space: nowrap; overflow-wrap: normal; }
 main [data-slot="table-cell"] :is(.kms-st, small) { white-space: normal; }
 #root main :is(pre, pre *, .pf-code) { white-space: pre-wrap; overflow-wrap: anywhere; }
 main .mono { overflow-wrap: anywhere; }
@@ -268,7 +291,11 @@ main select[aria-hidden="true"] { min-width: 0; }
   main [data-slot="table-cell"] { padding: 2px 0 !important; text-align: left; }
   main [data-slot="table-cell"]:first-child { font-weight: 600; }
   main [data-slot="table-cell"]:empty { display: none; }
-  main [data-slot="table-cell"][data-label]::before { content: attr(data-label) ": "; color: var(--muted-foreground); font-weight: 400; }
+  main [data-slot="table-cell"]:first-child { padding-bottom: 6px !important; }
+  /* Headings form one column on the left, so the values line up; a wrapped value stays in its column. */
+  main [data-slot="table-cell"][data-label]:not(:has([data-kebab])) { position: relative; padding-left: 7rem !important; min-height: 30px; line-height: 26px; }
+  main [data-slot="table-cell"][data-label] > * { vertical-align: middle; }
+  main [data-slot="table-cell"][data-label]::before { content: attr(data-label); position: absolute; left: 0; top: 0; bottom: 0; max-height: 34px; display: flex; align-items: center; width: 6.5rem; color: var(--muted-foreground); font-family: var(--font-sans); font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A row's ⋮ menu sits in the card's top-right corner, with no "Actions:" before it; the card keeps room for it. */
   main [data-slot="table-row"]:has([data-kebab]) { position: relative; padding-right: 48px; }
   main [data-slot="table-cell"]:has([data-kebab])::before { content: none; }
@@ -286,7 +313,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 
 /* The plan next to the name in the sidebar, and the plan cards of the Upgrade page. */
 /* The kit badge is a key tag with a hole at its left: the padding clears it, and the hole is smaller to match. */
-.user .tier { --hole: 5.5px; margin-left: 5px; height: 14px; padding: 0 5px 0 11px; font-size: 9.5px; line-height: 14px; vertical-align: 1px; }
+.user .tier { --hole: 5.5px; margin-left: 5px; height: 16px; padding: 0 5px 0 11px; font-size: 11px; line-height: 16px; vertical-align: 1px; }
 /* Three tall cards side by side; below 700px they stack. The action sits at the foot of each. */
 .plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 .panel.plan:not(.form) { display: flex; flex-direction: column; } /* beats `.panel:not(.form) { display: block }` */
@@ -297,8 +324,6 @@ main select[aria-hidden="true"] { min-width: 0; }
 .plan-action { margin-top: auto; padding-top: 12px; min-height: 48px; }
 @media (max-width: 700px) { .plans { grid-template-columns: minmax(0, 1fr); } }
 .plans [data-current] { border-color: var(--brand); }
-.ws-limit { padding: 8px 10px; font-size: 13px; }
-.ws-limit a { display: inline; height: auto; padding: 0; background: none; color: var(--brand-text); text-decoration: underline; }
 .plan-limit { margin-top: 8px; font-weight: 600; }
 .av { overflow: hidden; }
 .av img { width: 100%; height: 100%; object-fit: cover; }
@@ -360,8 +385,11 @@ main select[aria-hidden="true"] { min-width: 0; }
 .side-sheet .side-foot { position: static; padding-bottom: 0; }
 @media (max-width: 860px) {
   .menu-btn { display: grid; }
-  .crumbbar { flex: 1 1 auto; flex-wrap: nowrap; }
+  .crumbbar { flex: 1 1 0; flex-wrap: nowrap; }
   .crumbbar > :is(i, span) { display: none; }
+  /* A detail page deep in a trail keeps one way back: the nearest list, not every step of the trail. */
+  .crumbbar > a.crumb-link:not(:last-of-type) { display: none; }
+  .crumbbar > a.crumb-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .crumbbar .org > span:not(.av) { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
   .top-notes:empty { display: none; }
   .top-tools .ws .org > span:not(.av) { display: none; }
@@ -370,34 +398,14 @@ main select[aria-hidden="true"] { min-width: 0; }
 
 /* Home's dashboard: banners, eight counts four by two, then the charts two by two (one column on a phone). */
 .dash { display: grid; gap: 16px; }
-/* The banners stack: one in front, up to two edges peeking out under it (the same tone, fainter). */
-/* Home alerts: one card in front, the next ones peek out under it, each a little lower and narrower. */
-.dash-banners { display: grid; isolation: isolate; }
-.dash-stack-card {
-  --d: 0; grid-area: 1 / 1; border-radius: var(--radius-lg, 10px); background: var(--card);
-  transform: translateY(calc(var(--d) * 12px)) scale(calc(1 - var(--d) * 0.04)); transform-origin: 50% 100%;
-  z-index: calc(3 - var(--d)); transition: transform 0.22s var(--ease-out, ease-out), opacity 0.22s;
-}
-.dash-stack-card[data-depth="0"] { box-shadow: 0 4px 12px rgb(0 0 0 / 0.2); animation: dash-stack-in 0.24s var(--ease-out, ease-out) both; }
-.dash-stack-card[data-depth="1"] { --d: 1; opacity: 0.9; box-shadow: 0 6px 14px rgb(0 0 0 / 0.25); }
-.dash-stack-card[data-depth="2"] { --d: 2; opacity: 0.7; }
-/* Behind the front card only the edge shows, so its words stay out of the way. */
-.dash-stack-card:not([data-depth="0"]) [data-slot="alert"] > * { visibility: hidden; }
-.dash-stack-card [data-slot="alert"] { align-items: center; padding: 10px 12px; height: 100%; }
-.dash-banners[data-behind="1"] { margin-bottom: 12px; }
-.dash-banners[data-behind="2"] { margin-bottom: 24px; }
-.dash-banners[data-behind]:hover .dash-stack-card[data-depth="1"] { transform: translateY(15px) scale(0.96); }
-.dash-banners[data-behind]:hover .dash-stack-card[data-depth="2"] { transform: translateY(30px) scale(0.92); }
-@keyframes dash-stack-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) {
-  .dash-stack-card { transition: none; animation: none !important; }
-}
+/* Home alerts: one at a time, with arrows to step through them. */
+.dash-banners { display: grid; }
 .dash-banner-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .dash-banner-nav { display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; }
 .dash-banner-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 860px) {
   .dash-banners [data-slot="alert"] { grid-template-columns: auto 1fr; }
-  .dash-banner-actions { grid-column: 1 / -1; justify-content: flex-start; margin-top: 6px; }
+  .dash-banner-actions { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start; margin-top: 6px; }
 }
 .dash-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1100px) { .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -454,7 +462,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 }
 .onb-step:nth-child(2) { animation-delay: 40ms; } .onb-step:nth-child(3) { animation-delay: 80ms; }
 .onb-step:nth-child(4) { animation-delay: 120ms; } .onb-step:nth-child(5) { animation-delay: 160ms; }
-.onb-step[data-next] { background: color-mix(in oklab, var(--onb) 8%, transparent); box-shadow: inset 2px 0 0 var(--onb); }
+.onb-step[data-next] { background: color-mix(in oklab, var(--onb) 8%, transparent); }
 .onb-mark {
   display: grid; place-items: center; flex: none; width: 16px; height: 16px; border: 1px solid var(--border); border-radius: 4px;
   font: 600 8px var(--font-mono); color: var(--muted-foreground); font-variant-ligatures: none;
@@ -463,7 +471,7 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-step[data-next] .onb-mark { border-color: var(--onb); color: var(--onb); animation: onb-pulse 2s ease-in-out infinite; }
 .onb-step[data-done] .onb-mark { border-color: transparent; background: var(--onb); color: var(--onb-fg); }
 .onb-step[data-done] .onb-step-title { color: var(--muted-foreground); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--muted-foreground) 50%, transparent); }
-.onb-step[data-fresh] .onb-mark { animation: onb-tick 520ms cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+.onb-step[data-fresh] .onb-mark { animation: onb-tick 520ms var(--ease-out, ease-out) both; }
 .onb-step[data-fresh]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--onb) 22%, transparent), transparent);
@@ -490,16 +498,16 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin-top: 8px; padding: 8px 2px 0; border-top: 1px dashed var(--border); }
 .onb-never { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted-foreground); cursor: pointer; user-select: none; }
 .onb-pill {
-  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px 0 10px; border: 1px solid var(--border);
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--border);
   border-radius: 999px; background: var(--card); color: var(--foreground); box-shadow: var(--shadow-md);
   font-size: var(--font-size-sm, 14px); cursor: pointer; animation: onb-pill-in 260ms var(--ease-out, ease-out) both;
   transition: border-color var(--duration-base, 150ms), translate var(--duration-base, 150ms);
 }
-.onb-pill-name { font-weight: 500; }
-.onb-count { font: var(--font-size-xs, 12px) var(--font-mono); color: var(--muted-foreground); font-variant-ligatures: none; }
 @keyframes onb-in { from { opacity: 0; transform: translateY(14px) scale(0.96); } }
 @keyframes onb-fold { to { opacity: 0; transform: translateY(10px) scale(0.3); } }
 @keyframes onb-off { 30% { transform: scale(1.02); } to { opacity: 0; transform: translate(30px, 30px) scale(0.2) rotate(6deg); } }
+/* The button sizes its icons to 16px; the ring is the whole button, so it keeps its own size. */
+button.onb-pill svg[data-slot="progress-ring"] { width: 22px; height: 22px; }
 @keyframes onb-pill-in { from { opacity: 0; transform: scale(0.6); } }
 @keyframes onb-step-in { from { opacity: 0; transform: translateX(8px); } }
 @keyframes onb-scan { from { background-position: 0 -60px; } to { background-position: 0 calc(100% + 60px); } }
@@ -515,3 +523,6 @@ main select[aria-hidden="true"] { min-width: 0; }
 .onb-go { height: 24px; padding-inline: 8px; font-size: 12px; }
 .onb-step[data-next] .onb-mark { animation-name: onb-pulse-sm; }
 @keyframes onb-pulse-sm { 50% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--onb) 18%, transparent); } }
+/* A page that belongs to a menu outside the sidebar's links (User settings, Create a workspace) marks that menu's
+   button like the current sidebar link: every page sits in one tree. */
+.ws .org[aria-current="page"] { background: var(--sidebar-accent); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-xs); }

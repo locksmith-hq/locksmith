@@ -27,7 +27,7 @@ use super::responses::WriteErrors;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
-use crate::auth::OrgRole;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row as _};
 use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
 use crate::issuer_admin::IssuerAdminError;
@@ -149,7 +149,7 @@ pub async fn make_link(
     org: OrgBinding,
     ApiPath(target): ApiPath<String>,
 ) -> Result<(StatusCode, Json<PasswordResetLink>), ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::SignInRecover)?;
     let Some(admin) = state.issuer_admin() else {
         return Err(ApiError::conflict(NOT_AVAILABLE));
     };
@@ -165,14 +165,16 @@ pub async fn make_link(
     }
     let (token, hash) = InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
     let org_id = org.org_id;
-    let caller_role = org.role;
     let principal_prefix_ok = |issuer: &str, subject: &str| admin.owns(&principal(issuer, subject));
     let row = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT m.role, u.issuer, u.subject FROM memberships m JOIN users u ON u.id = m.user_id \
+                    "SELECT m.role, p.issuer, p.subject FROM memberships m JOIN users u ON u.id = m.user_id \
+                     JOIN LATERAL (SELECT i.issuer, i.subject FROM user_identities i WHERE i.user_id = u.id \
+                     ORDER BY (i.provider = 'password') IS TRUE DESC, (i.issuer = u.issuer AND i.subject = u.subject) DESC, \
+                     i.created_at LIMIT 1) p ON true \
                      WHERE m.org_id = $1 AND m.user_id = $2",
                 )
                 .bind(org_id)
@@ -189,7 +191,7 @@ pub async fn make_link(
         })
         .await?;
     let (role, issuer, subject) = row;
-    if role == "owner" && caller_role != Some(OrgRole::Owner) {
+    if role == "owner" && !org.has(Permission::OwnersManage) {
         return Err(ApiError::forbidden());
     }
     if !principal_prefix_ok(&issuer, &subject) {
@@ -294,7 +296,10 @@ async fn email_link(
             Box::pin(async move {
                 // Only a proven address gets a link that can change the account's password.
                 let Some(user) = sql::query(
-                    "SELECT u.id, u.issuer, u.subject, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
+                    "SELECT u.id, p.issuer, p.subject, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
+                     JOIN LATERAL (SELECT i.issuer, i.subject FROM user_identities i WHERE i.user_id = u.id \
+                     ORDER BY (i.provider = 'password') IS TRUE DESC, (i.issuer = u.issuer AND i.subject = u.subject) DESC, \
+                     i.created_at LIMIT 1) p ON true \
                      WHERE m.org_id = $1 AND u.email_verified AND lower(u.email) = $2 ORDER BY u.id LIMIT 1",
                 )
                 .bind(org_id)
@@ -404,18 +409,23 @@ pub async fn reset(
                      AND (r.made_by IS NULL OR EXISTS (SELECT 1 FROM memberships k \
                        WHERE k.org_id = r.org_id AND k.user_id = r.made_by \
                        AND (k.role = 'owner' OR (k.role = 'admin' AND m.role <> 'owner')))) \
-                     RETURNING r.id, r.user_id, u.issuer, u.subject, u.email",
+                     RETURNING r.id, r.user_id, u.email",
                 )
                 .bind(org_id)
                 .bind(hash.as_slice())
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
+                let user_id = row.try_get::<Uuid, _>("user_id")?;
+                let (issuer, subject): (String, String) = sql::query_as(PASSWORD_IDENTITY)
+                    .bind(user_id)
+                    .fetch_one(&mut *c)
+                    .await?;
                 Ok::<_, ApiError>((
                     row.try_get::<Uuid, _>("id")?,
-                    row.try_get::<Uuid, _>("user_id")?,
-                    row.try_get::<String, _>("issuer")?,
-                    row.try_get::<String, _>("subject")?,
+                    user_id,
+                    issuer,
+                    subject,
                     row.try_get::<Option<String>, _>("email")?,
                 ))
             })
@@ -470,6 +480,13 @@ pub async fn reset(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// The identity of user `$1` whose password the sign-in service keeps: the one that last signed in with a password,
+/// else the user's first one (a user may also sign in with Google or GitHub, as other identities).
+const PASSWORD_IDENTITY: &str = "SELECT i.issuer, i.subject FROM user_identities i JOIN users u ON u.id = i.user_id \
+                                 WHERE i.user_id = $1 \
+                                 ORDER BY (i.provider = 'password') IS TRUE DESC, \
+                                          (i.issuer = u.issuer AND i.subject = u.subject) DESC, i.created_at LIMIT 1";
 
 const FOOTER: &str = "Locksmith sent this because someone asked to reset the password of this account. If it was \
                       not you, ignore this email: your password stays as it is.";

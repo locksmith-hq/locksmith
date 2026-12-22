@@ -1,6 +1,9 @@
 /* Workspace settings: sections of rows, each a description on the left and one control on the right. */
 .settings { max-width: 860px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .settings .screen-head { margin-bottom: 4px; }
+/* Workspace settings sit under the page's tab row: the sections run its full width, like every other tabbed page. */
+.settings.ws-settings { max-width: none; }
+.ws-settings .panel > h2 + p { margin: 0 0 4px; max-width: 60ch; }
 .settings .panel h2 { margin-bottom: 4px; }
 .set-ctl input:not(.switch, [type="file"]), .settings .set-form input:not([type="file"]) { height: 36px; width: 240px; padding: 0 10px; border: 1px solid var(--input); border-radius: 9px; background: var(--card); font: 14px var(--font-sans); color: var(--foreground); }
 .set-ctl select { height: 36px; min-width: 180px; font-size: 14px; }
@@ -22,3 +25,5 @@
 /* A command the person runs themselves. */
 .cmd { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); overflow-x: auto; }
 .cmd code { padding: 0; background: none; font-size: 13px; color: var(--foreground); white-space: pre; }
+/* The kit drops the first row's top padding; under a section heading or intro it needs air. */
+.settings .panel > h2 + .ls-set-row, .settings .panel > p + .ls-set-row { padding-top: 12px; }

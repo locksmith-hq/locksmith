@@ -3,14 +3,16 @@
 // here), and each file there calls registerPaid. Nothing in this repository may import from ./paid: the open
 // build must work with the folder empty, and then every paid page shows its upgrade notice.
 // One file name is part of the seam: `./paid/sso.tsx`. Its presence alone (checked before sign-in, without loading it)
-// tells the sign-in page that the build has single sign-on and shows "Continue with single sign-on" (./main.tsx).
+// tells the sign-in page that the build has single sign-on and shows "Continue with SSO" (./main.tsx).
+// Another is `./paid/gate.tsx`: loaded before sign-in, it registers the `Gate` a signed-out visitor sees.
 import type { Client, Entitlements } from "@locksmith/control-plane-client";
 import type { ComponentType } from "react";
 import type { Plan, PlanId } from "./plans";
 
 export interface Paid {
-  /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "projects/members" and
-   * "notifications/channels". */
+  /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
+   * group's page, given its `id`), "members/roles" (the Roles tab, given the workspace's `users`; it shows on every
+   * plan and says itself what a plan adds), "projects/members" and "notifications/channels". */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */
@@ -18,8 +20,8 @@ export interface Paid {
   /** The plan catalog with its limits. Without it nothing is limited, as when self-hosted. */
   plans?: Plan[];
   /**
-   * Choosing who can open a new project, in the New project dialog (groups and project roles, Team). Without it the
-   * dialog says everyone in the workspace can open it, as the open build gives every member every project.
+   * Choosing who has access to a new project (the Access section of the New project dialog (groups and project roles, Team)). Without it the
+   * dialog says everyone in the workspace has access, as the open build gives every member every project.
    */
   projectAccess?: ProjectAccess;
   /**
@@ -28,6 +30,8 @@ export interface Paid {
    * invite gives a workspace role only, as the open build gives every member every project.
    */
   inviteGroups?: () => Promise<{ id: string; name: string }[]>;
+  /** Roles this build adds to owner, admin and member: the Users list shows who holds one and offers them. */
+  memberRoles?: MemberRoles;
   /**
    * Moves the workspace on screen to a plan through the API and answers its new entitlements. A dev build registers it
    * while no billing is connected; without it a real workspace's plan cannot be changed from the open console.
@@ -48,6 +52,13 @@ export interface Paid {
    * these key owners out, so a held workspace never reads the same thing twice.
    */
   holdOwners?: string[];
+  /**
+   * What a signed-out visitor sees in place of the sign-in page, such as the cloud's waiting list before launch. It
+   * offers a way to the sign-in page (`showSignIn`) for the people who may already use the product, and gets the
+   * sign-in page's `notice` (a refused sign-up comes back as one). Without it the sign-in page shows, as self-hosted.
+   * A build that has one ships it as `./paid/gate.tsx`, which is loaded before sign-in (./main.tsx).
+   */
+  Gate?: ComponentType<{ notice?: string; showSignIn: () => void }>;
 }
 
 /** A user or group given a role in a new project. `key` is the user's email or the group's id. */
@@ -62,6 +73,24 @@ export interface ProjectAccess {
   Picker: ComponentType<{ value: AccessPick[]; onChange: (picks: AccessPick[]) => void; disabled?: boolean }>;
   /** Gives each pick its role in the project just created (named as the console names it). */
   apply: (project: string, picks: AccessPick[]) => Promise<void>;
+}
+
+/** A role a build adds, by the API's id for it. */
+export interface RoleChoice {
+  id: string;
+  name: string;
+  /** Whether it opens every project, whatever projects the user was added to. */
+  everyProject?: boolean;
+}
+/** The added role a user was given. One that has ended gives nothing. */
+export interface HeldRole extends RoleChoice {
+  ended?: boolean;
+}
+export interface MemberRoles {
+  /** The roles that can be given, and who holds one, by email. */
+  load: () => Promise<{ roles: RoleChoice[]; held: Map<string, HeldRole> }>;
+  /** Gives a member the role with this id, or takes theirs away. */
+  give: (email: string, role: string | null) => Promise<void>;
 }
 
 export const paid: Paid = { pages: {} };
@@ -82,7 +111,9 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;
   if (more.inviteGroups) paid.inviteGroups = more.inviteGroups;
+  if (more.memberRoles) paid.memberRoles = more.memberRoles;
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
+  if (more.Gate) paid.Gate = more.Gate;
   if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];
 }

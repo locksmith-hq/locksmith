@@ -1,6 +1,7 @@
 ---
 description: Move a self-hosted install to a new release.
 nav: Upgrade
+runs: [self-hosted]
 ---
 
 # Upgrade
@@ -33,6 +34,16 @@ migration fails, the server does not become healthy and its log repeats why (`do
 `waiting for the database (migrations failed: ...)`). Restore your backup to go back to the old release.
 
 ## Notes for some upgrades
+
+### From 0.1.x
+
+The first start takes away the database logins that earlier releases left with development passwords from
+Locksmith's source (`locksmith_owner`, `audit_verifier`). The compose bundle and the Helm chart do this by themselves.
+If you run your own Postgres and the server stops with `still logs in with the development password`, run the
+statement it prints as a superuser, then start again. If you set `DATABASE_URL` yourself with the development app
+password, give `locksmith_app` a password of your own first. If you used `audit_verifier` for
+`locksmith-audit verify --db` or `export`, turn its login back on with `locksmith audit-login on`. See
+[Database roles](database-roles.md).
 
 ### To 0.1.0-beta.7 or later
 

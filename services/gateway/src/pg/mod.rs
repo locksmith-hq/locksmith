@@ -6,7 +6,10 @@
 //!
 //! - [`upstream`]: the upstream leg (SCRAM/md5 with the decrypted password, splice and redaction,
 //!   cancel map); it plugs in through [`PgUpstream`].
+//!
+//! - [`client`]: the gateway's own session on a database server, for a build that administers one.
 
+pub mod client;
 pub mod listener;
 pub mod upstream;
 
@@ -20,9 +23,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
+use crate::credential::CredentialHold;
 use crate::decrypt::BoxFuture;
 
-pub use listener::{PgListener, PgListenerOptions, TlsSetupError, tls_acceptor};
+pub use client::{PgClient, PgClientError, PgClients, PgServer, SqlState};
+pub use listener::{PgListener, PgListenerOptions, PgRelays, TlsSetupError, tls_acceptor};
 pub use upstream::{CancelMap, Connector, PgRelayUpstream};
 
 /// The client side of a session after TLS and authentication.
@@ -92,10 +97,16 @@ pub struct PgSession {
     pub addrs: Vec<SocketAddr>,
     /// The allow-listed client startup parameters ([`FORWARDED_PARAMETERS`]).
     pub client_parameters: BTreeMap<String, String>,
-    /// The binding's database password, zeroized on drop.
+    /// The database user the upstream leg signs in as.
+    pub user: String,
+    /// That user's password, zeroized on drop.
     pub password: SecretBytes,
-    /// The agent token's `exp` (Unix seconds): the session ends when it passes.
-    pub token_expires_at: i64,
+    /// When the session must end (Unix seconds): the agent token's `exp`, or the credential's end
+    /// when that is sooner.
+    pub expires_at: i64,
+    /// Tells the credential's source that the session is over, when dropped. The listener takes it
+    /// before it hands the session to the upstream leg.
+    pub hold: Option<CredentialHold>,
     /// Filled by the upstream leg; read by the listener for the closing event.
     pub stats: Arc<SessionStats>,
 }

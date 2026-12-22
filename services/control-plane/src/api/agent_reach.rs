@@ -1,0 +1,249 @@
+//! What an agent may use now (agent data model v2, slice V4): its own grants on a key, an environment or a whole
+//! project, expanded to one entry per secret, and, for a user's agent, what its user may use now (DM-3). A user's
+//! agent that follows its user gets relay use of every secret its user may use, computed here and never copied; one
+//! narrowed to some keys keeps only its own grants. A user's agent never reaches more than its user, whatever grants
+//! it holds. Read by the gateway's grant endpoint and the console's list of an agent's keys.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use sqlx_core::row::Row as _;
+use sqlx_postgres::PgConnection;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+pub use super::agents::GrantMode;
+use super::agents::{GrantScope, limits_from_row, optional_utc, scope_from_row};
+use crate::db::sql;
+use crate::policy;
+use crate::problem::ApiError;
+use crate::project_access::ProjectAccessSource;
+
+/// SQL that is true for an agent (`a`) someone blocked for now: the agent itself, or its person's agents.
+macro_rules! agent_blocked {
+    () => {
+        "(coalesce(a.blocked_until > now(), false) OR EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id))"
+    };
+}
+pub(super) use agent_blocked;
+
+/// SQL that is true for an agent (`a`) the gateway refuses whatever its grants: blocked on its own, past its absolute
+/// end (`agents.expires_at`), of a person whose agents are blocked (a reconnected client is a new agent, and the
+/// person's block covers it too), or of a person who is no longer a member.
+macro_rules! agent_refused {
+    () => {
+        "(a.blocked_until > now() OR a.expires_at <= now() \
+          OR EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id) \
+          OR (a.owner_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)))"
+    };
+}
+pub(super) use agent_refused;
+
+/// One secret an agent may use, and the grant it comes from.
+#[derive(Debug, Clone)]
+pub struct Reached {
+    /// The grant's id: a key grant's, the environment or project grant's that covers the secret, or, for a user's
+    /// agent that follows its user, [`policy::computed_grant_id`].
+    pub grant_id: Uuid,
+    pub secret_id: Uuid,
+    pub mode: GrantMode,
+    pub scope: Option<GrantScope>,
+    pub expires_at: Option<OffsetDateTime>,
+    /// The limits a call through it must pass, each with the grant it is on: the grant's own (agent data model v2,
+    /// V5), then those of [`admin_scope_limits`]. None for a key computed from its user's access.
+    pub limits: Vec<(Uuid, ls_agent_token::limits::Limits)>,
+}
+
+/// An agent's use of one secret through the gateway, now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayUse {
+    /// When its longest-running grant ends; `None`: it has no end.
+    pub expires_at: Option<OffsetDateTime>,
+    /// The grant or the agent has rules on its calls. A way of using a secret that cannot check them must refuse.
+    pub limited: bool,
+}
+
+/// Whether the agent may use `secret_id` through the gateway now: by the same grants the gateway reads, and unless the
+/// agent itself is refused ([`agent_refused`]). `None`: it may not. For a build that decides on the server before it
+/// makes a credential. The caller checks what is not the agent's own: the workspace's holds (a pause of its agents is
+/// one, [`crate::holds::active`]) and the session.
+pub async fn relay_use(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    secret_id: Uuid,
+) -> Result<Option<RelayUse>, ApiError> {
+    let held: Vec<Reached> = reached(&mut *c, source, org_id, agent_id)
+        .await?
+        .into_iter()
+        .filter(|g| g.secret_id == secret_id && g.mode == GrantMode::Relay)
+        .collect();
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let agent_limited: Option<bool> = sql::query_scalar(concat!(
+        "SELECT coalesce(jsonb_array_length(a.limits -> 'rules') > 0, false) FROM agents a \
+         WHERE a.id = $1 AND NOT coalesce(",
+        agent_refused!(),
+        ", false)"
+    ))
+    .bind(agent_id)
+    .fetch_optional(c)
+    .await?;
+    let Some(agent_limited) = agent_limited else {
+        return Ok(None);
+    };
+    Ok(Some(RelayUse {
+        // `None` (no end) outlasts every date.
+        expires_at: held
+            .iter()
+            .map(|g| g.expires_at)
+            .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
+            .flatten(),
+        limited: agent_limited
+            || held
+                .iter()
+                .any(|g| g.limits.iter().any(|(_, l)| !l.rules.is_empty())),
+    }))
+}
+
+/// SQL that is true when an owner's or admin's limits on a grant of a whole environment or project (`g`) apply to the
+/// relay use of the secret `s`, which is in the environment `e`: the grant covers the secret, and no owner or admin
+/// set other limits on the agent's own grant of that key. Another grant alone does not take them off, because the
+/// agent's own people can give one.
+macro_rules! admin_scope_limit_applies {
+    () => {
+        "(g.secret_id IS NULL AND g.limits_by_admin AND g.limits IS NOT NULL \
+          AND g.project_id = s.project_id \
+          AND (g.environment_id IS NULL OR g.environment_id = s.environment_id) \
+          AND (g.expires_at IS NULL OR g.expires_at > now()) \
+          AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
+          AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
+            AND d.secret_id = s.id AND d.limits_by_admin AND (d.expires_at IS NULL OR d.expires_at > now())))"
+    };
+}
+pub(super) use admin_scope_limit_applies;
+
+/// The limits [`admin_scope_limit_applies`] speaks of: the grant, a secret it covers, and its limits.
+async fn admin_scope_limits(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+) -> Result<Vec<(Uuid, Uuid, ls_agent_token::limits::Limits)>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT g.id, s.id AS secret_id, g.limits::text AS limits FROM agent_grants g \
+         JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE g.agent_id = $1 AND ",
+        admin_scope_limit_applies!(),
+        " ORDER BY g.id"
+    ))
+    .bind(agent_id)
+    .fetch_all(c)
+    .await?;
+    let mut out = Vec::new();
+    for r in &rows {
+        if let Some(limits) = limits_from_row(r)? {
+            out.push((r.try_get("id")?, r.try_get("secret_id")?, limits));
+        }
+    }
+    Ok(out)
+}
+
+/// The agent's unexpired uses, one per secret and mode, ordered by grant then secret. Runs in the caller's tenant
+/// transaction.
+pub async fn reached(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+) -> Result<Vec<Reached>, ApiError> {
+    // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
+    // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
+    // on its own. Each secret appears once per mode.
+    let rows = sql::query(
+        "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
+         FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
+         WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+           AND (g.expires_at IS NULL OR g.expires_at > now()) \
+         UNION ALL \
+         (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at, g.limits::text \
+         FROM agent_grants g \
+         JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
+           AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE g.agent_id = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()) \
+           AND s.disabled_at IS NULL \
+           AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
+           AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
+             AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now())) \
+         ORDER BY s.id, g.expires_at DESC NULLS FIRST)",
+    )
+    .bind(agent_id)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut out = rows
+        .iter()
+        .map(|r| {
+            let grant_id = r.try_get("id")?;
+            Ok(Reached {
+                grant_id,
+                secret_id: r.try_get("secret_id")?,
+                mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
+                scope: scope_from_row(r)?,
+                expires_at: optional_utc(r, "expires_at")?,
+                limits: limits_from_row(r)?
+                    .map(|l| (grant_id, l))
+                    .into_iter()
+                    .collect(),
+            })
+        })
+        .collect::<sql::Result<Vec<_>>>()?;
+    for (grant_id, secret_id, limits) in admin_scope_limits(c, agent_id).await? {
+        for g in &mut out {
+            if g.secret_id == secret_id && g.mode == GrantMode::Relay && g.grant_id != grant_id {
+                g.limits.push((grant_id, limits.clone()));
+            }
+        }
+    }
+    if let Some((reach, follows)) = policy::person_reach(c, source, org_id, agent_id).await? {
+        let usable: BTreeSet<Uuid> = reach.iter().copied().collect();
+        out.retain(|g| usable.contains(&g.secret_id));
+        if follows {
+            // A key it holds a relay grant on of its own is that grant's to give, even once the grant has ended: an
+            // ended grant keeps the key away, as a person meant by giving it an end.
+            let mut relayed: BTreeSet<Uuid> = sql::query_scalar(
+                "SELECT secret_id FROM agent_grants \
+                 WHERE agent_id = $1 AND mode = 'relay' AND secret_id IS NOT NULL",
+            )
+            .bind(agent_id)
+            .fetch_all(&mut *c)
+            .await?
+            .into_iter()
+            .collect();
+            relayed.extend(
+                out.iter()
+                    .filter(|g| g.mode == GrantMode::Relay)
+                    .map(|g| g.secret_id),
+            );
+            out.extend(
+                reach
+                    .into_iter()
+                    .filter(|s| !relayed.contains(s))
+                    .map(|secret_id| Reached {
+                        grant_id: policy::computed_grant_id(agent_id, secret_id),
+                        secret_id,
+                        mode: GrantMode::Relay,
+                        scope: None,
+                        expires_at: None,
+                        limits: Vec::new(),
+                    }),
+            );
+        }
+    }
+    out.sort_by_key(|g| (g.grant_id, g.secret_id));
+    Ok(out)
+}

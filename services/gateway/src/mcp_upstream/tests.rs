@@ -72,11 +72,15 @@ pub(super) fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTi
         scope: None,
         expires_at,
         current_version: None,
+        limits: Vec::new(),
+        agent_docs: 0,
+        limit_grants: Vec::new(),
     }
 }
 
 fn upstream(name: &str, secret_id: Uuid) -> McpUpstream {
     McpUpstream {
+        user_input: Default::default(),
         name: name.to_owned(),
         url: "https://upstream.test/mcp".to_owned(),
         server_id: None,
@@ -347,7 +351,7 @@ async fn mcp_upstream_grants_unavailable_is_the_same_502_for_every_name() {
 }
 
 #[tokio::test]
-async fn mcp_upstream_with_grant_initializes_with_only_the_tools_capability() {
+async fn mcp_upstream_with_grant_initializes_with_tools_and_skills_only() {
     let h = harness();
     h.grants.set(AGENT, vec![grant(SECRET, "relay", None)]);
     let t = token(600);
@@ -360,7 +364,15 @@ async fn mcp_upstream_with_grant_initializes_with_only_the_tools_capability() {
         .as_object()
         .expect("capabilities");
     let keys: Vec<&str> = caps.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["tools"], "{msg}");
+    // Tools, and the skills extension with the resources its files are read through. Nothing else.
+    assert_eq!(keys, ["extensions", "resources", "tools"], "{msg}");
+    let extensions: Vec<&str> = caps["extensions"]
+        .as_object()
+        .expect("extensions")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(extensions, ["io.modelcontextprotocol/skills"], "{msg}");
 }
 
 #[tokio::test]
@@ -397,18 +409,22 @@ async fn mcp_upstream_without_a_catalogue_lists_nothing_and_refuses_other_method
     .message();
     assert_eq!(msg["error"]["message"], "upstream_unreachable", "{msg}");
 
-    for (id, method) in [
-        (4, "resources/list"),
-        (5, "resources/read"),
-        (6, "prompts/list"),
-    ] {
-        let body = format!(
-            r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"uri":"file:///x","name":"x"}}}}"#
-        );
-        let a = send(&h.app, GITHUB, Some(&auth), HOST, Some(&sid), &body).await;
-        let msg = a.message();
-        assert_eq!(msg["error"]["code"], -32601, "{method}: {msg}");
-    }
+    // Resources exist only for skill files: the list is empty and any other address is refused.
+    let msg = rpc(r#"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#)
+        .await
+        .message();
+    assert_eq!(msg["result"]["resources"], serde_json::json!([]), "{msg}");
+    let msg =
+        rpc(r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"file:///x"}}"#)
+            .await
+            .message();
+    assert!(msg["result"].is_null(), "{msg}");
+    assert!(msg["error"].is_object(), "{msg}");
+
+    let msg = rpc(r#"{"jsonrpc":"2.0","id":6,"method":"prompts/list"}"#)
+        .await
+        .message();
+    assert_eq!(msg["error"]["code"], -32601, "{msg}");
 }
 
 #[tokio::test]

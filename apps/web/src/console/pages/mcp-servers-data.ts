@@ -83,8 +83,8 @@ export type ReviewedRisk = keyof McpDefaultAccess["user_agents"];
 export const CALLER_KINDS: { id: CallerKind; label: string; about: string }[] = [
   { id: "user_agents", label: "Users' agents", about: "Agents a user connected, like Claude Code or Cursor." },
   {
-    id: "service_agents",
-    label: "Service agents",
+    id: "agent_identities",
+    label: "Agent identities",
     about: "Agents that run for the workspace with no user behind them.",
   },
 ];
@@ -97,19 +97,19 @@ export const REVIEWED_RISKS: { id: ReviewedRisk; label: string }[] = [
 /** Nothing open: how a server starts when nobody chose defaults. */
 export const HIDE_ALL: McpDefaultAccess = {
   user_agents: { read: "hide", write: "hide", destructive: "hide" },
-  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  agent_identities: { read: "hide", write: "hide", destructive: "hide" },
 };
 
 /** What the connect form suggests: people's agents may read; everything else waits for an exception. */
 export const SUGGESTED_DEFAULTS: McpDefaultAccess = {
   user_agents: { read: "allow", write: "hide", destructive: "hide" },
-  service_agents: { read: "hide", write: "hide", destructive: "hide" },
+  agent_identities: { read: "hide", write: "hide", destructive: "hide" },
 };
 
 export const sameDefaults = (a: McpDefaultAccess, b: McpDefaultAccess) =>
   CALLER_KINDS.every((k) => REVIEWED_RISKS.every((r) => a[k.id][r.id] === b[k.id][r.id]));
 
-/** The defaults in one line, for a card or a confirmation: "Users' agents: read allowed. Service agents: nothing." */
+/** The defaults in one line, for a card or a confirmation: "Users' agents: read allowed. Agent identities: nothing." */
 export function defaultsSummary(d: McpDefaultAccess): string {
   return CALLER_KINDS.map((k) => {
     const open = REVIEWED_RISKS.filter((r) => d[k.id][r.id] !== "hide").map(
@@ -141,7 +141,7 @@ export const SUBJECTS: { id: SubjectKind; label: string; named: boolean }[] = [
   { id: "group", label: "A group's agents", named: true },
   { id: "project", label: "A project's agents", named: true },
   { id: "user_agents", label: "All users' agents", named: false },
-  { id: "service_agents", label: "All service agents", named: false },
+  { id: "agent_identities", label: "All agent identities", named: false },
   { id: "everyone", label: "Every agent", named: false },
 ];
 const subjectNamed = (k: SubjectKind) => SUBJECTS.find((s) => s.id === k)?.named ?? false;
@@ -157,8 +157,8 @@ export function subjectLabel(
       return "Every agent";
     case "user_agents":
       return "All users' agents";
-    case "service_agents":
-      return "All service agents";
+    case "agent_identities":
+      return "All agent identities";
     case "user":
       return `${name("user", id)}'s agents`;
     case "group":
@@ -329,6 +329,14 @@ export interface ServerForm {
   defaults: McpDefaultAccess;
   /** A custom server's uploaded logo, as a data URL. A catalog server's logo comes with the console. */
   icon: string | null;
+  /** The server may ask the agent's user to fill in a form. */
+  forms: boolean;
+  /** The server may send the agent's user to a page on one of `linkHosts`. */
+  links: boolean;
+  /** `example.com` or `*.example.com`, one per line or comma-separated. */
+  linkHosts: string;
+  /** Serve skills whose files have no digests to check. */
+  dynamicSkills: boolean;
 }
 
 export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly string[] = []): ServerForm => ({
@@ -344,6 +352,10 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   grantMax: "read",
   defaults: SUGGESTED_DEFAULTS,
   icon: null,
+  forms: true,
+  links: false,
+  linkHosts: "",
+  dynamicSkills: false,
 });
 
 /** The form for a server from the MCP Registry: a custom server with its address, header and logo filled in. */
@@ -383,9 +395,31 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   grantMax: s.project_grant_max,
   defaults: s.default_access,
   icon: s.icon,
+  forms: s.user_input.forms,
+  links: s.user_input.links,
+  linkHosts: s.user_input.link_domains.join("\n"),
+  dynamicSkills: s.user_input.dynamic_skills,
 });
 
-export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template";
+export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template" | "linkHosts";
+
+/** The hosts as typed: trimmed, lower-cased, without blanks or repeats, in order. */
+const hostsOf = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(/[\s,]+/)
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  ),
+];
+
+const HOST_LABEL = /^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** `example.com` or `*.example.com`, as the API takes it. */
+const validLinkHost = (h: string) => {
+  const host = h.startsWith("*.") ? h.slice(2) : h;
+  return host.length <= 253 && host.includes(".") && host.split(".").every((l) => HOST_LABEL.test(l));
+};
 
 /** What is wrong with the form, by field. A catalog server's address and slug come from the catalog. */
 export function formProblems(f: ServerForm, editing = false): Partial<Record<FormField, string>> {
@@ -403,6 +437,11 @@ export function formProblems(f: ServerForm, editing = false): Partial<Record<For
     const t = templateProblem(f.template);
     if (t) out.template = t;
   }
+  const hosts = hostsOf(f.linkHosts);
+  const bad = hosts.find((h) => !validLinkHost(h));
+  if (bad) out.linkHosts = `${bad} is not a host name like example.com or *.example.com.`;
+  else if (hosts.length > 50) out.linkHosts = "At most 50 hosts.";
+  else if (f.links && hosts.length === 0) out.linkHosts = "Name the hosts links may open.";
   return out;
 }
 
@@ -443,6 +482,16 @@ export function serverPatch(old: McpServer, f: ServerForm): McpServerPatch {
         f.header.trim() !== was.header ||
         f.template !== was.template));
   if (credChanged) p.credential = credentialOf(f);
+  const hosts = hostsOf(f.linkHosts);
+  const was_ = old.user_input;
+  if (
+    f.forms !== was_.forms ||
+    f.links !== was_.links ||
+    f.dynamicSkills !== was_.dynamic_skills ||
+    hosts.length !== was_.link_domains.length ||
+    hosts.some((h) => !was_.link_domains.includes(h))
+  )
+    p.user_input = { forms: f.forms, links: f.links, link_domains: hosts, dynamic_skills: f.dynamicSkills };
   return p;
 }
 
@@ -772,6 +821,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     check_problem: null,
     disconnected_at: null,
     credential_hidden: false,
+    user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,
@@ -953,14 +1003,14 @@ export function samplePreview(
 
 /**
  * A server's status in the console's words. The API keeps its own codes; the console shows four that say what to do:
- * Active, Reconnect required (it can't sign in), Needs attention (it fails for another reason) and Disabled (an admin
+ * Connected, Reconnect required (it can't sign in), Needs attention (it fails for another reason) and Disabled (an admin
  * turned it off). A server nobody has checked yet says so.
  */
 export const STATUS_LABEL: Record<
   McpServer["status"],
   [label: string, tone: "live" | "warning" | "danger" | undefined]
 > = {
-  active: ["Active", "live"],
+  active: ["Connected", "live"],
   needs_sign_in: ["Reconnect required", "warning"],
   failing: ["Needs attention", "danger"],
   paused: ["Disabled", undefined],
@@ -991,7 +1041,7 @@ const asSentence = (text: string) => {
 
 /**
  * What is wrong with a server, each with its fix. Several can hold at once; the status stays one of the four, and the
- * server is Active again by itself once a fix lands (a new secret or a check that answers).
+ * server is Connected again by itself once a fix lands (a new secret or a check that answers).
  */
 export function serverIssues(
   s: Pick<McpServer, "status" | "enabled" | "auth" | "secret_id" | "credential_hidden" | "check_problem"> &

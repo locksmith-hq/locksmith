@@ -262,7 +262,18 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     assert_eq!(keys(&r.body), ["agent", "enrollment_secret"]);
     assert_eq!(
         keys(&r.body["agent"]),
-        ["created_at", "description", "id", "name", "updated_at"]
+        [
+            "created_at",
+            "description",
+            "expires_at",
+            "id",
+            "kind",
+            "last_used_at",
+            "limits",
+            "name",
+            "owner_user_id",
+            "updated_at"
+        ]
     );
     let agent: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(agent.get_version_num(), 7);
@@ -286,7 +297,18 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     assert_eq!(got.status, StatusCode::OK);
     assert_eq!(
         keys(&got.body),
-        ["created_at", "description", "id", "name", "updated_at"]
+        [
+            "created_at",
+            "description",
+            "expires_at",
+            "id",
+            "kind",
+            "last_used_at",
+            "limits",
+            "name",
+            "owner_user_id",
+            "updated_at"
+        ]
     );
     let listed = call(&f.app, "GET", "/v1/agents", Some(f.a.org), None).await;
     assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
@@ -301,11 +323,13 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     let dump = f.dump_text().await;
     assert!(!dump.contains(secret_body));
     let mut c = f.pg.admin().await;
-    let hash: String = sql::query_scalar("SELECT enrollment_hash FROM agents WHERE id = $1")
-        .bind(agent)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
+    let hash: String = sql::query_scalar(
+        "SELECT secret_hash FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
     c.close().await.unwrap();
     assert!(
         hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
@@ -362,6 +386,850 @@ async fn enrollment_secret_is_shown_once_and_stored_only_as_a_hash() {
     ] {
         assert!(!all_logs.contains(needle), "logs leak a credential");
     }
+}
+
+/// Agent data model v2, slice V1: an agent made with an enrollment secret is a `service` agent with no owner, it may
+/// carry an absolute end (`expires_at`, in the future), and past that end it gets no token and the gateway's
+/// agent-access answer lists it as blocked. Use stamps `last_used_at`.
+#[tokio::test]
+async fn agent_identities_have_a_kind_and_an_absolute_end() {
+    let f = Fixture::start().await;
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "ci" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert_eq!(r.body["agent"]["kind"], "agent_identity");
+    assert_eq!(r.body["agent"]["owner_user_id"], Value::Null);
+    assert_eq!(r.body["agent"]["expires_at"], Value::Null);
+    assert_eq!(r.body["agent"]["last_used_at"], Value::Null);
+
+    // An end in the past is refused.
+    let past = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "old", "expires_at": "2020-01-01T00:00:00Z" })),
+    )
+    .await;
+    assert_problem(&past, StatusCode::BAD_REQUEST, "validation");
+
+    let end = OffsetDateTime::now_utc() + time::Duration::days(30);
+    let end_text = end
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "build", "expires_at": end_text })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let got = OffsetDateTime::parse(
+        r.body["agent"]["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(got.unix_timestamp(), end.unix_timestamp());
+    let agent: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
+    let secret = r.body["enrollment_secret"].as_str().unwrap().to_owned();
+
+    // Before its end it works and is not blocked.
+    assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+
+    // A gateway heartbeat stamps its last use, at most once a minute.
+    let last_used = async || -> Option<OffsetDateTime> {
+        let mut c = f.pg.admin().await;
+        let t: Option<OffsetDateTime> =
+            sql::query_scalar("SELECT last_used_at FROM agents WHERE id = $1")
+                .bind(agent)
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+        c.close().await.unwrap();
+        t
+    };
+    let heartbeat = async || {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": Uuid::now_v7(), "kind": "http",
+                                  "slug": "api", "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+    assert_eq!(last_used().await, None);
+    heartbeat().await;
+    let first = last_used().await.expect("stamped");
+    heartbeat().await;
+    assert_eq!(last_used().await, Some(first));
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET last_used_at = now() - interval '2 minutes' WHERE id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    heartbeat().await;
+    assert!(last_used().await.unwrap() > first - time::Duration::seconds(1));
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(access.status, StatusCode::OK, "{}", access.raw);
+    assert!(!access.raw.contains(&agent.to_string()), "{}", access.raw);
+
+    // Its end passes: no token, and the gateway drops it.
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    let blocked: Vec<&str> = access.body["blocked_agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(blocked, [agent.to_string()]);
+}
+
+/// Agent data model v2, slice V2a: an agent's enrollment secret is its live `secret` credential; rotating it revokes
+/// that credential (kept, not deleted) and starts a new one; minting stamps the live one's `last_used_at`.
+#[tokio::test]
+async fn enrollment_secrets_are_agent_credentials() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "ci").await;
+    let creds = async || -> Vec<(String, String, bool, bool)> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT cr.kind, cr.public_id, cr.revoked_at IS NOT NULL, cr.last_used_at IS NOT NULL \
+             FROM agent_credentials cr WHERE cr.agent_id = $1 ORDER BY cr.created_at, cr.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let first = creds().await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, "secret");
+    assert!(first[0].1.starts_with("acr_"));
+    assert!(!first[0].2 && !first[0].3);
+
+    assert_eq!(mint(&f.app, &secret).await.status, StatusCode::OK);
+    assert!(creds().await[0].3, "minting stamps last_used_at");
+
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let after = creds().await;
+    assert_eq!(after.len(), 2);
+    assert!(after[0].2, "the old credential is revoked");
+    assert!(!after[1].2 && after[1].0 == "secret");
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    assert_eq!(mint(&f.app, &new_secret).await.status, StatusCode::OK);
+
+    // A credential revoked directly stops the secret too.
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agent_credentials SET revoked_at = now() WHERE agent_id = $1")
+        .bind(agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &new_secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+}
+
+/// A session row: id, `token_jti`, `earlier_jtis`, `credential_id`, calls, revoked.
+type SessionRow = (Uuid, Uuid, Vec<Uuid>, Option<Uuid>, i64, bool);
+
+/// The `jti` of an agent token, read from its claims (the test signs nothing).
+fn jti_of(token: &str) -> Uuid {
+    let claims = token.split('.').nth(1).unwrap();
+    let raw = URL_SAFE_NO_PAD.decode(claims).unwrap();
+    let v: Value = serde_json::from_slice(&raw).unwrap();
+    v["jti"].as_str().unwrap().parse().unwrap()
+}
+
+/// Agent data model v2, slice V3: a session is one connection. The token mint opens it on the credential, a new
+/// token with the same credential continues it (every replaced token that can still verify stays known in
+/// `earlier_jtis`, so a late heartbeat for any of them lands on the same row), revoking it refuses all of its tokens, and the next token after a revoke
+/// or with a new credential starts a new session.
+#[tokio::test]
+async fn a_session_is_one_connection_through_every_refresh() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "conn").await;
+    let sessions = async || -> Vec<SessionRow> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT s.id, s.token_jti, s.earlier_jtis, s.credential_id, s.calls, s.revoked_at IS NOT NULL \
+             FROM agent_sessions s WHERE s.agent_id = $1 ORDER BY s.started_at, s.id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    let live_credential = async || -> Uuid {
+        let mut c = f.pg.admin().await;
+        let id = sql::query_scalar(
+            "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(agent)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        id
+    };
+    let token = async |secret: &str| -> Uuid {
+        let r = mint(&f.app, secret).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        jti_of(r.body["access_token"].as_str().unwrap())
+    };
+    let heartbeat = async |jti: Uuid| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/internal/v1/agent-sessions")
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"items": [{"agent_id": agent, "token_jti": jti, "kind": "http", "slug": "api",
+                                  "calls": 1}]})
+                .to_string(),
+            ))
+            .unwrap();
+        let r = send(&f.app, req).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    };
+
+    // The first token opens the session on the live credential.
+    let credential = live_credential().await;
+    let first = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1);
+    assert_eq!(
+        (s[0].1, s[0].2.clone(), s[0].3),
+        (first, vec![], Some(credential))
+    );
+
+    // Refreshes continue it, early ones too (a client that refreshes before its token expires, or two processes
+    // sharing the secret): a heartbeat for any of its live tokens lands on it.
+    let second = token(&secret).await;
+    let third = token(&secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!((s[0].1, s[0].2.clone()), (third, vec![first, second]));
+    heartbeat(first).await;
+    heartbeat(second).await;
+    heartbeat(third).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[0].4), (1, 3));
+
+    // Revoked: all three tokens are refused.
+    let session_p = f.pg.public_id("agent_sessions", s[0].0).await;
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-sessions/{session_p}/revoke"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    let access = internal(
+        &f.app,
+        "/internal/v1/agent-access",
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    let mut revoked: Vec<Uuid> =
+        serde_json::from_value(access.body["revoked_jtis"].clone()).unwrap();
+    revoked.sort_unstable();
+    let mut all = vec![first, second, third];
+    all.sort_unstable();
+    assert_eq!(revoked, all);
+
+    // The next token is a new connection; so is a token from a new credential.
+    let after_revoke = token(&secret).await;
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.raw);
+    let new_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fresh = token(&new_secret).await;
+    let s = sessions().await;
+    assert_eq!(s.len(), 3, "{s:?}");
+    assert_eq!((s[1].1, s[1].3), (after_revoke, Some(credential)));
+    assert_eq!((s[2].1, s[2].3), (fresh, Some(live_credential().await)));
+    assert!(s[0].5 && !s[1].5 && !s[2].5);
+
+    // A token the mint never recorded (minted before this slice) gets a session of its own from the heartbeat.
+    heartbeat(Uuid::now_v7()).await;
+    let s = sessions().await;
+    assert_eq!((s.len(), s[3].3), (4, None));
+}
+
+/// A session keeps every earlier token that can still verify: once its newest token is past its expiry the list
+/// starts over, and a session whose list is full is not continued (the next token starts a new session), so no live
+/// token drops out of its session.
+#[tokio::test]
+async fn a_session_never_loses_a_token_that_still_verifies() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "busy").await;
+    let set = async |sql_text: &'static str| {
+        let mut c = f.pg.admin().await;
+        sql::query(sql_text)
+            .bind(agent)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+    };
+    let rows = async || -> Vec<(Uuid, Vec<Uuid>)> {
+        let mut c = f.pg.admin().await;
+        let r = sql::query_as(
+            "SELECT token_jti, earlier_jtis FROM agent_sessions WHERE agent_id = $1 ORDER BY started_at, id",
+        )
+        .bind(agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        r
+    };
+    let token = async || -> Uuid {
+        let r = mint(&f.app, &secret).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        jti_of(r.body["access_token"].as_str().unwrap())
+    };
+    let first = token().await;
+    // Its newest token long expired (but within the grace to continue): the next token continues the session and
+    // keeps none of the expired ones.
+    set("UPDATE agent_sessions SET expires_at = now() - interval '5 minutes' WHERE agent_id = $1")
+        .await;
+    let second = token().await;
+    assert_eq!(rows().await, vec![(second, vec![])]);
+    let _ = first;
+    // A full list: the next token starts a new session.
+    set(
+        "UPDATE agent_sessions SET earlier_jtis = ARRAY(SELECT uuidv7() FROM generate_series(1, 32)) \
+         WHERE agent_id = $1",
+    )
+    .await;
+    let third = token().await;
+    let r = rows().await;
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert_eq!((r[0].0, r[0].1.len()), (second, 32));
+    assert_eq!(r[1], (third, vec![]));
+}
+
+/// Agent data model v2, slice V5: limits on an agent and on one grant are validated, recorded and served to the
+/// gateway with the grant (the agent's first, then the grant's); `null` takes them off.
+#[tokio::test]
+async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
+    let f = Fixture::start().await;
+    let (agent, _) = f.agent(f.a.org, "limited").await;
+    let r = f
+        .grant(f.a.org, agent, json!({ "secret_id": f.a.secret }))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert!(r.body["limits"].is_null());
+    let grant: Uuid = r.body["id"].as_str().unwrap().parse().unwrap();
+    let put =
+        async |uri: String, body: Value| call(&f.app, "PUT", &uri, Some(f.a.org), Some(body)).await;
+    let agent_uri = format!("/v1/agents/{agent}/limits");
+    let grant_uri = format!("/v1/agents/{agent}/grants/{grant}/limits");
+    // What a build that decides on the server sees: the same grants, and whether rules apply.
+    let relay_use = async |secret: Uuid| {
+        let mut c = f.pg.admin().await;
+        ls_control_plane::api::agent_reach::relay_use(
+            &mut c,
+            std::sync::Arc::new(ls_control_plane::project_access::OpenAccess),
+            f.a.org,
+            agent,
+            secret,
+        )
+        .await
+        .unwrap()
+    };
+    let used = relay_use(f.a.secret).await.expect("a grant");
+    assert!(!used.limited);
+    // An agent identity's grant ends by itself (GP-7).
+    assert!(used.expires_at.is_some());
+    assert_eq!(relay_use(f.b.secret).await, None);
+    // A blocked agent keeps its grants and may use none of them.
+    for (until, usable) in [("infinity", false), ("-infinity", true)] {
+        let mut c = f.pg.admin().await;
+        sql::query("UPDATE agents SET blocked_until = $2::timestamptz WHERE id = $1")
+            .bind(agent)
+            .bind(until)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(relay_use(f.a.secret).await.is_some(), usable);
+    }
+    let only_get = json!({"v": 1, "rules": [{"methods": ["GET"], "effect": "allow"}]});
+    let approve_refunds = json!({"v": 1, "rules": [
+        {"methods": ["POST"], "paths": ["/v1/refunds*"], "effect": "approve"},
+        {"effect": "allow", "rate": {"max": 60, "per": "minute"}},
+    ]});
+    for bad in [
+        json!({"limits": {"v": 2, "rules": []}}),
+        json!({"limits": {"v": 1, "rules": [{"methods": ["TRACE"], "effect": "allow"}]}}),
+        json!({"limits": {"v": 1, "rules": [{"paths": ["no-slash"], "effect": "allow"}]}}),
+        json!({"limits": {"v": 1, "rules": [{"effect": "allow"}]}, "extra": 1}),
+    ] {
+        assert_problem(
+            &put(agent_uri.clone(), bad).await,
+            StatusCode::BAD_REQUEST,
+            "validation",
+        );
+    }
+    let r = put(agent_uri.clone(), json!({ "limits": only_get })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["limits"], only_get);
+    assert!(relay_use(f.a.secret).await.unwrap().limited);
+    let r = put(grant_uri.clone(), json!({ "limits": approve_refunds })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["limits"], approve_refunds);
+    // An unknown grant is a 404.
+    let r = put(
+        format!("/v1/agents/{agent}/grants/{}/limits", Uuid::now_v7()),
+        json!({ "limits": null }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+
+    let lookup = internal(
+        &f.app,
+        &format!("/internal/v1/agents/{agent}/grants"),
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(lookup.status, StatusCode::OK, "{}", lookup.raw);
+    assert_eq!(
+        lookup.body["items"][0]["limits"],
+        json!([only_get, approve_refunds])
+    );
+
+    // Taking the agent's limits off leaves the grant's.
+    let r = put(agent_uri, json!({ "limits": null })).await;
+    assert!(r.body["limits"].is_null(), "{}", r.raw);
+    let lookup = internal(
+        &f.app,
+        &format!("/internal/v1/agents/{agent}/grants"),
+        f.a.org,
+        Some(SERVICE_TOKEN),
+    )
+    .await;
+    assert_eq!(lookup.body["items"][0]["limits"], json!([approve_refunds]));
+    assert!(relay_use(f.a.secret).await.unwrap().limited);
+    let mut c = f.pg.admin().await;
+    let kinds: Vec<String> = sql::query_scalar(
+        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind IN ('agent.limited', 'grant.limited') ORDER BY seq",
+    )
+    .bind(f.a.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(kinds, ["agent.limited", "grant.limited", "agent.limited"]);
+}
+
+/// Agent data model v2, slice V6: a relay call a limits rule holds opens an approval (once, however often the agent
+/// tries); a person lets that exact call through once, or every call the rule holds for a while, or refuses it for an
+/// hour. Each ask and each decision is in the ledger.
+#[tokio::test]
+async fn a_held_relay_call_waits_for_a_persons_yes() {
+    let f = Fixture::start().await;
+    let (agent, _) = f.agent(f.a.org, "careful").await;
+    let rule = "a".repeat(64);
+    let post = async |path: &str, body: Value| -> Reply {
+        let req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("authorization", format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", f.a.org.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        send(&f.app, req).await
+    };
+    let hold_with = async |payload: &str, secret: Uuid| -> Reply {
+        post(
+            "/internal/v1/gateway/relay-approvals",
+            json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
+                   "payload_sha256": payload,
+                   "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds"}}),
+        )
+        .await
+    };
+    let hold = async |payload: &str| -> Reply { hold_with(payload, f.a.secret).await };
+    let outcome = |r: &Reply| r.body["outcome"].as_str().unwrap_or("").to_owned();
+    let one = "1".repeat(64);
+    let two = "2".repeat(64);
+
+    // The first held call opens an approval; the same call again names it.
+    let r = hold(&one).await;
+    assert_eq!(
+        (r.status, outcome(&r)),
+        (StatusCode::OK, "waiting".into()),
+        "{}",
+        r.raw
+    );
+    let first = r.body["approval_id"].as_str().unwrap().to_owned();
+    assert!(first.starts_with("apv_") || first.len() == 36, "{first}");
+    assert_eq!(hold(&one).await.body["approval_id"], first.as_str());
+
+    // People see it, with the method, host and path only.
+    let list = call(
+        &f.app,
+        "GET",
+        "/v1/agent-approvals?state=open",
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    let items = list.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", list.raw);
+    assert_eq!(items[0]["preview"]["path"], "/v1/refunds");
+    assert_eq!(items[0]["agent_name"], "careful");
+
+    // Let that exact call through once.
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{first}/approve"),
+        Some(f.a.org),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        (r.body["state"].as_str(), r.body["approve_scope"].as_str()),
+        (Some("approved"), Some("call"))
+    );
+    // The same call with another key is another approval (review of V6).
+    let other_key: Uuid = {
+        let r = call(
+            &f.app,
+            "POST",
+            f.a.secret_uri.rsplit_once('/').unwrap().0,
+            Some(f.a.org),
+            Some(json!({"name": "OTHER_KEY"})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_str().unwrap().parse().unwrap()
+    };
+    let r = hold_with(&one, other_key).await;
+    assert_eq!(outcome(&r), "waiting", "{}", r.raw);
+    assert_ne!(r.body["approval_id"], first.as_str());
+    let r = hold(&one).await;
+    assert_eq!(
+        (outcome(&r), r.body["approval_id"].as_str()),
+        ("pass".into(), Some(first.as_str()))
+    );
+    // A pass the gateway didn't use (the call failed before it was sent) comes back, once.
+    let release = json!({"agent_id": agent, "approval_id": first});
+    let r = post(
+        "/internal/v1/gateway/relay-approvals/release",
+        release.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+    assert_eq!(outcome(&hold(&one).await), "pass");
+    // Used up: the next one asks again.
+    let r = hold(&one).await;
+    assert_eq!(outcome(&r), "waiting");
+    let second = r.body["approval_id"].as_str().unwrap().to_owned();
+    assert_ne!(second, first);
+    // Deciding twice is a conflict.
+    let again = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{first}/deny"),
+        Some(f.a.org),
+        Some(json!({})),
+    )
+    .await;
+    assert_problem(&again, StatusCode::CONFLICT, "conflict");
+
+    // Refused: the same call is refused for a while without a new approval.
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{second}/deny"),
+        Some(f.a.org),
+        Some(json!({"note": "not today"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = hold(&one).await;
+    assert_eq!(
+        (outcome(&r), r.body["approval_id"].as_str()),
+        ("denied".into(), Some(second.as_str()))
+    );
+
+    // Approving the rule lets every call it holds through, for its hours.
+    let third = hold(&two).await.body["approval_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for bad in [
+        json!({"scope": "rule", "hours": 25}),
+        json!({"scope": "call", "hours": 2}),
+    ] {
+        assert_problem(
+            &call(
+                &f.app,
+                "POST",
+                &format!("/v1/agent-approvals/{third}/approve"),
+                Some(f.a.org),
+                Some(bad),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "validation",
+        );
+    }
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agent-approvals/{third}/approve"),
+        Some(f.a.org),
+        Some(json!({"scope": "rule", "hours": 2})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(outcome(&hold(&two).await), "pass");
+    assert_eq!(outcome(&hold(&"3".repeat(64)).await), "pass");
+
+    let mut c = f.pg.admin().await;
+    let kinds: Vec<String> = sql::query_scalar(
+        "SELECT kind FROM audit_events WHERE org_id = $1 AND kind LIKE 'agent.approval%' ORDER BY seq",
+    )
+    .bind(f.a.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(
+        kinds,
+        [
+            "agent.approval_requested",
+            "agent.approval_decided",
+            // The same call with the other key.
+            "agent.approval_requested",
+            "agent.approval_requested",
+            "agent.approval_decided",
+            "agent.approval_requested",
+            "agent.approval_decided",
+        ]
+    );
+}
+
+/// Agent data model v2, slice V2b: an agent identity's enrollment secret ends after the workspace's service secret
+/// length (365 days by default); past it no token; rotating renews it. An IP allow-list on the secret refuses callers
+/// outside it and survives rotation.
+#[tokio::test]
+async fn agent_identity_secrets_end_and_may_be_limited_to_addresses() {
+    let f = Fixture::start().await;
+    let (agent, secret) = f.agent(f.a.org, "ci").await;
+    let days_left = async || -> f64 {
+        let mut c = f.pg.admin().await;
+        let d: f64 = sql::query_scalar(
+            "SELECT extract(epoch FROM expires_at - now())::float8 / 86400 FROM agent_credentials \
+             WHERE agent_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(agent)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        d
+    };
+    assert!((364.9..=365.0).contains(&days_left().await));
+    let mut c = f.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET expires_at = now() - interval '1 second' WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_problem(
+        &mint(&f.app, &secret).await,
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+    );
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    let renewed = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!((364.9..=365.0).contains(&days_left().await));
+    assert_eq!(mint(&f.app, &renewed).await.status, StatusCode::OK);
+
+    // The allow-list: bad entries are refused.
+    for bad in [
+        json!(["nope"]),
+        json!(["10.0.0.1/33"]),
+        json!(["10.0.0.1/24"]),
+    ] {
+        let r = call(
+            &f.app,
+            "POST",
+            "/v1/agents",
+            Some(f.a.org),
+            Some(json!({ "name": "bad", "allowed_cidrs": bad })),
+        )
+        .await;
+        assert_problem(&r, StatusCode::BAD_REQUEST, "validation");
+    }
+    let r = call(
+        &f.app,
+        "POST",
+        "/v1/agents",
+        Some(f.a.org),
+        Some(json!({ "name": "office", "allowed_cidrs": ["203.0.113.0/24", "2001:db8::1"] })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let office: Uuid = r.body["agent"]["id"].as_str().unwrap().parse().unwrap();
+    let office_secret = r.body["enrollment_secret"].as_str().unwrap().to_owned();
+    let mint_from = async |secret: &str, ip: Option<&str>| {
+        let mut b = Request::builder()
+            .method("POST")
+            .uri("/v1/agent-tokens")
+            .header("content-type", "application/json");
+        if let Some(ip) = ip {
+            b = b.header("x-forwarded-for", ip);
+        }
+        send(
+            &f.app,
+            b.body(Body::from(
+                json!({ "enrollment_secret": secret }).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await
+        .status
+    };
+    assert_eq!(
+        mint_from(&office_secret, Some("203.0.113.9")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("2001:db8::1")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("198.51.100.7")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mint_from(&office_secret, None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // Kept over a rotation.
+    let rotated = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{office}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    let office_secret = rotated.body["enrollment_secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        mint_from(&office_secret, Some("198.51.100.7")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        mint_from(&office_secret, Some("203.0.113.200")).await,
+        StatusCode::OK
+    );
 }
 
 /// The exchange returns a 15-minute ML-DSA-44-Ed25519 JWT for audience `gateway` that verifies with the
@@ -649,6 +1517,7 @@ async fn grants_lifecycle_and_internal_lookup() {
             "created_at",
             "expires_at",
             "id",
+            "limits",
             "mode",
             "scope",
             "secret_id",
@@ -709,10 +1578,13 @@ async fn grants_lifecycle_and_internal_lookup() {
     assert_eq!(
         keys(&items[0]),
         [
+            "agent_docs",
             "current_version",
             "environment_name",
             "expires_at",
             "grant_id",
+            "limit_grants",
+            "limits",
             "mode",
             "project_name",
             "scope",
@@ -908,12 +1780,10 @@ async fn cross_org_isolation() {
     let err = db
         .with_org(org_b, move |c| {
             Box::pin(async move {
-                sql::query(
-                    "INSERT INTO agents (org_id, name, enrollment_hash) VALUES ($1, 'x', '$argon2id$x')",
-                )
-                .bind(org_a)
-                .execute(c)
-                .await
+                sql::query("INSERT INTO agents (org_id, name) VALUES ($1, 'x')")
+                    .bind(org_a)
+                    .execute(c)
+                    .await
             })
         })
         .await

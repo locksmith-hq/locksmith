@@ -302,8 +302,8 @@ impl Team {
 }
 
 impl Team {
-    /// A service agent olga registers.
-    async fn service_agent(&self, name: &str) -> Uuid {
+    /// An agent identity olga registers.
+    async fn agent_identity(&self, name: &str) -> Uuid {
         let r = self
             .w
             .as_("olga")
@@ -387,7 +387,7 @@ async fn a_restricted_secret_is_reached_only_by_managers_and_grant_holders() {
         .collect();
     assert_eq!(restricted, [true]);
 
-    // Bob's agent loses it, and bob cannot write it or give it to a service agent.
+    // Bob's agent loses it, and bob cannot write it or give it to an agent identity.
     assert_eq!(t.grants(agent).await, [t.db_url]);
     let r = t
         .rename("bob", t.dev_env, t.api_key, "API_KEY_2")
@@ -622,8 +622,8 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     let carol = t.w.person("carol").await.id;
     t.w.plant(t.org, carol, "member").await;
     let carol_p = t.w.user_public(carol).await;
-    let ci = t.service_agent("ci").await;
-    let deploy = t.service_agent("deploy").await;
+    let ci = t.agent_identity("ci").await;
+    let deploy = t.agent_identity("deploy").await;
 
     let r = t
         .give_many(
@@ -644,7 +644,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     assert_eq!(r.body["agent_grants"].as_array().unwrap().len(), 2);
     assert_eq!(r.body["scope_grants"].as_array().unwrap().len(), 2);
     assert_eq!(r.body["unchanged"], 0);
-    // Service agents' grants that name no end last six months (GP-7).
+    // Agent identities' grants that name no end last six months (GP-7).
     assert!(r.body["scope_grants"][0]["expires_at"].is_string());
 
     let all = sorted(vec![t.api_key, t.db_url, t.prod_key]);
@@ -678,7 +678,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     assert!(r.body["agent_grants"].as_array().unwrap().is_empty());
 
     // A whole project: every environment, the ones added later too, for a user and an agent.
-    let qa = t.service_agent("qa").await;
+    let qa = t.agent_identity("qa").await;
     let dave = t.w.person("dave").await.id;
     t.w.plant(t.org, dave, "member").await;
     let dave_p = t.w.user_public(dave).await;
@@ -759,7 +759,7 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
 #[tokio::test]
 async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
     let t = Team::new(true).await;
-    let ci = t.service_agent("ci").await;
+    let ci = t.agent_identity("ci").await;
     // Bob is a developer on the project: he may give his agents development, not production or the whole project.
     t.project_role(t.bob, "developer").await;
     t.give_many(
@@ -797,7 +797,7 @@ async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
     assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
 
     // All or nothing: a production key among allowed ones refuses the whole call.
-    let other = t.service_agent("other").await;
+    let other = t.agent_identity("other").await;
     t.give_many(
         "bob",
         json!({
@@ -840,17 +840,17 @@ async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {
     .expect(StatusCode::NOT_FOUND);
 }
 
-/// Grants a member gave a service agent outside production end when their environment becomes production, or when
+/// Grants a member gave an agent identity outside production end when their environment becomes production, or when
 /// protect_production is switched on (security review 2026-12-11, M1). A manager's grants stay.
 #[tokio::test]
 async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     let t = Team::new(false).await;
-    let ci = t.service_agent("ci").await;
-    let lint = t.service_agent("lint").await;
+    let ci = t.agent_identity("ci").await;
+    let lint = t.agent_identity("lint").await;
     let env = |e: Uuid| format!("/v1/projects/{}/environments/{e}", t.project);
     // Bob's own agent: person agents follow their person (sync_agent), so the tag revoke leaves them alone.
     let bobs = t.connect("bob").await;
-    // Revokes by the policy service of service-agent grants (sync_agent logs its person-agent revokes as policy too).
+    // Revokes by the policy service of agent-identity grants (sync_agent logs its person-agent revokes as policy too).
     let policy_revokes = || async {
         t.w.ledger(t.org)
             .await
@@ -919,7 +919,7 @@ async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
     );
 
     // With protect_production off, Bob may give a production key; switching it back on ends that grant.
-    let deploy = t.service_agent("deploy").await;
+    let deploy = t.agent_identity("deploy").await;
     let policy = |on: bool| {
         let t = &t;
         async move {

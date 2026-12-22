@@ -1,5 +1,5 @@
 // Sample data for the console. Nothing here is read from a control plane.
-import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
+import type { AgentProfile, Limits, WorkspaceHold } from "@locksmith/control-plane-client";
 import type { IconName } from "./kit";
 import { NOW } from "./time";
 
@@ -12,18 +12,18 @@ export const holds: { items: WorkspaceHold[] } = { items: [] };
 
 /** A built-in policy the workspace enforces (owner decisions GP-1 to GP-7). Every policy ships on. */
 export interface PolicyState {
-  policy: "protect_production" | "service_grants_expire";
+  policy: "protect_production" | "agent_identity_grants_expire";
   enabled: boolean;
 }
 /** The workspace's policies: read from the API when connected; sample data shows the defaults. */
 export const policies: { items: PolicyState[] } = {
   items: [
     { policy: "protect_production", enabled: true },
-    { policy: "service_grants_expire", enabled: true },
+    { policy: "agent_identity_grants_expire", enabled: true },
   ],
 };
 
-/** Production access on one project beyond its managers, as the Environments page lists it. */
+/** Production access on one project beyond its managers, as its Access > Production access tab lists it. */
 export interface ProductionGrant {
   id: string;
   /** The member's email, or the group's id (groups are Team). */
@@ -133,11 +133,14 @@ export interface Agent {
   icon: IconName;
   machine: string;
   enrolled: number;
-  lastSeen: number;
+  /** Its last call through the gateway; null before the first one. */
+  lastSeen: number | null;
   /** What Locksmith knows about it (whose it is, its client, where it is used); unset on sample rows. */
   profile?: AgentProfile;
   /** Set while it is blocked on sample data; a connected agent's block is in its profile. */
   block?: { until: string | null } | null;
+  /** Rules on what it may call through the gateway; unset or null when it has none. */
+  limits?: Limits | null;
 }
 export interface Session {
   id: string;
@@ -147,16 +150,24 @@ export interface Session {
   secrets: string[];
   started: number;
   expires: number;
-  state: "active" | "revoked" | "expired";
+  /** `blocked`: its agent is blocked for now, so it is refused until the block ends. */
+  state: "active" | "revoked" | "expired" | "blocked";
   endedAt?: number;
-  /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`); unset on sample rows. */
+  /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`): its first use; unset on sample rows. */
   kind?: string;
+  /** Every kind of use the session made, in the order first used; unset on sample rows. */
+  kinds?: string[];
+  /** How the agent authenticated for this connection (`secret`, `oauth`, `workload`, `platform`, `public_key`). */
+  credential?: string | null;
   /** Calls the gateway counted, and the caller's last address and User-Agent (admins only); unset on sample rows. */
   calls?: number;
   ip?: string | null;
   userAgent?: string | null;
   lastSeen?: number;
 }
+
+/** Its token still counts: live, or held by a block that ends. Such a session can be revoked. */
+export const isOpen = (s: Pick<Session, "state">): boolean => s.state === "active" || s.state === "blocked";
 type Outcome = "ok" | "pending" | "denied" | "redaction_failed";
 export interface Event {
   seq: number;
@@ -260,7 +271,7 @@ export const agents: Agent[] = [
     machine: "gha-runner",
     enrolled: NOW - 64 * d,
     lastSeen: NOW - 3 * m,
-    profile: profile("ci-deploy", { type: "service", credential: "workload_identity" }, 3 * m),
+    profile: profile("ci-deploy", { type: "agent_identity", credential: "workload_identity" }, 3 * m),
   },
   {
     name: "codex-billing",
@@ -289,7 +300,7 @@ export const agents: Agent[] = [
     machine: "review-vm-2",
     enrolled: NOW - 2 * d,
     lastSeen: NOW - 5 * h,
-    profile: profile("review-bot", { type: "service", credential: "enrollment_secret" }, 5 * h),
+    profile: profile("review-bot", { type: "agent_identity", credential: "enrollment_secret" }, 5 * h),
   },
 ];
 
@@ -542,10 +553,12 @@ export const extras: Product[] = [
   },
 ];
 
-/** A workspace is an account: personal, or an organization's. Its icon (the company logo, say) is an uploaded image. */
+/**
+ * A workspace is the account (decision WA-1): it holds the plan, the members and the data. There is one kind (WA-2).
+ * Its icon (the company logo, say) is an uploaded image.
+ */
 export interface Workspace {
   name: string;
-  org: boolean;
   sub: string;
   /** An image as a data URL, once one is uploaded. */
   icon?: string;
@@ -553,8 +566,8 @@ export interface Workspace {
   region?: string;
 }
 export const workspaces: Workspace[] = [
-  { name: "Tomer", org: false, sub: "Personal" },
-  { name: "Acme", org: true, sub: "5 members · 2 teams" },
+  { name: "Tomer's workspace", sub: "Owner" },
+  { name: "Acme", sub: "5 members · 2 teams" },
 ];
 export interface Member {
   name: string;
@@ -589,14 +602,29 @@ export const account: {
   displayName?: string;
   /** The user asks for a code by email at every sign-in. */
   askEverySignIn?: boolean;
+  /** Every way the user can sign in (`GET /v1/me` `sign_in_methods`): one per provider seen with their verified email. */
+  signInMethods?: { kind: string; name: string; email: string | null; current: boolean }[];
   /** Who is signed in, as the control plane names them (`GET /v1/me`); unset on sample data. */
   userId?: string;
+  /**
+   * Workspaces the user created and still owns, and the most they may create (`GET /v1/me`; `max` null when nothing
+   * limits it). Workspaces they were invited to never count.
+   */
+  workspaces?: { created: number; max: number | null };
   email?: string;
-} = { login: { kind: "google", name: "Google" } };
+} = {
+  login: { kind: "google", name: "Google" },
+  signInMethods: [
+    { kind: "google", name: "Google", email: "sam@acme.example", current: true },
+    { kind: "github", name: "GitHub", email: "sam@acme.example", current: false },
+  ],
+  // Sample data: both sample workspaces were created by the viewer, under the hosted service's limit of 3.
+  workspaces: { created: 2, max: 3 },
+};
 
 /**
  * How people sign in to the open workspace (`GET /v1/orgs/current/sign-in-rules`). `canSend`: this Locksmith can send
- * email, so a code can be required. `personal`: a personal workspace has no rules of its own.
+ * email, so a code can be required.
  */
 export const signInRules = {
   allow_password: true,
@@ -604,7 +632,6 @@ export const signInRules = {
   allow_github: true,
   require_email_code: false,
   canSend: true,
-  personal: false,
 };
 
 export const members: Member[] = [
@@ -722,6 +749,8 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["sessions", "Sessions", "clock"],
     ["agents", "Agents", "sessions"],
     ["platforms", "Agent platforms", "run"],
+    // Calls an agent's limits hold for a person's yes (agent data model v2, V6).
+    ["approvals", "Approvals", "token"],
     ["grants", "Grants", "key"],
     ["bindings", "Bindings", "relay"],
     ["mcp-servers", "MCP servers", "s_terminal"],
@@ -744,6 +773,7 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["access", "Agent access", "s_terminal", "Access"],
     ["mcp", "MCP tools", "token", "Access"],
     ["members", "Members", "sessions", "Access"],
+    ["production", "Production access", "lock", "Access"],
     ["machines", "Machines", "run", "Access"],
     ["approvals", "Approvals", "token", "Access"],
     ["activity", "Activity", "doc", "Observe"],
@@ -796,9 +826,11 @@ export interface Share {
   label: string;
   by: string;
   created: number;
-  expires: number;
+  /** Null: no expiration. */
+  expires: number | null;
   views: number;
-  maxViews: number;
+  /** Null: no view limit. */
+  maxViews: number | null;
   /** Worked out from the times and views when left out (sample rows). */
   state?: "active" | "expired" | "used" | "revoked";
   /** The project it belongs to: a saved secret's, or the project whose page a value was pasted on. */
@@ -880,6 +912,7 @@ export const permissions: [area: string, key: string, label: string][] = [
   ["Organization", "org.users", "Invite, remove and change users"],
   ["Organization", "org.billing", "See usage and manage billing"],
   ["Organization", "org.settings", "Change organization settings"],
+  ["Organization", "diagnostics.export", "Search and export the server's logs"],
   ["Secret Management", "sm.projects", "Create and delete projects"],
   ["Secret Management", "sm.all", "Open every project without being added"],
   ["Secret Management", "sm.share", "Share a secret through a link"],
@@ -909,8 +942,8 @@ export interface Role {
 const ALL = permissions.map(([, k]) => k);
 export const roles: Role[] = [
   { name: "Owner", builtIn: true, can: ALL },
-  { name: "Admin", builtIn: true, can: ALL.filter((k) => k !== "org.billing") },
-  { name: "Member", builtIn: true, can: ["sm.share", "gw.revoke"] },
+  { name: "Admin", builtIn: true, can: ALL },
+  { name: "Member", builtIn: true, can: ["sm.projects", "sm.share", "gw.revoke"] },
 ];
 export const groups = [
   {

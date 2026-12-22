@@ -348,6 +348,19 @@ async fn wag_grant_signs_the_platform_agent_in_once() {
         Some("agent_1")
     );
 
+    // Agent data model v2, slice V2c: the platform agent has one live `platform` credential, by its subject.
+    let mut c = w.pg.admin().await;
+    let (kind, subject): (String, String) = sql::query_as(
+        "SELECT kind, subject FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(claims.sub)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kind, "platform");
+    assert!(!subject.is_empty());
+    drop(c);
+
     // Single use.
     let again = present(&w.app, &grant).await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
@@ -388,6 +401,18 @@ async fn wag_grant_signs_the_platform_agent_in_once() {
     let text = format!("{ledger:?}");
     assert!(!text.contains("canary-nickname"));
     assert!(!text.contains(&grant));
+
+    // A revoked platform credential signs the platform agent in no more.
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE agent_credentials SET revoked_at = now() WHERE agent_id = $1")
+        .bind(claims.sub)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    drop(c);
+    let r = present(&w.app, &w.key.wag(&grant_claims(&w.iss(), "agent_1"))).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    assert_eq!(r.body["error"], "invalid_grant");
 }
 
 #[tokio::test]
@@ -746,7 +771,7 @@ async fn wag_each_platform_agent_is_an_agent_with_the_platform_access() {
     );
     // Each starts with the platform's access: a project grant.
     let mut granted: Vec<(Uuid, Uuid, Option<Uuid>)> = sql::query_as(
-        "SELECT agent_id, project_id, environment_id FROM agent_scope_grants WHERE org_id = $1",
+        "SELECT agent_id, project_id, environment_id FROM agent_grants WHERE org_id = $1 AND secret_id IS NULL",
     )
     .bind(org)
     .fetch_all(&mut c)

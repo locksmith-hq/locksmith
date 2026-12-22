@@ -3,18 +3,9 @@ import { cn } from "cn";
 import { ImageIcon, Upload } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "../avatar";
 import { Button } from "../button";
+import { initials } from "./initials";
 
-/** "Dana Levi" -> "DL", "dana@acme.example" -> "D", "acme-api" -> "AA". At most two letters, upper case. */
-export function initials(name: string): string {
-  const words = name
-    .replace(/@.*$/, "")
-    .split(/[\s._-]+/)
-    .filter(Boolean);
-  const letters = (words.length > 1 ? [words[0]!, words[words.length - 1]!] : words.slice(0, 1)).map((w) =>
-    Array.from(w)[0]!.toUpperCase(),
-  );
-  return letters.join("") || "?";
-}
+export { initials };
 
 export interface PictureOptions {
   /**

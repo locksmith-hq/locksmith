@@ -43,6 +43,10 @@ pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60);
 /// How often a pass runs. A checkpoint is therefore at most `max_age + tick` behind an event.
 pub const DEFAULT_TICK: Duration = Duration::from_secs(5);
 
+/// How often a checkpoint pass that keeps failing emits its critical failure event; the passes
+/// in between still count as failures for the alert rule.
+pub const FAILURE_EVENT_EVERY: Duration = Duration::from_secs(10 * 60);
+
 /// When the job checkpoints an org.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Schedule {
@@ -346,6 +350,9 @@ impl CheckpointJob {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(self.schedule.tick);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // When the last critical failure event went out: a pass that keeps failing every
+            // tick logs a warning in between, not thousands of critical events.
+            let mut last_failure_event: Option<std::time::Instant> = None;
             loop {
                 tick.tick().await;
                 if !readiness.is_migrated() {
@@ -354,9 +361,42 @@ impl CheckpointJob {
                 if self.on_demand && !self.db.used_within(crate::db::ON_DEMAND_WINDOW) {
                     continue;
                 }
-                if let Err(e) = self.run_pass().await {
-                    tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
+                // audit.checkpoint (ls-flows): a pass that signed every due org is ok, one that
+                // found nothing due is not counted, and a failure is one critical event per
+                // FAILURE_EVENT_EVERY (a counted warning in between).
+                let flow = ls_flows::catalog::AUDIT_CHECKPOINT.start();
+                let result = self.run_pass().instrument(flow.span().clone()).await;
+                let now = std::time::Instant::now();
+                let repeated = last_failure_event
+                    .is_some_and(|at| now.duration_since(at) < FAILURE_EVENT_EVERY);
+                let mut fail = |error_type: &str, message: &dyn std::fmt::Display| {
+                    if repeated {
+                        flow.fail_repeated(error_type, message);
+                    } else {
+                        last_failure_event = Some(now);
+                        flow.fail_with(error_type, message);
+                    }
+                };
+                match result {
+                    Ok(report) if report.failed > 0 => fail(
+                        "sign_failed",
+                        &format_args!("{} of {} orgs not signed", report.failed, report.examined),
+                    ),
+                    Ok(report) if report.signed > 0 => flow.ok(),
+                    Ok(_) => flow.skip(),
+                    Err(e) => {
+                        if repeated {
+                            flow.fail_repeated("database", &"audit checkpoint pass failed");
+                        } else {
+                            last_failure_event = Some(now);
+                            crate::flows::fail_sql(&flow, &e);
+                        }
+                        tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
+                    }
                 }
+                // On Lambda the instance may freeze before the next request flushes: push the
+                // pass's flow sample now (a no-op off Lambda).
+                ls_service::telemetry::flush_metrics().await;
             }
         })
     }

@@ -30,9 +30,48 @@ test("a paid build's setup takes the row's place", () => {
 test("the save bar says why Save is off, whichever tab holds the field", async () => {
   const { fireEvent } = await import("@testing-library/react");
   const { Settings } = await import("./Settings");
-  const ws = { name: "Acme", org: true } as unknown as Parameters<typeof Settings>[0]["ws"];
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
   render(createElement(Settings, { tab: "general", ws, say: () => {} }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: " " } });
   expect(screen.getByText("The workspace needs a name.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("only a viewer who may delete the workspace sees that card on General", async () => {
+  const { Settings } = await import("./Settings");
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  render(createElement(Settings, { tab: "general", ws, say: () => {}, canManage: true }));
+  expect(screen.getByLabelText("Name")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Delete Acme" })).toBeNull();
+  cleanup();
+  render(createElement(Settings, { tab: "general", ws, say: () => {}, canDelete: true }));
+  expect(screen.getByRole("button", { name: "Delete Acme" })).toBeTruthy();
+});
+
+test("a paid action in a page header opens the paid build's setup, and on a plan without it leads to the upgrade", async () => {
+  const { PaidAction } = await import("./PaidAction");
+  paid.pages["settings/recovery"] = ({ action }: { action: string }) => createElement("button", null, action);
+  try {
+    render(
+      createElement(
+        PlanContext.Provider,
+        { value: "Team" },
+        createElement(PaidAction, { feature: "recovery", label: "Deleted projects" }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Deleted projects" })).toBeTruthy();
+    cleanup();
+    render(
+      createElement(
+        PlanContext.Provider,
+        { value: "Free" },
+        createElement(PaidAction, { feature: "recovery", label: "Deleted projects" }),
+      ),
+    );
+    // Still found where people look for it, with the plan that has it.
+    expect(screen.getByText("Deleted projects")).toBeTruthy();
+    expect(screen.getByText("Team")).toBeTruthy();
+  } finally {
+    delete paid.pages["settings/recovery"];
+  }
 });

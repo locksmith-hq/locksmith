@@ -14,6 +14,68 @@ function stub(...responses: Response[]) {
   return f;
 }
 
+describe("a platform with few request slots", () => {
+  /** What AWS Lambda answers when every run its account allows is taken: the API never saw the request. */
+  const throttled = () => json({ Reason: "ConcurrentInvocationLimitExceeded", message: "Rate Exceeded." }, 429);
+  afterEach(() => vi.useRealTimers());
+
+  it("sends at most six requests at a time, over all clients", async () => {
+    let open = 0;
+    let most = 0;
+    vi.stubGlobal("fetch", async () => {
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 5));
+      open--;
+      return json({ items: [] });
+    });
+    const clients = [createClient("", "http://x", () => "tok"), createClient("org", "http://x", () => "tok")];
+    await Promise.all(Array.from({ length: 13 }, (_, i) => clients[i % 2]!.listProjects()));
+    expect(most).toBe(6);
+  });
+
+  it("sends a request again when the platform refused it before the API", async () => {
+    vi.useFakeTimers();
+    const f = stub(throttled(), throttled(), json({ id: "org_1", name: "New" }));
+    const renamed = createClient("org", "http://x", () => "tok").renameOrg("org_1", "New");
+    await vi.runAllTimersAsync();
+    expect(await renamed).toMatchObject({ name: "New" });
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(f.mock.calls[2]).toEqual(f.mock.calls[0]);
+  });
+
+  it("gives up after a few tries", async () => {
+    vi.useFakeTimers();
+    const f = vi.fn(async () => throttled());
+    vi.stubGlobal("fetch", f);
+    const failed = expect(createClient("org", "http://x", () => "tok").listProjects()).rejects.toMatchObject({
+      status: 429,
+    });
+    await vi.runAllTimersAsync();
+    await failed;
+    expect(f).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not repeat a request the API itself refused with 429", async () => {
+    const f = stub(
+      new Response(JSON.stringify({ detail: "Too many codes. Wait and try again." }), {
+        status: 429,
+        headers: { "content-type": "application/problem+json" },
+      }),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    await expect(c.listProjects()).rejects.toThrow("Too many codes. Wait and try again.");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("frees its slot when a request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const c = createClient("org", "http://x", () => "tok");
+    await Promise.allSettled(Array.from({ length: 7 }, () => c.listProjects()));
+    stub(json({ items: [{ id: "p1" }] }));
+    expect(await c.listProjects()).toHaveLength(1);
+  });
+});
+
 describe("console client", () => {
   it("lists projects across pages with the bearer token", async () => {
     const f = stub(json({ items: [{ id: "p1" }], next: "c2" }), json({ items: [{ id: "p2" }], next: null }));
@@ -21,6 +83,36 @@ describe("console client", () => {
     expect((await c.listProjects()).map((p) => p.id)).toEqual(["p1", "p2"]);
     expect(f.mock.calls[1]![0]).toBe("http://x/v1/projects?cursor=c2");
     expect((f.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ authorization: "Bearer tok" });
+  });
+
+  it("puts an agent's limits, and takes them off with null", async () => {
+    const f = stub(json({ id: "agt_1", limits: null }), json({ id: "agt_1", limits: null }));
+    const c = createClient("org", "http://x", () => "tok");
+    const limits = { v: 1, rules: [{ methods: ["GET"], effect: "allow" as const }] };
+    await c.setAgentLimits("agt_1", limits);
+    await c.setAgentLimits("agt_1", null);
+    expect(f.mock.calls[0]![0]).toBe("http://x/v1/agents/agt_1/limits");
+    const sent = (i: number) => JSON.parse(String((f.mock.calls[i]![1] as RequestInit).body));
+    expect(sent(0)).toEqual({ limits });
+    expect(sent(1)).toEqual({ limits: null });
+  });
+
+  it("reads every page of agent approvals and decides one", async () => {
+    const f = stub(
+      json({ items: [{ id: "apv_1" }], next: "c2" }),
+      json({ items: [{ id: "apv_2" }], next: null }),
+      json({ id: "apv_1", state: "approved" }),
+      json({ id: "apv_2", state: "denied" }),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    expect((await c.listAgentApprovals({ state: "open" })).map((a) => a.id)).toEqual(["apv_1", "apv_2"]);
+    expect(f.mock.calls[0]![0]).toBe("http://x/v1/agent-approvals?state=open&limit=100");
+    expect(f.mock.calls[1]![0]).toBe("http://x/v1/agent-approvals?state=open&limit=100&cursor=c2");
+    await c.approveAgentApproval("apv_1", { scope: "rule", hours: 4 });
+    await c.denyAgentApproval("apv_2", "not now");
+    expect(f.mock.calls[2]![0]).toBe("http://x/v1/agent-approvals/apv_1/approve");
+    expect(JSON.parse(String((f.mock.calls[2]![1] as RequestInit).body))).toEqual({ scope: "rule", hours: 4 });
+    expect(JSON.parse(String((f.mock.calls[3]![1] as RequestInit).body))).toEqual({ note: "not now" });
   });
 
   it("sends audit filters as comma-separated query values and leaves empty ones out", async () => {
@@ -46,6 +138,32 @@ describe("console client", () => {
     });
   });
 
+  it("sends diagnostics filters as query values and downloads an export under the server's file name", async () => {
+    const f = stub(
+      json({ items: [], held: 0, capacity: 10_000 }),
+      new Response('{"body":"a"}\n', {
+        status: 200,
+        headers: {
+          "content-type": "application/x-ndjson",
+          "content-disposition": 'attachment; filename="locksmith-logs-20261201T100000Z.ndjson"',
+        },
+      }),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    await c.listDiagnosticLogs({ limit: 50, filter: { level: ["warn", "critical"], q: "", flow: "secret.read" } });
+    const url = new URL(f.mock.calls[0]![0] as string);
+    expect(url.pathname).toBe("/v1/admin/diagnostics/logs");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ level: "warn,critical", flow: "secret.read", limit: "50" });
+    const file = await c.exportDiagnosticLogs("ndjson", { from: "2026-12-01T00:00:00Z" });
+    expect(file).toEqual({
+      name: "locksmith-logs-20261201T100000Z.ndjson",
+      type: "application/x-ndjson",
+      text: '{"body":"a"}\n',
+    });
+    const exportUrl = new URL(f.mock.calls[1]![0] as string);
+    expect(Object.fromEntries(exportUrl.searchParams)).toEqual({ from: "2026-12-01T00:00:00Z", format: "ndjson" });
+  });
+
   it("names the organization only on a signed-in request, and only when one is chosen", async () => {
     const headers = (f: ReturnType<typeof stub>) =>
       (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
@@ -53,7 +171,7 @@ describe("console client", () => {
     await createClient("o2", "http://x", () => "tok").listProjects();
     expect(headers(f)).toMatchObject({ authorization: "Bearer tok", "x-locksmith-org": "o2" });
     expect(headers(f)["x-locksmith-dev-org"]).toBeUndefined();
-    // No organization chosen: the control plane uses the personal one.
+    // No organization chosen: the control plane uses the one the person last opened.
     f = stub(json({ items: [] }));
     await createClient("", "http://x", () => "tok").listProjects();
     expect(headers(f)["x-locksmith-org"]).toBeUndefined();
@@ -62,6 +180,21 @@ describe("console client", () => {
     await createClient("o2", "http://x").listProjects();
     expect(headers(f)).toMatchObject({ "x-locksmith-dev-org": "o2" });
     expect(headers(f)["x-locksmith-org"]).toBeUndefined();
+  });
+
+  it("signed in by the session cookie, names the organization with no token or dev header, and reports a 401", async () => {
+    const headers = (f: ReturnType<typeof stub>) =>
+      (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
+    const ended = vi.fn();
+    let f = stub(json({ items: [] }));
+    await createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects();
+    expect(headers(f)).toMatchObject({ "x-locksmith-org": "o2" });
+    expect(headers(f)["x-locksmith-dev-org"]).toBeUndefined();
+    expect(headers(f)["authorization"]).toBeUndefined();
+    expect(ended).not.toHaveBeenCalled();
+    f = stub(json({ type: "about:blank", title: "Unauthorized", status: 401 }, 401));
+    await expect(createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects()).rejects.toThrow();
+    expect(ended).toHaveBeenCalledOnce();
   });
 
   it("sends a request to a route it has no method for, with the same headers and errors", async () => {
@@ -107,7 +240,7 @@ describe("console client", () => {
   });
 
   it("lists the caller's orgs and the bound org's members", async () => {
-    const org = { id: "o1", name: "Personal", personal: true, role: "owner" };
+    const org = { id: "o1", name: "Ada's workspace", role: "owner" };
     const member = { user_id: "u1", email: "a@acme.test", role: "member", created_at: "2026-01-01T00:00:00.000Z" };
     const f = stub(json({ items: [org] }), json({ items: [member], next: "c2" }), json({ items: [] }));
     const c = createClient("org", "http://x", () => "tok");
@@ -213,8 +346,8 @@ describe("console client", () => {
       id: "s1",
       agent_id: "a1",
       agent_name: "bot",
-      kind: "mcp",
-      slug: "agent",
+      used: [{ kind: "mcp", slug: "agent" }],
+      credential_kind: "oauth",
       started_at: "t",
       last_seen_at: "t",
     };
@@ -316,8 +449,26 @@ describe("console client", () => {
     expect(body(3)).toEqual({ rotation_days: 0 });
     expect(body(5)).toEqual({ waiting_days: 7 });
     expect(body(9)).toEqual({ agent_id: "a1", operations: ["encrypt"] });
-    // No waiting time given: an empty body, so the API's 30-day default applies.
+    // No waiting time given: an empty body, so the workspace's default wait applies.
     expect(body(12)).toEqual({});
+  });
+
+  it("reads and changes the workspace's KMS defaults", async () => {
+    const f = stub(json({ rotation_days: 90, deletion_days: 30 }), json({ rotation_days: null, deletion_days: 7 }));
+    const c = createClient("org");
+    expect(await c.getKmsDefaults()).toEqual({ rotation_days: 90, deletion_days: 30 });
+    expect(await c.setKmsDefaults({ rotation_days: 0, deletion_days: 7 })).toEqual({
+      rotation_days: null,
+      deletion_days: 7,
+    });
+    expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
+      "GET /v1/kms/defaults",
+      "PUT /v1/kms/defaults",
+    ]);
+    expect(JSON.parse((f.mock.calls[1]![1] as RequestInit).body as string)).toEqual({
+      rotation_days: 0,
+      deletion_days: 7,
+    });
   });
 
   it("surfaces a plan limit on a new key as an ApiError with its detail", async () => {

@@ -1,8 +1,8 @@
 //! Org binding. A human request carries a bearer access token, verified against the configured
 //! OIDC issuer's JWKS ([`human`], [`jwks`]); the dev-only `X-Locksmith-Dev-Org` header is
 //! honoured only when dev auth is enabled and no bearer token is sent. A signed-in person acts in
-//! their personal org, or in the org named by [`ORG_HEADER`] when they have a membership in it
-//! (T6 design decision 2). On a self-hosted single-workspace install every request acts in the install's
+//! the org named by [`ORG_HEADER`] when they have a membership in it (T6 design decision 2), else in the one they
+//! last opened or any they are a member of; one who is in none gets `409` no-workspace (decision WA-2). On a self-hosted single-workspace install every request acts in the install's
 //! workspace, and a person who is not its member is refused (`not-invited`). Handlers depend only on [`OrgBinding`].
 //!
 //! The `/internal/v1` routes use [`ServiceOrgBinding`] instead: the caller is the gateway
@@ -22,6 +22,7 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::authz::roles::Held;
 use crate::db::sql;
 use crate::problem::ApiError;
 use crate::public_id::Kind;
@@ -73,17 +74,44 @@ impl OrgRole {
 pub struct OrgBinding {
     pub org_id: Uuid,
     /// The signed-in person's role in the org, read on this request. `None` with the dev header
-    /// (it names no person) and for a person with no membership row in their personal org.
+    /// (it names no person): a signed-in person acts only where they are a member.
     pub role: Option<OrgRole>,
-    /// The signed-in person, when they chose this org with [`ORG_HEADER`]: every tenant
-    /// transaction of the request then checks their membership again (see [`crate::db::Scope`]).
-    /// `None` for the personal org, which needs no membership, and with the dev header.
+    /// The signed-in person: every tenant transaction of the request checks their membership
+    /// again (see [`crate::db::Scope`]). `None` with the dev header.
     pub member: Option<Uuid>,
     /// The signed-in person, in whichever org they act. `None` with the dev header, which names
     /// an org but nobody to hold accountable.
     pub user: Option<Uuid>,
+    /// The development caller: a request with the dev header, honoured only when dev auth is on. It may do everything.
+    /// Set only where that header is read, so a user missing by mistake is refused, never let through.
+    pub dev: bool,
+    /// What the user holds beyond `role`, and the most their token allows ([`crate::authz::roles`]).
+    pub held: Held,
 }
 
+impl OrgBinding {
+    /// The development caller, bound to `org_id`.
+    pub fn dev(org_id: Uuid) -> Self {
+        Self {
+            org_id,
+            role: None,
+            member: None,
+            user: None,
+            dev: true,
+            held: Held::NONE,
+        }
+    }
+
+    /// Who the ledger names for this request: the signed-in person, or the dev-auth service with
+    /// the dev header, which names no person.
+    pub fn actor(&self) -> ls_audit::Actor {
+        self.user
+            .map_or(crate::audit::DEV_AUTH_ACTOR, ls_audit::Actor::User)
+    }
+}
+
+/// Role checks for builds that have not moved to [`crate::authz::Permission`] yet. Nothing in this repository calls
+/// them; use [`OrgBinding::require`].
 impl OrgBinding {
     /// The signed-in person acting as an owner of the bound org, or as an admin too when `admin`
     /// is set: `401` with the dev header (no person), `403` for any lower role.
@@ -95,31 +123,10 @@ impl OrgBinding {
             _ => Err(ApiError::forbidden()),
         }
     }
-}
 
-impl OrgBinding {
-    /// Who the ledger names for this request: the signed-in person, or the dev-auth service with
-    /// the dev header, which names no person.
-    pub fn actor(&self) -> ls_audit::Actor {
-        self.user
-            .map_or(crate::audit::DEV_AUTH_ACTOR, ls_audit::Actor::User)
-    }
-
-    /// Whether the reader may see addresses and User-Agents (personal data): a workspace owner or
-    /// admin, or the dev-only service under the dev org header (no person).
-    pub fn sees_network(&self) -> bool {
-        self.is_owner_or_admin()
-    }
-
-    /// Whether the caller manages the whole workspace: an owner or admin, the person of a personal
-    /// workspace (a signed-in person with no membership row, which the binding allows only there),
-    /// or the dev org header.
+    /// Whether the caller manages the whole workspace: an owner or admin, or the dev org header.
     pub fn manages_workspace(&self) -> bool {
-        match (self.user, self.role) {
-            (None, _) => true,
-            (Some(_), None | Some(OrgRole::Owner | OrgRole::Admin)) => true,
-            (Some(_), Some(OrgRole::Member)) => false,
-        }
+        self.is_owner_or_admin()
     }
 
     /// `403` unless the caller [manages the workspace](Self::manages_workspace).
@@ -131,10 +138,10 @@ impl OrgBinding {
         }
     }
 
-    /// An owner or admin of the workspace, or the dev org header. Narrower than
-    /// [`Self::manages_workspace`]: the person of a personal workspace (no membership row) is not one.
+    /// An owner or admin of the workspace, or the dev org header.
     pub fn is_owner_or_admin(&self) -> bool {
-        self.user.is_none() || matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin))
+        self.dev
+            || (self.user.is_some() && matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin)))
     }
 
     /// `403` unless the caller [is an owner or admin](Self::is_owner_or_admin).
@@ -191,13 +198,17 @@ impl IntoResponse for Unauthenticated {
 impl FromRequestParts<AppState> for OrgBinding {
     type Rejection = ApiError;
 
-    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does.
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does, then the permission the
+    /// route declares ([`crate::authz::routes`]), before the handler reads the rest of the request.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let org = Self::resolve(parts, state).await?;
         crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        if let Some(crate::authz::routes::Need::Permission(p)) = parts.extensions.get() {
+            org.require(*p)?;
+        }
         Ok(org)
     }
 }
@@ -217,51 +228,7 @@ impl OrgBinding {
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
             let (identity, user) = human_login(state, value.as_bytes()).await?;
             let selected = selected_org(parts)?;
-            // A self-hosted install has one workspace, and every request acts in it: the hidden personal org
-            // can never be chosen, by the header or by leaving it out, so it can admit nobody and hold nothing.
-            let install = match state.single_workspace() {
-                Some(_) => Some(
-                    crate::install::workspace(state.db())
-                        .await?
-                        .ok_or_else(ApiError::not_invited)?,
-                ),
-                None => None,
-            };
-            // The header is only a request: the membership row decides, read on every request so
-            // a removed member is refused next time. A miss is `404` and never another org.
-            let org_id = match selected {
-                Some(public) => {
-                    let chosen =
-                        users::org_by_public_id(state.db(), user.user_id, user.org_id, public)
-                            .await?
-                            .ok_or_else(ApiError::not_found)?;
-                    if install.is_some_and(|w| w != chosen) {
-                        return Err(ApiError::not_found());
-                    }
-                    chosen
-                }
-                None => install.unwrap_or(user.org_id),
-            };
-            let (role, rules) = users::access_in(state.db(), user.user_id, org_id).await?;
-            let role = role.as_deref().and_then(OrgRole::parse);
-            if role.is_none() && install.is_some() {
-                // Signed up once but not (or no longer) a member of the install's workspace.
-                return Err(ApiError::not_a_member_now());
-            }
-            if role.is_none() && org_id != user.org_id {
-                return Err(ApiError::not_found());
-            }
-            sign_in_gate(state, &identity, &user, org_id, rules).await?;
-            tracing::Span::current().record("org.id", tracing::field::display(org_id));
-            // This first check answers early and reads the role; each tenant transaction of
-            // the request repeats it, so a removal in between cannot slip through.
-            let member = (org_id != user.org_id).then_some(user.user_id);
-            return Ok(Self {
-                org_id,
-                role,
-                member,
-                user: Some(user.user_id),
-            });
+            return bind_human(state, &identity, &user, selected).await;
         }
         if !state.dev_auth() {
             return Err(ApiError::unauthenticated());
@@ -295,13 +262,90 @@ impl OrgBinding {
             Err(_) => return Err(ApiError::unauthenticated()),
         };
         tracing::Span::current().record("org.id", tracing::field::display(org_id));
-        Ok(Self {
-            org_id,
-            role: None,
-            member: None,
-            user: None,
-        })
+        Ok(Self::dev(org_id))
     }
+}
+
+/// The workspace a signed-in person's request acts in, and their role there: the one named by `selected` (the
+/// `X-Locksmith-Org` header's public id), else the one they last opened, else any they are a member of; `409`
+/// no-workspace when they are in none (one kind of workspace, decision WA-2). A self-hosted install always acts in its
+/// one workspace. Then the workspace's sign-in rules ([`sign_in_gate`]). The REST API and the MCP tools share it.
+pub(crate) async fn bind_human(
+    state: &AppState,
+    identity: &human::HumanIdentity,
+    user: &users::ResolvedUser,
+    selected: Option<String>,
+) -> Result<OrgBinding, ApiError> {
+    // A self-hosted install has one workspace, and every request acts in it: no other workspace can be chosen, by the
+    // header or by leaving it out.
+    let install = match state.single_workspace() {
+        Some(_) => Some(
+            crate::install::workspace(state.db())
+                .await?
+                .ok_or_else(ApiError::not_invited)?,
+        ),
+        None => None,
+    };
+    // The header is only a request: the membership row decides, read on every request so
+    // a removed member is refused next time. A miss is `404` and never another org.
+    let (org_id, access) = match (selected, install) {
+        (Some(public), _) => {
+            let chosen = users::org_by_public_id(state.db(), user.user_id, public)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            if install.is_some_and(|w| w != chosen) {
+                return Err(ApiError::not_found());
+            }
+            // Naming a workspace does not make it the default: only an explicit switch does (`PUT
+            // /v1/me/workspace`), so an agent's calls that name none stay where they were.
+            (chosen, users::access_in(state, user.user_id, chosen).await?)
+        }
+        (None, Some(workspace)) => (
+            workspace,
+            users::access_in(state, user.user_id, workspace).await?,
+        ),
+        // No workspace named: the one the user last switched to, else any they are a member of (one kind of
+        // workspace, decision WA-2). A user in none is told to create one.
+        (None, None) => {
+            let mut found = None;
+            if let Some(last) = user.org_id {
+                let access = users::access_in(state, user.user_id, last).await?;
+                if access.role.is_some() {
+                    found = Some((last, access));
+                }
+            }
+            match found {
+                Some(f) => f,
+                None => {
+                    let any = users::any_workspace(state.db(), user.user_id)
+                        .await?
+                        .ok_or_else(ApiError::no_workspace)?;
+                    (any, users::access_in(state, user.user_id, any).await?)
+                }
+            }
+        }
+    };
+    let role = access.role;
+    if role.is_none() && install.is_some() {
+        // Signed up once but not (or no longer) a member of the install's workspace.
+        return Err(ApiError::not_a_member_now());
+    }
+    if role.is_none() {
+        return Err(ApiError::not_found());
+    }
+    sign_in_gate(state, identity, user, org_id, access.rules).await?;
+    tracing::Span::current().record("org.id", tracing::field::display(org_id));
+    // This first check answers early and reads the role; each tenant transaction of
+    // the request repeats it, so a removal in between cannot slip through.
+    let member = Some(user.user_id);
+    Ok(OrgBinding {
+        org_id,
+        role,
+        member,
+        user: Some(user.user_id),
+        dev: false,
+        held: access.held,
+    })
 }
 
 /// The way a user signed in, as a workspace's sign-in rules name it.
@@ -324,6 +368,14 @@ impl SignInMethod {
                 "github" => Self::Github,
                 _ => Self::Other,
             },
+        }
+    }
+
+    /// The method a stored provider name stands for (`user_identities.provider`: `password` or a provider's name).
+    pub fn named(provider: &str) -> Self {
+        match provider {
+            "password" => Self::Password,
+            p => Self::of(&human::LoginProvider::Federated(p.to_owned())),
         }
     }
 
@@ -380,9 +432,8 @@ pub(crate) async fn sign_in_gate(
     let workspace_code = verdict.email_code.unwrap_or(rules.require_email_code);
     if workspace_code || user.email_code_on {
         let key = crate::second_step::SignInKey::of(identity);
-        if !crate::second_step::is_proven(state.db(), user.org_id, user.user_id, key).await?
+        if !crate::second_step::is_proven(state.db(), user.user_id, key).await?
             && (user.email_code_on
-                || org_id == user.org_id
                 || !crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)
         {
             return Err(ApiError::second_step_required());
@@ -392,8 +443,9 @@ pub(crate) async fn sign_in_gate(
 }
 
 /// Verify the bearer token in an `Authorization` value and resolve its user (T1): `401` for any
-/// bad token, `403` for an unverified email. A first sign-in creates the user and personal org.
-async fn human_login(
+/// bad token, `403` for an unverified email. A first sign-in creates the user (and their first workspace, when they
+/// came neither by invite nor by single sign-on).
+pub(crate) async fn human_login(
     state: &AppState,
     authorization: &[u8],
 ) -> Result<(human::HumanIdentity, users::ResolvedUser), ApiError> {
@@ -444,7 +496,6 @@ impl FromRequestParts<AppState> for Person {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HumanSession {
     pub user_id: Uuid,
-    pub org_id: Uuid,
     /// The issuer that vouched for the identity (public configuration, not a claim to trust
     /// beyond verification).
     pub issuer: String,
@@ -472,11 +523,9 @@ impl FromRequestParts<AppState> for HumanSession {
             .get(header::AUTHORIZATION)
             .ok_or_else(ApiError::unauthenticated)?;
         let (identity, user) = human_login(state, value.as_bytes()).await?;
-        tracing::Span::current().record("org.id", tracing::field::display(user.org_id));
         let sign_in = crate::second_step::SignInKey::of(&identity);
         Ok(Self {
             user_id: user.user_id,
-            org_id: user.org_id,
             issuer: identity.issuer,
             subject: identity.subject,
             login_provider: identity.login_provider,
@@ -542,8 +591,8 @@ impl ServiceOrgBinding {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| Uuid::parse_str(s.trim()).ok())
             .ok_or(Unauthenticated)?;
-        // A self-hosted install serves its one workspace only: an agent enrolled in someone's hidden personal org
-        // (before that was closed) gets nothing through the gateway.
+        // A self-hosted install serves its one workspace only: an agent enrolled in any other org gets nothing through
+        // the gateway.
         if state.single_workspace().is_some()
             && crate::install::workspace(state.db()).await.ok().flatten() != Some(org_id)
         {
@@ -559,6 +608,23 @@ pub use ls_service::auth::{bearer, bearer_challenge};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_binding_with_no_user_or_no_role_manages_nothing() {
+        let of = |user: bool, role| OrgBinding {
+            org_id: Uuid::now_v7(),
+            role,
+            member: None,
+            user: user.then(Uuid::now_v7),
+            dev: false,
+            held: Held::NONE,
+        };
+        assert!(OrgBinding::dev(Uuid::now_v7()).manages_workspace());
+        assert!(of(true, Some(OrgRole::Admin)).is_owner_or_admin());
+        assert!(!of(true, Some(OrgRole::Member)).is_owner_or_admin());
+        assert!(!of(true, None).is_owner_or_admin());
+        assert!(!of(false, Some(OrgRole::Owner)).is_owner_or_admin());
+    }
 
     #[test]
     fn service_token_matches_only_the_exact_value() {

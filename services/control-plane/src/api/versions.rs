@@ -13,6 +13,7 @@ use ls_envelope::{Binding, Purpose, SecretBytes, WrapError, seal_version};
 use serde::Serialize;
 use serde::de::{self, Deserialize, Deserializer, Visitor};
 use time::OffsetDateTime;
+use tracing::Instrument as _;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -136,6 +137,23 @@ async fn require_secret(
     .await
 }
 
+/// A dynamic secret has no stored value, so it takes no version (`409`). The caller holds the
+/// secret's row lock; migration 0136's trigger is the guard behind this one.
+pub(crate) async fn refuse_dynamic(c: &mut PgConnection, secret_id: Uuid) -> Result<(), ApiError> {
+    let dynamic: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM secrets WHERE id = $1 AND kind = 'dynamic')",
+    )
+    .bind(secret_id)
+    .fetch_one(c)
+    .await?;
+    if dynamic {
+        return Err(ApiError::conflict(
+            "This is a dynamic secret: its credential is made when it is used, so it has no value to store.",
+        ));
+    }
+    Ok(())
+}
+
 /// Seal `value` for (org, secret, version) and wrap its DEK. The DEK is dropped (zeroized)
 /// before this returns; the caller drops the value.
 pub async fn seal_and_wrap(
@@ -192,6 +210,7 @@ pub(crate) fn kms_error(e: WrapError) -> ApiError {
     responses(
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
+        (status = 409, description = "A dynamic secret: it has no stored value", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
@@ -212,7 +231,10 @@ pub async fn create(
         ));
     };
     let org_id = org.org_id;
+    let actor = org.actor();
     let access = state.access(org);
+    // secret.write (ls-flows): a server error is a failure, a caller error a refusal.
+    let flow = ls_flows::catalog::SECRET_WRITE.start();
     let version = state
         .db()
         .with_org(org, move |c| {
@@ -221,6 +243,7 @@ pub async fn create(
                     .require_secret_write(c, project_id, environment_id, secret_id)
                     .await?;
                 require_secret(c, project_id, environment_id, secret_id, true).await?;
+                refuse_dynamic(c, secret_id).await?;
                 let next: i32 = sql::query_scalar(
                     "SELECT COALESCE(max(version), 0) + 1 FROM secret_versions \
                      WHERE org_id = $1 AND secret_id = $2",
@@ -246,10 +269,18 @@ pub async fn create(
                 .bind(key_id)
                 .fetch_one(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(from_row(secret_id, &row)?)
+                let version = from_row(secret_id, &row)?;
+                // Who saved which version, in this transaction: a failed append rolls the version back, as on
+                // the browser-sealed path (gap H-7).
+                let event = crate::audit::secret_version_created(actor, secret_id, number);
+                crate::audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(version)
             })
         })
-        .await?;
+        .instrument(flow.span().clone())
+        .await;
+    crate::flows::end_api(flow, &version);
+    let version = version?;
     tracing::info!(
         secret.id = %secret_id,
         secret.version = version.version,

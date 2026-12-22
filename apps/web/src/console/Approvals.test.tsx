@@ -1,0 +1,71 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { AgentApproval } from "@locksmith/control-plane-client";
+import { Approvals, callLine, matching, passLine } from "./Approvals";
+
+const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
+  id: "apv_abcdefghij1234",
+  agent_id: "agt_1",
+  agent_name: "billing-bot",
+  session_id: null,
+  requested_by: null,
+  secret_id: "sec_1",
+  secret_name: "STRIPE_KEY",
+  preview: { method: "POST", host: "api.stripe.com", path: "/v1/refunds" },
+  state: "open",
+  approve_scope: null,
+  decided_by: null,
+  decided_at: null,
+  decision_note: "",
+  can_approve: true,
+  pass_until: null,
+  spent_at: null,
+  expires_at: "2026-12-20T10:00:00Z",
+  created_at: "2026-12-19T10:00:00Z",
+  ...over,
+});
+
+test("a call reads as method, host and path, and a search finds it by any of its words", () => {
+  expect(callLine(row())).toBe("POST api.stripe.com/v1/refunds");
+  expect(matching([row(), row({ id: "x", agent_name: "deploy" })], "billing refunds").map((r) => r.id)).toEqual([
+    "apv_abcdefghij1234",
+  ]);
+  expect(passLine(row())).toBeNull();
+  expect(
+    passLine(row({ state: "approved", approve_scope: "call", pass_until: "2026-12-19T11:00:00Z", spent_at: "x" })),
+  ).toBe("This call, once: used");
+});
+
+test("the waiting list loads open approvals and shows each call", async () => {
+  const load = vi.fn(async () => [row()]);
+  render(<Approvals say={vi.fn()} load={load} />);
+  await waitFor(() => expect(screen.getByText("POST api.stripe.com/v1/refunds")).toBeTruthy());
+  expect(load).toHaveBeenCalledWith("open");
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(screen.getByText("Let billing-bot's call through?")).toBeTruthy();
+  expect(screen.getByText("This call, once")).toBeTruthy();
+});
+
+test("the window shows a server for an agent identity and a bot for a user's agent", async () => {
+  for (const [requested_by, glyph] of [
+    [null, "lucide-server"],
+    ["usr_1", "lucide-bot"],
+  ] as const) {
+    const { unmount } = render(<Approvals say={vi.fn()} load={async () => [row({ requested_by })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(screen.getByRole("dialog").querySelector(`.${glyph}`)).toBeTruthy();
+    unmount();
+  }
+});
+
+test("a call an owner's or admin's limit holds can only be refused by the agent's own user", async () => {
+  render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false })]} />);
+  await waitFor(() => expect(screen.getByText(/An owner or admin set this limit/)).toBeTruthy());
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+test("nothing waiting says so", async () => {
+  render(<Approvals say={vi.fn()} load={async () => []} />);
+  await waitFor(() => expect(screen.getByText("Nothing is waiting for a yes")).toBeTruthy());
+});

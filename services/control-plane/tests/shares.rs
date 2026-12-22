@@ -291,6 +291,69 @@ async fn a_pasted_value_opens_until_its_views_run_out_and_is_recorded() {
 }
 
 #[tokio::test]
+async fn a_link_can_have_its_own_expiration_and_view_limit_or_none() {
+    let s = setup("share-limits").await;
+    let post = |body: Value| {
+        let w = &s.w;
+        let org = s.org;
+        async move { w.anonymous().dev(org).post("/v1/shares", body).await }
+    };
+
+    // No expiration and no view limit: it opens again and again, and says it has neither.
+    let mut body = pasted(40, 1);
+    body["expires_in_seconds"] = Value::Null;
+    body["max_views"] = Value::Null;
+    let made = post(body).await.expect(StatusCode::CREATED).body;
+    assert_eq!(made["expires_at"], Value::Null);
+    assert_eq!(made["max_views"], Value::Null);
+    assert_eq!(made["state"], "active");
+    for _ in 0..3 {
+        let opened = open(&s.w, 40).await.expect(StatusCode::OK).body;
+        assert_eq!(opened["expires_at"], Value::Null);
+        assert_eq!(opened["views_left"], Value::Null);
+    }
+    let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds.iter().filter(|k| *k == "share.opened").count(), 3);
+
+    // A time of the maker's choosing (90 minutes) and 999 views.
+    let mut body = pasted(41, 999);
+    body["expires_in_seconds"] = json!(5400);
+    let made = post(body).await.expect(StatusCode::CREATED).body;
+    assert_eq!(made["max_views"], 999);
+    let opened = open(&s.w, 41).await.expect(StatusCode::OK).body;
+    assert_eq!(opened["views_left"], 998);
+    let expires = time::OffsetDateTime::parse(
+        opened["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let left = expires - time::OffsetDateTime::now_utc();
+    assert!(left > time::Duration::minutes(88) && left <= time::Duration::minutes(90));
+
+    // No expiration still stops at its view limit.
+    let mut body = pasted(42, 1);
+    body["expires_in_seconds"] = Value::Null;
+    post(body).await.expect(StatusCode::CREATED);
+    open(&s.w, 42).await.expect(StatusCode::OK);
+    open(&s.w, 42).await.expect(StatusCode::NOT_FOUND);
+
+    // Out of range, or a limit left out, is refused.
+    for (ttl, views) in [
+        (json!(59), json!(1)),
+        (json!(3600), json!(1000)),
+        (json!(3600), json!(0)),
+    ] {
+        let mut body = pasted(43, 1);
+        body["expires_in_seconds"] = ttl;
+        body["max_views"] = views;
+        post(body).await.expect(StatusCode::BAD_REQUEST);
+    }
+    let mut body = pasted(43, 1);
+    body.as_object_mut().unwrap().remove("expires_in_seconds");
+    assert!(post(body).await.status.is_client_error());
+}
+
+#[tokio::test]
 async fn a_saved_secret_is_shared_at_its_current_version_once_the_gateway_sealed_its_key() {
     let s = setup("share-saved").await;
     let made =

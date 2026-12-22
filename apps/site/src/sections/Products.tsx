@@ -92,9 +92,9 @@ export function Products() {
           {PRODUCTS.items.map((p) => (
             <li key={p.id} data-id={p.id} className="panel">
               <div className="prod-head">
-                <h3>
+                <h2>
                   <a href={`/products/${p.id}/`}>{p.name}</a>
-                </h3>
+                </h2>
                 <Pill tone={p.state === "Built" ? "live" : "warning"}>{p.state}</Pill>
               </div>
               <p className="tier-text">{p.text}</p>

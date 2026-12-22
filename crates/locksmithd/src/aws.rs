@@ -76,7 +76,7 @@ fn sts_endpoint() -> Option<String> {
 
 fn random(n: usize, alphabet: &[u8]) -> String {
     let mut b = vec![0u8; n];
-    getrandom::getrandom(&mut b).expect("OS RNG");
+    getrandom::fill(&mut b).expect("OS RNG");
     b.iter()
         .map(|x| alphabet[*x as usize % alphabet.len()] as char)
         .collect()

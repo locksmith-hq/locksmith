@@ -8,6 +8,14 @@ use crate::manifest::Manifest;
 
 /// `(id, manifest source)`. Kept sorted by id.
 pub const BUILTIN: &[(&str, &str)] = &[
+    (
+        "aws-parameter-store",
+        include_str!("../manifests/aws-parameter-store.toml"),
+    ),
+    (
+        "aws-secrets-manager",
+        include_str!("../manifests/aws-secrets-manager.toml"),
+    ),
     ("bitbucket", include_str!("../manifests/bitbucket.toml")),
     ("circleci", include_str!("../manifests/circleci.toml")),
     (
@@ -15,7 +23,9 @@ pub const BUILTIN: &[(&str, &str)] = &[
         include_str!("../manifests/cloudflare-workers.toml"),
     ),
     ("databricks", include_str!("../manifests/databricks.toml")),
+    ("github", include_str!("../manifests/github.toml")),
     ("gitlab", include_str!("../manifests/gitlab.toml")),
+    ("netlify", include_str!("../manifests/netlify.toml")),
     ("render", include_str!("../manifests/render.toml")),
     ("supabase", include_str!("../manifests/supabase.toml")),
     (

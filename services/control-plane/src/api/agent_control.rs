@@ -20,21 +20,19 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath};
+use super::members::{Standing, may_act_on};
 use super::responses::{ReadErrors, WriteErrors};
 use super::utc;
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::OrgBinding;
+use crate::auth::{OrgBinding, OrgRole};
+use crate::authz::Permission;
+use crate::authz::roles::Roles;
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind as PublicKind;
 
-/// An agent token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). A session is live while it
-/// is not revoked and its token may still be valid: the gateway first saw the token less than a
-/// token's lifetime ago. The gateway reports a session only when the agent uses it, so "seen in
-/// the last few seconds" would hide an agent that is between calls.
-const TOKEN_SECONDS: i64 = 900;
 /// Ended sessions stay listed for a day, so a call made a while ago still shows which session
 /// made it.
 const RECENT_SECONDS: i64 = 24 * 60 * 60;
@@ -53,26 +51,40 @@ pub enum SessionState {
     Revoked,
 }
 
-/// One agent session as the gateway reported it: live, or ended in the last day.
+/// One thing a session used.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionUsed {
+    /// `http`, `git`, `aws`, `pg` or `mcp`.
+    pub kind: String,
+    /// The secret's public id, `agent` for the agent MCP endpoint, or `unknown` for a secret that is gone.
+    pub slug: String,
+}
+
+/// One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
+/// in the last day.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentSession {
     /// The session's public id (`se_` and 14 characters).
     pub id: String,
     pub agent_id: Uuid,
     pub agent_name: String,
-    /// `http`, `git`, `aws`, `pg` or `mcp`.
-    pub kind: String,
-    /// The secret id the session uses, or `agent` for the agent MCP endpoint.
-    pub slug: String,
+    /// What it used so far, in the order first used: at most 16. The session's actions are its audit events.
+    pub used: Vec<SessionUsed>,
+    /// How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
+    /// `public_key`. `null` for a session the gateway saw before its token was recorded.
+    #[schema(required = true)]
+    pub credential_kind: Option<String>,
     pub state: SessionState,
+    /// It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
+    /// ends.
+    pub blocked: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub started_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_seen_at: OffsetDateTime,
-    /// When the session's token expires at the latest (when the gateway first saw it, plus a
-    /// token's lifetime).
+    /// When the session's newest token expires; a refresh moves it on.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub expires_at: OffsetDateTime,
@@ -158,38 +170,44 @@ async fn read_sessions(
     org: OrgBinding,
     one: Option<String>,
 ) -> Result<Vec<AgentSession>, ApiError> {
-    let network = org.sees_network();
+    let network = org.has(Permission::AgentsView);
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 // `NULL` for a workspace manager: every agent.
-                let own: Option<Vec<String>> = match org.user {
-                    Some(me) if !org.manages_workspace() => {
-                        Some(agent_rights::own_agent_refs(c, me).await?)
-                    }
-                    _ => None,
+                let own: Option<Vec<String>> = if org.has(Permission::AgentsView) {
+                    None
+                } else {
+                    let me = org.user.ok_or_else(ApiError::forbidden)?;
+                    Some(agent_rights::own_agent_refs(c, me).await?)
                 };
                 let rows = sql::query(concat!(
                     // A slug that is a secret's uuid is shown as its public id, or `unknown` once it names no row.
-                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, s.kind, \
-                     CASE WHEN s.slug ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
-                          THEN coalesce((SELECT p.public_id FROM public_ids p WHERE p.id = s.slug::uuid), 'unknown') \
-                          ELSE s.slug END AS slug, s.started_at, \
+                    "SELECT s.public_id, s.agent_id, a.name AS agent_name, \
+                     ARRAY(SELECT split_part(u, ':', 1) || ':' || CASE \
+                       WHEN split_part(u, ':', 2) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+                       THEN coalesce((SELECT p.public_id FROM public_ids p WHERE p.id = split_part(u, ':', 2)::uuid), \
+                                     'unknown') \
+                       ELSE split_part(u, ':', 2) END \
+                       FROM unnest(s.used) WITH ORDINALITY AS x(u, n) ORDER BY n) AS used, \
+                     cr.kind AS credential_kind, s.started_at, s.expires_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
-                     s.started_at > now() - make_interval(secs => $1) AS live \
+                     s.expires_at > now() AS live, ",
+                    super::agent_reach::agent_blocked!(),
+                    " AS blocked \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
-                     WHERE ($5::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $2) \
-                            OR s.public_id = $5) \
-                       AND ($4::text[] IS NULL OR 'agent:' || s.agent_id = ANY($4)) \
-                       AND ($5::text IS NOT NULL OR NOT ",
+                     LEFT JOIN agent_credentials cr ON cr.org_id = s.org_id AND cr.id = s.credential_id \
+                     WHERE ($4::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $1) \
+                            OR s.public_id = $4) \
+                       AND ($3::text[] IS NULL OR 'agent:' || s.agent_id = ANY($3)) \
+                       AND ($4::text IS NOT NULL OR NOT ",
                     // The list leaves out a removed member's agents (the gateway refuses them), so
                     // their sessions leave the live counts; the session page still opens by id.
                     agent_rights::agent_person_left!(),
-                    ") ORDER BY s.last_seen_at DESC, s.id LIMIT $3",
+                    ") ORDER BY s.last_seen_at DESC, s.id LIMIT $2",
                 ))
-                .bind(TOKEN_SECONDS as f64)
                 .bind(RECENT_SECONDS as f64)
                 .bind(MAX_LISTED)
                 .bind(own)
@@ -199,7 +217,7 @@ async fn read_sessions(
                 rows.iter()
                     .map(|r| {
                         let started_at = utc(r, "started_at")?;
-                        let expires_at = started_at + Duration::seconds(TOKEN_SECONDS);
+                        let expires_at = utc(r, "expires_at")?;
                         let revoked_at = r
                             .try_get::<Option<OffsetDateTime>, _>("revoked_at")?
                             .map(|t| t.to_offset(time::UtcOffset::UTC));
@@ -217,9 +235,20 @@ async fn read_sessions(
                             id: r.try_get("public_id")?,
                             agent_id: r.try_get("agent_id")?,
                             agent_name: r.try_get("agent_name")?,
-                            kind: r.try_get("kind")?,
-                            slug: r.try_get("slug")?,
+                            used: r
+                                .try_get::<Vec<String>, _>("used")?
+                                .into_iter()
+                                .map(|u| {
+                                    let (kind, slug) = u.split_once(':').unwrap_or((&u, ""));
+                                    SessionUsed {
+                                        kind: kind.to_owned(),
+                                        slug: slug.to_owned(),
+                                    }
+                                })
+                                .collect(),
+                            credential_kind: r.try_get("credential_kind")?,
                             state,
+                            blocked: state == SessionState::Live && r.try_get("blocked")?,
                             started_at,
                             last_seen_at: utc(r, "last_seen_at")?,
                             expires_at,
@@ -236,9 +265,9 @@ async fn read_sessions(
         .await
 }
 
-/// Revokes the session's token (live or expired: an expired token is refused anyway). Every
-/// session of that token (it may be in use for several kinds) is marked, so the console stops
-/// listing all of them as live. A session that is already revoked or unknown is a `404`.
+/// Revokes the session: its tokens (the newest and the one a refresh just replaced) are refused,
+/// live or expired. The agent may sign in again, which starts a new session. A session that is
+/// already revoked or unknown is a `404`.
 #[utoipa::path(
     post,
     path = "/v1/agent-sessions/{session_id}/revoke",
@@ -262,22 +291,20 @@ pub async fn revoke(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let session_id = PublicKind::Session.resolve(c, &session_id).await?;
-                let row = sql::query(
-                    "SELECT agent_id, token_jti FROM agent_sessions \
-                     WHERE id = $1 AND revoked_at IS NULL",
+                let agent_id: Uuid = sql::query_scalar(
+                    "SELECT agent_id FROM agent_sessions WHERE id = $1 AND revoked_at IS NULL",
                 )
                 .bind(session_id)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                let agent_id: Uuid = row.try_get("agent_id")?;
-                let token_jti: Uuid = row.try_get("token_jti")?;
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop).await?;
                 sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE token_jti = $1 AND revoked_at IS NULL",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 \
+                     WHERE id = $1 AND revoked_at IS NULL",
                 )
-                .bind(token_jti)
+                .bind(session_id)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
                 let event = audit::session_revoked(org.actor(), agent_id, session_id);
@@ -311,18 +338,16 @@ pub async fn revoke_all(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<RevokedSessions>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let revoked = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let n = sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE revoked_at IS NULL AND token_jti IN ( \
-                       SELECT token_jti FROM agent_sessions WHERE revoked_at IS NULL \
-                       AND started_at > now() - make_interval(secs => $1))",
+                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $1 \
+                     WHERE revoked_at IS NULL AND expires_at > now()",
                 )
-                .bind(TOKEN_SECONDS as f64)
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?
                 .rows_affected();
@@ -426,9 +451,13 @@ pub async fn set_pause(
     org: OrgBinding,
     input: Result<ApiJson<NewAgentPause>, ApiError>,
 ) -> Result<Json<AgentPause>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let ApiJson(input) = input?;
     let paused = input.paused;
+    // Lifting a pause undoes a safety stop, so it takes more than stopping does.
+    if !paused {
+        org.require(Permission::HoldsManage)?;
+    }
     state
         .db()
         .with_org(org, move |c| {
@@ -506,6 +535,24 @@ pub struct AgentBlock {
     pub until: Option<OffsetDateTime>,
 }
 
+/// Whether a block in force stays when another is placed over it: one that somebody else (`$by` is not `$me`) set,
+/// for a caller without `holds.manage` (`$lifts`). It then only gets longer, and stays theirs to lift.
+macro_rules! kept_block {
+    ($until:literal, $by:literal, $me:literal, $lifts:literal) => {
+        concat!(
+            "(NOT ",
+            $lifts,
+            "::boolean AND ",
+            $until,
+            " > now() AND ",
+            $by,
+            " IS DISTINCT FROM ",
+            $me,
+            "::uuid)"
+        )
+    };
+}
+
 /// What the block's end is set to.
 enum BlockEnd {
     At(OffsetDateTime),
@@ -535,10 +582,11 @@ impl NewAgentBlock {
 }
 
 /// Blocks one agent for an hour, a day, until a time of the caller's choice, or until someone
-/// unblocks it. Its live sessions end. The agent keeps its sign-in: while blocked, the gateway
-/// answers its ended tokens "blocked", not "revoked", so an MCP client stays connected; when
-/// the block ends it gets a new token with its refresh token, with nothing to redo. Blocking
-/// again replaces the end of the block. An unknown agent is a `404`.
+/// unblocks it. The gateway refuses its every call, live sessions included, with "blocked". The agent
+/// keeps its sign-in and its sessions, so it works again when the block ends, with nothing to redo;
+/// revoke a session to end it for good. Blocking
+/// again replaces the end of the block; a block someone else set takes `holds.manage` to shorten, as
+/// it does to lift. An unknown agent is a `404`.
 #[utoipa::path(
     put,
     path = "/v1/agents/{agent_id}/block",
@@ -561,39 +609,42 @@ pub async fn block(
 ) -> Result<Json<AgentBlock>, ApiError> {
     // The body is checked after who may block: a member who may not gets 403, never 400.
     let now = OffsetDateTime::now_utc();
+    let roles = state.roles().clone();
     let until = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                let people =
+                    agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop)
+                        .await?;
+                // One by one or all at once, blocking a user's agents follows the same rule.
+                if let Some(person) = people.person.filter(|p| Some(*p) != org.user)
+                    && org.role == Some(OrgRole::Member)
+                {
+                    require_manages_member(c, &roles, &org, person).await?;
+                }
                 let (at, interval) = block_end(input, now)?;
-                let row = sql::query(
-                    "UPDATE agents SET blocked_until = CASE \
-                       WHEN $2::timestamptz IS NOT NULL THEN $2 \
+                let row = sql::query(concat!(
+                    "UPDATE agents a SET \
+                       blocked_until = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5"), " THEN GREATEST(a.blocked_until, n.until) ELSE n.until END, \
+                       blocked_by = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5"), " THEN a.blocked_by ELSE $4 END \
+                     FROM (SELECT CASE WHEN $2::timestamptz IS NOT NULL THEN $2 \
                        WHEN $3::text IS NOT NULL THEN now() + $3::interval \
-                       ELSE 'infinity'::timestamptz END, blocked_by = $4 \
-                     WHERE id = $1 \
-                     RETURNING CASE WHEN isfinite(blocked_until) THEN blocked_until END AS until",
-                )
+                       ELSE 'infinity'::timestamptz END AS until) n \
+                     WHERE a.id = $1 \
+                     RETURNING CASE WHEN isfinite(a.blocked_until) THEN a.blocked_until END AS until",
+                ))
                 .bind(agent_id)
                 .bind(at)
                 .bind(interval)
                 .bind(org.user)
+                .bind(org.has(Permission::HoldsManage))
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 let until = row
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
-                sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now() \
-                     WHERE agent_id = $1 AND revoked_at IS NULL \
-                     AND started_at > now() - make_interval(secs => $2)",
-                )
-                .bind(agent_id)
-                .bind(TOKEN_SECONDS as f64)
-                .execute(&mut *c)
-                .await?;
                 let event = audit::agent_blocked(org.actor(), agent_id, true);
                 audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(until)
@@ -629,10 +680,10 @@ pub async fn unblock(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop).await?;
                 // A member lifts only a block they set themselves on their own agent: a block an
                 // owner or admin set stays until one of them lifts it.
-                if !org.manages_workspace() {
+                if !org.has(Permission::HoldsManage) {
                     // Outer `None`: not blocked. Inner `None`: blocked by the dev header.
                     let block: Option<Option<Uuid>> = sql::query_scalar(
                         "SELECT blocked_by FROM agents WHERE id = $1 AND blocked_until > now()",
@@ -666,25 +717,16 @@ pub async fn unblock(
     }))
 }
 
-/// The agents a person connected in the bound workspace: every agent whose person (who connected
-/// it, or who approved its first OAuth code) is `$1`. Service agents are not anyone's.
-macro_rules! person_agents {
-    () => {
-        "SELECT a.id FROM agents a \
-         LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-         WHERE coalesce(p.connected_by, (SELECT o.created_by FROM agent_oauth_codes o \
-           WHERE o.agent_id = a.id ORDER BY o.created_at LIMIT 1)) = $1"
-    };
-}
-
-/// `404` unless `member` belongs to the workspace, `403` unless the caller may manage them: an
-/// owner or admin (or the dev header), and an admin never acts on an owner.
+/// `404` unless `member` belongs to the workspace, `403` unless the caller may stop their agents: an
+/// owner or admin (or the dev header), an admin never on an owner, and a member whose role lets them
+/// stop agents only on a member who holds nothing they lack.
 async fn require_manages_member(
     c: &mut sql::PgConnection,
+    roles: &Roles,
     org: &OrgBinding,
     member: Uuid,
 ) -> Result<(), ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let theirs: Option<String> =
         sql::query_scalar("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2")
             .bind(org.org_id)
@@ -693,21 +735,34 @@ async fn require_manages_member(
             .await?;
     let theirs = theirs
         .as_deref()
-        .and_then(crate::auth::OrgRole::parse)
+        .and_then(OrgRole::parse)
         .ok_or_else(ApiError::not_found)?;
-    // The dev header and the owner of a personal workspace have no role here and manage it all.
-    if org.role.is_some() && !super::members::may_manage(org.role, theirs, None) {
-        return Err(ApiError::forbidden());
+    // The dev header has no role here and manages it all.
+    if org.dev {
+        return Ok(());
     }
-    Ok(())
+    let me = org.role.map(|role| Standing {
+        role,
+        held: org.held,
+    });
+    let them = Standing {
+        role: theirs,
+        held: roles.held(c, org.org_id, member).await?,
+    };
+    if me.is_some_and(|me| may_act_on(&me, &them)) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden())
+    }
 }
 
 /// Blocks a person's agents: every agent they connected now, and any they try to connect while the
 /// block lasts. Connecting the client again, from this machine or another, cannot get around it:
-/// the Connect page refuses to make a new agent for them. Their live sessions end within 10
+/// the Connect page refuses to make a new agent for them. Their live sessions are refused within 10
 /// seconds; their agents keep their sign-in and work again when the block ends. The person keeps
 /// their console access. Only owners and admins block, and an admin never blocks an owner.
-/// Blocking again replaces the end of the block. Service agents the person registered are not
+/// Blocking again replaces the end of the block; one someone else set takes `holds.manage` to
+/// shorten, as it does to lift. Agent identities the person registered are not
 /// theirs and are not blocked (block each one on its own).
 #[utoipa::path(
     put,
@@ -731,42 +786,40 @@ pub async fn block_member(
 ) -> Result<Json<AgentBlock>, ApiError> {
     // The body is checked after who may block: a member who may not gets 403, never 400.
     let now = OffsetDateTime::now_utc();
+    let roles = state.roles().clone();
     let until = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let member = PublicKind::User.resolve(c, &member).await?;
-                require_manages_member(c, &org, member).await?;
+                require_manages_member(c, &roles, &org, member).await?;
                 let (at, interval) = block_end(input, now)?;
-                let row = sql::query(
-                    "UPDATE memberships SET agents_blocked_until = CASE \
-                       WHEN $3::timestamptz IS NOT NULL THEN $3 \
+                let row = sql::query(concat!(
+                    "UPDATE memberships m SET agents_blocked_until = CASE WHEN ",
+                    kept_block!("m.agents_blocked_until", "m.agents_blocked_by", "$5", "$6"),
+                    " THEN GREATEST(m.agents_blocked_until, n.until) ELSE n.until END, \
+                     agents_blocked_by = CASE WHEN ",
+                    kept_block!("m.agents_blocked_until", "m.agents_blocked_by", "$5", "$6"),
+                    " THEN m.agents_blocked_by ELSE $5 END \
+                     FROM (SELECT CASE WHEN $3::timestamptz IS NOT NULL THEN $3 \
                        WHEN $4::text IS NOT NULL THEN now() + $4::interval \
-                       ELSE 'infinity'::timestamptz END, agents_blocked_by = $5 \
-                     WHERE org_id = $1 AND user_id = $2 \
-                     RETURNING CASE WHEN isfinite(agents_blocked_until) \
-                       THEN agents_blocked_until END AS until",
-                )
+                       ELSE 'infinity'::timestamptz END AS until) n \
+                     WHERE m.org_id = $1 AND m.user_id = $2 \
+                     RETURNING CASE WHEN isfinite(m.agents_blocked_until) \
+                       THEN m.agents_blocked_until END AS until",
+                ))
                 .bind(org.org_id)
                 .bind(member)
                 .bind(at)
                 .bind(interval)
                 .bind(org.user)
+                .bind(org.has(Permission::HoldsManage))
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 let until = row
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
-                sql::query(concat!(
-                    "UPDATE agent_sessions SET revoked_at = now() WHERE agent_id IN (",
-                    person_agents!(),
-                    ") AND revoked_at IS NULL AND started_at > now() - make_interval(secs => $2)"
-                ))
-                .bind(member)
-                .bind(TOKEN_SECONDS as f64)
-                .execute(&mut *c)
-                .await?;
                 let event = audit::member_agents_blocked(org.actor(), org.org_id, member, true);
                 audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(until)
@@ -799,12 +852,27 @@ pub async fn unblock_member(
     org: OrgBinding,
     ApiPath(member): ApiPath<String>,
 ) -> Result<Json<AgentBlock>, ApiError> {
+    let roles = state.roles().clone();
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let member = PublicKind::User.resolve(c, &member).await?;
-                require_manages_member(c, &org, member).await?;
+                require_manages_member(c, &roles, &org, member).await?;
+                // As for one agent: a block someone else set takes more to lift than to place.
+                if !org.has(Permission::HoldsManage) {
+                    let block: Option<Option<Uuid>> = sql::query_scalar(
+                        "SELECT agents_blocked_by FROM memberships \
+                         WHERE org_id = $1 AND user_id = $2 AND agents_blocked_until > now()",
+                    )
+                    .bind(org.org_id)
+                    .bind(member)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if block.is_some_and(|by| by.is_none() || by != org.user) {
+                        return Err(Permission::HoldsManage.refusal());
+                    }
+                }
                 let changed = sql::query(
                     "UPDATE memberships SET agents_blocked_until = NULL, agents_blocked_by = NULL \
                      WHERE org_id = $1 AND user_id = $2 AND agents_blocked_until > now()",

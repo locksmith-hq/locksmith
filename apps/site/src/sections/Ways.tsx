@@ -1,19 +1,14 @@
 import { useState } from "react";
-import { Pause, Play } from "lucide-react";
-import { useReducedMotion } from "motion/react";
-import { Button } from "@locksmith-hq/ui/button";
 import { Facts } from "@locksmith-hq/ui/facts";
-import { RelayPath } from "@locksmith-hq/ui/relay-path";
 import { ScopeChip } from "@locksmith-hq/ui/scope-chip";
 import { WAYS } from "../content";
+import { Flow } from "../Flow";
 
 // How an agent acts without the key, as one stage on one screen: the three ways in a row across the top, the
-// relay drawn large across the page under them, and what the agent holds and where the key goes along its
+// call drawn live across the page under them, and what the agent holds and where the key goes along its
 // foot. A way is chosen with a press; the bar over it marks the one on stage.
 export function Ways() {
-  const still = useReducedMotion();
   const [at, setAt] = useState(0);
-  const [paused, setPaused] = useState(false);
   const way = WAYS.items[at]!;
   return (
     <section id="ways" aria-labelledby="ways-h">
@@ -38,7 +33,7 @@ export function Ways() {
           ))}
         </ol>
         <div className="panel ways-stage" data-ui>
-          <RelayPath key={at} service={way.service} request={way.request} paused={paused} className="ways-path" />
+          <Flow key={at} service={way.service} />
           <div className="ways-foot">
             <Facts
               items={[
@@ -46,16 +41,6 @@ export function Ways() {
                 { label: "The key", value: way.key },
               ]}
             />
-            {still ? null : (
-              <Button
-                variant="outline"
-                size="icon-sm"
-                aria-label={paused ? "Play the picture" : "Pause the picture"}
-                onClick={() => setPaused(!paused)}
-              >
-                {paused ? <Play /> : <Pause />}
-              </Button>
-            )}
           </div>
         </div>
       </div>

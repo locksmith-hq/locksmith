@@ -21,11 +21,27 @@ label = "Repository access token"
 fields = [{ name = "token", label = "Access token", secret = true, help = "Repository settings > Access tokens, with Pipelines: Edit variables." }]
 headers = { Authorization = "Bearer {{auth.token}}" }
 
+# Sign in with Bitbucket (https://developer.atlassian.com/cloud/bitbucket/oauth-2/): the app's permissions
+# (Repositories: Admin, Pipelines: Edit variables) decide what the token may do; the scopes name them.
+[[auth]]
+method = "oauth2"
+label = "Sign in with Bitbucket"
+fields = [{ name = "token", label = "Bitbucket sign-in", secret = true }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+authorization_url = "https://bitbucket.org/site/oauth2/authorize"
+token_url = "https://bitbucket.org/site/oauth2/access_token"
+scopes = ["repository:admin", "pipeline:variable"]
+scope_separator = " "
+
 [scope]
 fields = [
   { name = "workspace", label = "Workspace", example = "acme" },
   { name = "repo_slug", label = "Repository", example = "web" },
 ]
+
+# A repository access token works on its repository only, so the check reads that repository.
+[ops.check]
+request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}" }
 
 [ops.list]
 request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}/pipelines_config/variables", query = { pagelen = "100" } }

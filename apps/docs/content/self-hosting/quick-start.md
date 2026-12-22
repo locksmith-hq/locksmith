@@ -1,6 +1,7 @@
 ---
 description: Start Locksmith on one machine with Docker Compose and become its owner.
 nav: Install with Docker Compose
+runs: [self-hosted]
 ---
 
 # Install with Docker Compose
@@ -8,7 +9,7 @@ nav: Install with Docker Compose
 Run Locksmith on one machine with Docker Compose. You need Docker with the Compose plugin (`docker compose version`
 works) and about 2 GB of free memory.
 
-The install has four containers:
+The install has six containers:
 
 | Service | Image | Port | What it does |
 |---|---|---|---|
@@ -16,6 +17,8 @@ The install has four containers:
 | `gateway` | `ghcr.io/locksmith-hq/locksmith` | 8081 | The gateway agents call, the only part that decrypts (`locksmith serve gateway`) |
 | `keycloak` | `ghcr.io/locksmith-hq/locksmith-keycloak` | 8180 | Sign-in |
 | `postgres` | `postgres` | none | The database, for Locksmith and for sign-in |
+| `valkey` | `valkey/valkey` | none | Console sessions and agents' short-lived credentials, kept on its own volume so a restart or an upgrade keeps them. The server and the gateway reach it on `127.0.0.1` |
+| `net` | `registry.k8s.io/pause` | 8080, 8081 | Does nothing: holds the network that `valkey`, `locksmith` and `gateway` share, and publishes their ports |
 
 ## Start Locksmith
 

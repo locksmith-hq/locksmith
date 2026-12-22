@@ -88,6 +88,7 @@
       <a href="architecture-schema-groups.html">Groups and access</a>
       <a href="architecture-schema-agents.html">Agents</a>
       <a href="architecture-schema-agent-sign-in.html">Agent sign-in and MCP</a>
+      <a href="architecture-schema-hub-connections.html">Hub MCP connections</a>
       <a href="architecture-schema-gateway.html">Gateway</a>
       <a href="architecture-schema-mcp.html" aria-current="page">MCP servers and access</a>
       <a href="architecture-schema-oauth.html">OAuth connections</a>
@@ -105,7 +106,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1040" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-mcp-title architecture-schema-mcp-desc">
         <title id="architecture-schema-mcp-title">Locksmith schema: MCP servers and access</title>
-        <desc id="architecture-schema-mcp-desc">Database schema diagram of mcp_servers, the MCP servers an org connected, with mcp_server_tools (the tools each server offered and their reviewed risk), mcp_access_rules (who may call which tools: allow, approve or deny) and mcp_requests (asks for a new server or for access), each referencing mcp_servers with ON DELETE CASCADE; and mcp_server_checks (a server being connected, which the gateway tries before it is saved); and mcp_registry_servers (the MCP Registry's remote servers, mirrored for the directory, with no org); and mcp_server_check_jobs (one row per org with servers, when the daily re-check is due); with column types, keys and the main checks.</desc>
+        <desc id="architecture-schema-mcp-desc">Database schema diagram of mcp_servers, the MCP servers an org connected, with mcp_server_tools (the tools each server offered and their reviewed risk), mcp_access_rules (who may call which tools: allow, approve or deny) and mcp_requests (asks for a new server, for access, or for one held tool call, with mcp_request_askers for everyone else who asked), each referencing mcp_servers with ON DELETE CASCADE; and mcp_server_checks (a server being connected, which the gateway tries before it is saved); and mcp_registry_servers (the MCP Registry's remote servers, mirrored for the directory, with no org); and mcp_server_check_jobs (one row per org with servers, when the daily re-check is due); with column types, keys and the main checks.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -221,9 +222,9 @@
         <text x="52" y="680" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 17 more columns</text>
         <text x="40" y="708" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
         <text x="40" y="724" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">kind in server, access; effect in allow, approve</text>
-        <text x="40" y="738" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">state in open, approved, denied, withdrawn, expired</text>
+        <text x="40" y="738" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">state in open, approved, denied, withdrawn, expired, connected</text>
         <text x="40" y="752" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">kind server: catalog_key or url, no rule columns</text>
-        <text x="40" y="766" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">kind access: server, subject, tools, effect</text>
+        <text x="40" y="766" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">kind access or call (one tool, args SHA-256): server, subject, tools, effect</text>
         <text x="40" y="780" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">one subject id, by subject_kind (as on rules)</text>
         <text x="40" y="794" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">decided_by is not requested_by</text>
         <text x="40" y="808" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">user, group, project, agent ids: FKs as on rules</text>
@@ -294,7 +295,7 @@
         <rect x="628" y="396" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
         <text x="638" y="405" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
         <text x="788" y="404" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → groups, SET NULL</text>
-        <text x="492" y="428" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 22 more (status, failure counts, disconnect and alert times; default_user_*, default_service_*)</text>
+        <text x="492" y="428" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 26 more (status, failure counts, disconnect and alert times; default_user_*, default_agent_identity_*; input_forms, input_links, input_link_domains, dynamic_skills)</text>
         <text x="480" y="456" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
         <text x="480" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source in catalog, custom; auth in none, secret_header</text>
         <text x="480" y="486" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source catalog exactly when catalog_key is set</text>
@@ -377,7 +378,7 @@
         <text x="932" y="452" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 4 more columns (guardrail: a deny that always wins)</text>
         <text x="920" y="480" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
         <text x="920" y="496" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">subject_kind in everyone, user_agents,</text>
-        <text x="920" y="510" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">  service_agents, user, group, project, agent</text>
+        <text x="920" y="510" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">  agent_identities, user, group, project, agent</text>
         <text x="920" y="524" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the one id column of subject_kind is set</text>
         <text x="920" y="538" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">risk_max set exactly when tools = risk</text>
         <text x="920" y="552" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">tool_names non-empty exactly when tools = named</text>
@@ -475,6 +476,24 @@
         <text x="400" y="896" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">a work queue: a new server queues its org a day out</text>
         <text x="400" y="910" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the daily re-check claims due orgs with SKIP LOCKED</text>
         <text x="400" y="924" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">no names or values; not kept on delete</text>
+        <!-- Table: public.mcp_request_askers -->
+        <rect x="920" y="852" width="320" height="76" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="920" y="852" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="920" y="872" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="920" y1="880" x2="1240" y2="880" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="932" y="870" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.mcp_request_askers</text>
+        <rect x="1188" y="860" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1208" y="869" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="920" y="880" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="932" y="896" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">request_id</text>
+        <rect x="1068" y="888" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1078" y="897" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1228" y="896" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → mcp_requests</text>
+        <text x="932" y="920" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">user_id</text>
+        <rect x="1068" y="912" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1078" y="921" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1228" y="920" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → memberships</text>
+        <text x="920" y="946" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ org_id, reason, created_at; kept on delete</text>
         <!-- Legend strip -->
         <line x1="40" y1="970" x2="1240" y2="970" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="40" y="990" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>

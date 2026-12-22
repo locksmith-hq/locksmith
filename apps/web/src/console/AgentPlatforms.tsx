@@ -9,23 +9,16 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@locksmith-hq/ui/command";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import {
-  Sheet,
-  SheetBody,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@locksmith-hq/ui/sheet";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
 import { Picked, TargetRow, describe, everyWord, targetFrom } from "./Grants";
-import { Empty, Head, Icon, ago, warn } from "./kit";
+import { Head, Icon, ago, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 
 /** A trusted agent platform as the page shows it. `access` items are "project" or "project/environment". */
@@ -109,7 +102,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     id: p.name,
     platform: (
       <span className="flex min-w-0 items-center gap-2.5">
-        <AgentLogo logo={platformLogo(p.issuer)} type="service" size={28} />
+        <AgentLogo logo={platformLogo(p.issuer)} type="agent_identity" size={28} />
         <span className="grid min-w-0 gap-0.5">
           <span className="strong truncate">{p.name}</span>
           <span className="small mono truncate text-muted-foreground" title={p.issuer}>
@@ -140,19 +133,27 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
   }));
   return (
     <section>
-      <Head
-        title="Agent platforms"
-        sub="Platforms whose agents sign in with a short-lived grant the platform signs. Nothing is stored for them. Each agent on a platform becomes an agent here the first time it signs in, with the default access you set."
-      >
-        <Button type="button" onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-          Add platform
-        </Button>
+      <Head title="Agent platforms">
+        {/* With none yet, the way to add one sits in the empty state, under what a platform is for. */}
+        {list.length > 0 && (
+          <Button type="button" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            Add platform
+          </Button>
+        )}
       </Head>
       {list.length === 0 ? (
-        <Empty icon="sessions">
-          <b>No agent platforms yet.</b> Add one to let its agents connect to the gateway without an access key.
-        </Empty>
+        <EmptyState
+          title="No agent platforms yet"
+          action={
+            <Button type="button" onClick={() => setAdding(true)}>
+              <Icon name="plus" />
+              Add platform
+            </Button>
+          }
+        >
+          Add one to let its agents connect to the gateway without an access key.
+        </EmptyState>
       ) : (
         <div className="table-wrap">
           <DataTable
@@ -273,118 +274,116 @@ function AddPlatform({
       .finally(() => setBusy(false));
   };
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <form className="flex h-full min-h-0 flex-col" onSubmit={submit} aria-label="Add platform" noValidate>
-          <SheetHeader>
-            <SheetTitle>Add platform</SheetTitle>
-            <SheetDescription>
-              Trust grants signed by an agent platform. Its agents sign in without an access key.
-            </SheetDescription>
-            <DocsLink topic="connect" />
-          </SheetHeader>
-          <SheetBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-            <Field data-invalid={error?.field === "name" || undefined}>
-              <FieldLabel htmlFor="platform-name">Name</FieldLabel>
-              <Input
-                id="platform-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                autoFocus
-                autoComplete="off"
-                placeholder="Claude agents"
-              />
-              {error?.field === "name" && <FieldError>{error.message}</FieldError>}
-            </Field>
-            <Field data-invalid={error?.field === "issuer" || undefined}>
-              <FieldLabel htmlFor="platform-issuer">Issuer URL</FieldLabel>
-              <Input
-                id="platform-issuer"
-                value={issuer}
-                onChange={(e) => setIssuer(e.target.value)}
-                type="url"
-                autoComplete="off"
-                spellCheck={false}
-                className="mono"
-                placeholder="https://identity.example.com/issuers/…"
-              />
-              {error?.field === "issuer" ? (
-                <FieldError>{error.message}</FieldError>
-              ) : (
-                <FieldDescription>Copy it from the platform's workload identity settings.</FieldDescription>
-              )}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="platform-workspace">Platform workspace (optional)</FieldLabel>
-              <Input
-                id="platform-workspace"
-                value={workspace}
-                onChange={(e) => setWorkspace(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                className="mono"
-              />
-              <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
-            </Field>
-            <Field>
-              <FieldLabel id="platform-access">Default access{access.length > 0 && ` (${access.length})`}</FieldLabel>
-              <FieldDescription>
-                Each agent from this platform gets this access the first time it signs in. You can change an agent's
-                access later on the Grants page.
-              </FieldDescription>
-              {access.length > 0 && (
-                <div className="grid gap-1.5" role="list" aria-label="Chosen projects and environments">
-                  {access.map((a) => {
-                    const t = targetFrom(pickOf(a), []);
-                    return (
-                      t && (
-                        <div role="listitem" key={a}>
-                          <Picked label={`Remove ${describe(t)}`} onRemove={() => drop(a)}>
-                            <TargetRow t={t} />
-                          </Picked>
-                        </div>
-                      )
-                    );
-                  })}
-                </div>
-              )}
-              <Command
-                label="Search projects and environments"
-                filter={everyWord}
-                className="h-auto rounded-md border shadow-none"
-              >
-                <CommandInput placeholder="Search projects and environments" />
-                <CommandList className="max-h-64">
-                  <CommandEmpty>Nothing matches.</CommandEmpty>
-                  {projects.some((p) => free(p.id)) && (
-                    <CommandGroup heading="Whole projects">
-                      {projects
-                        .filter((p) => free(p.id))
-                        .map((p) => option(p.id, `${p.id} all secrets every environment project`))}
-                    </CommandGroup>
-                  )}
-                  {envs.some(free) && (
-                    <CommandGroup heading="Environments">
-                      {envs.filter(free).map((e) => option(e, `${e.replace("/", " ")} all secrets environment`))}
-                    </CommandGroup>
-                  )}
-                </CommandList>
-              </Command>
-              {access.length === 0 && (
-                <FieldDescription>None picked: new agents get no access until you give it.</FieldDescription>
-              )}
-            </Field>
-          </SheetBody>
-          <SheetFooter className="flex-row border-t">
-            <Button type="submit" disabled={busy}>
-              Add platform
-            </Button>
-            <Button variant="outline" type="button" onClick={onClose}>
-              Cancel
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+    <Modal onClose={onClose} wide>
+      <form className="contents" onSubmit={submit} aria-label="Add platform" noValidate>
+        <ModalHeader>
+          <ModalTitle>Add platform</ModalTitle>
+          <ModalDescription>
+            Trust grants signed by an agent platform. Its agents sign in without an access key.
+          </ModalDescription>
+          <DocsLink topic="connect" />
+        </ModalHeader>
+        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
+          <Field data-invalid={error?.field === "name" || undefined}>
+            <FieldLabel htmlFor="platform-name">Name</FieldLabel>
+            <Input
+              id="platform-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+              autoComplete="off"
+              placeholder="Claude agents"
+            />
+            {error?.field === "name" && <FieldError>{error.message}</FieldError>}
+          </Field>
+          <Field data-invalid={error?.field === "issuer" || undefined}>
+            <FieldLabel htmlFor="platform-issuer">Issuer URL</FieldLabel>
+            <Input
+              id="platform-issuer"
+              value={issuer}
+              onChange={(e) => setIssuer(e.target.value)}
+              type="url"
+              autoComplete="off"
+              spellCheck={false}
+              className="mono"
+              placeholder="https://identity.example.com/issuers/…"
+            />
+            {error?.field === "issuer" ? (
+              <FieldError>{error.message}</FieldError>
+            ) : (
+              <FieldDescription>Copy it from the platform's workload identity settings.</FieldDescription>
+            )}
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="platform-workspace">Platform workspace (optional)</FieldLabel>
+            <Input
+              id="platform-workspace"
+              value={workspace}
+              onChange={(e) => setWorkspace(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="mono"
+            />
+            <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel id="platform-access">Default access{access.length > 0 && ` (${access.length})`}</FieldLabel>
+            <FieldDescription>
+              Each agent from this platform gets this access the first time it signs in. You can change an agent's
+              access later on the Grants page.
+            </FieldDescription>
+            {access.length > 0 && (
+              <div className="grid gap-1.5" role="list" aria-label="Chosen projects and environments">
+                {access.map((a) => {
+                  const t = targetFrom(pickOf(a), []);
+                  return (
+                    t && (
+                      <div role="listitem" key={a}>
+                        <Picked label={`Remove ${describe(t)}`} onRemove={() => drop(a)}>
+                          <TargetRow t={t} />
+                        </Picked>
+                      </div>
+                    )
+                  );
+                })}
+              </div>
+            )}
+            <Command
+              label="Search projects and environments"
+              filter={everyWord}
+              className="h-auto rounded-md border shadow-none"
+            >
+              <CommandInput placeholder="Search projects and environments" />
+              <CommandList className="max-h-64">
+                <CommandEmpty>Nothing matches.</CommandEmpty>
+                {projects.some((p) => free(p.id)) && (
+                  <CommandGroup heading="Whole projects">
+                    {projects
+                      .filter((p) => free(p.id))
+                      .map((p) => option(p.id, `${p.id} all secrets every environment project`))}
+                  </CommandGroup>
+                )}
+                {envs.some(free) && (
+                  <CommandGroup heading="Environments">
+                    {envs.filter(free).map((e) => option(e, `${e.replace("/", " ")} all secrets environment`))}
+                  </CommandGroup>
+                )}
+              </CommandList>
+            </Command>
+            {access.length === 0 && (
+              <FieldDescription>None picked: new agents get no access until you give it.</FieldDescription>
+            )}
+          </Field>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            Add platform
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }

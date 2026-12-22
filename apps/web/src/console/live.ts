@@ -3,7 +3,8 @@
 // yet (groups, sharing, integrations) are removed, so nothing invented sits next to real data.
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
-import { codeApi, type CodeApi, type CodeStatus } from "./EmailCode";
+import { codeApi, type CodeApi, type CodeStatus, stepUpApi } from "./EmailCode";
+import { withFreshCode } from "./stepUp";
 import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
@@ -17,16 +18,28 @@ import {
   type AuditEvent,
   type AuditFilter,
   type Client,
+  type DiagnosticExportFormat,
+  type DiagnosticLogFilter,
   type Connection,
   type IntegrationProvider,
+  type OAuthFlow,
+  type OAuthFlowStarted,
+  type AwsRoleSetup,
+  type GithubAppStatus,
+  type GithubAppSetupStarted,
+  type ConnectionChoice,
   type KmsGrant,
   type KmsKey,
   type KmsKeyUpdate,
+  type KmsDefaults,
   type KmsKeyVersion,
+  type AgentApproval,
+  type Limits,
   type ConnectionUpdate,
   type NewConnection,
   type NewSync,
   type Sync,
+  type GatewayBinding,
   type GatewayBindingUpdate,
   type McpAccessScope,
   type McpRule,
@@ -47,12 +60,15 @@ import {
 } from "@locksmith/control-plane-client";
 import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
+import { ADMIN_PAUSE } from "./holds";
+import { setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
 import { localZone } from "./time";
+import type { Binding } from "./pages/bindings-data";
 import { connectSetup, type SetupProgress } from "./setup-sync";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -85,7 +101,6 @@ const put = <T>(into: T[], rows: T[]) => void into.splice(0, into.length, ...row
 export interface OrgChoice {
   id: string;
   name: string;
-  personal: boolean;
   role: string;
 }
 const ORG_KEY = "locksmith.org";
@@ -113,27 +128,33 @@ export function rememberOrg(orgId: string) {
   try {
     localStorage.setItem(ORG_KEY, orgId);
   } catch {
-    // Storage can be blocked; the console then opens the personal organization.
+    // Storage can be blocked; the console then opens the first workspace the person is in.
   }
 }
-/** The organization to open: the one this browser last chose if the person is still in it, else their personal one. */
-export function chooseOrg(list: OrgChoice[]): OrgChoice | undefined {
+/**
+ * The organization to open: the one this browser last chose if the person is still in it, else `fallback` (the
+ * workspace whose single sign-on they came through), else the first one they are in.
+ */
+export function chooseOrg(list: OrgChoice[], fallback: string | null = null): OrgChoice | undefined {
   let want: string | null = null;
   try {
     want = localStorage.getItem(ORG_KEY);
   } catch {
     // As above.
   }
-  return list.find((o) => o.id === want) ?? list.find((o) => o.personal) ?? list[0];
+  return list.find((o) => o.id === want) ?? list.find((o) => o.id === fallback) ?? list[0];
 }
 /**
- * The organizations the console offers. A self-hosted install with one workspace keeps every person's personal
- * organization out of sight: only the workspace shows, once the person is in it.
+ * The organizations the console offers, and the workspace to open when nothing was chosen. Every workspace is one kind
+ * (decision WA-2), so all of them show. A person who signed in through a workspace's own single sign-on (`GET /v1/me`
+ * names it) opens that workspace first. The API's word counts only for a workspace the person is in.
  */
-export function visibleOrgs(list: OrgChoice[], singleWorkspace: boolean): OrgChoice[] {
-  if (!singleWorkspace) return list;
-  const shared = list.filter((o) => !o.personal);
-  return shared.length > 0 ? shared : list;
+export function openableOrgs(
+  list: OrgChoice[],
+  singleSignOnWorkspace: string | null,
+): { orgs: OrgChoice[]; ssoWorkspace: string | null } {
+  const sso = list.some((o) => o.id === singleSignOnWorkspace) ? singleSignOnWorkspace : null;
+  return { orgs: list, ssoWorkspace: sso };
 }
 /** Opens the console again on fresh data: everything is read once per page load. */
 function reopen() {
@@ -150,8 +171,18 @@ export function switchOrg(i: number): boolean {
   const o = orgs[i];
   if (!o) return false;
   rememberOrg(o.id);
+  makeDefault(o.id);
   reopen();
   return true;
+}
+
+/**
+ * Makes the workspace the one a request that names none acts in, as an agent's MCP calls do (`PUT
+ * /v1/me/workspace`, decision WA-2). Only an explicit switch does this, not every request that names a workspace,
+ * so a second tab on another workspace never moves an agent. Best effort: the console still opens it on failure.
+ */
+function makeDefault(id: string) {
+  void api?.send("PUT", "/v1/me/workspace", { workspace: id }).catch(() => undefined);
 }
 
 let api: Client | undefined;
@@ -180,6 +211,8 @@ const ids = {
   // By name: the groups the members list names (paid builds), so a rule for a group can show its name.
   group: new Map<string, string>(),
 };
+/** The API id (`prj_…`) of the project the console shows by `name`, when it knows it. */
+export const projectIdOf = (name: string): string | undefined => ids.project.get(name);
 /** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
 export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
@@ -203,6 +236,9 @@ export const platformAccessNames = (w: WorkloadIdentity): string[] =>
   });
 /** The agents the console knows on the control plane, including those created since the page loaded. */
 export const agentNames = () => [...ids.agent.keys()];
+/** Gateway bindings as the Bindings page keeps them. */
+const bindingRows = (bs: GatewayBinding[]): Binding[] =>
+  bs.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source }));
 /** The console's name for an agent id, or the id itself for an agent it does not know. */
 export const agentNameOf = (agentId: string) => [...ids.agent].find(([, v]) => v === agentId)?.[0] ?? agentId;
 const orgRole = (role: string) => {
@@ -226,8 +262,17 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   digest: e.digest.slice(0, 8),
   ...hostOf(e.attrs),
 });
-/** An environment change that set or took off the production tag reads as that, not as a plain change. */
+/**
+ * An environment change that set or took off the production tag reads as that, not as a plain change, and the hold
+ * behind Pause agents reads as the button does.
+ */
 function labelOf(e: AuditEvent): string {
+  if (e.kind === "workspace.held" || e.kind === "workspace.released") {
+    const hold = (e.attrs as { hold?: unknown } | null)?.hold;
+    const key = typeof hold === "string" ? hold : (hold as { text?: unknown } | undefined)?.text;
+    if (key !== ADMIN_PAUSE) return e.kind;
+    return e.kind === "workspace.held" ? "agents.paused" : "agents.resumed";
+  }
   if (e.kind !== "environment.changed") return e.kind;
   const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
   return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
@@ -335,7 +380,11 @@ export function refName(ref: string): string {
 }
 
 /** An event's target, or the refs `aboutOf` put there, by the names the console shows ("dana@acme.example on pay"). */
-export const targetName = (target: string): string => target.split(" ").filter(Boolean).map(refName).join(" on ");
+export const targetName = (target: string): string => {
+  const parts = target.split(" ").filter(Boolean);
+  // Free text (sample data, "a → b") is shown as is; only a run of refs reads as "<member> on <place>".
+  return parts.every((p) => p.includes(":")) ? parts.map(refName).join(" on ") : target;
+};
 
 const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toISOString());
 
@@ -344,6 +393,17 @@ const iso = (ts: number | null) => (ts === null ? null : new Date(ts * 1000).toI
  * the one in the server's `/config.json` (./runtimeSettings.ts), as trusted as the script itself. It is never taken from the
  * API: a key the API serves is trusted only if this key signed it.
  */
+/**
+ * The environment a connection's token is sealed to: the project's first that is not production (anyone who manages
+ * the project can fetch its key), as API ids.
+ */
+function tokenEnv(project: string): { pid: string; eid: string } {
+  const p = seed.projects.find((x) => x.id === project);
+  const env = p?.envs.find((e) => !p.prod.includes(e)) ?? p?.envs[0];
+  if (!env) throw new Error("This project has no environment to encrypt the token with.");
+  return { pid: id("project", project), eid: id("env", `${project}/${env}`) };
+}
+
 function pinnedSealKey(): string {
   const k = setting("VITE_SEAL_VERIFYING_KEY");
   if (!k) throw new Error("This console was built without a seal verifying key, so it cannot encrypt a value.");
@@ -399,7 +459,14 @@ async function writeSealed(
   const verifyingKey = pinnedSealKey();
   const [{ sealValue }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
   try {
-    const sealed = await sealValue({ value, verifyingKey, key, environmentId: eid, secretRef, version });
+    const sealed = await sealValue({
+      value,
+      verifyingKey,
+      key,
+      environmentId: eid,
+      secretRef,
+      version,
+    });
     // A known service is detected here, on the plaintext, so the API learns only its id (GW-2).
     const service = detectService(value)?.id;
     const v = await api!.createSealedVersion(pid, eid, secretId, {
@@ -416,24 +483,36 @@ async function writeSealed(
 }
 
 /**
- * A session as the Sessions page shows it. The slug is the secret the session uses (its project, environment and
- * name come from the secrets already loaded), or `agent` for the agent MCP endpoint. The API says whether it is live,
- * expired or revoked; the expiry is when the gateway first saw the token plus a token's lifetime: never earlier than
- * the real one, at most a few seconds later.
+ * A session as the Sessions page shows it: one connection, which may use several secrets and kinds. Each used slug is
+ * a secret (its project, environment and name come from the secrets already loaded) or `agent` for the agent MCP
+ * endpoint. The project and environment are set when every secret it used is in the same one. The API says whether it
+ * is live, expired or revoked, and when its newest token expires.
  */
 function toSession(s: AgentSession): seed.Session {
-  const secret = seed.secrets.find((x) => x.id === s.slug);
+  const used = s.used ?? [];
+  const kinds = [...new Set(used.map((u) => u.kind))];
+  const secrets = used.filter((u) => u.kind !== "mcp").map((u) => seed.secrets.find((x) => x.id === u.slug));
+  const places = [...new Set(secrets.map((x) => (x ? `${x.project}\u0000${x.env}` : "")))];
+  const [project, env] = places.length === 1 && places[0] ? places[0].split("\u0000") : ["", ""];
+  const names = [
+    ...new Set([
+      ...secrets.map((x) => x?.name ?? "A secret you cannot see"),
+      ...(kinds.includes("mcp") ? ["Agent MCP"] : []),
+    ]),
+  ];
   return {
     id: s.id,
     agent: s.agent_name,
-    project: secret?.project ?? "",
-    env: secret?.env ?? "",
-    secrets: [secret?.name ?? (s.kind === "mcp" ? "Agent MCP" : "A secret you cannot see")],
+    project: project ?? "",
+    env: env ?? "",
+    secrets: names,
     started: secs(s.started_at),
     expires: secs(s.expires_at),
-    state: s.state === "live" ? "active" : s.state,
+    state: s.state !== "live" ? s.state : s.blocked ? "blocked" : "active",
     ...(s.ended_at ? { endedAt: secs(s.ended_at) } : {}),
-    kind: s.kind,
+    ...(kinds[0] ? { kind: kinds[0] } : {}),
+    kinds,
+    credential: s.credential_kind ?? null,
     calls: s.calls ?? 0,
     ip: s.ip ?? null,
     userAgent: s.user_agent ?? null,
@@ -456,9 +535,10 @@ async function allAuditEvents(): Promise<AuditEvent[]> {
 /** What a new share link says about itself: its label, how long it lives and how often it opens. */
 export interface ShareInput {
   label: string;
-  /** Seconds: 3600, 86400 or 604800. */
-  ttl: number;
-  views: number;
+  /** Seconds until it expires (60 to five years); null: no expiration. */
+  ttl: number | null;
+  /** 1 to 999; null: no view limit. */
+  views: number | null;
 }
 
 const shareBody = (input: ShareInput, link: { publicKey: string; lookup: string }) => ({
@@ -480,16 +560,20 @@ function toShare(s: Share): seed.Share {
     label: s.label,
     by: s.created_by_email ?? (s.created_by ? "A former member" : "Locksmith"),
     created: secs(s.created_at),
-    expires: secs(s.expires_at),
+    expires: s.expires_at ? secs(s.expires_at) : null,
     views: s.views,
-    maxViews: s.max_views,
+    maxViews: s.max_views ?? null,
     state: s.state as seed.Share["state"],
     ...(project ? { project } : {}),
     ...(s.kind === "secret"
       ? {
           secret: secret
             ? { project: secret.project, env: secret.env, name: secret.name }
-            : { project: "", env: "", name: s.secret_name ?? "A secret you cannot see" },
+            : {
+                project: "",
+                env: "",
+                name: s.secret_name ?? "A secret you cannot see",
+              },
           version: s.version,
         }
       : {}),
@@ -503,10 +587,20 @@ function toShare(s: Share): seed.Share {
 export async function openSharedLink(
   client: Client,
   key: string,
-): Promise<{ label: string; value: string; expires: number; viewsLeft: number }> {
+): Promise<{
+  label: string;
+  value: string;
+  expires: number | null;
+  viewsLeft: number | null;
+}> {
   const { openShare, shareLookup } = await loadSealer();
   const m = await client.openShare(await shareLookup(key));
-  return { label: m.label, value: await openShare(key, m), expires: secs(m.expires_at), viewsLeft: m.views_left };
+  return {
+    label: m.label,
+    value: await openShare(key, m),
+    expires: m.expires_at ? secs(m.expires_at) : null,
+    viewsLeft: m.views_left ?? null,
+  };
 }
 
 /** The changes the console can make through the API, by the names the pages use. */
@@ -567,8 +661,17 @@ export const remote = {
     await remote.grant(secretId, agent, expires, kind);
   },
   /** Returns the enrollment secret. It is shown once by the caller and kept nowhere else. */
-  async createAgent(name: string, description: string) {
-    const e = await api!.createAgent({ name, description });
+  async createAgent(
+    name: string,
+    description: string,
+    rules: { expires?: number | null; allowedCidrs?: string[] } = {},
+  ) {
+    const e = await api!.createAgent({
+      name,
+      description,
+      ...(rules.expires ? { expires_at: iso(rules.expires) } : {}),
+      ...(rules.allowedCidrs?.length ? { allowed_cidrs: rules.allowedCidrs } : {}),
+    });
     ids.agent.set(name, e.agent.id);
     return e.enrollment_secret;
   },
@@ -587,7 +690,21 @@ export const remote = {
   async revokeClient(clientId: string) {
     await api!.revokeMcpClient(clientId);
   },
+  /** What an authorized app may do: owners and admins only narrow someone else's. */
+  async changeClientAccess(
+    connection: string,
+    levels: Record<string, string>,
+    places: { project: string; environment: string }[],
+  ) {
+    await api!.updateHubConnection(connection, {
+      levels: levels as never,
+      places: places.map((p) => ({ project_id: p.project, environment_id: p.environment })),
+    });
+  },
   /** A new gateway binding (owners and admins); returns it as stored. */
+  async bindings(): Promise<Binding[]> {
+    return bindingRows(await api!.listGatewayBindings());
+  },
   async createBinding(body: NewGatewayBinding) {
     return api!.createGatewayBinding(body);
   },
@@ -662,16 +779,21 @@ export const remote = {
     return api!.listAuditEvents({
       cursor,
       limit: 100,
-      filter: { ...filter, kind: ["mcp.upstream_call", "mcp.upstream_outcome"] },
+      filter: {
+        ...filter,
+        kind: ["mcp.upstream_call", "mcp.upstream_outcome"],
+      },
     });
   },
   /** The rules on any server that name a project, or the caller (as themself, a group of theirs or their agent). */
   listMcpRulesNaming(scope: McpAccessScope) {
     return api!.listMcpRulesNaming(scope);
   },
-  /** Creates a team organization owned by the signed-in person, and opens it. */
+  /** Creates a workspace owned by the signed-in user, and opens it. */
   async createOrg(name: string) {
-    rememberOrg((await api!.createOrg(name)).id);
+    const { id } = await api!.createOrg(name);
+    rememberOrg(id);
+    makeDefault(id);
     reopen();
   },
   async renameOrg(name: string) {
@@ -693,7 +815,7 @@ export const remote = {
   async setIcon(icon: string | null) {
     await api!.setOrgIcon(icon);
   },
-  /** Deletes the organization the console is showing (the control plane refuses while it holds secrets), then opens the personal one. */
+  /** Deletes the workspace the console is showing (the control plane refuses while it holds secrets), then opens another. */
   async deleteOrg() {
     await api!.deleteOrg(currentOrg);
     try {
@@ -718,7 +840,9 @@ export const remote = {
             })),
           }
         : undefined;
-    const made = await (body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)));
+    const made = await withFreshCode(() =>
+      body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)),
+    );
     ids.invite.set(email, made.invite.id);
     return { token: made.token, emailed: made.emailed };
   },
@@ -731,7 +855,7 @@ export const remote = {
     ids.invite.delete(email);
   },
   async setRole(email: string, role: string) {
-    await api!.setMemberRole(id("member", email), orgRole(role));
+    await withFreshCode(() => api!.setMemberRole(id("member", email), orgRole(role)));
   },
   /** Blocks every agent the person connected, and any they connect while it lasts; answers when the block ends. */
   async blockMemberAgents(email: string, end: { until: string } | { duration: "indefinite" }) {
@@ -765,7 +889,10 @@ export const remote = {
         access: f.access.map((a) => {
           const [project, ...env] = a.split("/");
           return env.length
-            ? { projectId: id("project", project!), environmentId: id("env", a) }
+            ? {
+                projectId: id("project", project!),
+                environmentId: id("env", a),
+              }
             : { projectId: id("project", project!) };
         }),
       }),
@@ -831,6 +958,17 @@ export const remote = {
         );
       throw e;
     }
+    // The ledger names secrets from this list (refName), so a new one joins it at once, not at the next sign-in.
+    seed.secrets.unshift({
+      id: s.id,
+      project,
+      env,
+      name,
+      version: 1,
+      updated: Math.floor(Date.now() / 1000),
+      lastUsed: null,
+      grants: [],
+    });
     return s.id;
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
@@ -839,6 +977,16 @@ export const remote = {
     const eid = id("env", `${project}/${env}`);
     const { seal_ref } = await api!.getSecret(pid, eid, secretId);
     return writeSealed(pid, eid, secretId, seal_ref, current + 1, value);
+  },
+  /** Brings back an older version's value as a new version. Returns the new version's number. */
+  async restoreVersion(project: string, env: string, secretId: string, version: number) {
+    const v = await api!.restoreSecretVersion(
+      id("project", project),
+      id("env", `${project}/${env}`),
+      secretId,
+      version,
+    );
+    return v.version;
   },
   /** A secret's versions, newest first, with when each was written. Never a value. */
   async versions(project: string, env: string, secretId: string): Promise<{ version: number; at: number }[]> {
@@ -854,7 +1002,68 @@ export const remote = {
     return api!.listConnections(id("project", project));
   },
   createConnection(project: string, body: Omit<NewConnection, "project_id">): Promise<Connection> {
-    return api!.createConnection({ ...body, project_id: id("project", project) });
+    return api!.createConnection({
+      ...body,
+      project_id: id("project", project),
+    });
+  },
+  /**
+   * Seals a token typed in a connect dialog in this browser and stores it for the project. Returns the ref a
+   * connection's secret sign-in field names it with (`{ credential_ref }`). It is sealed like a secret's first version,
+   * to the key of the project's first environment that is not production (anyone who manages the project can fetch
+   * that key), and bound to a fresh ref, so only the gateway opens it, and only for this project's connections.
+   */
+  async sealConnectionToken(project: string, value: string): Promise<string> {
+    const { pid, eid } = tokenEnv(project);
+    const verifyingKey = pinnedSealKey();
+    const [{ sealValue, newBindRef }, key] = await Promise.all([loadSealer(), sealKey(pid, eid)]);
+    const credentialRef = newBindRef();
+    try {
+      const sealed = await sealValue({
+        value,
+        verifyingKey,
+        key,
+        environmentId: eid,
+        secretRef: credentialRef,
+        version: 1,
+      });
+      return await api!.createIntegrationCredential(pid, eid, {
+        credential_ref: credentialRef,
+        key_ref: key.key_ref,
+        ...sealed,
+      });
+    } catch (e) {
+      sealKeys.delete(eid);
+      throw e;
+    }
+  },
+  /** The providers a connection can sign in to with OAuth here (an OAuth app is set up on the gateway). */
+  listOAuthApps(): Promise<string[]> {
+    return api!.listOAuthApps();
+  },
+  /**
+   * Starts an OAuth sign-in for a connection of this project. The gateway seals the token set it gets to the same
+   * environment key a typed token is sealed to, so the API and this browser never see it.
+   */
+  async startOAuthSignIn(project: string, provider: string): Promise<OAuthFlowStarted> {
+    const { pid, eid } = tokenEnv(project);
+    return api!.startOAuthFlow(pid, provider, eid);
+  },
+  /** How an OAuth sign-in this user started went. */
+  oauthSignIn(flowId: string): Promise<OAuthFlow> {
+    return api!.getOAuthFlow(flowId);
+  },
+  /** What a role for an AWS connection must trust, and the template that makes it. */
+  awsRole(): Promise<AwsRoleSetup> {
+    return api!.getAwsRole();
+  },
+  /** The install's GitHub App (owners and admins). */
+  githubApp(): Promise<GithubAppStatus> {
+    return api!.getGithubApp();
+  },
+  /** Start making the install's own GitHub App. */
+  startGithubAppSetup(organization?: string): Promise<GithubAppSetupStarted> {
+    return api!.startGithubAppSetup(organization);
   },
   /** Save a connection's settings again: an owner's or admin's save lets its syncs reach the install's internal hosts. */
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection> {
@@ -862,6 +1071,26 @@ export const remote = {
   },
   deleteConnection(connectionId: string): Promise<void> {
     return api!.deleteConnection(connectionId);
+  },
+  /**
+   * Shares a connection with these projects (by the console's names), in place of the ones it had. `keep` are API ids
+   * it stays shared with as they are: projects this console does not know by name.
+   */
+  shareConnection(
+    connectionId: string,
+    projects: string[],
+    keep: string[] = [],
+    allProjects?: boolean,
+  ): Promise<Connection> {
+    return api!.shareConnection(connectionId, [...keep, ...projects.map((p) => id("project", p))], allProjects);
+  },
+  /** Check now: signs in with the saved connection and returns it with its new status. */
+  checkConnection(connectionId: string): Promise<Connection> {
+    return api!.checkConnection(connectionId);
+  },
+  /** A picker's choices for a sync's target field, listed through the connection. */
+  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
+    return api!.connectionOptions(connectionId, field);
   },
   /** A project's syncs, each with its environment's name. */
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
@@ -891,8 +1120,12 @@ export const remote = {
     const y = await api!.updateSync(syncId, { auto_sync: on });
     return { ...y, env: envName(project, y.environment_id) ?? "" };
   },
-  deleteSync(syncId: string): Promise<void> {
-    return api!.deleteSync(syncId);
+  deleteSync(syncId: string, removeKeys?: boolean): Promise<void> {
+    return api!.deleteSync(syncId, removeKeys);
+  },
+  /** Copy the keys a sync's place in the other system holds into its environment. */
+  importSync(syncId: string, overwrite: boolean) {
+    return api!.importSync(syncId, overwrite);
   },
   /**
    * KMS keys, each with its project's name: of one project, or of every project the console knows. A project the
@@ -901,7 +1134,12 @@ export const remote = {
   async listKmsKeys(project?: string): Promise<(KmsKey & { project: string })[]> {
     const names = project ? [project] : [...ids.project.keys()];
     const lists = await Promise.allSettled(
-      names.map(async (name) => (await api!.listKmsKeys(id("project", name))).map((k) => ({ ...k, project: name }))),
+      names.map(async (name) =>
+        (await api!.listKmsKeys(id("project", name))).map((k) => ({
+          ...k,
+          project: name,
+        })),
+      ),
     );
     const refused = lists.find(
       (r): r is PromiseRejectedResult => r.status === "rejected" && (r.reason as { status?: number })?.status !== 403,
@@ -913,9 +1151,20 @@ export const remote = {
   },
   async createKmsKey(
     project: string,
-    body: { name: string; description?: string; spec: string; rotation_days?: number | null },
+    body: {
+      name: string;
+      description?: string;
+      spec: string;
+      rotation_days?: number | null;
+    },
   ): Promise<KmsKey & { project: string }> {
-    return { ...(await api!.createKmsKey({ ...body, project_id: id("project", project) })), project };
+    return {
+      ...(await api!.createKmsKey({
+        ...body,
+        project_id: id("project", project),
+      })),
+      project,
+    };
   },
   getKmsKey(keyId: string): Promise<KmsKey> {
     return api!.getKmsKey(keyId);
@@ -925,6 +1174,14 @@ export const remote = {
   },
   rotateKmsKey(keyId: string): Promise<KmsKey> {
     return api!.rotateKmsKey(keyId);
+  },
+  /** What a new key and a deletion start with (`rotation_days` null: manual only). */
+  kmsDefaults(): Promise<KmsDefaults> {
+    return api!.getKmsDefaults();
+  },
+  /** Owners and admins: `rotation_days` 0 makes new keys manual only. */
+  setKmsDefaults(body: { rotation_days?: number; deletion_days?: number }): Promise<KmsDefaults> {
+    return api!.setKmsDefaults(body);
   },
   scheduleKmsKeyDeletion(keyId: string, waitingDays?: number): Promise<KmsKey> {
     return api!.scheduleKmsKeyDeletion(keyId, waitingDays);
@@ -937,10 +1194,19 @@ export const remote = {
   },
   /** A key's grants, each with its agent's name as the console knows it. */
   async listKmsGrants(keyId: string): Promise<(KmsGrant & { agent: string })[]> {
-    return (await api!.listKmsGrants(keyId)).map((g) => ({ ...g, agent: agentNameOf(g.agent_id) }));
+    return (await api!.listKmsGrants(keyId)).map((g) => ({
+      ...g,
+      agent: agentNameOf(g.agent_id),
+    }));
   },
   async giveKmsGrant(keyId: string, agent: string, operations: string[]): Promise<KmsGrant & { agent: string }> {
-    return { ...(await api!.createKmsGrant(keyId, { agent_id: id("agent", agent), operations })), agent };
+    return {
+      ...(await api!.createKmsGrant(keyId, {
+        agent_id: id("agent", agent),
+        operations,
+      })),
+      agent,
+    };
   },
   async changeKmsGrant(keyId: string, grantId: string, operations: string[]): Promise<KmsGrant & { agent: string }> {
     const g = await api!.updateKmsGrant(keyId, grantId, { operations });
@@ -951,7 +1217,11 @@ export const remote = {
   },
   /** One page of the ledger's KMS events (keys, grants and every use), newest first, and where the next page starts. */
   async kmsEvents(cursor: string | null, kind: string[] = ["kms.*"]) {
-    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { kind } });
+    const page = await api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { kind },
+    });
     return { events: page.items, next: page.next ?? null };
   },
   /** What the plan allows of the KMS and what the workspace uses this month. Null limits are unlimited. */
@@ -984,7 +1254,12 @@ export const remote = {
     const bind = newBindRef();
     const pasted = {
       bind_ref: bind,
-      ...(await sealShare({ value: input.value, link, orgRef: currentOrgRef, bindRef: bind })),
+      ...(await sealShare({
+        value: input.value,
+        link,
+        orgRef: currentOrgRef,
+        bindRef: bind,
+      })),
       // Made on a project's page: listed there.
       ...(input.project ? { project_id: id("project", input.project) } : {}),
     };
@@ -996,7 +1271,12 @@ export const remote = {
    * version's data key to the link key made here. A production secret needs `confirmProduction`.
    */
   async shareSecret(
-    input: ShareInput & { secretId: string; project: string; env: string; confirmProduction: boolean },
+    input: ShareInput & {
+      secretId: string;
+      project: string;
+      env: string;
+      confirmProduction: boolean;
+    },
   ): Promise<{ share: seed.Share; link: string }> {
     const { newShareLink } = await loadSealer();
     const link = await newShareLink();
@@ -1027,6 +1307,14 @@ export const remote = {
   async auditPage(filter: AuditFilter, cursor: string | null) {
     const page = await api!.listAuditEvents({ cursor, limit: 100, filter });
     return { events: page.items.map(toEvent), next: page.next ?? null };
+  },
+  /** One page of the server's recent log events (Diagnostics), newest first. */
+  async diagnosticLogs(filter: DiagnosticLogFilter, cursor: string | null, limit = 50) {
+    return api!.listDiagnosticLogs({ cursor, limit, filter });
+  },
+  /** The server's recent log events the filter finds, as a file to save; the server records the export. */
+  async exportDiagnosticLogs(format: DiagnosticExportFormat, filter: DiagnosticLogFilter) {
+    return api!.exportDiagnosticLogs(format, filter);
   },
   /** Appends the next page of older audit events to the list. */
   async olderEvents() {
@@ -1060,7 +1348,11 @@ export const remote = {
   },
   /** One page of what the agent did in the session (its gateway events) matching `filter`, newest first. */
   async sessionActions(id: string, filter: AuditFilter, cursor: string | null) {
-    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { ...filter, session: [id] } });
+    const page = await api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { ...filter, session: [id] },
+    });
     return { actions: page.items.map(toAction), next: page.next ?? null };
   },
   /** The agent sessions of the last day (live ones first on the page), as the gateway last reported them. */
@@ -1076,6 +1368,18 @@ export const remote = {
   /** Blocks an agent until a time or until unblocked; answers when the block ends. */
   async blockAgent(name: string, end: { until: string } | { duration: "indefinite" }) {
     return api!.blockAgent(id("agent", name), end);
+  },
+  /** Puts limits on what an agent may call, or takes them off with `null`; answers the limits now on it. */
+  async setAgentLimits(name: string, limits: Limits | null) {
+    return (await api!.setAgentLimits(id("agent", name), limits)).limits;
+  },
+  /** Lets an agent's held call through, once or for every call its rule holds for some hours. */
+  async approveAgentApproval(id: string, choice: { scope: "call" } | { scope: "rule"; hours: number }, note?: string) {
+    return api!.approveAgentApproval(id, choice, note);
+  },
+  /** Refuses an agent's held call. */
+  async denyAgentApproval(id: string, note?: string) {
+    return api!.denyAgentApproval(id, note);
   },
   /** Ends an agent's block now. */
   async unblockAgent(name: string) {
@@ -1104,7 +1408,9 @@ export const remote = {
   },
   /** Gives a member production access on a project, then reads the list again. */
   async giveProductionAccess(project: string, email: string) {
-    await api!.giveProductionAccess(id("project", project), { user_id: id("member", email) });
+    await api!.giveProductionAccess(id("project", project), {
+      user_id: id("member", email),
+    });
     return remote.productionAccess(project);
   },
   async removeProductionAccess(project: string, accessId: string) {
@@ -1169,8 +1475,15 @@ export const remote = {
     const agentKeys = given.agent_grants.map((g) => {
       const agent = nameOf(ids.agent, g.agent_id) ?? g.agent_id;
       ids.grant.set(`${g.secret_id}|${agent}`, g.id);
-      grantKind.set(`${g.secret_id}|${agent}`, { mode: g.mode ?? "relay", scope: g.scope ?? null });
-      return { secret: g.secret_id, agent, expires: g.expires_at ? secs(g.expires_at) : null };
+      grantKind.set(`${g.secret_id}|${agent}`, {
+        mode: g.mode ?? "relay",
+        scope: g.scope ?? null,
+      });
+      return {
+        secret: g.secret_id,
+        agent,
+        expires: g.expires_at ? secs(g.expires_at) : null,
+      };
     });
     return {
       people: given.access_grants.map(toPersonGrant),
@@ -1231,6 +1544,10 @@ export const remote = {
     seed.holds.items = await api!.listHolds();
     return seed.holds.items;
   },
+  /** How long an MCP client's agent sign-in lasts here. */
+  agentSignIn: () => api!.getAgentSignIn(),
+  /** Picks the agent sign-in length in days (owners and admins); answers what the server keeps. */
+  setAgentSignIn: (days: number) => api!.setAgentSignIn(days),
   /** Marks one notification read, or all of them; the store follows once the API agreed. */
   async readNotices(id?: string) {
     await api!.markNotificationsRead(id);
@@ -1244,7 +1561,10 @@ export const remote = {
     return secs(await api!.markAnnouncementsSeen());
   },
   /** The org's rules and channels, for Notifications > Rules (owners and admins). */
-  async notificationSettings(): Promise<{ rules: NotificationRule[]; channels: NotificationChannels }> {
+  async notificationSettings(): Promise<{
+    rules: NotificationRule[];
+    channels: NotificationChannels;
+  }> {
     const [rules, channels] = await Promise.all([api!.getNotificationRules(), api!.getNotificationChannels()]);
     return { rules, channels };
   },
@@ -1282,7 +1602,9 @@ export const remote = {
   },
   /** Ask for a code by email at every sign-in, or stop. Needs this sign-in proven first. */
   async setAskEverySignIn(on: boolean) {
-    return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", { ask_every_sign_in: on });
+    return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", {
+      ask_every_sign_in: on,
+    });
   },
   /** For an action no endpoint serves: it refuses, so the console never says it saved what it did not. */
   async unsupported(what: string): Promise<never> {
@@ -1291,10 +1613,14 @@ export const remote = {
 };
 
 /** The email code calls, for a change that needs this sign-in proven first. */
-export const signInCodes = (): CodeApi =>
-  codeApi((method, path, body) =>
-    api ? api.send(method, path, body) : Promise.reject(new Error("Sample data has no sign-in codes.")),
-  );
+export const signInCodes = (): CodeApi => codeApi(sendCode);
+
+/** The same for a change that wants a code from the last few minutes ([`withFreshCode`]). */
+export const stepUpCodes = (): CodeApi => stepUpApi(sendCode);
+
+function sendCode(method: "GET" | "POST", path: `/v1/${string}`, body?: unknown): Promise<unknown> {
+  return api ? api.send(method, path, body) : Promise.reject(new Error("Sample data has no sign-in codes."));
+}
 
 /** A workspace's sign-in rules as the API takes them. */
 export interface SignInRules {
@@ -1305,7 +1631,6 @@ export interface SignInRules {
 }
 interface SignInRulesView extends SignInRules {
   can_send: boolean;
-  personal: boolean;
 }
 
 /** A project's or an environment's name from its id, as the console names them. */
@@ -1454,7 +1779,7 @@ export function write<T>(
 }
 
 /** What a failed change tells the user. A plan's limit says so, and where to go past it. */
-function failure(e: unknown): string {
+export function failure(e: unknown): string {
   const problem = (e as { problem?: { type?: string } } | null)?.problem;
   const message = e instanceof Error ? e.message : String(e);
   if (problem?.type === PLAN_LIMIT) {
@@ -1476,13 +1801,44 @@ export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | und
   return call(remote).catch((e: unknown) => {
     // The problem type and the HTTP status stay on the error, so a caller can tell "enter a code first" or a 403
     // from another failure.
-    const { problem, status } = (e ?? {}) as { problem?: unknown; status?: unknown };
-    throw Object.assign(new Error(failure(e)), { problem, ...(typeof status === "number" ? { status } : {}) });
+    const { problem, status } = (e ?? {}) as {
+      problem?: unknown;
+      status?: unknown;
+    };
+    throw Object.assign(new Error(failure(e)), {
+      problem,
+      ...(typeof status === "number" ? { status } : {}),
+    });
   });
 }
 
 /** True when the console talks to an API, false on sample data. */
 export const isLive = () => api !== undefined;
+
+/** One event of the signed-in user's own account log (`GET /v1/me/activity`), as the API names it. */
+export interface AccountEventView {
+  seq: number;
+  at: string;
+  kind: string;
+  outcome: string;
+  actor: string;
+  attrs: Record<string, unknown>;
+  digest: string;
+}
+/** A page of the signed-in user's account log, newest first, from `cursor` (the previous page's `next`). */
+export async function accountEvents(
+  cursor: string | null,
+): Promise<{ items: AccountEventView[]; next: string | null }> {
+  const page = await api!.send<{ items: AccountEventView[]; next?: string }>(
+    "GET",
+    `/v1/me/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+  );
+  return { items: page.items, next: page.next ?? null };
+}
+
+/** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
+export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
+  api ? api.listAgentApprovals(state ? { state } : {}) : [];
 
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
 export async function load(
@@ -1534,7 +1890,11 @@ export async function load(
   const policyList = await Promise.resolve()
     .then(() => api.listPolicies())
     .catch(() => null);
-  if (policyList) seed.policies.items = policyList.map((p) => ({ policy: p.policy, enabled: p.enabled }));
+  if (policyList)
+    seed.policies.items = policyList.map((p) => ({
+      policy: p.policy,
+      enabled: p.enabled,
+    }));
   // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
   connectSetup(
     (patch) => api.send("PATCH", "/v1/me/setup", patch),
@@ -1551,6 +1911,10 @@ export async function load(
   const announcements = await Promise.resolve()
     .then(() => api.listAnnouncements())
     .catch(() => null);
+  // Apps authorized on the hub MCP (Authorize page): not needed to open the console, so an API without them shows none.
+  const hubConnections = await Promise.resolve()
+    .then(() => api.listHubConnections())
+    .catch(() => []);
   // One read per project, agent and environment: a few at a time, so a large workspace does not open hundreds of
   // requests at once.
   const envs = await mapLimit(projects, FAN_OUT, (p) => api.listEnvironments(p.id));
@@ -1599,7 +1963,10 @@ export async function load(
   for (const w of workloads) ids.machine.set(w.name, w.id);
   for (const g of grants) {
     ids.grant.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, g.id);
-    grantKind.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, { mode: g.mode, scope: g.scope ?? null });
+    grantKind.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, {
+      mode: g.mode,
+      scope: g.scope ?? null,
+    });
   }
   put(seed.defaults.envs, defaultEnvs);
   put(
@@ -1626,8 +1993,9 @@ export async function load(
         icon: "s_claude" as const,
         machine: p?.product ? [p.product, p.mcp?.version].filter(Boolean).join(" ") : "",
         enrolled: secs(a.created_at),
-        // Before its first call through the gateway, the last change to the agent.
-        lastSeen: secs(seen ?? a.updated_at),
+        // Null until its first call through the gateway. An API that sends no profile leaves the last change.
+        lastSeen: seen ? secs(seen) : p ? null : secs(a.updated_at),
+        limits: a.limits,
         ...(p ? { profile: p } : {}),
       };
     }),
@@ -1640,9 +2008,12 @@ export async function load(
     chosen = own.orgs.indexOf(own.chosen);
     put(
       seed.workspaces,
-      own.orgs.map((o) => ({ name: o.name, org: !o.personal, sub: o.personal ? "Personal" : cap(o.role) })),
+      own.orgs.map((o) => ({
+        name: o.name,
+        sub: cap(o.role),
+      })),
     );
-  } else put(seed.workspaces, [{ name: org.name, org: true, sub: org.region }]);
+  } else put(seed.workspaces, [{ name: org.name, sub: org.region }]);
   // The workspace on screen carries what the control plane keeps for it beyond its name.
   const shown = seed.workspaces[own ? chosen : 0];
   if (shown) Object.assign(shown, { icon: icon ?? undefined, region: org.region });
@@ -1652,9 +2023,15 @@ export async function load(
   // Invites need a signed-in owner or admin: the API refuses the list to a member, and with the dev org header.
   // Asking anyway would stop a member's console from opening at all.
   const now = Date.now();
+  // What the viewer may do here. An API that cannot answer leaves it to their built-in role.
   const role = own?.chosen.role ?? "owner";
+  const permissions = await Promise.resolve()
+    .then(() => api.myPermissions())
+    .then((p) => new Set(p.permissions))
+    .catch(() => null);
+  setPermissions(permissions);
   const invites =
-    viewer && (role === "owner" || role === "admin")
+    viewer && (permissions?.has("members.view") ?? (role === "owner" || role === "admin"))
       ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
       : [];
   for (const m of members) {
@@ -1695,6 +2072,7 @@ export async function load(
     : null;
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
+  seed.account.signInMethods = me?.sign_in_methods ?? [];
   seed.account.displayName = me?.display_name ?? undefined;
   // The API knows a user's name only once it is saved: until then other users see this one by email. Save the name
   // from the sign-in (the one given at sign-up) the first time, once; it can be changed under User settings.
@@ -1711,6 +2089,7 @@ export async function load(
       .then(() => api.setTimeZone(zone))
       .catch(() => undefined);
   seed.account.askEverySignIn = me?.ask_every_sign_in ?? false;
+  seed.account.workspaces = me ? { created: me.workspaces_created, max: me.max_created_workspaces } : undefined;
   // Who the viewer is, for every page that asks "is this me?" (see `viewer` in ./data.ts).
   seed.account.userId = me?.user_id ?? undefined;
   seed.account.email = me?.email ?? viewer?.email ?? undefined;
@@ -1724,7 +2103,6 @@ export async function load(
       allow_github: rules.allow_github,
       require_email_code: rules.require_email_code,
       canSend: rules.can_send,
-      personal: rules.personal,
     });
   const people = [...members]
     .sort((x, y) => Number(mine(y)) - Number(mine(x)))
@@ -1789,7 +2167,10 @@ export async function load(
         (g) => g.project === p.name && (g.who === viewer.email || (g.group && !g.canManage)),
       );
       const role = best ?? (granted ? "viewer" : undefined);
-      if (role) seed.projectMembers[p.name] = { [viewer.email]: cap(role) as seed.ProjectRole };
+      if (role)
+        seed.projectMembers[p.name] = {
+          [viewer.email]: cap(role) as seed.ProjectRole,
+        };
     });
   }
 
@@ -1799,9 +2180,7 @@ export async function load(
     import("./pages/gateway-data"),
     import("./pages/bindings-data"),
   ]);
-  bindingStore.useBindings.set(
-    gatewayBindings.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source })),
-  );
+  bindingStore.useBindings.set(bindingRows(gatewayBindings));
   // The API reports each tool's switch; what kind of tool it is comes from the console's own catalog. The local
   // layer runs in the desktop app and is not in the API, so its catalog rows stay.
   platform.useTools.set((catalog) => [
@@ -1820,6 +2199,25 @@ export async function load(
     }),
     ...catalog.filter((c) => c.layer === "local"),
   ]);
+  const connectionById = new Map(hubConnections.map((h) => [h.id, h]));
+  const connectionOf = (principal: string) =>
+    principal.startsWith("connection|") ? connectionById.get(principal.slice("connection|".length)) : undefined;
+  const placeNames = new Map(
+    projects.flatMap((p, i) =>
+      envs[i]!.map((e) => [e.id, { label: `${p.name} (${e.name})`, production: e.production }] as const),
+    ),
+  );
+  const accessOf = (h: (typeof hubConnections)[number]) => ({
+    connection: h.id,
+    levels: h.levels,
+    places: h.places.map((pl) => ({
+      project: pl.project_id,
+      environment: pl.environment_id,
+      label: placeNames.get(pl.environment_id)?.label ?? "An environment you cannot open",
+      production: placeNames.get(pl.environment_id)?.production ?? false,
+    })),
+    mine: !!viewer?.email && h.user_email === viewer.email,
+  });
   platform.useClients.set(
     clients
       .filter((c) => !c.revoked_at)
@@ -1832,8 +2230,13 @@ export async function load(
           : {}),
         host: "",
         layer: c.layer,
-        // On the agent layer the principal is the agent's id: show the agent's name.
-        as: c.layer === "agent" ? (agentName.get(c.principal) ?? c.principal) : c.principal,
+        // On the agent layer the principal is the agent's id: show the agent's name. An app authorized on the
+        // Authorize page is `connection|<id>`: show the person it acts for.
+        as:
+          c.layer === "agent"
+            ? (agentName.get(c.principal) ?? c.principal)
+            : (connectionOf(c.principal)?.user_email ?? c.principal),
+        ...(connectionOf(c.principal) ? { access: accessOf(connectionOf(c.principal)!) } : {}),
         last: secs(c.last_seen_at),
       })),
   );

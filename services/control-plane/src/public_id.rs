@@ -53,8 +53,11 @@ pub enum Kind {
     McpServer,
     McpRule,
     McpRequest,
+    Approval,
     CertificateAuthority,
     Certificate,
+    HubConnection,
+    HubCallApproval,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -71,7 +74,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -101,8 +104,11 @@ impl Kind {
         Self::McpServer,
         Self::McpRule,
         Self::McpRequest,
+        Self::Approval,
         Self::CertificateAuthority,
         Self::Certificate,
+        Self::HubConnection,
+        Self::HubCallApproval,
     ];
 
     /// The prefix before the underscore.
@@ -137,8 +143,11 @@ impl Kind {
             Self::McpServer => "mcs",
             Self::McpRule => "mcr",
             Self::McpRequest => "mrq",
+            Self::Approval => "apv",
             Self::CertificateAuthority => "ca",
             Self::Certificate => "crt",
+            Self::HubConnection => "hcn",
+            Self::HubCallApproval => "hap",
         }
     }
 
@@ -155,7 +164,8 @@ impl Kind {
             Self::Secret => "secrets",
             Self::Agent => "agents",
             Self::Grant => "agent_grants",
-            Self::ScopeGrant => "agent_scope_grants",
+            // Merged into `agent_grants` (agent data model v2, V4); its rows keep their `sgr_` ids.
+            Self::ScopeGrant => "agent_grants",
             Self::AccessGrant => "access_grants",
             Self::ProductionAccess => "production_access",
             Self::Group => "groups",
@@ -174,8 +184,11 @@ impl Kind {
             Self::McpServer => "mcp_servers",
             Self::McpRule => "mcp_access_rules",
             Self::McpRequest => "mcp_requests",
+            Self::Approval => "agent_approvals",
             Self::CertificateAuthority => "certificate_authorities",
             Self::Certificate => "certificates",
+            Self::HubConnection => "hub_connections",
+            Self::HubCallApproval => "hub_call_approvals",
         }
     }
 
@@ -376,7 +389,12 @@ mod tests {
             for b in Kind::ALL {
                 if a != b {
                     assert_ne!(a.prefix(), b.prefix());
-                    assert_ne!(a.table(), b.table());
+                    // Scope grants live in `agent_grants` since agent data model v2, V4, and keep their prefix.
+                    let merged =
+                        [a, b].contains(&Kind::Grant) && [a, b].contains(&Kind::ScopeGrant);
+                    if !merged {
+                        assert_ne!(a.table(), b.table());
+                    }
                 }
             }
         }
@@ -393,31 +411,40 @@ mod tests {
             include_str!("../migrations/0073_kms_keys.sql"),
             include_str!("../migrations/0074_mcp_servers.sql"),
             include_str!("../migrations/0077_certificates.sql"),
+            include_str!("../migrations/0117_agent_approvals.sql"),
+            include_str!("../migrations/0133_hub_connections.sql"),
+            include_str!("../migrations/0135_hub_call_approvals.sql"),
         ];
         for k in Kind::ALL {
+            // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).
+            let table = if k == Kind::ScopeGrant {
+                "agent_scope_grants"
+            } else {
+                k.table()
+            };
             let own = format!("DEFAULT new_public_id('{}')", k.prefix());
             if later.iter().any(|m| {
-                m.contains(&format!("CREATE TABLE {} (", k.table()))
+                m.contains(&format!("CREATE TABLE {} (", table))
                     && m.contains(&own)
                     && m.contains("register_public_id()")
             }) {
                 continue;
             }
-            let pair = format!("('{}', '{}')", k.table(), k.prefix());
+            let pair = format!("('{}', '{}')", table, k.prefix());
             let column = format!(
                 "ALTER TABLE {} ADD COLUMN public_id text NOT NULL DEFAULT new_public_id('{}')",
-                k.table(),
+                table,
                 k.prefix()
             );
             assert!(
                 first.contains(&pair) || registry.contains(&column),
                 "no migration gives {} its prefix",
-                k.table()
+                table
             );
             assert!(
-                registry.contains(&format!("'{}'", k.table())),
+                registry.contains(&format!("'{}'", table)),
                 "0057 does not register {}",
-                k.table()
+                table
             );
         }
     }

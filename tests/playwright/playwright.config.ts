@@ -3,13 +3,28 @@
 // stack, and only its projects run. See README.md for where a new test goes.
 import { defineConfig, devices, type PlaywrightTestConfig, type Project } from "@playwright/test";
 import { currentStack, DEV, DOCS, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
+import { TARGET } from "./stacks/target";
 
 type E2EProject = Project & { name: string; stack: Stack };
 
 const projects: E2EProject[] = [
   // UI: one project per platform.
-  { name: "web", stack: "dev", testDir: "ui/web", use: { ...devices["Desktop Chrome"], baseURL: DEV.console } },
-  { name: "mobile", stack: "dev", testDir: "ui/mobile", use: { ...devices["Pixel 7"], baseURL: DEV.console } },
+  // A Keycloak user for each worker of the console projects (stacks/dev.setup.ts); the backend projects skip it.
+  { name: "dev-users", stack: "dev", testDir: "stacks", testMatch: "dev.setup.ts" },
+  {
+    name: "web",
+    stack: "dev",
+    testDir: "ui/web",
+    dependencies: ["dev-users"],
+    use: { ...devices["Desktop Chrome"], baseURL: DEV.console },
+  },
+  {
+    name: "mobile",
+    stack: "dev",
+    testDir: "ui/mobile",
+    dependencies: ["dev-users"],
+    use: { ...devices["Pixel 7"], baseURL: DEV.console },
+  },
   { name: "desktop", stack: "desktop", testDir: "ui/desktop", use: { ...devices["Desktop Chrome"] } },
   {
     name: "selfhost",
@@ -35,26 +50,48 @@ const projects: E2EProject[] = [
   },
   // The docs site: static pages, on a desktop and a phone screen.
   { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
+  // The product review (.claude/skills/run-e2e): a walk of every console page and checks of weak spots. A failure is a
+  // finding to report, not a regression, so it runs only when asked for (`just e2e review`), never with the suites.
+  ...(process.env.E2E_REVIEW
+    ? [
+        {
+          name: "review",
+          stack: "dev" as const,
+          testDir: "ui/review",
+          // `--look` and `--explore` run their one test and nothing else.
+          testMatch:
+            process.env.E2E_LOOK || process.env.E2E_EXPLORE ? "look.spec.ts" : /(pages|flows|setups)\.spec\.ts/,
+          timeout: 120_000,
+          ...(TARGET.shared ? { grepInvert: /@new-user/ } : {}),
+          use: { ...devices["Desktop Chrome"], baseURL: TARGET.console, trace: "off" as const },
+        },
+      ]
+    : []),
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
-  { name: "gateway", stack: "dev", testDir: "backend/gateway", use: { baseURL: DEV.gateway } },
+  // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
+  { name: "gateway", stack: "dev", testDir: "backend/gateway", timeout: 90_000, use: { trace: "off" } },
 ];
 
 /** What differs between stacks: how many workers, how long a test may take, and what Playwright starts itself. */
 const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
   dev: {
-    // Each worker signs in as its own seeded user (stacks/dev.global-setup.ts), so tests share no workspace.
+    // Each worker signs in as its own seeded user (stacks/dev.setup.ts), so tests share no workspace.
     fullyParallel: true,
     workers: Number(process.env.E2E_WORKERS) || 4,
-    globalSetup: "./stacks/dev.global-setup.ts",
     timeout: 60_000,
     expect: { timeout: 10_000 },
     webServer: {
-      command: "npx vite --host localhost",
+      // CI serves the console as users get it, built (`vite preview` keeps the dev server's proxies). The dev server
+      // transforms the console's modules on first request, which on a cold runner took longer than a test waits for
+      // the console to open. Locally the dev server is reused, so a change shows without a build.
+      command: process.env.CI
+        ? "npx vite build --logLevel warn && npx vite preview --host localhost --port 5173 --strictPort"
+        : "npx vite --host localhost",
       cwd: "../../apps/web",
       url: DEV.console,
       reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
+      timeout: 300_000,
       env: {
         VITE_API_URL: "/",
         VITE_OIDC_ISSUER: DEV.issuer,
@@ -84,15 +121,22 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
 };
 
 const stack = currentStack();
+// The review can also run on an install that is up elsewhere (E2E_ON, stacks/target.ts): nothing else does, nothing is
+// started for it, and its one workspace takes one test at a time.
+const elsewhere = TARGET.name !== "cloud";
 
 export default defineConfig({
-  ...perStack[stack],
-  projects: projects.filter((p) => p.stack === stack).map(({ stack: _, ...p }) => p),
+  ...(elsewhere ? { workers: 1, expect: { timeout: 15_000 } } : perStack[stack]),
+  projects: projects
+    .filter((p) => p.stack === stack && (!elsewhere || p.name === "review"))
+    .map(({ stack: _, ...p }) => p),
   retries: 0,
   forbidOnly: Boolean(process.env.CI),
   outputDir: `test-results/${stack}`,
   reporter: process.env.CI
     ? [["list"], ["html", { open: "never", outputFolder: `playwright-report/${stack}` }]]
-    : "list",
+    : process.env.E2E_SUMMARY
+      ? [["./stacks/summary-reporter.ts"]]
+      : "list",
   use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
 });

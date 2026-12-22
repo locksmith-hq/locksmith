@@ -9,7 +9,7 @@ import { Card } from "@locksmith-hq/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { isLive, remote } from "./live";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
@@ -173,8 +173,6 @@ export interface SetupInput {
   members: Member[];
   /** Whole environments or projects given to agents. */
   scopeGrants: number;
-  /** An organization workspace: a personal one has nobody to invite and no sign-in rules of its own. */
-  org: boolean;
   requireCode: boolean;
   /** This Locksmith can send email, so a sign-in code can be required. */
   canSend: boolean;
@@ -196,7 +194,7 @@ export interface SetupStep {
 
 /**
  * The setup of a workspace, in order, each step ticked from what the workspace already holds. Pure, so
- * dashboard.test.ts checks it. A personal workspace has no invite or sign-in step.
+ * dashboard.test.ts checks it.
  */
 export function setupOf(i: SetupInput): SetupStep[] {
   const secrets = i.secrets.filter((s) => !s.decoy);
@@ -229,21 +227,19 @@ export function setupOf(i: SetupInput): SetupStep[] {
     step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
     step("sync", "Add a connection", "#/integrations", "Add", i.connections > 0),
   ];
-  if (i.org) {
-    // The owner is the first member; an invite not yet accepted counts.
-    steps.push(step("invite", "Invite a user", "#/members", "Invite", i.members.length > 1));
-    // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
-    if (i.canSend || i.sso)
-      steps.push(
-        step(
-          "sign-in",
-          i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
-          i.canSend ? "#/settings/sign-in" : "#/settings/sso",
-          "Set up",
-          i.requireCode || i.ssoLogin,
-        ),
-      );
-  }
+  // The owner is the first member; an invite not yet accepted counts.
+  steps.push(step("invite", "Invite a user", "#/members", "Invite", i.members.length > 1));
+  // Without email and without single sign-on there is nothing this step could turn on, so it is left out.
+  if (i.canSend || i.sso)
+    steps.push(
+      step(
+        "sign-in",
+        i.canSend && i.sso ? "Require 2FA or set up SSO" : i.canSend ? "Require 2FA" : "Set up SSO",
+        i.canSend ? "#/settings/sign-in" : "#/settings/sso",
+        "Set up",
+        i.requireCode || i.ssoLogin,
+      ),
+    );
   steps.push(step("audit", "Check the audit log", "#/activity", "Open", i.auditSeen));
   return steps;
 }
@@ -331,8 +327,8 @@ const readAcked = (): string[] => {
 };
 
 /**
- * The banners as a stack: the first one in front, the others peeking out under it. The arrows move through them;
- * Acknowledge hides one in this browser until its title changes (a new count is news again).
+ * The banners, one at a time. The arrows move through them; Acknowledge hides one in this browser until its title
+ * changes (a new count is news again).
  */
 function BannerStack({ banners }: { banners: Banner[] }) {
   const [acked, setAcked] = useState(readAcked);
@@ -351,30 +347,18 @@ function BannerStack({ banners }: { banners: Banner[] }) {
     }
     setAcked(next);
   };
-  // The alerts after this one sit behind it, a little lower and narrower, so the stack shows how many wait.
-  const behind = [1, 2].filter((d) => d < open.length).map((d) => open[(i + d) % open.length]!);
-  const card = (x: Banner, depth: number, body: ReactNode) => (
-    <div
-      key={`${depth}-${x.title}`}
-      className="dash-stack-card"
-      data-depth={depth}
-      aria-hidden={depth > 0 || undefined}
-      inert={depth > 0 || undefined}
-    >
-      <Alert variant={x.tone === "danger" ? "destructive" : "warning"} aria-live={depth ? undefined : "polite"}>
-        {x.tone === "danger" ? <OctagonAlert /> : <TriangleAlert />}
-        <AlertTitle>{x.title}</AlertTitle>
-        <AlertDescription>{x.text}</AlertDescription>
-        {body}
-      </Alert>
-    </div>
-  );
+  // One alert at a time: the count and arrows say how many more wait, so nothing is drawn behind it.
   return (
-    <div className="dash-banners" data-behind={behind.length || undefined}>
-      {behind.map((x, d) => card(x, d + 1, null)).reverse()}
-      {card(
-        b,
-        0,
+    <div className="dash-banners">
+      <Alert
+        key={b.title}
+        variant={b.tone === "danger" ? "destructive" : "warning"}
+        aria-live="polite"
+        className="items-center"
+      >
+        {b.tone === "danger" ? <OctagonAlert /> : <TriangleAlert />}
+        <AlertTitle>{b.title}</AlertTitle>
+        <AlertDescription>{b.text}</AlertDescription>
         <AlertAction className="dash-banner-actions">
           {open.length > 1 && (
             <span className="dash-banner-nav">
@@ -407,8 +391,8 @@ function BannerStack({ banners }: { banners: Banner[] }) {
           <Button variant="ghost" size="sm" onClick={acknowledge}>
             Acknowledge
           </Button>
-        </AlertAction>,
-      )}
+        </AlertAction>
+      </Alert>
     </div>
   );
 }
@@ -463,6 +447,7 @@ export function Dashboard(props: DashboardProps) {
           note="answers withheld this week"
         />
       </div>
+      {/* Paired by height: the two session views, then the two taller charts, then the two short ranked lists. */}
       {Object.values(charts).some(Boolean) && (
         <div className="dash-charts">
           {charts.sessions && (
@@ -503,6 +488,11 @@ export function Dashboard(props: DashboardProps) {
               </ChartContainer>
             </Panel>
           )}
+          {charts.agents && (
+            <Panel title="Grants by agent" note="Secrets each agent may use">
+              <Ranked rows={d.byAgent} label="Grants" />
+            </Panel>
+          )}
           {charts.roles && (
             <Panel title="Users by role" note="Everyone in this workspace">
               <Ranked rows={d.byRole} label="Users" />
@@ -511,11 +501,6 @@ export function Dashboard(props: DashboardProps) {
           {charts.projects && (
             <Panel title="Secrets by project" note="Every secret you can see">
               <Ranked rows={d.byProject} label="Secrets" />
-            </Panel>
-          )}
-          {charts.agents && (
-            <Panel title="Grants by agent" note="Secrets each agent may use">
-              <Ranked rows={d.byAgent} label="Grants" />
             </Panel>
           )}
         </div>

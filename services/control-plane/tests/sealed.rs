@@ -286,6 +286,25 @@ async fn no_key_service_is_a_503_and_stores_nothing() {
     .expect(StatusCode::SERVICE_UNAVAILABLE);
 }
 
+/// A dynamic secret has no stored value, so a browser-sealed one is refused too.
+#[tokio::test]
+async fn a_dynamic_secret_takes_no_sealed_version() {
+    let s = setup("sealed-dynamic").await;
+    let key = &key_uuid(&s.key().await);
+    let mut c = s.w.pg.admin().await;
+    sql::query("UPDATE secrets SET kind = 'dynamic' WHERE id = $1")
+        .bind(s.secret)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    s.post(sealed(key, 1)).await.expect(StatusCode::CONFLICT);
+    let stored: i64 = sql::query_scalar("SELECT count(*) FROM secret_versions")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
 #[tokio::test]
 async fn consecutive_versions_sealed_to_the_active_key_are_stored_and_listed() {
     let s = setup("sealed-versions").await;

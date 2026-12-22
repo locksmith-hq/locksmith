@@ -29,6 +29,12 @@ struct Connection {
     signed_in: Mutex<Vec<Uuid>>,
     /// Just-in-time members: a sign-in through the connection joins its workspace as a member.
     jit: Mutex<bool>,
+    /// The workspace proved the connection's domain: its identities link by email like any other.
+    proved: Mutex<bool>,
+    /// The workspace requires single sign-on: any other way in is refused there.
+    required: Mutex<bool>,
+    /// The policy vouches for the email of an identity through the connection that its issuer left unverified.
+    vouches: Mutex<bool>,
 }
 
 fn through_connection(identity: &HumanIdentity) -> bool {
@@ -36,12 +42,21 @@ fn through_connection(identity: &HumanIdentity) -> bool {
 }
 
 impl SignInPolicy for Connection {
+    fn vouches_email<'a>(
+        &'a self,
+        _db: &'a Database,
+        identity: &'a HumanIdentity,
+    ) -> PolicyFuture<'a, bool> {
+        let vouch = through_connection(identity) && *self.vouches.lock().unwrap();
+        Box::pin(async move { Ok(vouch) })
+    }
+
     fn links_by_email<'a>(
         &'a self,
         _db: &'a Database,
         identity: &'a HumanIdentity,
     ) -> PolicyFuture<'a, bool> {
-        let link = !through_connection(identity);
+        let link = !through_connection(identity) || *self.proved.lock().unwrap();
         Box::pin(async move { Ok(link) })
     }
 
@@ -86,7 +101,10 @@ impl SignInPolicy for Connection {
         identity: &'a HumanIdentity,
         org_id: Uuid,
     ) -> PolicyFuture<'a, Admit> {
-        let own = through_connection(identity) && *self.owner.lock().unwrap() == Some(org_id);
+        // Like the paid policy, it vouches only for a verified (or vouched) address.
+        let own = through_connection(identity)
+            && identity.email_verified
+            && *self.owner.lock().unwrap() == Some(org_id);
         let jit = *self.jit.lock().unwrap();
         Box::pin(async move {
             Ok(Admit {
@@ -100,14 +118,17 @@ impl SignInPolicy for Connection {
         &'a self,
         _db: &'a Database,
         identity: &'a HumanIdentity,
-        user: &'a ResolvedUser,
+        _user: &'a ResolvedUser,
         org_id: Uuid,
     ) -> PolicyFuture<'a, SignInVerdict> {
         let own = *self.owner.lock().unwrap() == Some(org_id);
-        let personal = org_id == user.org_id;
+        let required = *self.required.lock().unwrap();
         let verdict = match (own, through_connection(identity)) {
-            // A user's personal workspace keeps the open rules.
-            _ if personal => SignInVerdict::default(),
+            // A workspace that requires its connection refuses every other way in.
+            (true, false) if required => SignInVerdict {
+                method: Some(false),
+                email_code: None,
+            },
             // The workspace's own connection: accepted, and its identity provider owns the second step.
             (true, true) => SignInVerdict {
                 method: Some(true),
@@ -121,6 +142,16 @@ impl SignInPolicy for Connection {
             _ => SignInVerdict::default(),
         };
         Box::pin(async move { Ok(verdict) })
+    }
+
+    fn connection_workspace<'a>(
+        &'a self,
+        _db: &'a Database,
+        provider: &'a LoginProvider,
+    ) -> PolicyFuture<'a, Option<Uuid>> {
+        let ours = matches!(provider, LoginProvider::Federated(p) if p == CONNECTION);
+        let org = ours.then(|| *self.owner.lock().unwrap()).flatten();
+        Box::pin(async move { Ok(org) })
     }
 
     fn invite_refusal<'a>(
@@ -200,11 +231,11 @@ async fn acme(w: &World) -> (String, Uuid) {
 }
 
 #[tokio::test]
-async fn a_connection_identity_never_joins_another_users_personal_workspace_by_email() {
+async fn a_connection_identity_never_joins_another_users_account_by_email() {
     let (w, policy) = world().await;
     let alice = w.person("alice").await;
 
-    // The open answer, unchanged: a new identity with Alice's verified email joins her personal workspace.
+    // The open answer: a new identity with Alice's verified email is another way into her account.
     let google = json!({ "email": "alice@acme.test", "identity_provider": "google" });
     w.as_with("alice-google", google)
         .get("/v1/orgs/current")
@@ -212,26 +243,30 @@ async fn a_connection_identity_never_joins_another_users_personal_workspace_by_e
         .expect(StatusCode::OK);
     let row = w
         .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
+            "SELECT user_id FROM user_identities WHERE subject = $1",
             "alice-google",
         )
         .await;
-    assert_eq!(row.get::<Uuid, _>("personal_org_id"), alice.org);
+    assert_eq!(row.get::<Uuid, _>("user_id"), alice.id);
 
-    // Through a connection the same email gets a personal workspace of its own, and the policy saw the sign-in.
+    // Through a connection the same email gets an account of its own, in no workspace until it is invited (decision
+    // WA-2), and the policy saw the sign-in.
     let sso = json!({ "email": "alice@acme.test", "identity_provider": CONNECTION });
-    w.as_with("alice-sso", sso)
+    let r = w
+        .as_with("alice-sso", sso)
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:no-workspace"));
     let row = w
         .row(
-            "SELECT id, personal_org_id FROM users WHERE subject = $1",
+            "SELECT id, last_org_id FROM users WHERE subject = $1",
             "alice-sso",
         )
         .await;
-    assert_ne!(row.get::<Uuid, _>("personal_org_id"), alice.org);
+    assert_eq!(row.get::<Option<Uuid>, _>("last_org_id"), None);
     let sso_user: Uuid = row.get("id");
+    assert_ne!(sso_user, alice.id);
     assert!(policy.signed_in.lock().unwrap().contains(&sso_user));
 }
 
@@ -241,10 +276,11 @@ async fn the_policy_decides_method_and_email_code_before_the_workspace_rules() {
     let (_, org) = acme(&w).await;
     *policy.owner.lock().unwrap() = Some(org);
     let sso = json!({ "identity_provider": CONNECTION, "sid": "s-1" });
+    // Arriving through a connection, bob is in no workspace until he is added to one.
     w.as_with("bob", sso.clone())
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
     let bob: Uuid = w
         .row("SELECT id FROM users WHERE subject = $1", "bob")
         .await
@@ -340,28 +376,22 @@ async fn a_connection_identity_seen_first_is_never_a_link_target_later() {
     w.as_with("vic-sso", sso)
         .get("/v1/orgs/current")
         .await
-        .expect(StatusCode::OK);
+        .expect(StatusCode::CONFLICT);
     let planted: Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "vic-sso",
-        )
+        .row("SELECT id FROM users WHERE subject = $1", "vic-sso")
         .await
-        .get("personal_org_id");
+        .get("id");
 
-    // Vic signs in with Google: a personal workspace of their own, not the one the connection's identity owns.
+    // Vic signs in with Google: an account and first workspace of their own, not the connection identity's account.
     let google = json!({ "email": "vic@acme.test", "identity_provider": "google" });
     w.as_with("vic-google", google)
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::OK);
     let vic: Uuid = w
-        .row(
-            "SELECT personal_org_id FROM users WHERE subject = $1",
-            "vic-google",
-        )
+        .row("SELECT id FROM users WHERE subject = $1", "vic-google")
         .await
-        .get("personal_org_id");
+        .get("id");
     assert_ne!(vic, planted);
 }
 
@@ -585,4 +615,160 @@ async fn install_an_invite_link_opened_then_signed_in_through_the_connection_wor
         .post("/v1/invites/accept", json!({ "token": token }))
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_connection_on_a_proved_domain_links_and_a_required_connection_still_gates_the_other_ways()
+ {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.proved.lock().unwrap() = true;
+    let dana_google =
+        json!({ "email": "dana@acme.test", "identity_provider": "google", "sid": "g-1" });
+    let dana_sso =
+        json!({ "email": "dana@acme.test", "identity_provider": CONNECTION, "sid": "s-1" });
+    let dana = w
+        .as_with("dana-google", dana_google.clone())
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    let dana_own: Uuid = w
+        .row(
+            "SELECT last_org_id FROM users WHERE subject = $1",
+            "dana-google",
+        )
+        .await
+        .get("last_org_id");
+
+    // The workspace proved the domain, so its connection's identity is Dana's account, not a second one.
+    let through_sso = w
+        .as_with("dana-sso", dana_sso.clone())
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(through_sso.body["user_id"], dana.body["user_id"]);
+    let user: Uuid = w
+        .row(
+            "SELECT user_id FROM user_identities WHERE subject = $1",
+            "dana-sso",
+        )
+        .await
+        .get("user_id");
+    w.plant(org, user, "member").await;
+
+    // Acme requires its connection: the same person is in through it, and refused through Google.
+    *policy.required.lock().unwrap() = true;
+    w.as_with("dana-sso", dana_sso)
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let r = w
+        .as_with("dana-google", dana_google.clone())
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(
+        r.body["type"],
+        json!("urn:locksmith:problem:sign-in-method-not-allowed")
+    );
+    // Her own workspace still opens with Google.
+    w.as_with("dana-google", dana_google)
+        .org(dana_own)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn me_names_the_workspace_whose_connection_this_sign_in_came_through() {
+    let (w, policy) = world().await;
+    let (public, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    let sso = json!({ "email": "erin@acme.test", "identity_provider": CONNECTION });
+    let r = w
+        .as_with("erin-sso", sso)
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["single_sign_on_workspace"], json!(public));
+    // Any other sign-in, the same email included, names none.
+    let google = json!({ "email": "erin@acme.test", "identity_provider": "google" });
+    let r = w
+        .as_with("erin-google", google)
+        .get("/v1/me")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["single_sign_on_workspace"], json!(null));
+}
+
+#[tokio::test]
+async fn an_unverified_email_the_policy_vouches_for_counts_as_verified() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.jit.lock().unwrap() = true;
+    let unverified = |provider: &str| json!({ "email": "dana@acme.test", "email_verified": false, "identity_provider": provider });
+
+    // Unvouched, an unverified email is refused before the policy acts, through the connection or not.
+    w.as_with("dana-sso", unverified(CONNECTION))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    *policy.vouches.lock().unwrap() = true;
+    w.as_with("dana-google", unverified("google"))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(users_named(&w, "dana-google").await, 0);
+
+    // Vouched: the user is written with a verified email and the policy's sign-in runs (here it joins Acme).
+    w.as_with("dana-sso", unverified(CONNECTION))
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    let row = w
+        .row(
+            "SELECT id, email_verified FROM users WHERE subject = $1",
+            "dana-sso",
+        )
+        .await;
+    assert!(row.get::<bool, _>("email_verified"));
+    assert!(
+        policy
+            .signed_in
+            .lock()
+            .unwrap()
+            .contains(&row.get::<Uuid, _>("id"))
+    );
+    assert_eq!(
+        role_of(&w, org, "dana-sso").await.as_deref(),
+        Some("member")
+    );
+}
+
+#[tokio::test]
+async fn an_invite_is_taken_with_an_email_the_policy_vouches_for() {
+    let (w, policy) = world().await;
+    let (_, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.vouches.lock().unwrap() = true;
+    let invite = w
+        .as_("alice")
+        .org(org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "erin@acme.test", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let token = invite.body["token"].as_str().unwrap().to_owned();
+    let sso = json!({ "email": "erin@acme.test", "email_verified": false, "identity_provider": CONNECTION });
+    w.as_with("erin-sso", sso)
+        .post("/v1/invites/accept", json!({ "token": token }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(role_of(&w, org, "erin-sso").await.as_deref(), Some("admin"));
 }

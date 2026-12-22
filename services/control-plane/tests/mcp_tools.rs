@@ -28,6 +28,7 @@ use ls_envelope::{
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
+use sqlx_core::query::query;
 use sqlx_core::query_scalar::query_scalar;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -39,13 +40,20 @@ const RESOURCE: &str = "https://hub.test/mcp";
 const HOST: &str = "hub.test";
 /// The stored secret value of every seeded version. No tool result may contain it.
 const SENTINEL: &str = "SENTINEL-7c1f0e9a-secret-value-do-not-echo";
-const READ_TOOLS: [&str; 6] = [
+/// Every hub tool, sorted: all on by default (an app gets only what the person authorizes on the Authorize page).
+const HUB_TOOLS: [&str; 12] = [
+    "create_environment",
+    "create_project",
+    "create_secret",
     "explain_block",
     "list_agents",
     "list_grants",
     "list_projects",
-    "list_secret_names",
+    "list_secrets",
     "read_activity",
+    "revoke_grant",
+    "update_environment",
+    "update_project",
 ];
 
 struct FakeKms(AtomicU32);
@@ -432,10 +440,10 @@ fn id_of(v: &Value) -> Uuid {
     v["id"].as_str().unwrap().parse().unwrap()
 }
 
-/// The org a person's first tool call created for them (their personal org).
-async fn personal_org(f: &Fixture, sub: &str) -> Uuid {
+/// The workspace a person's first tool call created for them (their first workspace).
+async fn first_org(f: &Fixture, sub: &str) -> Uuid {
     let mut c = f.pg.admin().await;
-    let org: Uuid = query_scalar("SELECT personal_org_id FROM users WHERE subject = $1")
+    let org: Uuid = query_scalar("SELECT last_org_id FROM users WHERE subject = $1")
         .bind(sub)
         .fetch_one(&mut c)
         .await
@@ -511,28 +519,32 @@ async fn seed(f: &Fixture, org: Uuid, tag: &str) -> Seed {
     }
 }
 
+/// The id a tool names a row by.
+async fn pid(f: &Fixture, table: &str, id: Uuid) -> String {
+    f.pg.public_id(table, id).await
+}
+
 /// Two people, each with their own seeded org.
 async fn two_people() -> (Fixture, Person, Person, Seed, Seed) {
     let f = start().await;
     let mut alice = Person::connect(&f, "alice").await;
     let mut bob = Person::connect(&f, "bob").await;
-    // A first call signs the person in and creates their personal org.
+    // A first call signs the person in and creates their first workspace.
     alice.call("list_projects", json!({})).await;
     bob.call("list_projects", json!({})).await;
-    let a = seed(&f, personal_org(&f, "alice").await, "a").await;
-    let b = seed(&f, personal_org(&f, "bob").await, "b").await;
+    let a = seed(&f, first_org(&f, "alice").await, "a").await;
+    let b = seed(&f, first_org(&f, "bob").await, "b").await;
     (f, alice, bob, a, b)
 }
 
 #[tokio::test]
-async fn mcp_tools_list_has_the_six_read_tools_with_real_schemas() {
+async fn mcp_tools_list_has_every_hub_tool_with_real_schemas() {
     let f = start().await;
     let mut p = Person::connect(&f, "alice").await;
     let tools = p.list_tools().await;
     let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    // The tools that change state ship off and are not listed (the switch itself is task 2.3).
-    assert_eq!(names, READ_TOOLS);
+    assert_eq!(names, HUB_TOOLS);
     for t in &tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["inputSchema"]["properties"].is_object(), "{t}");
@@ -548,7 +560,7 @@ async fn mcp_tools_list_has_the_six_read_tools_with_real_schemas() {
 
 #[tokio::test]
 async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_schema() {
-    let (_f, mut alice, _bob, a, _b) = two_people().await;
+    let (f, mut alice, _bob, a, _b) = two_people().await;
     let tools = alice.list_tools().await;
     let schema = |name: &str| -> Value {
         tools.iter().find(|t| t["name"] == name).unwrap()["outputSchema"].clone()
@@ -559,7 +571,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     conforms(&schema("list_projects"), &out, "list_projects");
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
     let project = &out["items"][0];
-    assert_eq!(project["id"], a.project.to_string());
+    assert_eq!(project["id"], pid(&f, "projects", a.project).await);
     assert_eq!(project["name"], "proj-a");
     // The three a project starts with, then the one this person made.
     let environments = project["environments"].as_array().unwrap();
@@ -570,15 +582,15 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert_eq!(names, ["development", "staging", "production", "prod"]);
     assert_eq!(
         environments[3],
-        json!({"id": a.env.to_string(), "name": "prod"})
+        json!({"id": pid(&f, "environments", a.env).await, "name": "prod", "production": false, "authorized": true})
     );
 
     let args = json!({"project_id": a.project, "environment_id": a.env});
-    let (err, out) = alice.call("list_secret_names", args).await;
+    let (err, out) = alice.call("list_secrets", args).await;
     assert!(!err, "{out}");
-    conforms(&schema("list_secret_names"), &out, "list_secret_names");
+    conforms(&schema("list_secrets"), &out, "list_secrets");
     let s = &out["items"][0];
-    assert_eq!(s["secret_id"], a.secret.to_string());
+    assert_eq!(s["secret_id"], pid(&f, "secrets", a.secret).await);
     assert_eq!(s["name"], "API_KEY_a");
     assert_eq!(s["latest_version"], 2);
     let versions: Vec<i64> = s["versions"]
@@ -589,10 +601,19 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
         .collect();
     assert_eq!(versions, [1, 2]);
 
+    // The ids the tools answer with are the ones they take.
+    let args = json!({"project_id": project["id"], "environment_id": environments[3]["id"]});
+    let (err, again) = alice.call("list_secrets", args).await;
+    assert!(!err, "{again}");
+    assert_eq!(again, out);
+
     let (err, out) = alice.call("list_agents", json!({})).await;
     assert!(!err, "{out}");
     conforms(&schema("list_agents"), &out, "list_agents");
-    assert_eq!(out["items"][0]["agent_id"], a.agent.to_string());
+    assert_eq!(
+        out["items"][0]["agent_id"],
+        pid(&f, "agents", a.agent).await
+    );
     assert_eq!(out["items"][0]["name"], "agent-a");
 
     let (err, out) = alice
@@ -601,8 +622,8 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert!(!err, "{out}");
     conforms(&schema("list_grants"), &out, "list_grants");
     let g = &out["items"][0];
-    assert_eq!(g["grant_id"], a.grant.to_string());
-    assert_eq!(g["secret_id"], a.secret.to_string());
+    assert_eq!(g["grant_id"], pid(&f, "agent_grants", a.grant).await);
+    assert_eq!(g["secret_id"], pid(&f, "secrets", a.secret).await);
     assert_eq!(g["secret_name"], "API_KEY_a");
     assert_eq!(g["mode"], "relay");
 
@@ -661,15 +682,18 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     // Lists show only the caller's own org.
     let (_, out) = bob.call("list_projects", json!({})).await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
-    assert_eq!(out["items"][0]["id"], b.project.to_string());
+    assert_eq!(out["items"][0]["id"], pid(&f, "projects", b.project).await);
     let (_, out) = bob.call("list_agents", json!({})).await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
-    assert_eq!(out["items"][0]["agent_id"], b.agent.to_string());
+    assert_eq!(
+        out["items"][0]["agent_id"],
+        pid(&f, "agents", b.agent).await
+    );
 
     // A's ids are not found for B (the same 404 the console gives), never a leak or a hint.
     let (err, out) = bob
         .call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": a.project, "environment_id": a.env}),
         )
         .await;
@@ -678,10 +702,21 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     let (err, out) = bob.call("list_grants", json!({"agent_id": a.agent})).await;
     assert!(err);
     assert_eq!(out["error"]["code"], "not-found");
+    // A's public ids get the same answer as one that names nothing.
+    for project in [
+        pid(&f, "projects", a.project).await,
+        "prj_AAAAAAAAAAAAAA".to_owned(),
+    ] {
+        let args =
+            json!({"project_id": project, "environment_id": pid(&f, "environments", a.env).await});
+        let (err, out) = bob.call("list_secrets", args).await;
+        assert!(err);
+        assert_eq!(out["error"]["code"], "not-found");
+    }
     // B's own ids work for B and fail for A.
     let (err, _) = alice
         .call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": b.project, "environment_id": b.env}),
         )
         .await;
@@ -732,7 +767,7 @@ async fn mcp_no_tool_result_or_response_contains_a_stored_secret_value() {
     for s in [&a, &b] {
         let p = if s.org == a.org { &mut alice } else { &mut bob };
         p.call(
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": s.project, "environment_id": s.env}),
         )
         .await;
@@ -774,14 +809,14 @@ async fn mcp_bad_arguments_unknown_and_off_tools_are_protocol_errors() {
     let mut p = Person::connect(&f, "alice").await;
     let calls = [
         ("list_projects", json!({"unexpected": 1})),
-        ("list_secret_names", json!({})),
+        ("list_secrets", json!({})),
         (
-            "list_secret_names",
+            "list_secrets",
             json!({"project_id": "not-a-uuid", "environment_id": Uuid::nil()}),
         ),
         ("list_grants", json!({"agent_id": 5})),
-        // Off by default (state-changing): not listed, and not callable.
-        ("revoke_grant", json!({"grant_id": Uuid::nil()})),
+        ("create_project", json!({})),
+        // Removed in m2-hub-authorize: unknown now.
         ("pause_agents", json!({})),
         ("no_such_tool", json!({})),
     ];
@@ -814,7 +849,7 @@ async fn mcp_unverified_email_is_refused_like_the_console() {
 #[tokio::test]
 async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
     let (f, mut alice, mut bob, _a, _b) = two_people().await;
-    let org_a = personal_org(&f, "alice").await;
+    let org_a = first_org(&f, "alice").await;
     let put = |org, tool: &'static str, enabled: bool| {
         let f = &f;
         async move {
@@ -856,10 +891,10 @@ async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
     put(org_a, "list_projects", true).await;
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
-    // An off-by-default tool the org turns on is listed.
-    put(org_a, "revoke_grant", true).await;
+    // A tool that changes things can be switched off for the whole workspace too.
+    put(org_a, "revoke_grant", false).await;
     assert!(
-        alice
+        !alice
             .list_tools()
             .await
             .iter()
@@ -871,7 +906,7 @@ async fn mcp_an_off_tool_is_hidden_and_refused_and_switches_are_per_org() {
 async fn mcp_initialize_records_the_client_and_never_unrevokes_it() {
     let f = start().await;
     let _first = Person::connect_as(&f, "alice", Some("client-abc")).await;
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let items = rows["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{rows}");
@@ -909,11 +944,11 @@ async fn mcp_initialize_records_the_client_and_never_unrevokes_it() {
 async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_org() {
     let (f, mut alice, mut bob, a, _b) = two_people().await;
     for (who, org) in [
-        ("alice", personal_org(&f, "alice").await),
-        ("bob", personal_org(&f, "bob").await),
+        ("alice", first_org(&f, "alice").await),
+        ("bob", first_org(&f, "bob").await),
     ] {
         let _ = who;
-        for tool in ["revoke_grant", "pause_agents"] {
+        for tool in ["revoke_grant"] {
             rest(
                 &f,
                 "PUT",
@@ -933,16 +968,15 @@ async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_o
         .await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
 
+    let grant = pid(&f, "agent_grants", a.grant).await;
     // The owner revokes it; the result matches the registered output schema.
-    let (err, out) = alice
-        .call("revoke_grant", json!({"grant_id": a.grant}))
-        .await;
+    let (err, out) = alice.call("revoke_grant", json!({"grant_id": grant})).await;
     assert!(!err, "{out}");
     let tools = alice.list_tools().await;
     let schema =
         tools.iter().find(|t| t["name"] == "revoke_grant").unwrap()["outputSchema"].clone();
     conforms(&schema, &out, "revoke_grant");
-    assert_eq!(out["grant_id"], a.grant.to_string());
+    assert_eq!(out["grant_id"], grant);
     let (_, out) = alice
         .call("list_grants", json!({"agent_id": a.agent}))
         .await;
@@ -952,14 +986,6 @@ async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_o
         .await;
     assert!(err);
     assert_eq!(out["error"]["code"], "not-found");
-
-    // Pause waits for the session and revoke change: a typed error, the argument not echoed.
-    let (err, out) = alice
-        .call("pause_agents", json!({"agent_ids": [a.agent]}))
-        .await;
-    assert!(err);
-    assert_eq!(out["error"]["code"], "not_available");
-    assert!(!out.to_string().contains(&a.agent.to_string()));
 }
 
 /// `(kind, actor, target, outcome, attrs)` of every ledger row of `kind`, oldest first.
@@ -983,11 +1009,19 @@ async fn mcp_every_call_is_audited_denied_ones_too_and_arguments_are_never_recor
     let mut alice = Person::connect(&f, "alice").await;
     let canary = "ARG-CANARY-5e1d-do-not-record";
 
-    // Allowed, off (revoke_grant ships off), unknown, bad arguments, and a failed read.
+    // Allowed, off (the workspace switched revoke_grant off), unknown, bad arguments, and a failed read.
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
     // The first call created the person and the org.
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
+    rest(
+        &f,
+        "PUT",
+        "/v1/mcp/tools/hub/revoke_grant",
+        org,
+        json!({"enabled": false}),
+    )
+    .await;
     for (tool, args) in [
         (
             "revoke_grant",
@@ -1052,7 +1086,7 @@ async fn mcp_every_call_is_audited_denied_ones_too_and_arguments_are_never_recor
 #[tokio::test]
 async fn mcp_revoke_grant_is_attributed_to_the_person_and_the_call_is_audited() {
     let (f, mut alice, _bob, a, _b) = two_people().await;
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     rest(
         &f,
         "PUT",
@@ -1094,7 +1128,7 @@ async fn mcp_revoking_again_after_a_new_sign_in_cuts_that_sign_in_off() {
     };
     let mut first = Person::raw(&f, token(now_secs() - 60));
     assert_eq!(first.init_status_keep().await, StatusCode::OK);
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     let path = format!("/v1/mcp/clients/{row_id}/revoke");
@@ -1126,7 +1160,7 @@ async fn mcp_a_revoked_client_is_refused_on_the_next_call_and_on_a_fresh_initial
         .send(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}))
         .await;
     assert_eq!(s, StatusCode::OK);
-    let org = personal_org(&f, "alice").await;
+    let org = first_org(&f, "alice").await;
     let rows = rest(&f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     // Another client of the same person, to prove the revoke is per client.
@@ -1155,6 +1189,37 @@ async fn mcp_a_revoked_client_is_refused_on_the_next_call_and_on_a_fresh_initial
     assert_eq!(same.init_status().await, StatusCode::UNAUTHORIZED);
     let none = Person::raw(&f, token("client-abc", None));
     assert_eq!(none.init_status().await, StatusCode::UNAUTHORIZED);
+    // Opening another workspace in the console moves where her calls act (decision WA-2): the revoke still holds
+    // there, and no fresh, unrevoked row is made for the client.
+    let mut c = f.pg.admin().await;
+    let elsewhere: Uuid = query_scalar(
+        "WITH o AS (INSERT INTO orgs (name) VALUES ('Elsewhere') RETURNING id), \
+              m AS (INSERT INTO memberships (org_id, user_id, role) \
+                    SELECT o.id, u.id, 'owner' FROM o, users u WHERE u.subject = 'alice' RETURNING org_id) \
+         UPDATE users SET last_org_id = (SELECT org_id FROM m) WHERE subject = 'alice' RETURNING last_org_id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    let moved = Person::raw(&f, token("client-abc", Some(signed_in)));
+    assert_eq!(moved.init_status().await, StatusCode::UNAUTHORIZED);
+    let there = rest(&f, "GET", "/v1/mcp/clients", elsewhere, Value::Null).await;
+    assert!(
+        there["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["client_id"] != "client-abc"),
+        "{there}"
+    );
+    let mut c = f.pg.admin().await;
+    query("UPDATE users SET last_org_id = $1 WHERE subject = 'alice'")
+        .bind(org)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
     // The person's other client and another person with the same client id are unaffected.
     let mut other = other;
     assert!(!other.list_tools().await.is_empty());
@@ -1213,7 +1278,7 @@ async fn admin_requests(f: &Fixture) -> Vec<wiremock::Request> {
 /// Connect `alice` as `client-abc` and revoke that client; returns `(org, revoked_client)`.
 async fn revoke_alices_client(f: &Fixture) -> (Uuid, Value) {
     let _alice = Person::connect_as(f, "alice", Some("client-abc")).await;
-    let org = personal_org(f, "alice").await;
+    let org = first_org(f, "alice").await;
     let rows = rest(f, "GET", "/v1/mcp/clients", org, Value::Null).await;
     let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
     let revoked = rest(
@@ -1338,4 +1403,53 @@ async fn mcp_a_user_who_asks_for_an_email_code_is_sent_to_the_console_first() {
     c.close().await.unwrap();
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
+}
+
+#[tokio::test]
+async fn mcp_a_wrong_argument_is_named_and_names_follow_the_consoles_rules() {
+    let f = start().await;
+    let mut p = Person::connect(&f, "alice").await;
+    for (tool, args, says) in [
+        (
+            "list_grants",
+            json!({"agent_id": "prj_AAAAAAAAAAAAAA"}),
+            "`agent_id` takes an id (agt_...)",
+        ),
+        ("list_grants", json!({}), "missing field `agent_id`"),
+        (
+            "create_project",
+            json!({"title": "x", "name": "x"}),
+            "unknown argument, expected",
+        ),
+    ] {
+        let r = p
+            .rpc("tools/call", json!({"name": tool, "arguments": args}))
+            .await;
+        let message = r["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{r}");
+        assert!(
+            !message.contains("prj_A") && !message.contains("title"),
+            "{r}"
+        );
+    }
+    p.call("list_projects", json!({})).await;
+    let org = first_org(&f, "alice").await;
+    for tool in ["create_project", "create_secret"] {
+        let path = format!("/v1/mcp/tools/hub/{tool}");
+        rest(&f, "PUT", &path, org, json!({"enabled": true})).await;
+    }
+    let (err, out) = p.call("create_project", json!({"name": "My App"})).await;
+    assert!(err);
+    assert_eq!(out["error"]["code"], "validation");
+    let (err, out) = p.call("create_project", json!({"name": "my-app"})).await;
+    assert!(!err, "{out}");
+    let (_, list) = p.call("list_projects", json!({})).await;
+    let env = &list["items"][0]["environments"][0]["id"];
+    let secret =
+        |name: &str| json!({"project_id": out["project_id"], "environment_id": env, "name": name});
+    let (err, bad) = p.call("create_secret", secret("api key")).await;
+    assert!(err);
+    assert_eq!(bad["error"]["code"], "validation");
+    let (err, good) = p.call("create_secret", secret("API_KEY")).await;
+    assert!(!err, "{good}");
 }

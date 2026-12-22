@@ -2,7 +2,7 @@
 //! 0040), for the Agents and Sessions pages. Read in the request's tenant transaction, so
 //! row-level security keeps it to the workspace. Any member may read it; addresses and
 //! User-Agents are personal data, shown only to an owner or admin
-//! ([`OrgBinding::sees_network`]). Never a token or a secret value.
+//! (a holder of `agents.view`). Never a token or a secret value.
 //!
 //! An agent connected before profiles existed has no row: its person comes from its sign-in
 //! code (`created_by`).
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::client_product::client_product;
 use crate::db::sql::{self, PgRow, Row};
 use crate::problem::ApiError;
@@ -27,11 +28,12 @@ use crate::problem::ApiError;
 const MAX_LISTED: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum AgentType {
     /// A person connected it from an MCP client and it acts with their access.
     Person,
-    Service,
+    /// An agent identity: its own credential, no user behind it.
+    AgentIdentity,
 }
 
 /// How an agent signs in.
@@ -229,7 +231,7 @@ fn profile(
         r#type: if person.is_some() {
             AgentType::Person
         } else {
-            AgentType::Service
+            AgentType::AgentIdentity
         },
         credential,
         person: person.map(|user_id| {
@@ -312,7 +314,7 @@ pub async fn list(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<AgentProfileList>, ApiError> {
-    let network = org.sees_network();
+    let network = org.has(Permission::AgentsView);
     let items = state
         .db()
         .with_org(org, move |c| {
@@ -328,8 +330,7 @@ pub async fn list(
                      p.last_seen_at, p.calls, p.last_ip, p.last_user_agent, \
                      coalesce(a.blocked_until > now(), false) AS blocked, \
                      CASE WHEN isfinite(a.blocked_until) THEN a.blocked_until END AS blocked_until, \
-                     coalesce(p.connected_by, (SELECT c.created_by FROM agent_oauth_codes c \
-                       WHERE c.agent_id = a.id ORDER BY c.created_at LIMIT 1)) AS person, \
+                     a.owner_user_id AS person, \
                      EXISTS (SELECT 1 FROM agent_oauth_codes c WHERE c.agent_id = a.id) AS oauth, \
                      EXISTS (SELECT 1 FROM workload_identities w WHERE w.agent_id = a.id) AS workload \
                      FROM agents a \

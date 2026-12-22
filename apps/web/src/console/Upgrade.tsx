@@ -11,7 +11,7 @@ import * as seed from "./data";
 import { Head } from "./kit";
 import { useState } from "react";
 import { paid } from "./paid";
-import { FEATURES, livePlan, salesLink, setLivePlan, workspaceCap, type PlanId } from "./plans";
+import { FEATURES, livePlan, salesLink, setLivePlan, type PlanId } from "./plans";
 
 const PLANS: { id: PlanId; who: string }[] = [
   { id: "Free", who: "One user or a small project, with everything needed to keep secrets from agents." },
@@ -24,12 +24,10 @@ const PLANS: { id: PlanId; who: string }[] = [
 const ORDER: PlanId[] = ["Free", "Team", "Enterprise"];
 
 export function Upgrade({
-  name,
   plan,
   setPlan,
   say,
 }: {
-  name: string;
   plan: PlanId;
   setPlan: (p: PlanId) => void;
   say: (note: string) => void;
@@ -50,7 +48,7 @@ export function Upgrade({
   };
   return (
     <section>
-      <Head title="Upgrade" sub={`${name} is on the ${plan} plan. What the other plans add:`} />
+      <Head title="Upgrade" />
       {seed.live.on && !paid.billing && !changePlan && plan !== "Enterprise" && (
         <Alert className="mb-4">
           <AlertDescription>
@@ -68,13 +66,6 @@ export function Upgrade({
               <h2>{p.id}</h2>
               <div className="plan-tag">{current && <Badge>Current plan</Badge>}</div>
               <p className="text-muted-foreground">{p.who}</p>
-              <p className="plan-limit">
-                {workspaceCap(p.id) === null
-                  ? "As many workspaces as you need"
-                  : workspaceCap(p.id) === 1
-                    ? "1 workspace"
-                    : `Up to ${workspaceCap(p.id)} workspaces`}
-              </p>
               {adds.length > 0 && (
                 <ul className="plan-adds">
                   {adds.map((f) => (
@@ -90,7 +81,12 @@ export function Upgrade({
                   </Button>
                 )}
                 {above &&
-                  (p.id === "Enterprise" ? (
+                  // The plan switch reaches every plan, Enterprise too; without it Enterprise is a sales talk.
+                  (changePlan && seed.live.on && !paid.billing ? (
+                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
+                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
+                    </Button>
+                  ) : p.id === "Enterprise" ? (
                     salesLink() && (
                       <Button asChild variant="outline">
                         <a href={salesLink()}>Talk to us</a>
@@ -99,10 +95,6 @@ export function Upgrade({
                   ) : paid.billing ? (
                     <Button asChild>
                       <a href="#/billing">Upgrade to {p.id}</a>
-                    </Button>
-                  ) : changePlan && seed.live.on ? (
-                    <Button type="button" disabled={changing !== null} onClick={() => change(p.id)}>
-                      {changing === p.id ? `Moving to ${p.id}…` : `Upgrade to ${p.id}`}
                     </Button>
                   ) : seed.live.on ? null : (
                     <Button type="button" onClick={() => setPlan(p.id)}>

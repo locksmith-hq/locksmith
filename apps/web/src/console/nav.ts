@@ -1,5 +1,6 @@
 // The console's navigation (change u1-console-navigation): products and their pages in one sidebar, a page's
 // sections as tabs. Pure, so nav.test.ts checks the mapping; the shell in Console.tsx only draws it.
+import type { PermissionKey } from "./permissions";
 import type { IconName } from "./kit";
 import { decodePart, part } from "./page-key";
 
@@ -28,8 +29,8 @@ export interface Nav {
   products: NavProduct[];
   planned: NavProduct[];
   workspace: NavProduct;
-  /** A project's own settings, for its admins: under Administration (unlisted), opened from Projects or the project switcher. */
-  projectSettings?: Page;
+  /** A project's own page, for its admins: under Projects (not in the sidebar), opened from Projects. */
+  projectPage?: Page;
 }
 export interface Here {
   product?: NavProduct;
@@ -43,32 +44,46 @@ export interface NavInput {
   /** The project in scope, or undefined for all projects. */
   project?: string;
   projectAdmin: boolean;
-  isAdmin: boolean;
-  /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
+  /** Whether the viewer manages any project: a project's admin gets the Projects list too, to open its page. */
+  managesProjects?: boolean;
+  /** Whether the viewer holds a workspace permission (permissions.ts): each page shows for whoever can use it. */
+  can: (permission: PermissionKey) => boolean;
+  /**
+   * Whether Administration has a Plan and billing page: for owners and admins, and not on a self-hosted install, which
+   * has no bill.
+   */
   billing?: boolean;
   /** A self-hosted install: its billing page is the licence page, so it is called Licence. */
   selfHosted?: boolean;
   /** Whether Smith MCP has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
-  /** Whether Settings has a Holds tab (not on a personal workspace, which has no holds of its own). */
-  holds?: boolean;
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
-const SETTINGS_TABS: [id: string, label: string][] = [
-  ["general", "General"],
-  ["sign-in", "Authentication"],
-  ["sso", "Single sign-on"],
-  ["scim", "SCIM provisioning"],
-  ["audit", "Audit"],
-  ["holds", "Holds"],
+const SETTINGS_TABS: [id: string, label: string, needs: PermissionKey][] = [
+  ["general", "General", "workspace.settings"],
+  ["sign-in", "Authentication", "sign_in.rules"],
+  ["github-app", "GitHub App", "github_app.manage"],
+  ["holds", "Holds", "holds.manage"],
 ];
+
+/**
+ * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
+ * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
+ * Authentication, in the card with id "sso"; audit export and streaming sit on Activity.
+ */
+export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
+  if (route[0] !== "settings") return undefined;
+  if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "audit") return { href: "#/activity" };
+  return undefined;
+}
 
 /** How a product's sections group into pages: page id, label, and its section ids in tab order. */
 const groups: Record<string, [id: string, label: string, sections: string[]][]> = {
   access: [
     ["sessions", "Sessions", ["sessions", "activity"]],
-    ["agents", "Agents", ["agents", "platforms"]],
+    ["agents", "Agents", ["agents", "platforms", "approvals"]],
     ["grants", "Grants", ["grants"]],
     ["bindings", "Bindings", ["bindings"]],
     ["mcp-servers", "Smith MCP", ["mcp-servers", "mcp-access", "mcp-mine", "mcp-activity", "mcp-requests"]],
@@ -76,9 +91,9 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
   ],
   secrets: [
     ["secrets", "Secrets", ["secrets", "history", "activity"]],
-    ["lifecycle", "Lifecycle", ["rotation", "syncs", "dynamic"]],
+    ["lifecycle", "Lifecycle", ["rotation", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
-    ["access", "Access", ["access", "mcp", "members", "machines", "approvals"]],
+    ["access", "Access", ["access", "mcp", "members", "production", "machines", "approvals"]],
   ],
   "secrets-lobby": [
     ["secrets", "Secrets", ["secrets", "overview", "activity"]],
@@ -86,7 +101,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
   ],
 };
 /** Sections of a project that only its admins open. */
-const adminOnly = ["members", "machines", "environments", "settings"];
+const adminOnly = ["members", "production", "machines", "environments", "settings"];
 
 const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, keep: (t: string) => boolean): Page[] => {
   const all = spaces[space] ?? [];
@@ -111,11 +126,11 @@ export function navModel({
   products,
   project,
   projectAdmin,
-  isAdmin,
+  managesProjects = false,
+  can,
   selfHosted = false,
   billing = true,
   mcpRequests = false,
-  holds = true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -124,7 +139,7 @@ export function navModel({
             "access",
             spaces,
             (t) => `#/access/${t}`,
-            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || isAdmin),
+            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || can("agents.view")),
           )
         : p.id === "secrets"
           ? project
@@ -154,46 +169,48 @@ export function navModel({
     icon,
     sections: [{ id, label, href: `#/${id}` }],
   });
+  // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
+  const settings = SETTINGS_TABS.filter(([id, , needs]) => can(needs) && (selfHosted || id !== "github-app")).map(
+    ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
+  );
   const wsPages = [
     ws("mcp", "Connect AI tools", "s_terminal"),
-    ...(isAdmin
-      ? [
-          ws("members", "User Management", "sessions"),
-          ws("projects", "Projects", "s_folder"),
-          ws("environments", "Environments", "s_layers"),
-          ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "clock")] : []),
-          ws("activity", "Activity", "doc"),
-          {
-            id: "settings",
-            label: "Settings",
-            icon: "s_window" as IconName,
-            sections: SETTINGS_TABS.filter(([id]) => holds || id !== "holds").map(([id, label]) => ({
-              id,
-              label,
-              href: id === "general" ? "#/settings" : `#/settings/${id}`,
-            })),
-          },
-        ]
+    ...(can("members.view") ? [ws("members", "User Management", "sessions")] : []),
+    ...(can("workspace.settings") ? [ws("environments", "Environments", "s_layers")] : []),
+    ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
+    ...(can("audit.view") ? [ws("activity", "Activity", "doc")] : []),
+    // The server's own logs: only a self-hosted install serves them (one process, one workspace).
+    ...(selfHosted && can("diagnostics.export") ? [ws("diagnostics", "Diagnostics", "monitor")] : []),
+    ...(settings.length
+      ? [{ id: "settings", label: "Settings", icon: "s_window" as IconName, sections: settings }]
       : []),
   ];
   return {
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
       { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
+      // The list of projects, for whoever manages one or all of them (its address is unchanged).
+      ...(can("projects.all") || managesProjects
+        ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }]
+        : []),
       // Connections every product uses, so not under Administration (its address is unchanged).
       { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
     ],
     products: products.filter((p) => !p.planned).map(product),
     planned: products.filter((p) => p.planned).map(product),
     workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/mcp", pages: wsPages },
-    // One page, no tabs: its environments sit on it with its picture, description and delete.
-    projectSettings:
+    projectPage:
       project && projectAdmin
         ? {
             id: "project",
-            label: "Project Settings",
-            icon: "s_window",
-            sections: [{ id: "settings", label: "Project Settings", href: `#/projects/${part(project)}/settings` }],
+            label: project,
+            icon: "s_folder",
+            sections: [
+              { id: "overview", label: "Overview", href: `#/projects/${part(project)}` },
+              // What the project syncs to, and the connections it can use.
+              { id: "integrations", label: "Integrations", href: `#/projects/${part(project)}/integrations` },
+              { id: "settings", label: "Settings", href: `#/projects/${part(project)}/settings` },
+            ],
           }
         : undefined,
   };
@@ -215,12 +232,14 @@ export function current(nav: Nav, route: string[]): Here | undefined {
         const len = parts(section.href).length;
         if (leads(section.href) && (!best || len > best.len)) best = { product, page, section, len };
       }
-  for (const section of nav.projectSettings?.sections ?? []) {
+  for (const section of nav.projectPage?.sections ?? []) {
     const len = parts(section.href).length;
-    if (leads(section.href) && (!best || len > best.len))
-      best = { product: nav.workspace, page: nav.projectSettings!, section, len };
+    if (leads(section.href) && (!best || len > best.len)) best = { page: nav.projectPage!, section, len };
   }
   if (best) return { product: best.product, page: best.page, section: best.section };
+  // A page reached from another one sits in that one's tree: the plans to upgrade to, under Plan and billing.
+  const home = HOMES[path[0] ?? ""];
+  if (home) return current(nav, home);
   // A product's bare address (#/access, #/secrets/<p>, #/app/<id>) is its first page.
   for (const product of [...nav.products, ...nav.planned]) {
     const page = product.pages[0];
@@ -228,6 +247,32 @@ export function current(nav: Nav, route: string[]): Here | undefined {
     if (section && parts(section.href).slice(0, -1).join("/") === path.join("/")) return { product, page, section };
   }
   return undefined;
+}
+
+/** Pages with no sidebar link of their own, and the page whose tree they sit in. */
+const HOMES: Record<string, string[]> = { upgrade: ["billing"] };
+
+/** The two menus outside the sidebar's links: the user menu (bottom) and the workspace switcher (top). */
+export type Menu = "user" | "workspace";
+
+/**
+ * The menu a page belongs to when no sidebar link leads to it: User settings is the user menu's, creating or switching
+ * a workspace is the workspace switcher's. Every page has one home: a sidebar link ([`current`]) or one of these.
+ */
+export function menuOf(route: string[]): Menu | undefined {
+  const page = route[0] ?? "";
+  if (page === "account") return "user";
+  if (page === "welcome" || page === "switch") return "workspace";
+  return undefined;
+}
+
+/**
+ * Whether a top link (Home, Projects, ...) is the current page. Projects also stands for a project's own page,
+ * when there is one: with no project in scope there is none, and a page no link names (User settings) marks nothing.
+ */
+export function topIsCurrent(nav: Nav, here: Here | undefined, top: Nav["top"][number]): boolean {
+  if (!here) return false;
+  return here.section === top || (top.id === "projects" && !!nav.projectPage && here.page === nav.projectPage);
 }
 
 /**
@@ -247,22 +292,37 @@ export function pageRedirect(nav: Nav, route: string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Project addresses that moved onto the project's own page: its settings and environments, and its syncs, which sit on
+ * the Integrations tab (notification emails link to the old one). Undefined when the route is not one of them.
+ */
+export function movedProjectPage(route: string[]): string | undefined {
+  const [page, project, tab] = route;
+  if (!project || !tab) return undefined;
+  if (page === "secrets") {
+    if (tab === "syncs") return `#/projects/${part(project)}/integrations`;
+    if (tab === "environments" || tab === "settings") return `#/projects/${part(project)}/settings`;
+  }
+  if (page === "projects" && project !== "new" && tab === "environments") return `#/projects/${part(project)}/settings`;
+  return undefined;
+}
+
 /** The Secret Management tabs that exist both for all projects and for one, at their all-projects address. */
 const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/activity", sharing: "#/sharing" };
 
 /**
  * Where the console goes when the viewer picks another scope in the project switcher: the same page and tab in the
  * new scope, so its data reloads for that scope. Undefined means stay on this address: a page that is not addressed
- * by project (Home, Sessions, Grants, the Administration pages) reads the scope from ScopeContext and reloads in place.
- * - Project Settings is the one page addressed by project: it opens the new project's settings (for its admins);
- *   All projects, or a project the viewer does not manage, goes back to Administration > Projects.
+ * by project (Home, Projects, Sessions, Grants, the Administration pages) reads the scope from ScopeContext and reloads in place.
+ * - A project's own page is addressed by project: it opens the new project's page on the same tab (for its admins);
+ *   All projects, or a project the viewer does not manage, goes back to Projects.
  * - Secret Management: the open tab when the new scope has it, else Secrets.
  * - One session's page belongs to one project, so it goes back to the list.
  */
 export function scopeHref(route: string[], to: string, o: { admin: boolean; tabs: string[] }): string | undefined {
   const [page = "", a, b] = route;
   if (page === "projects" && a && a !== "new")
-    return to !== "all" && o.admin ? `#/projects/${part(to)}/settings` : "#/projects";
+    return to !== "all" && o.admin ? `#/projects/${part(to)}${b ? `/${b}` : ""}` : "#/projects";
   const tab =
     page === "secrets"
       ? a

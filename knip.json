@@ -20,12 +20,15 @@
         "*.test.mjs",
         "lib/pages.mjs",
         "src/entry-server.tsx",
-        "src/**/*.test.tsx"
+        "src/**/*.test.tsx",
+        "worker/index.mjs",
+        "worker/*.test.mjs"
       ],
       "project": [
         "src/**/*.{ts,tsx}",
         "lib/*.mjs",
-        "*.mjs"
+        "*.mjs",
+        "worker/*.mjs"
       ]
     },
     "apps/desktop": {
@@ -85,7 +88,7 @@
     },
     "tests/playwright": {
       "entry": [
-        "stacks/*.global-setup.ts",
+        "stacks/*-reporter.ts",
         "{ui,backend}/**/*.spec.ts"
       ],
       "project": [
@@ -128,6 +131,11 @@
       "types"
     ],
     "apps/web/src/console/pages/platformNotify.tsx": [
+      "exports",
+      "types"
+    ],
+    "apps/web/src/observability/flows.gen.ts": [
+      "files",
       "exports",
       "types"
     ]

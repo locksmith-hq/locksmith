@@ -2,10 +2,10 @@
 
 | Part | License |
 |---|---|
-| Server: control plane and gateway (`services/`) and their shared runtime (`crates/ls-service`) | AGPL-3.0-only ([LICENSE](LICENSE)) |
+| Server: control plane and gateway (`services/`) and their shared runtime (`crates/ls-service`, `crates/ls-redis`) | AGPL-3.0-only ([LICENSE](LICENSE)) |
 | Web console, sign-in theme and website (`apps/web`, `apps/keycloak-theme`, `apps/site`) | AGPL-3.0-only ([LICENSE](LICENSE)) |
 | Deployment files: Docker images, Compose and the Helm chart (`infra/`) | AGPL-3.0-only ([LICENSE](LICENSE)) |
-| Libraries, CLI, connectors, SDKs, integrations (`crates/` other than `ls-service`, `packages/`, `integrations/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
+| Libraries, CLI, connectors, SDKs, integrations (`crates/` other than `ls-service` and `ls-redis`, `packages/`, `integrations/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Desktop app and docs site (`apps/desktop`, `apps/docs`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Design system: the `@locksmith-hq/ui` kit, its docs and its MCP server (`design-system/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Third-party components | Their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)) |

@@ -14,3 +14,8 @@ description = "A git push transcript in the site's mock terminal (a commit range
 targetRules = ["generic-api-key"]
 paths = ['''apps/site/src/content\.ts$''']
 regexes = ['''[0-9a-f]{7}\.\.[0-9a-f]{7}''']
+
+[[allowlists]]
+description = "Cargo.lock holds only crate names, versions, sources and checksums: the generic rule reads the crate after `crypto_secretbox` (curve25519-dalek) as a key."
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)Cargo\.lock$''']

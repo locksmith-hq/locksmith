@@ -228,7 +228,7 @@ pub fn seal_dek_hpke(
     match recipient {
         SealPublicKey::XWing(pk) => {
             let mut rnd = Zeroizing::new([0u8; 64]);
-            getrandom::getrandom(&mut rnd[..]).map_err(|_| EnvelopeError::Seal)?;
+            getrandom::fill(&mut rnd[..]).map_err(|_| EnvelopeError::Seal)?;
             seal_with::<XWing>(
                 dek.expose(),
                 pk,

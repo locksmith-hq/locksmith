@@ -7,7 +7,8 @@
 //!
 //! The role rules ("Roles and the last owner"): an owner manages everyone; an admin manages
 //! admins and members but never touches an owner nor makes one; a member manages nobody. An org
-//! always keeps at least one owner.
+//! always keeps at least one owner. A member whose extra role lets them remove users acts only on
+//! members who hold nothing they lack ([`may_act_on`]).
 
 use axum::Json;
 use axum::extract::State;
@@ -23,9 +24,12 @@ use super::agents::no_store;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{PageParams, Paged, all, one, resolve, utc};
+use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::{HumanSession, OrgBinding, OrgRole};
+use crate::authz::Permission;
+use crate::authz::roles::{Held, Roles};
 use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite};
@@ -33,6 +37,7 @@ use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
 use crate::public_id::Kind as PublicKind;
+use crate::second_step;
 
 /// The longest address an invite takes (RFC 5321 path limit).
 const MAX_EMAIL_CHARS: usize = 254;
@@ -172,7 +177,7 @@ pub struct InviteCreated {
     /// Shown only in this response; only its hash is stored.
     #[schema(value_type = String, format = Password, read_only)]
     pub token: InviteToken,
-    /// The link was emailed to the invited address (a self-hosted install that sends email). The inviter can still
+    /// The link was emailed to the invited address (a server that sends email). The inviter can still
     /// pass it on themselves.
     pub emailed: bool,
 }
@@ -300,6 +305,32 @@ pub fn may_manage(actor: Option<OrgRole>, target: OrgRole, next: Option<OrgRole>
     }
 }
 
+/// Whether going from `from` to `to` gives someone more.
+fn raises(from: OrgRole, to: OrgRole) -> bool {
+    match to {
+        OrgRole::Owner => from != OrgRole::Owner,
+        OrgRole::Admin => from == OrgRole::Member,
+        OrgRole::Member => false,
+    }
+}
+
+/// Who someone is in a workspace: their built-in role, and what their extra role adds.
+#[derive(Debug, Clone, Copy)]
+pub struct Standing {
+    pub role: OrgRole,
+    pub held: Held,
+}
+
+/// Whether `actor`, who holds the permission for it, may remove `target` or block their agents. Owners and admins as
+/// in [`may_manage`]; a member only another member, and only one who holds nothing the actor lacks, or taking someone
+/// out would be a way past what they may do.
+pub fn may_act_on(actor: &Standing, target: &Standing) -> bool {
+    match actor.role {
+        OrgRole::Owner | OrgRole::Admin => may_manage(Some(actor.role), target.role, None),
+        OrgRole::Member => target.role == OrgRole::Member && actor.held.covers(&target.held),
+    }
+}
+
 /// An address as zod's `z.email()` accepted it, so an invite made before and after the move to
 /// Rust is held to one rule: a local part of letters, digits and `_'+-.` that neither starts nor
 /// ends with a dot nor has two in a row, then dot-separated labels that start with a letter or
@@ -346,16 +377,27 @@ async fn role_of(
 /// What a role change or removal needs to know, read under the owners' row locks.
 struct Locked {
     owners: usize,
-    mine: Option<OrgRole>,
-    theirs: Option<OrgRole>,
+    mine: Option<Standing>,
+    theirs: Option<Standing>,
+}
+
+impl Locked {
+    /// Whether the caller holds `permission` by the roles read under the lock, through a token that allows it.
+    fn holds(&self, org: &OrgBinding, permission: Permission) -> bool {
+        self.mine
+            .is_some_and(|m| m.held.user_holds(Some(m.role), permission))
+            && org.held.allows(permission)
+    }
 }
 
 /// Locks the org's owner rows (T6 decision 5), in a fixed order so two requests cannot deadlock,
 /// then reads the caller's and the target's roles. Every role change and removal takes this lock
 /// first, so two owners acting on each other run one after the other; the one that waited finds
-/// its own role changed and is answered `409`.
+/// its own role changed and is answered `409`. The extra roles of the two are locked as well, so
+/// one that is taken away meanwhile cannot finish the change.
 async fn locked(
     c: &mut PgConnection,
+    roles: &Roles,
     org_id: Uuid,
     me: Uuid,
     target: Uuid,
@@ -376,6 +418,29 @@ async fn locked(
         ));
     }
     let theirs = role_of(c, org_id, target).await?;
+    sql::query(
+        "SELECT user_id FROM member_roles WHERE org_id = $1 AND user_id IN ($2, $3) \
+         ORDER BY user_id FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(me)
+    .bind(target)
+    .fetch_all(&mut *c)
+    .await?;
+    let mine = match mine {
+        Some(role) => Some(Standing {
+            role,
+            held: roles.held(c, org_id, me).await?,
+        }),
+        None => None,
+    };
+    let theirs = match theirs {
+        Some(role) => Some(Standing {
+            role,
+            held: roles.held(c, org_id, target).await?,
+        }),
+        None => None,
+    };
     Ok(Locked {
         owners,
         mine,
@@ -454,7 +519,7 @@ pub async fn read(
     ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
     let target = resolve(&state, org, PublicKind::User, &target).await?;
-    if org.user.is_some_and(|me| me != target) && !org.is_owner_or_admin() {
+    if org.user != Some(target) && !org.has(Permission::MembersView) {
         return Err(ApiError::forbidden());
     }
     let org_id = org.org_id;
@@ -481,6 +546,8 @@ pub async fn read(
                     org_id,
                     user: Some(target),
                     org_role: Some(member.role),
+                    dev: false,
+                    held: crate::authz::roles::Held::NONE,
                 };
                 let reach = Access::for_caller(source, them).reach(c).await?;
                 let all_projects: Vec<(Uuid, String)> =
@@ -511,6 +578,7 @@ pub async fn read(
     operation_id = "set_member_role",
     tag = "members",
     summary = "Change a member's role",
+    description = "Making someone an admin or owner asks for an email code entered in this sign-in in the last 10 minutes (`403` step-up-required: send one with `POST /v1/me/sign-in-code/step-up`, verify it and try again). An install that cannot send email does not ask.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     request_body = PatchMember,
     responses(
@@ -522,6 +590,7 @@ pub async fn read(
 pub async fn set_role(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiPath(target): ApiPath<String>,
     ApiJson(input): ApiJson<PatchMember>,
 ) -> Result<Json<Member>, ApiError> {
@@ -529,17 +598,27 @@ pub async fn set_role(
     let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
     let next = input.role;
+    let roles = state.roles().clone();
+    // Read before the transaction, and answered only to who may make the change and only when it raises the role.
+    let confirmed = if next == OrgRole::Member {
+        Ok(())
+    } else {
+        second_step::require_step_up(&state, &session).await
+    };
     let member = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let l = locked(c, org_id, me, target).await?;
-                if !matches!(l.mine, Some(OrgRole::Owner | OrgRole::Admin)) {
+                let l = locked(c, &roles, org_id, me, target).await?;
+                if !l.holds(&org, Permission::MembersRoles) {
                     return Err(ApiError::forbidden());
                 }
-                let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
-                if !may_manage(l.mine, theirs, Some(next)) {
+                let theirs = l.theirs.ok_or_else(ApiError::not_found)?.role;
+                if !may_manage(l.mine.map(|m| m.role), theirs, Some(next)) {
                     return Err(ApiError::forbidden());
+                }
+                if raises(theirs, next) {
+                    confirmed?;
                 }
                 if theirs != next {
                     if theirs == OrgRole::Owner && l.owners <= 1 {
@@ -576,13 +655,14 @@ pub async fn set_role(
 }
 
 /// `DELETE /v1/orgs/current/members/{user_id}`: remove a member, or leave when the target is the
-/// caller.
+/// caller. The agents the person connected in this workspace are deleted with the membership.
 #[utoipa::path(
     delete,
     path = "/v1/orgs/current/members/{user_id}",
     operation_id = "remove_member",
     tag = "members",
     summary = "Remove a member, or leave",
+    description = "Also deletes the agents the person connected in this workspace, with their sessions and grants. Agent identities they registered stay with the workspace.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     responses(
         (status = 204, description = "Removed"),
@@ -598,36 +678,23 @@ pub async fn remove(
     let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
+    let actor = org.actor();
+    let roles = state.roles().clone();
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let l = locked(c, org_id, me, target).await?;
+                let l = locked(c, &roles, org_id, me, target).await?;
                 let leaving = target == me;
-                if !leaving && !matches!(l.mine, Some(OrgRole::Owner | OrgRole::Admin)) {
+                if !leaving && !l.holds(&org, Permission::MembersRemove) {
                     return Err(ApiError::forbidden());
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
-                if !leaving && !may_manage(l.mine, theirs, None) {
+                if !leaving && !l.mine.is_some_and(|m| may_act_on(&m, &theirs)) {
                     return Err(ApiError::forbidden());
                 }
-                if theirs == OrgRole::Owner && l.owners <= 1 {
+                if theirs.role == OrgRole::Owner && l.owners <= 1 {
                     return Err(last_owner());
-                }
-                // A request with no org selected acts in the person's personal org without a
-                // membership check, so that membership must not end while the org is still
-                // their default.
-                let personal: bool = sql::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND personal_org_id = $2)",
-                )
-                .bind(target)
-                .bind(org_id)
-                .fetch_one(&mut *c)
-                .await?;
-                if personal {
-                    return Err(ApiError::conflict(
-                        "a user cannot be removed from their personal organization",
-                    ));
                 }
                 sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
                     .bind(org_id)
@@ -640,6 +707,9 @@ pub async fn remove(
                     audit::member_removed(me, org_id, target)
                 };
                 audit::append(c, org_id, &event).await?;
+                // Their agents end with the membership (owner decision 2026-12-14): deleted, not
+                // only hidden, so adding the person again does not bring them back.
+                agent_rights::delete_person_agents(c, org_id, target, actor).await?;
                 Ok(())
             })
         })
@@ -647,15 +717,19 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// How many invites one workspace may make in a day (abuse control, launch gap C-6): each may send an email.
+const MAX_INVITES_PER_DAY: i64 = 100;
+
 /// `POST /v1/orgs/current/invites`: an owner or admin invites an address. Only the token's hash
-/// is stored and the token is returned this once. The inviter passes the token on (T6 decision 4); a self-hosted
-/// install that sends email also mails the link to the address (`emailed`).
+/// is stored and the token is returned this once. The inviter passes the token on (T6 decision 4); a server that
+/// sends email also mails the link to the address (`emailed`).
 #[utoipa::path(
     post,
     path = "/v1/orgs/current/invites",
     operation_id = "create_invite",
     tag = "members",
     summary = "Invite a person to the bound org",
+    description = "Inviting an admin or owner asks for an email code entered in this sign-in in the last 10 minutes, as making a member one does (`403` step-up-required).",
     request_body = NewInvite,
     responses(
         (status = 201, description = "Created. The only response that carries the invite token.", body = InviteCreated),
@@ -666,15 +740,22 @@ pub async fn remove(
 pub async fn invite(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiJson(input): ApiJson<NewInvite>,
 ) -> Result<Response, ApiError> {
     let email = input.email.trim().to_lowercase();
     if email.chars().count() > MAX_EMAIL_CHARS || !is_email(&email) {
         return Err(ApiError::validation("invalid field: email"));
     }
-    let me = org.manager(true)?;
-    if input.role == OrgRole::Owner && org.role != Some(OrgRole::Owner) {
-        return Err(ApiError::forbidden());
+    let me = org.require_user(Permission::MembersInvite)?;
+    // Inviting someone into a role above member gives that role, so it takes the permission to give it.
+    match input.role {
+        OrgRole::Owner => org.require(Permission::OwnersManage)?,
+        OrgRole::Admin => org.require(Permission::MembersRoles)?,
+        OrgRole::Member => {}
+    }
+    if input.role != OrgRole::Member {
+        second_step::require_step_up(&state, &session).await?;
     }
     let (token, token_hash) =
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
@@ -683,6 +764,8 @@ pub async fn invite(
     let policy = state.sign_in_policy();
     let wants_access = !input.groups.is_empty() || !input.projects.is_empty();
     if wants_access {
+        // Groups and project roles open secrets, so they take more than inviting a plain member does.
+        org.require(Permission::MembersRoles)?;
         if input.groups.len() > MAX_INVITE_GROUPS || input.projects.len() > MAX_INVITE_PROJECTS {
             return Err(ApiError::validation(format!(
                 "an invite carries at most {MAX_INVITE_GROUPS} groups and {MAX_INVITE_PROJECTS} project roles"
@@ -741,6 +824,24 @@ pub async fn invite(
                 .bind(&email)
                 .execute(&mut *c)
                 .await?;
+                // Each invite may send an email: a workspace makes at most so many a day, revoked ones included. One
+                // invite of the workspace at a time counts and inserts, so concurrent requests cannot pass the cap.
+                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                    .bind(format!("invites-per-day:{org_id}"))
+                    .execute(&mut *c)
+                    .await?;
+                let lately: i64 = sql::query_scalar(
+                    "SELECT count(*) FROM invites WHERE org_id = $1 AND created_at > now() - interval '1 day'",
+                )
+                .bind(org_id)
+                .fetch_one(&mut *c)
+                .await?;
+                if lately >= MAX_INVITES_PER_DAY {
+                    return Err(ApiError::new(
+                        Kind::TooManyRequests,
+                        format!("a workspace can send at most {MAX_INVITES_PER_DAY} invites a day; try again tomorrow"),
+                    ));
+                }
                 // An open invite holds a place: accepting it later is never refused.
                 plans::room(c, org_id, Counted::Users).await?;
                 let row = sql::query(concat!(
@@ -788,12 +889,10 @@ pub async fn invite(
         })
         .await?;
     let (invite, from) = invite;
-    // A self-hosted install that sends email mails the link too; elsewhere the inviter passes it on (T6 decision 4).
+    // A server that sends email mails the link too (the hosted service through its queue); the inviter can still pass
+    // it on, and does when no email went (T6 decision 4).
     let mut emailed = false;
-    if state.single_workspace().is_some()
-        && let (Some(mailer), Some(console)) =
-            (state.mailer().cloned(), state.emailed_console_url())
-    {
+    if let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.emailed_console_url()) {
         let mail = invite_mail(&invite.email, console, token.link_text(), invite.key, &from);
         emailed = mailer.send(&mail).await.is_ok();
         if !emailed {
@@ -829,7 +928,7 @@ pub async fn invites(
     ApiQuery(page): ApiQuery<PageParams>,
 ) -> Result<Json<Paged<Invite>>, ApiError> {
     let page = page.resolve()?;
-    org.manager(true)?;
+    org.require_user(Permission::MembersView)?;
     let org_id = org.org_id;
     let rows = state
         .db()
@@ -900,7 +999,7 @@ pub async fn invite_candidates(
     org: OrgBinding,
     ApiQuery(query): ApiQuery<CandidateQuery>,
 ) -> Result<Json<Vec<InviteCandidate>>, ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::MembersView)?;
     let q = query.q.trim().to_lowercase();
     if q.chars().count() > MAX_CANDIDATE_QUERY {
         return Err(ApiError::validation("invalid field: q"));
@@ -968,27 +1067,34 @@ pub async fn revoke(
     org: OrgBinding,
     ApiPath(invite_id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::MembersInvite)?;
     let invite_id = resolve(&state, org, PublicKind::Invite, &invite_id).await?;
     let org_id = org.org_id;
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let revoked = sql::query(
-                    "UPDATE invites SET revoked_at = now() \
-                     WHERE org_id = $1 AND id = $2 AND accepted_at IS NULL AND revoked_at IS NULL",
+                let invite = sql::query(
+                    "SELECT role, access::text AS access FROM invites \
+                     WHERE org_id = $1 AND id = $2 AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE",
                 )
                 .bind(org_id)
                 .bind(invite_id)
-                .execute(&mut *c)
+                .fetch_optional(&mut *c)
                 .await?
-                .rows_affected();
-                if revoked == 0 {
-                    return Err(ApiError::not_found());
+                .ok_or_else(ApiError::not_found)?;
+                // Taking back an invite takes what making it took.
+                let access: InviteAccess = json_col(&invite, "access")?;
+                if role_col(&invite, "role")? != OrgRole::Member || !access.is_empty() {
+                    org.require(Permission::MembersRoles)?;
                 }
+                sql::query("UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(invite_id)
+                    .execute(&mut *c)
+                    .await?;
                 audit::append(c, org_id, &audit::invite_revoked(me, org_id, invite_id)).await?;
-                Ok(())
+                Ok::<_, ApiError>(())
             })
         })
         .await?;
@@ -1110,14 +1216,32 @@ pub async fn accept(
 ) -> Result<Json<AcceptedInvite>, ApiError> {
     let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
     let single_workspace = state.single_workspace().is_some();
-    let (org, identity) = match org {
-        // The identity, for a policy that vouches for an address its connection signed in (`SignInPolicy::admits`).
-        Ok(org) => {
-            let identity = match headers.get(axum::http::header::AUTHORIZATION) {
-                Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
-                None => None,
-            };
-            (org, identity)
+    // Who is accepting, and the identity a policy may vouch for. The acceptance runs in the user's own account
+    // (migration 0121), so someone in no workspace yet (an invited user, decision WA-2) can accept too.
+    let identity_of = async |headers: &axum::http::HeaderMap| -> Result<_, ApiError> {
+        let identity = match headers.get(axum::http::header::AUTHORIZATION) {
+            Some(a) => crate::auth::human_identity(&state, a.as_bytes()).await.ok(),
+            None => None,
+        };
+        Ok(match identity {
+            Some(i) => Some(
+                crate::sign_in_policy::vouched(&state, &i)
+                    .await?
+                    .into_owned(),
+            ),
+            None => None,
+        })
+    };
+    let (me, identity) = match org {
+        Ok(org) => (
+            org.user.ok_or_else(ApiError::unauthenticated)?,
+            identity_of(&headers).await?,
+        ),
+        // A user in no workspace yet: the invite is what brings them into one.
+        Err(e) if e.kind == crate::problem::Kind::NoWorkspace && !single_workspace => {
+            let authorization = headers.get(axum::http::header::AUTHORIZATION).ok_or(e)?;
+            let (_, user) = crate::auth::human_login(&state, authorization.as_bytes()).await?;
+            (user.user_id, identity_of(&headers).await?)
         }
         // A self-hosted install: a person with no user yet (or whose issuer did not verify their
         // email) gets in through the link itself, which accepts the invite as they become a user.
@@ -1126,29 +1250,24 @@ pub async fn accept(
                 .get(axum::http::header::AUTHORIZATION)
                 .ok_or(refused)?;
             let identity = crate::auth::human_identity(&state, authorization.as_bytes()).await?;
+            let identity = crate::sign_in_policy::vouched(&state, &identity)
+                .await?
+                .into_owned();
             let user = crate::sign_in_policy::resolve(
                 &state,
                 &identity,
                 crate::users::Admission::InviteLink(token_hash),
             )
             .await?;
-            let org = OrgBinding {
-                org_id: user.org_id,
-                role: Some(OrgRole::Owner),
-                member: None,
-                user: Some(user.user_id),
-            };
-            (org, Some(identity))
+            (user.user_id, Some(identity))
         }
         Err(refused) => return Err(refused),
     };
-    let me = org.user.ok_or_else(ApiError::unauthenticated)?;
     let policy = state.sign_in_policy();
     let source = state.project_access();
-    let bound = org.org_id;
     let accepted = state
         .db()
-        .with_org(org, move |c| {
+        .with_account(me, move |c| {
             Box::pin(async move {
                 let user = sql::query(
                     "SELECT email, email_verified, links_by_email FROM users WHERE id = $1",
@@ -1214,7 +1333,6 @@ pub async fn accept(
                         identity.as_ref(),
                         linkable,
                         accepted.try_get("org_id")?,
-                        bound,
                     )
                     .await?;
                     if !matches(&accepted.try_get::<String, _>("email")?, vouched)?
@@ -1228,13 +1346,13 @@ pub async fn accept(
                         .of(c, accepted.try_get("org_id")?)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
-                    return Ok(AcceptedInvite { org_id, role });
+                    return Ok((accepted.try_get("org_id")?, AcceptedInvite { org_id, role }));
                 };
                 let invited: String = invite.try_get("email")?;
                 let invite_id: Uuid = invite.try_get("id")?;
                 let invite_org: Uuid = invite.try_get("org_id")?;
                 let vouched =
-                    vouched_in(c, &policy, identity.as_ref(), linkable, invite_org, bound).await?;
+                    vouched_in(c, &policy, identity.as_ref(), linkable, invite_org).await?;
                 if !matches(&invited, vouched)? {
                     return Err(ApiError::not_found());
                 }
@@ -1248,7 +1366,6 @@ pub async fn accept(
                 if let Some(why) = policy.invite_refusal(c, invite_org, &invited).await? {
                     return Err(ApiError::conflict(why));
                 }
-                bind_org(c, bound).await?;
                 let role = role_col(&invite, "role")?;
                 // The membership goes in while the invite is still open: that is what its
                 // insert policy checks.
@@ -1283,24 +1400,26 @@ pub async fn accept(
                     .of(c, invite_org)
                     .await?
                     .ok_or_else(ApiError::not_found)?;
-                Ok(AcceptedInvite { org_id, role })
+                Ok((invite_org, AcceptedInvite { org_id, role }))
             })
         })
         .await?;
+    let (joined_org, accepted) = accepted;
+    // The workspace they just joined is where a request that names none acts next.
+    crate::users::remember_last_org(state.db(), me, joined_org).await;
     Ok(Json(accepted))
 }
 
 /// Whether the user accepting an invite in `org` is trusted with an invite to their address: a user who links by email
 /// always is, and one the sign-in policy kept from it (a workspace's connection vouched for it) only when the policy
 /// vouches for this sign-in in `org` ([`crate::sign_in_policy::SignInPolicy::admits`]). Leaves the transaction bound to
-/// `bound`.
+/// `org`.
 async fn vouched_in(
     c: &mut sql::PgConnection,
     policy: &std::sync::Arc<dyn crate::sign_in_policy::SignInPolicy>,
     identity: Option<&crate::auth::human::HumanIdentity>,
     linkable: bool,
     org: Uuid,
-    bound: Uuid,
 ) -> Result<bool, ApiError> {
     if linkable {
         return Ok(true);
@@ -1310,7 +1429,6 @@ async fn vouched_in(
     };
     bind_org(c, org).await?;
     let admit = policy.admits(c, identity, org).await?;
-    bind_org(c, bound).await?;
     Ok(admit.invite)
 }
 

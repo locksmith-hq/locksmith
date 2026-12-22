@@ -37,6 +37,19 @@ fields = [
   { name = "target", label = "Environment", enum = ["production", "preview", "development"], default = "production" },
 ]
 
+# The team the token may use (a wrong token or team id is refused here, not at the first sync).
+[ops.check]
+request = { path = "/v2/teams/{{config.team_id}}" }
+
+# The projects the token may see, for the Project picker (https://vercel.com/docs/rest-api/reference/endpoints/projects/find-a-project-by-id-or-name).
+[[ops.options]]
+field = "project"
+request = { path = "/v10/projects", query = { teamId = "{{config.team_id}}", limit = "100" } }
+items = "$.projects[*]"
+value = "$.id"
+label = "$.name"
+paginate = { next = "$.pagination.next", param = "until" }
+
 # The listing is only used to show what is there: the endpoint documents no paging parameter, and a write-only sync
 # writes every key on each run, so nothing depends on seeing every entry.
 [ops.list]

@@ -29,8 +29,9 @@ usual variables pointing at it.
 smith db connect app -- psql
 ```
 
-With `--gateway <host>`, `<name>` is a Postgres binding on a hosted gateway. The command gets the agent's own
-short-lived token as its password; the database password never leaves the gateway.
+With `--gateway <host>`, `<name>` is a [dynamic secret](../secrets/dynamic-secrets.md) on a self-hosted gateway, or one
+of its Postgres bindings. The command gets the agent's own short-lived token as its password; the database password
+never leaves the gateway.
 
 > [!WARNING]
 > The agent can run anything the database role allows. Bind a least-privilege role.

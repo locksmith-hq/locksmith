@@ -44,6 +44,8 @@ pub struct Shared {
     pub mcp_stateless: bool,
     /// OAuth discovery for MCP clients (c1-connect-agent).
     pub mcp_oauth: Option<crate::mcp_endpoint::McpOAuth>,
+    /// Smith MCP's elicitation relay ([`crate::mcp_upstream::elicit`]), the same for every org.
+    pub elicitation: Arc<crate::mcp_upstream::elicit::Elicitation>,
     pub aws: AwsOptions,
     pub upkeep: UpkeepMode,
     /// Pin a granted secret with no binding on its first `https` relay (GW-2): the shared
@@ -51,12 +53,17 @@ pub struct Shared {
     pub first_use_pins: bool,
     /// The internal hosts a self-hosted install may reach ([`crate::internal_hosts`]).
     pub internal_hosts: Arc<crate::internal_hosts::InternalHosts>,
+    /// The short-lived credential store every instance shares
+    /// ([`crate::short_lived_redis`]); `None`: each org's store is this process's memory.
+    pub short_lived_backend: Option<Arc<dyn crate::short_lived::TokenBackend>>,
+    /// Credentials made when they are used ([`crate::credential`]); `None`: stored secrets only.
+    pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
 }
 
 /// One org's router and what it runs in the background.
 pub struct OrgApp {
     pub router: Router,
-    /// The relay, for the Postgres listener of a fixed-org gateway.
+    /// The relay, for the Postgres listener.
     pub relay: Arc<Relay>,
     /// Timers ([`UpkeepMode::Timer`]) and the one-off re-seal sweep; aborted when the app is dropped
     /// from the shared gateway.
@@ -126,6 +133,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     let clients = Arc::new(ClientsCache::new(control_plane.clone(), MAX_CACHE_TTL));
     let pinner: Arc<dyn crate::pin::BindingPinner> = control_plane.clone();
     let kms: Arc<dyn crate::kms::KmsSource> = control_plane.clone();
+    let approvals: Arc<dyn crate::approvals::ApprovalSource> = control_plane.clone();
     // An org's MCP servers (with a `server_id`) are decided by their access rules in the control
     // plane; a config-file upstream by its own table.
     let tool_policy: Arc<dyn ls_mcp_server::upstream::ToolPolicy> =
@@ -133,6 +141,13 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
             control_plane.clone(),
             &bindings.mcp_upstreams,
         ));
+    let credentials = shared.credentials.as_ref().map(|s| {
+        s.for_org(crate::credential::SourceParts {
+            control_plane: control_plane.clone(),
+            decryptor: decryptor.clone(),
+            internal_hosts: shared.internal_hosts.clone(),
+        })
+    });
     let audit = Arc::new(HttpAudit::new(control_plane));
     let mcp = McpEndpoint::new(auth.clone(), &shared.mcp_allowed_hosts)
         .with_settings_source(tool_settings)
@@ -152,12 +167,23 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_revoked_agents(clients)
     .with_aws(shared.aws.clone())
     .with_kms(kms)
+    .with_approvals(approvals)
     .with_internal_hosts(shared.internal_hosts.clone())
-    // Short-lived credentials live in this process's memory: on AWS Lambda another instance would
-    // refuse them, so minting is refused there instead.
-    .with_short_lived(crate::short_lived::ShortLivedStore::for_deployment(
-        crate::short_lived::multi_instance(|k| std::env::var(k).ok()),
-    ));
+    // Short-lived credentials live in the shared store when one is configured; otherwise in this
+    // process's memory, and on AWS Lambda (where another instance would refuse them) minting is
+    // refused instead.
+    .with_short_lived({
+        let store = crate::short_lived::ShortLivedStore::for_deployment(
+            crate::short_lived::multi_instance(|k| std::env::var(k).ok()),
+        );
+        match &shared.short_lived_backend {
+            Some(b) => store.with_backend(b.clone()),
+            None => store,
+        }
+    });
+    if let Some(source) = credentials {
+        relay = relay.with_credentials(source);
+    }
     if shared.first_use_pins {
         relay = relay.with_pinner(pinner);
     }
@@ -166,7 +192,8 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
         AppState::new(shared.readiness.clone())
             .with_relay(relay.clone())
             .with_mcp(mcp)
-            .with_tool_policy(tool_policy),
+            .with_tool_policy(tool_policy)
+            .with_elicitation(shared.elicitation.clone()),
     );
     if let Some(upkeep) = upkeep {
         router = router.layer(axum::middleware::from_fn_with_state(upkeep, upkeep::layer));

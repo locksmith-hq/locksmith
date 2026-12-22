@@ -24,7 +24,12 @@ fn configure(s: AppState) -> AppState {
     let signer = AgentTokenSigner::from_seed(Zeroizing::new([0x5b; 32])).unwrap();
     s.with_agent_signer(signer)
         .with_agent_oauth(AgentOAuth::new(CONSOLE, None))
+        .with_service_token(ls_control_plane::auth::ServiceToken::new(
+            secrecy::SecretString::from(SERVICE_TOKEN),
+        ))
 }
+
+const SERVICE_TOKEN: &str = "test-only-gateway-service-token-0123456789";
 
 /// A team workspace olga owns with bob as a member, and one project with its default
 /// environments (development, staging, production), each holding one secret.
@@ -192,6 +197,26 @@ impl Team {
         ids.sort();
         ids
     }
+
+    /// The secrets the gateway is told the agent may use now.
+    async fn gateway_sees(&self, agent: Uuid) -> Vec<Uuid> {
+        let r = self
+            .w
+            .anonymous()
+            .header("authorization", &format!("Bearer {SERVICE_TOKEN}"))
+            .header("x-locksmith-org", &self.org.to_string())
+            .get(&format!("/internal/v1/agents/{agent}/grants"))
+            .await
+            .expect(StatusCode::OK);
+        sorted(
+            r.body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|g| g["secret_id"].as_str().unwrap().parse().unwrap())
+                .collect(),
+        )
+    }
 }
 
 fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
@@ -271,7 +296,7 @@ async fn members_do_not_write_production_until_given_access_and_only_managers_gi
     let items = all.body["items"].as_array().unwrap();
     assert_eq!(items[0]["policy"], "protect_production");
     assert_eq!(items[0]["enabled"], false);
-    assert_eq!(items[1]["policy"], "service_grants_expire");
+    assert_eq!(items[1]["policy"], "agent_identity_grants_expire");
     assert_eq!(items[1]["enabled"], true);
 
     let kinds: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.0).collect();
@@ -330,12 +355,115 @@ async fn a_persons_agent_follows_that_persons_access_live() {
     .await;
     assert!(t.grants(agent).await.is_empty());
 
+    // Computed when read, never copied (agent data model v2, DM-3): nothing was granted or revoked on the agent's
+    // behalf.
     let actors: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.1).collect();
-    assert!(actors.iter().any(|a| a == "service:policy"), "{actors:?}");
+    assert!(!actors.iter().any(|a| a == "service:policy"), "{actors:?}");
+    let mut c = t.w.pg.admin().await;
+    let rows: i64 = sqlx_core::query_scalar::query_scalar(
+        "SELECT count(*) FROM agent_grants WHERE agent_id = ANY($1)",
+    )
+    .bind(vec![agent, olga_agent])
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0, "a person's agent holds no copies");
+}
+
+/// Agent data model v2, V4: revoking one key a person's agent gets from its person narrows it to its own grants. It
+/// keeps every other key its person may use, as grants of its own, and stops following, so a key added later does not
+/// reach it.
+#[tokio::test]
+async fn revoking_one_key_of_a_following_agent_keeps_the_rest_as_its_own() {
+    let t = Team::new().await;
+    let agent = t.connect("bob").await;
+    let new_key = id(&t
+        .secret("olga", t.dev_env, "NEW_KEY")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    assert_eq!(t.grants(agent).await, sorted(vec![t.dev_key, new_key]));
+    // The key it follows its person for is named by the key itself.
+    t.w.as_("bob")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{agent}/grants/{}", t.dev_key))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(t.grants(agent).await, [new_key]);
+    t.secret("olga", t.dev_env, "LATER_KEY")
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(t.grants(agent).await, [new_key]);
+    let mut c = t.w.pg.admin().await;
+    let own: Vec<Uuid> = sqlx_core::query_scalar::query_scalar(
+        "SELECT secret_id FROM agent_grants WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(own, [new_key]);
+    let kinds: Vec<String> = t.w.ledger(t.org).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.iter().any(|k| k == "grant.revoked"), "{kinds:?}");
+}
+
+/// A following agent's own relay grant on a key decides that key, even once it has ended: an ended grant keeps the
+/// key away (as before slice V4, when the ended row stopped the sync from copying it again). Revoking an own grant on
+/// a key its person can no longer use still keeps every other key its person may use, as its own.
+#[tokio::test]
+async fn a_following_agents_own_grants_decide_their_keys() {
+    let t = Team::new().await;
+    let agent = t.connect("bob").await;
+    assert_eq!(t.grants(agent).await, [t.dev_key]);
+    let own = async |secret: Uuid, ended: bool| -> Uuid {
+        let mut c = t.w.pg.admin().await;
+        let id = sqlx_core::query_scalar::query_scalar(
+            "INSERT INTO agent_grants (org_id, agent_id, secret_id, expires_at) \
+             VALUES ($1, $2, $3, CASE WHEN $4 THEN now() - interval '1 minute' \
+                                      ELSE now() + interval '1 day' END) RETURNING id",
+        )
+        .bind(t.org)
+        .bind(agent)
+        .bind(secret)
+        .bind(ended)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+        drop(c);
+        id
+    };
+    // Ended: the key is kept away, while a key it holds nothing on still follows its person.
+    own(t.dev_key, true).await;
+    let new_key = id(&t
+        .secret("olga", t.dev_env, "NEW_KEY")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+
+    // A grant on a key its person cannot use (production) relays nothing; revoking it still narrows the agent to
+    // the keys it had.
+    let prod = own(t.prod_key, false).await;
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+    let prod_p = t.w.pg.public_id("agent_grants", prod).await;
+    t.w.as_("olga")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{agent}/grants/{prod_p}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(t.gateway_sees(agent).await, [new_key]);
+    t.secret("olga", t.dev_env, "LATER_KEY")
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(
+        t.gateway_sees(agent).await,
+        [new_key],
+        "it no longer follows its person"
+    );
 }
 
 #[tokio::test]
-async fn service_grants_need_the_givers_reach_and_expire_after_six_months() {
+async fn agent_identity_grants_need_the_givers_reach_and_expire_after_six_months() {
     let t = Team::new().await;
     let agent = id(&t
         .w
@@ -366,13 +494,13 @@ async fn service_grants_need_the_givers_reach_and_expire_after_six_months() {
     assert_eq!(r.body["type"], "urn:locksmith:problem:policy-denied");
 
     // The owner gives production. With the expiry policy off, a grant naming none has none.
-    t.set_policy("olga", "service_grants_expire", false)
+    t.set_policy("olga", "agent_identity_grants_expire", false)
         .await
         .expect(StatusCode::OK);
     let r = grant("olga", t.prod_key).await.expect(StatusCode::CREATED);
     assert!(r.body["expires_at"].is_null());
 
-    // A service agent keeps its explicit grants: the policy sync leaves it alone.
+    // An agent identity keeps its explicit grants: the policy sync leaves it alone.
     assert_eq!(t.grants(agent).await, sorted(vec![t.dev_key, t.prod_key]));
 }
 

@@ -127,7 +127,7 @@ fn now() -> i64 {
 
 fn rand<const N: usize>() -> Result<[u8; N]> {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).map_err(|_| CryptoError::Rng)?;
+    getrandom::fill(&mut b).map_err(|_| CryptoError::Rng)?;
     Ok(b)
 }
 
@@ -541,6 +541,19 @@ impl Vault {
             .execute("DELETE FROM projects WHERE name=?1", [name])?;
         if n == 0 {
             return Err(Error::NotFound(format!("project '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// Removes an environment with its secrets and their versions.
+    pub fn remove_env(&mut self, project: &str, env: &str) -> Result<()> {
+        let pid = Self::project_id(&self.conn, project)?;
+        let n = self.conn.execute(
+            "DELETE FROM environments WHERE project_id=?1 AND name=?2",
+            params![&pid[..], env],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("environment '{project}/{env}'")));
         }
         Ok(())
     }

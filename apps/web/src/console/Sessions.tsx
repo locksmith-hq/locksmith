@@ -18,7 +18,7 @@ import { blockOf } from "./AgentBlock";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
-import { Head, Icon, SectionHead, agentLogoOf, ago, plural } from "./kit";
+import { Head, Icon, ScopeNote, SectionHead, agentLogoOf, ago, plural } from "./kit";
 import { useScope } from "./scope";
 
 /** What a session reported by the gateway is for, in words. */
@@ -29,6 +29,18 @@ export const KIND: Record<string, string> = {
   pg: "Postgres relay",
   mcp: "Agent MCP",
 };
+
+/** How an agent authenticated for a session, in words. */
+export const CREDENTIAL: Record<string, string> = {
+  secret: "Agent secret",
+  oauth: "OAuth",
+  workload: "Workload identity",
+  platform: "Agent platform",
+  public_key: "Public key",
+};
+
+/** The kinds of use a session made, in words. */
+const kindsOf = (s: Session): string[] => (s.kinds ?? (s.kind ? [s.kind] : [])).map((k) => KIND[k] ?? k);
 
 /** A token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). */
 const TOKEN_MS = 15 * 60_000;
@@ -50,7 +62,9 @@ interface Row {
   s: Session;
   agent: Agent | undefined;
   live: boolean;
-  type: "person" | "service";
+  /** Live, or held by a block: it can still be revoked. */
+  open: boolean;
+  type: "person" | "agent_identity";
   product: string;
   logo: string | null;
   /** What it uses: the secret and its project, or the kind of use. */
@@ -62,22 +76,23 @@ const TYPE_LABEL = AGENT_TYPE;
 /** The Agents page with this agent's panel open: block, unblock and everything else about it are there. */
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
-/** Whose agent it is, for the Person filter: the person's email, or "Service" for one nobody signed in as. */
+/** Whose agent it is, for the Person filter: the person's email, or "Agent identity" for one nobody signed in as. */
 export function personOf(a: Agent | undefined): string {
   const p = a?.profile;
   if (p?.person) return p.person.email ?? "Unknown user";
-  return p?.type === "person" || (!p && a?.icon === "s_claude") ? "Unknown user" : "Service";
+  return p?.type === "person" || (!p && a?.icon === "s_claude") ? "Unknown user" : "Agent identity";
 }
 
 function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
   const agent = agents.find((a) => a.name === s.agent);
   const p = agent?.profile;
-  const where = s.project ? (inProject ? s.env : `${s.project} / ${s.env}`) : (KIND[s.kind ?? ""] ?? s.kind ?? "");
+  const where = s.project ? (inProject ? s.env : `${s.project} / ${s.env}`) : kindsOf(s).join(", ");
   return {
     s,
     agent,
     live: s.state === "active",
-    type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "service"),
+    open: seed.isOpen(s),
+    type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "agent_identity"),
     product: p?.product ?? "",
     logo: p?.logo ?? agentLogoFor(p?.product, s.agent) ?? agentLogoOf(agent),
     uses: where,
@@ -87,10 +102,11 @@ function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
 function matches(r: Row, q: string, f: FilterValue): boolean {
   const pick = (k: string, v: string) => !f[k]?.length || f[k]!.includes(v);
   if (!pick("person", personOf(r.agent))) return false;
-  if (!pick("status", r.live ? "Live" : "Ended")) return false;
+  if (!pick("status", r.live ? "Live" : r.open ? "Blocked" : "Ended")) return false;
   if (!pick("type", TYPE_LABEL[r.type])) return false;
   if (!pick("client", r.product || "Unknown")) return false;
-  if (!pick("use", KIND[r.s.kind ?? ""] ?? "Sample")) return false;
+  const uses = kindsOf(r.s);
+  if (f.use?.length && !(uses.length ? uses : ["Sample"]).some((u) => f.use!.includes(u))) return false;
   if (!q) return true;
   const hay = [r.s.agent, r.s.id, r.product, r.uses, ...r.s.secrets, r.agent?.profile?.person?.email ?? ""]
     .join(" ")
@@ -123,8 +139,9 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
 
   const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents, !!project)), [db.sessions, db.agents, project]);
   const empty = rows.length === 0;
-  const live = rows.filter((r) => r.live).sort((a, b) => a.s.expires - b.s.expires);
-  const ended = rows.filter((r) => !r.live).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
+  const live = rows.filter((r) => r.open).sort((a, b) => a.s.expires - b.s.expires);
+  const held = live.filter((r) => !r.live).length;
+  const ended = rows.filter((r) => !r.open).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
   const shownLive = live.filter((r) => matches(r, q, filters));
   const shownEnded = ended.filter((r) => matches(r, q, filters));
   const shown = [...shownLive, ...shownEnded];
@@ -144,19 +161,21 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
       <SessionCard
         logo={r.logo}
         agentType={r.type}
-        name={<AgentName name={r.s.agent} agent={r.agent} />}
-        badge={[r.product, r.agent?.profile?.mcp?.version].filter(Boolean).join(" ")}
-        detail={r.uses}
-        tags={r.s.kind ? [r.s.kind] : r.s.secrets.slice(0, 3)}
+        // The list is narrow: the name alone on the first line, whose agent and where it works on the second. The
+        // client and its version are in the panel beside it.
+        name={<span title={agentTitle(r.s.agent, r.agent)}>{agentLabel(r.s.agent).name}</span>}
+        detail={[r.agent?.profile?.person?.email, r.uses].filter(Boolean).join(" · ")}
+        tags={r.s.kinds?.length ? r.s.kinds : r.s.kind ? [r.s.kind] : r.s.secrets.slice(0, 3)}
         state={r.live ? "live" : r.s.state === "revoked" ? "revoked" : "expired"}
         aside={
           r.live ? (
-            <span className="inline-flex items-center gap-1.5">
-              expires in
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground" title="Token expires in">
               <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
             </span>
+          ) : r.s.state === "blocked" ? (
+            "Blocked"
           ) : (
-            `${r.s.state} ${clock(r.s.endedAt ?? r.s.expires)}`
+            `${capital(r.s.state)} ${clock(r.s.endedAt ?? r.s.expires)}`
           )
         }
         selected={selected?.s.id === r.s.id}
@@ -169,7 +188,38 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
     <section>
       <Head
         title="Sessions"
-        sub="Every agent session on one screen: who it is, what it runs in and what it uses. A session is a 15-minute token. Revoking one stops that token; to keep an agent out, block it on its agent page."
+        tools={
+          empty ? null : (
+            <FilterBar
+              // The bar unmounts while the list is empty (another project in scope): it comes back showing the picks still applied.
+              defaultValue={filters}
+              onChange={setFilters}
+              filters={[
+                { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
+                { key: "status", label: "Status", options: ["Live", "Blocked", "Ended"] },
+                { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.agent_identity] },
+                { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
+                {
+                  key: "use",
+                  label: "Use",
+                  options: [...new Set(rows.flatMap((r) => (kindsOf(r.s).length ? kindsOf(r.s) : ["Sample"])))].sort(),
+                },
+              ]}
+            >
+              <InputGroup className="h-8 w-64">
+                <InputGroupAddon>
+                  <Search />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search sessions"
+                  placeholder="Agent, client, project or user"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </InputGroup>
+            </FilterBar>
+          )
+        }
       >
         {/* With no session there is nothing to revoke or filter: the empty state carries the one next step. */}
         {empty ? null : (
@@ -205,7 +255,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         open={asking === "revoke"}
         onClose={() => setAsking(null)}
         onConfirm={() => db.revoke(live.map((r) => r.s.id))}
-        title={`Revoke ${plural(live.length, "live session")}?`}
+        title={`Revoke ${plural(live.length, "session")}?`}
         confirmLabel="Revoke all"
       >
         Each agent loses its current token within 10 seconds. Agents keep their sign-in and grants, so one that calls
@@ -223,34 +273,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         you resume. Unlocking and exporting your own secrets is not affected.
       </ConfirmDialog>
 
-      {empty ? null : (
-        <FilterBar
-          className="mb-4"
-          // The bar unmounts while the list is empty (another project in scope): it comes back showing the picks still applied.
-          defaultValue={filters}
-          onChange={setFilters}
-          filters={[
-            { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
-            { key: "status", label: "Status", options: ["Live", "Ended"] },
-            { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.service] },
-            { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
-            { key: "use", label: "Use", options: options((r) => KIND[r.s.kind ?? ""] ?? "Sample") },
-          ]}
-        >
-          <InputGroup className="h-8 w-64">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              aria-label="Search sessions"
-              placeholder="Agent, client, project or user"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-          </InputGroup>
-        </FilterBar>
-      )}
-
+      <ScopeNote what="sessions" />
       {empty ? (
         <EmptyState
           kind="first-use"
@@ -273,12 +296,13 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             : "Connect a coding tool or chat app. It opens a session when it signs in or asks for a secret it has access to."}
         </EmptyState>
       ) : (
-        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(320px,400px)_minmax(0,1fr)]">
+        <div className="grid items-start gap-5 min-[960px]:grid-cols-[minmax(340px,460px)_minmax(0,1fr)]">
           <div className="min-w-0">
             <SectionHead inset>
               <h2>Sessions</h2>
               <span className="n">
-                {live.length} live{ended.length > 0 && ` · ${ended.length} ended`}
+                {live.length - held} live{held > 0 && ` · ${held} blocked`}
+                {ended.length > 0 && ` · ${ended.length} ended`}
               </span>
             </SectionHead>
             {shown.length === 0 ? (
@@ -302,7 +326,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
                             className="w-full justify-start text-muted-foreground"
                             onClick={() => setOpened((o) => new Set(o).add(first.s.agent))}
                           >
-                            {`${plural(more.length, "more live session")} of ${first.s.agent}`}
+                            {`${plural(more.length, "more session")} of ${first.s.agent}`}
                           </Button>
                         </li>
                       </Fragment>
@@ -332,7 +356,11 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   );
 }
 
+/** "revoked" -> "Revoked", for a session state shown as a value. */
+export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
 function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
+  const [asking, setAsking] = useState(false);
   const p = r.agent?.profile;
   const block = blockOf(r.agent);
   const s = r.s;
@@ -347,8 +375,8 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
         ? `${p.person.email}'s agent`
         : "A user's agent"
       : p?.credential === "workload_identity"
-        ? "Service, signs in with a workload identity"
-        : "Service, signs in with an access key",
+        ? "Agent identity, signs in with a workload identity"
+        : "Agent identity, signs in with an access key",
   );
   add(
     "Client",
@@ -361,7 +389,14 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
   add("Started", `${clock(s.started)}, ${ago(s.started)}`);
   add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
-  add(r.live ? "Token expires" : "Ended", r.live ? clock(s.expires) : `${s.state} ${clock(s.endedAt ?? s.expires)}`);
+  add(
+    r.live ? "Token expires" : r.open ? "Agent" : "Ended",
+    r.live
+      ? clock(s.expires)
+      : s.state === "blocked"
+        ? "Blocked for now"
+        : `${capital(s.state)} ${clock(s.endedAt ?? s.expires)}`,
+  );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
   add(
@@ -380,7 +415,8 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
 
   return (
     <Card variant="panel" className="min-w-0 p-5" aria-label={`Session of ${s.agent}`}>
-      <div className="mb-4 flex items-start gap-3">
+      {/* The actions sit on their own row under the name, so they never squeeze it: the name is what the panel is about. */}
+      <div className="mb-4 flex flex-wrap items-start gap-3">
         <AgentLogo logo={r.logo} type={r.type} size={40} />
         <div className="min-w-0 flex-1">
           <h2 className="m-0 flex min-w-0 items-center gap-2 text-lg font-semibold">
@@ -404,15 +440,15 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
               .join(" · ")}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          {r.live && (
+        <div className="flex basis-full flex-wrap gap-2 min-[480px]:pl-[52px]">
+          {r.open && (
             <Button
               variant="outline"
               size="sm"
               className="text-(--destructive-text)"
               type="button"
               title="Stops this session's token within 10 seconds. The agent keeps its sign-in."
-              onClick={onRevoke}
+              onClick={() => setAsking(true)}
             >
               Revoke session
             </Button>
@@ -430,6 +466,17 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
           </Button>
         </div>
       </div>
+      <ConfirmDialog
+        danger
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={onRevoke}
+        title="Revoke this session?"
+        confirmLabel="Revoke session"
+      >
+        The agent loses this token within 10 seconds. It keeps its sign-in and grants, so if it calls again it opens a
+        new session. To keep it out, block the agent.
+      </ConfirmDialog>
       <Facts items={items} />
       {!seed.live.on || p ? null : (
         <p className="m-0 mt-3 text-xs text-muted-foreground">

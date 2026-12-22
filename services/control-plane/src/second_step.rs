@@ -8,7 +8,12 @@
 //! a token refresh keeps and a new sign-in changes.
 //!
 //! The code is kept only as an Argon2id hash and is never logged, traced or returned. Both tables
-//! belong to the user's personal org.
+//! belong to the user's account (migration 0122).
+//!
+//! With a shared session store (cookie sign-in, [`crate::console_sessions::RedisSessions`]), codes
+//! and the sends that the resend wait and the hourly cap count live there instead of in
+//! `email_codes`: they last minutes, and losing one only means asking for a new code. A proven
+//! sign-in and a sign-in pass stay in Postgres either way.
 
 use sha2::{Digest as _, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -16,6 +21,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::auth::human::HumanIdentity;
+use crate::console_sessions::{CodeRules, RedisSessions};
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection};
 use crate::notify::email::{self, Content, Tone};
@@ -38,6 +44,9 @@ pub const MAX_PER_HOUR: i64 = 5;
 pub const PROVEN_LIFE: Duration = Duration::days(30);
 /// The same, for an issuer that sets no session marker: the key is then the user alone.
 pub const PROVEN_LIFE_UNMARKED: Duration = Duration::hours(12);
+/// How recent a code must be for a change that asks for one again (a step-up): restoring a project to an earlier
+/// moment, say. A code entered longer ago than this, or a sign-in never proven, is asked for again.
+pub const STEP_UP_WITHIN: Duration = Duration::minutes(10);
 /// How long a sign-in pass from an owner or admin lets a member into their workspace without a code (MF-7).
 pub const PASS_LIFE: Duration = Duration::hours(24);
 
@@ -130,14 +139,9 @@ pub struct CodeState {
     pub send_after: Option<OffsetDateTime>,
 }
 
-/// Whether `key` is proven, read in the user's personal org.
-pub async fn is_proven(
-    db: &Database,
-    personal_org: Uuid,
-    user_id: Uuid,
-    key: SignInKey,
-) -> Result<bool, ApiError> {
-    db.with_org(personal_org, move |c| {
+/// Whether `key` is proven, read in the user's own account.
+pub async fn is_proven(db: &Database, user_id: Uuid, key: SignInKey) -> Result<bool, ApiError> {
+    db.with_account(user_id, move |c| {
         Box::pin(async move {
             let proven: bool = sql::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM proven_sign_ins \
@@ -202,14 +206,48 @@ async fn state_in(c: &mut PgConnection, user_id: Uuid, key: SignInKey) -> sql::R
     })
 }
 
-/// Where the sign-in stands, read in the user's personal org.
-pub async fn state(
+/// The shared store's limits: the same as `email_codes`.
+const RULES: CodeRules = CodeRules {
+    life: std::time::Duration::from_secs(CODE_LIFE.whole_seconds().unsigned_abs()),
+    resend_after: std::time::Duration::from_secs(RESEND_AFTER.whole_seconds().unsigned_abs()),
+    max_per_hour: MAX_PER_HOUR,
+    max_tries: MAX_TRIES as i64,
+};
+
+fn unavailable(_: crate::console_sessions::Unavailable) -> ApiError {
+    ApiError::bare(crate::problem::Kind::Unavailable)
+}
+
+/// Where the sign-in stands in the shared store (its proof in Postgres).
+async fn state_shared(
     db: &Database,
-    personal_org: Uuid,
+    codes: &RedisSessions,
     user_id: Uuid,
     key: SignInKey,
 ) -> Result<CodeState, ApiError> {
-    db.with_org(personal_org, move |c| {
+    let proven = is_proven(db, user_id, key).await?;
+    let wait = codes
+        .code_state(user_id, key.bytes(), RULES, OffsetDateTime::now_utc())
+        .await
+        .map_err(unavailable)?;
+    Ok(CodeState {
+        proven,
+        code_expires_at: wait.code_expires_at,
+        send_after: wait.send_after,
+    })
+}
+
+/// Where the sign-in stands, read in the user's own account (and the shared store, given one).
+pub async fn state(
+    db: &Database,
+    codes: Option<&RedisSessions>,
+    user_id: Uuid,
+    key: SignInKey,
+) -> Result<CodeState, ApiError> {
+    if let Some(codes) = codes {
+        return state_shared(db, codes, user_id, key).await;
+    }
+    db.with_account(user_id, move |c| {
         Box::pin(async move { Ok(state_in(c, user_id, key).await?) })
     })
     .await
@@ -227,13 +265,22 @@ pub enum Sent {
 
 /// Store a new code for `key` and write its email, unless the sign-in is proven or the user was
 /// sent one too recently. Older live codes of the sign-in are spent, so only the newest works.
+/// With `again` (a step-up) a proven sign-in gets a code too: entering it proves the sign-in anew.
 pub async fn issue(
     db: &Database,
-    personal_org: Uuid,
+    codes: Option<&RedisSessions>,
     user_id: Uuid,
     to: String,
     key: SignInKey,
+    again: bool,
 ) -> Result<Sent, ApiError> {
+    if !again && codes.is_some() && is_proven(db, user_id, key).await? {
+        return Ok(Sent::Proven(CodeState {
+            proven: true,
+            code_expires_at: None,
+            send_after: None,
+        }));
+    }
     let code = new_code().ok_or_else(|| ApiError::bare(crate::problem::Kind::Internal))?;
     // Argon2id is CPU work: off the async threads.
     let hashed = {
@@ -246,8 +293,22 @@ pub async fn issue(
         .flatten()
         .ok_or_else(|| ApiError::bare(crate::problem::Kind::Internal))?
     };
+    if let Some(codes) = codes {
+        // The store checks the wait and stores the code in one script: two clicks cannot both pass.
+        let id = Uuid::now_v7();
+        let stored = codes
+            .issue_code(user_id, key.bytes(), id, &hashed, RULES)
+            .await
+            .map_err(unavailable)?;
+        let state = state_shared(db, codes, user_id, key).await?;
+        return Ok(if stored {
+            Sent::Mail(Box::new(mail(&to, &code, id)), state)
+        } else {
+            Sent::TooSoon(state)
+        });
+    }
     let outcome = db
-        .with_org(personal_org, move |c| {
+        .with_account(user_id, move |c| {
             Box::pin(async move {
                 // One user's sends in turn, so two clicks cannot both pass the wait.
                 sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -255,7 +316,7 @@ pub async fn issue(
                     .execute(&mut *c)
                     .await?;
                 let before = state_in(c, user_id, key).await?;
-                if before.proven {
+                if before.proven && !again {
                     return Ok::<_, ApiError>(None);
                 }
                 if before.send_after.is_some() {
@@ -270,10 +331,9 @@ pub async fn issue(
                 .execute(&mut *c)
                 .await?;
                 let id: Uuid = sql::query_scalar(
-                    "INSERT INTO email_codes (org_id, user_id, sign_in, code_hash, expires_at) \
-                     VALUES ($1, $2, $3, $4, now() + $5) RETURNING id",
+                    "INSERT INTO email_codes (user_id, sign_in, code_hash, expires_at) \
+                     VALUES ($1, $2, $3, now() + $4) RETURNING id",
                 )
-                .bind(personal_org)
                 .bind(user_id)
                 .bind(key.bytes())
                 .bind(&hashed)
@@ -311,13 +371,16 @@ pub enum Checked {
 /// Check `code` against the sign-in's live code, counting a wrong try.
 pub async fn check(
     db: &Database,
-    personal_org: Uuid,
+    codes: Option<&RedisSessions>,
     user_id: Uuid,
     key: SignInKey,
     code: Zeroizing<String>,
 ) -> Result<Checked, ApiError> {
+    if let Some(codes) = codes {
+        return check_shared(db, codes, user_id, key, code).await;
+    }
     let live: Option<(Uuid, String, i16)> = db
-        .with_org(personal_org, move |c| {
+        .with_account(user_id, move |c| {
             Box::pin(async move {
                 let row = sql::query_as(
                     "SELECT id, code_hash, tries FROM email_codes \
@@ -343,7 +406,7 @@ pub async fn check(
     .await
     .unwrap_or(false);
     let life = key.proven_life();
-    db.with_org(personal_org, move |c| {
+    db.with_account(user_id, move |c| {
         Box::pin(async move {
             if right {
                 // Spent only if nobody spent it in between: one code proves once.
@@ -359,18 +422,7 @@ pub async fn check(
                 if spent == 0 {
                     return Ok(Checked::NoLiveCode);
                 }
-                sql::query(
-                    "INSERT INTO proven_sign_ins (org_id, user_id, sign_in, expires_at) \
-                     VALUES ($1, $2, $3, now() + $4) \
-                     ON CONFLICT (user_id, sign_in) \
-                     DO UPDATE SET proven_at = now(), expires_at = EXCLUDED.expires_at",
-                )
-                .bind(personal_org)
-                .bind(user_id)
-                .bind(key.bytes())
-                .bind(life)
-                .execute(&mut *c)
-                .await?;
+                prove_in(c, user_id, key, life).await?;
                 return Ok(Checked::Proven);
             }
             let tries: Option<i16> = sql::query_scalar(
@@ -392,14 +444,125 @@ pub async fn check(
     .await
 }
 
-/// End a proven sign-in (sign-out). Nothing happens when it was not proven.
-pub async fn end(
-    db: &Database,
-    personal_org: Uuid,
+async fn prove_in(
+    c: &mut PgConnection,
     user_id: Uuid,
     key: SignInKey,
+    life: Duration,
+) -> sql::Result<()> {
+    sql::query(
+        "INSERT INTO proven_sign_ins (user_id, sign_in, expires_at) \
+         VALUES ($1, $2, now() + $3) \
+         ON CONFLICT (user_id, sign_in) \
+         DO UPDATE SET proven_at = now(), expires_at = EXCLUDED.expires_at",
+    )
+    .bind(user_id)
+    .bind(key.bytes())
+    .bind(life)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// [`check`] against the shared store: the try is taken before the code is checked, so parallel
+/// guesses share the limit; a right code is spent once, and the proof goes to Postgres.
+async fn check_shared(
+    db: &Database,
+    codes: &RedisSessions,
+    user_id: Uuid,
+    key: SignInKey,
+    code: Zeroizing<String>,
+) -> Result<Checked, ApiError> {
+    let Some(t) = codes
+        .take_code_try(user_id, key.bytes(), RULES)
+        .await
+        .map_err(unavailable)?
+    else {
+        return Ok(Checked::NoLiveCode);
+    };
+    let phc = t.phc.clone();
+    let right = tokio::task::spawn_blocking(move || {
+        ls_crypto::verifier::verify_bearer_secret(code.as_bytes(), &phc)
+    })
+    .await
+    .unwrap_or(false);
+    if !right {
+        let used = i16::try_from(t.used).unwrap_or(MAX_TRIES);
+        return Ok(if used < MAX_TRIES {
+            Checked::Wrong {
+                tries_left: MAX_TRIES - used,
+            }
+        } else {
+            Checked::UsedUp
+        });
+    }
+    // Proven first, then the code spent: the two stores share no transaction, and a failure in
+    // between must not leave a right code spent and the sign-in unproven. Proving is an upsert, so
+    // two right entries at once prove the same sign-in.
+    let life = key.proven_life();
+    db.with_account(user_id, move |c| {
+        Box::pin(async move { Ok::<_, ApiError>(prove_in(c, user_id, key, life).await?) })
+    })
+    .await?;
+    // Spent by another entry meanwhile: the code has stopped working either way.
+    codes
+        .spend_code(user_id, key.bytes(), &t)
+        .await
+        .map_err(unavailable)?;
+    Ok(Checked::Proven)
+}
+
+/// Whether `key` entered a right code within `within` (and is still proven), read in the user's own account.
+pub async fn proven_within(
+    db: &Database,
+    user_id: Uuid,
+    key: SignInKey,
+    within: Duration,
+) -> Result<bool, ApiError> {
+    db.with_account(user_id, move |c| {
+        Box::pin(async move {
+            let fresh: bool = sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM proven_sign_ins \
+                 WHERE user_id = $1 AND sign_in = $2 AND expires_at > now() AND proven_at > now() - $3)",
+            )
+            .bind(user_id)
+            .bind(key.bytes())
+            .bind(within)
+            .fetch_one(c)
+            .await?;
+            Ok(fresh)
+        })
+    })
+    .await
+}
+
+/// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`
+/// step-up-required, which the console answers by sending a code (`POST /v1/me/sign-in-code/step-up`), asking for
+/// it and trying again. A Locksmith that cannot send email cannot ask, so it does not (as a workspace cannot require
+/// a code there either). An account with no email address is refused (`403`): no code can reach it.
+pub async fn require_step_up(
+    state: &crate::app::AppState,
+    s: &crate::auth::HumanSession,
 ) -> Result<(), ApiError> {
-    db.with_org(personal_org, move |c| {
+    if state.mailer().is_none() {
+        return Ok(());
+    }
+    if s.email.is_none() {
+        // No address to send the code to: say so, instead of asking for a code that cannot come.
+        return Err(ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "This change needs a code sent to your email address, and this account has none. Sign in with an account that has an email address.",
+        ));
+    }
+    if proven_within(state.db(), s.user_id, s.sign_in, STEP_UP_WITHIN).await? {
+        return Ok(());
+    }
+    Err(ApiError::step_up_required())
+}
+
+/// End a proven sign-in (sign-out). Nothing happens when it was not proven.
+pub async fn end(db: &Database, user_id: Uuid, key: SignInKey) -> Result<(), ApiError> {
+    db.with_account(user_id, move |c| {
         Box::pin(async move {
             sql::query(
                 "UPDATE proven_sign_ins SET expires_at = now() \

@@ -24,6 +24,18 @@ headers = { Authorization = "Bearer {{auth.api_key}}" }
 [scope]
 fields = [{ name = "service_id", label = "Service ID", pattern = "srv-[a-z0-9]+", example = "srv-d0abc123xyz" }]
 
+# One workspace the key can see.
+[ops.check]
+request = { path = "/owners", query = { limit = "1" } }
+
+# The services the key may see, for the Service picker (https://api-docs.render.com/reference/list-services).
+[[ops.options]]
+field = "service_id"
+request = { path = "/services", query = { limit = "100" } }
+items = "$[*].service"
+value = "$.id"
+label = "$.name"
+
 [ops.list]
 request = { path = "/services/{{scope.service_id}}/env-vars", query = { limit = "100" } }
 items = "$[*]"

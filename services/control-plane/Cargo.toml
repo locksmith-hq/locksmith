@@ -31,9 +31,12 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-log = "0.2.0"
 secrecy = "0.10"
 url = "2"
+psl = "2"
 # IANA timezone names for the agent profile; the database is compiled in (no zoneinfo on Lambda).
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+# The diagnostics export streams its body chunk by chunk.
+futures-util = { version = "0.3.34", default-features = false }
 uuid = { workspace = true, features = ["v4", "v5", "v7", "serde"] }
 http = "1"
 serde = { workspace = true }
@@ -63,8 +66,13 @@ subtle = "2.6.1"
 # build). Enrollment secrets are hashed with Argon2id through ls-crypto.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "pkcs8", "zeroize"] }
-sha2 = "0.10"
+sha2 = "0.11"
 ls-crypto = { path = "../../crates/ls-crypto" }
+# Console sessions shared by every API instance (design console-sessions-bff-redis): the Redis
+# connection shared with the gateway, an HMAC of each id as its key, async backends.
+ls-redis = { path = "../../crates/ls-redis" }
+hmac = "0.13"
+async-trait = "0.1.92"
 ls-pki = { path = "../../crates/ls-pki" }
 der = "0.8"
 spki = { version = "0.8", features = ["std"] }
@@ -75,6 +83,7 @@ ls-flags = { path = "../../crates/ls-flags" }
 ls-agent-token = { path = "../../crates/ls-agent-token" }
 # Telemetry, readiness and bearer helpers, shared with the gateway (architecture change list, item 9).
 ls-service = { path = "../../crates/ls-service" }
+ls-flows = { path = "../../crates/ls-flows" }
 ls-oidc-verify = { path = "../../crates/ls-oidc-verify" }
 # S5: the audit ledger (hash chain) and its Postgres store, appended inside tenant transactions.
 ls-audit = { path = "../../crates/ls-audit", features = ["postgres"] }

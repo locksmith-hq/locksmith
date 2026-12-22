@@ -62,7 +62,7 @@ jobs:
             command -v "${t%%:*}" >/dev/null 2>&1 || need="$need ${t#*:}"
           done
           # shellcheck disable=SC2086 # one word per package
-          sudo apt-get update -q && sudo apt-get install -y -q $need
+          bash scripts/apt-install.sh $need
           # The packaged cluster is not used (A3 runs its own throwaway server).
           sudo systemctl stop postgresql 2>/dev/null || true
       # F1 (the TypeScript agent adapters) runs on Node; F2 (the Python adapters) runs on uv.

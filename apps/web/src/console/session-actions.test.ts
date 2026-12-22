@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { AuditEvent } from "@locksmith/control-plane-client";
-import { actionFilterOf, extraOf, foldAttempts, resultOf, titleOf, toAction, toneOf } from "./session-actions";
+import {
+  actionFilterOf,
+  extraOf,
+  filterSample,
+  foldAttempts,
+  resultOf,
+  sampleActions,
+  titleOf,
+  toAction,
+  toneOf,
+} from "./session-actions";
 
 type Ev = Omit<Partial<AuditEvent>, "attrs"> &
   Pick<AuditEvent, "kind" | "outcome"> & { attrs?: Record<string, unknown> };
@@ -96,6 +106,46 @@ describe("session actions", () => {
     expect(resultOf(failed)).toBe("Failed: the server could not be reached");
   });
 
+  it("reads a relayed question and its answer", () => {
+    const asked = toAction(
+      event({
+        kind: "mcp.input_required",
+        outcome: "ok",
+        attrs: { upstream: { text: "docs" }, tool: { text: "pick" }, round: { int: 1 } },
+      }),
+    );
+    expect(titleOf(asked)).toBe("docs MCP tool pick asked the user");
+    expect(resultOf(asked)).toBe("Question passed to the user");
+    const declined = toAction(
+      event({
+        kind: "mcp.input_answered",
+        outcome: "ok",
+        attrs: { tool: { text: "pick" }, action: { code: "decline" } },
+      }),
+    );
+    expect(resultOf(declined)).toBe("Declined");
+    const secret = toAction(
+      event({ kind: "mcp.input_required", outcome: "denied", attrs: { reason: { code: "input_asks_for_secret" } } }),
+    );
+    expect(resultOf(secret)).toBe("Refused: the server's form asked for a credential");
+  });
+
+  it("reads a skill file refused for holding the credential", () => {
+    const read = toAction(
+      event({
+        kind: "mcp.skill_file_read",
+        outcome: "denied",
+        attrs: {
+          upstream: { text: "docs" },
+          tool: { text: "skill.deploy" },
+          reason: { code: "skill_contains_secret" },
+        },
+      }),
+    );
+    expect(titleOf(read)).toBe("docs MCP skill deploy file");
+    expect(resultOf(read)).toBe("Refused: the skill's file holds the server's stored credential");
+  });
+
   it("turns the picked types and results into a server filter", () => {
     expect(actionFilterOf([], [])).toEqual({});
     expect(actionFilterOf(["Git", "MCP tools"], ["Refused or failed"])).toEqual({
@@ -103,4 +153,24 @@ describe("session actions", () => {
       result: ["failed"],
     });
   });
+});
+
+test("sample actions follow the session: its secrets' hosts, newest first, and filter like the server", () => {
+  const s = {
+    id: "tok_1",
+    secrets: ["STRIPE_SECRET_KEY"],
+    started: 1000,
+    lastSeen: 1600,
+    expires: 2000,
+    calls: 4,
+    kind: "http",
+  };
+  const actions = sampleActions(s, (n) => `secret:${n}`);
+  expect(actions).toHaveLength(4);
+  expect(actions[0]!.at).toBe(1600);
+  expect(actions.every((a, i) => i === 0 || a.at < actions[i - 1]!.at)).toBe(true);
+  expect(actions.every((a) => a.host === "api.stripe.com" && a.secret === "secret:STRIPE_SECRET_KEY")).toBe(true);
+  expect(filterSample(actions, { kind: ["relay.*"] })).toHaveLength(4);
+  expect(filterSample(actions, { kind: ["git.*"] })).toHaveLength(0);
+  expect(filterSample(actions, { result: ["failed"] })).toHaveLength(0);
 });

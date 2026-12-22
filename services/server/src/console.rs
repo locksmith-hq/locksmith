@@ -36,6 +36,8 @@ pub const ENV_CONSOLE_OIDC_CLIENT_ID: &str = "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID";
 pub const ENV_CONSOLE_OIDC_RESOURCE: &str = "LOCKSMITH_CONSOLE_OIDC_RESOURCE";
 /// Optional: `1` or `0` to show or hide the issuer's sign-up link.
 pub const ENV_CONSOLE_OIDC_SIGNUP: &str = "LOCKSMITH_CONSOLE_OIDC_SIGNUP";
+/// `0` turns off the Bindings page's domain icons, which come from Google's favicon service.
+pub const ENV_CONSOLE_FAVICONS: &str = "LOCKSMITH_CONSOLE_FAVICONS";
 /// The API's issuer, the fallback for [`ENV_CONSOLE_OIDC_ISSUER`].
 const ENV_API_OIDC_ISSUER: &str = "LOCKSMITH_OIDC_ISSUER";
 /// The ways to sign in the console offers, comma-separated from `github`, `google` and `email`. Unset: only email on
@@ -80,6 +82,10 @@ pub struct PublicSettings {
     /// `None`: the Hub MCP is not set up on this install.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub_mcp_url: Option<String>,
+    /// `"0"` when [`ENV_CONSOLE_FAVICONS`] turns the domain icons off: no binding host goes to Google, and the CSP
+    /// does not allow its hosts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub favicons: Option<String>,
 }
 
 impl PublicSettings {
@@ -118,6 +124,7 @@ impl PublicSettings {
             oidc_providers,
             gateway_url: get(ENV_GATEWAY_URL),
             hub_mcp_url: get(ls_control_plane::config::ENV_MCP_RESOURCE_URL),
+            favicons: get(ENV_CONSOLE_FAVICONS).filter(|v| v == "0"),
         }
     }
 }
@@ -137,6 +144,8 @@ pub struct Console {
     config: bytes::Bytes,
     /// The Content-Security-Policy every console answer carries.
     csp: HeaderValue,
+    /// `Strict-Transport-Security` on every console answer, when the console's address is https.
+    hsts: Option<HeaderValue>,
 }
 
 /// Why the console directory could not be loaded. Names only.
@@ -186,7 +195,15 @@ impl Console {
             files: Arc::new(files),
             config: config.into(),
             csp,
+            hsts: None,
         })
+    }
+
+    /// Send `Strict-Transport-Security` with every console answer
+    /// ([`ls_control_plane::config::hsts_from`]).
+    pub fn with_hsts(mut self, hsts: Option<HeaderValue>) -> Self {
+        self.hsts = hsts;
+        self
     }
 
     fn file_for(&self, path: &str) -> Option<&File> {
@@ -251,10 +268,16 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// Google's favicon service and the hosts it redirects to, for the Bindings page's domain icons.
+const FAVICONS: &str = "https://www.google.com https://t0.gstatic.com https://t1.gstatic.com \
+                        https://t2.gstatic.com https://t3.gstatic.com";
+
 /// The console's Content-Security-Policy. Scripts come only from this origin, plus the inline scripts of
 /// `index.html` by their hash (the theme script that runs before the bundle) and WebAssembly (the browser seal).
 /// The page talks only to this origin, the sign-in issuer and the gateway (opened share links). Styles allow inline
-/// because components set `style` attributes; pictures are `data:` URLs.
+/// because components set `style` attributes; pictures are `data:` URLs, plus the favicons of the domains on the
+/// Bindings page from Google's favicon service (`www.google.com`, which redirects to `t0`-`t3.gstatic.com`) unless
+/// [`ENV_CONSOLE_FAVICONS`] turns them off.
 fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
     use sha2::Digest as _;
     let mut script = vec!["'self'".to_owned(), "'wasm-unsafe-eval'".to_owned()];
@@ -274,10 +297,15 @@ fn content_security_policy(index: &[u8], settings: &PublicSettings) -> String {
         connect.push(gateway);
     }
     format!(
-        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{}; \
          font-src 'self' data:; connect-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; \
          form-action {}; frame-ancestors 'none'",
         script.join(" "),
+        if settings.favicons.is_some() {
+            String::new()
+        } else {
+            format!(" {FAVICONS}")
+        },
         connect.join(" "),
         form.join(" ")
     )
@@ -327,18 +355,24 @@ pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> 
         return next.run(req).await;
     }
     let path = req.uri().path();
-    if path == "/config.json" {
-        return respond(console.config.clone(), "application/json", false);
-    }
-    match console.file_for(path) {
-        Some(f) => {
-            let mut res = respond(f.body.clone(), f.content_type, f.immutable);
-            res.headers_mut()
-                .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
-            res
+    let mut res = if path == "/config.json" {
+        respond(console.config.clone(), "application/json", false)
+    } else {
+        match console.file_for(path) {
+            Some(f) => {
+                let mut res = respond(f.body.clone(), f.content_type, f.immutable);
+                res.headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
+                res
+            }
+            None => return next.run(req).await,
         }
-        None => next.run(req).await,
+    };
+    if let Some(v) = &console.hsts {
+        res.headers_mut()
+            .insert(header::STRICT_TRANSPORT_SECURITY, v.clone());
     }
+    res
 }
 
 fn respond(body: bytes::Bytes, content_type: &'static str, immutable: bool) -> Response {
@@ -524,6 +558,33 @@ mod tests {
         let (s, body, _) = call(&app, Method::GET, "/config.json").await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(body, r#"{"apiUrl":"/","oidcClientId":"console"}"#);
+        let res = app
+            .clone()
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            !res.headers()
+                .contains_key(header::STRICT_TRANSPORT_SECURITY)
+        );
+        let hsts = ls_control_plane::config::hsts_from(|k| {
+            (k == ls_control_plane::config::ENV_CONSOLE_URL)
+                .then(|| "https://ls.example.com".to_owned())
+        })
+        .unwrap();
+        let secure = self::app(
+            Console::load(dir.path(), &settings)
+                .unwrap()
+                .with_hsts(hsts),
+        );
+        let res = secure
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            res.headers()[header::STRICT_TRANSPORT_SECURITY],
+            "max-age=31536000"
+        );
 
         assert_eq!(call(&app, Method::GET, "/v1/orgs").await.1, "api");
         assert_eq!(call(&app, Method::GET, "/missing.js").await.1, "api 404");
@@ -588,6 +649,11 @@ mod tests {
                 "connect-src 'self' https://login.example.com:8180 https://gw.example.com;"
             )
         );
+        assert!(
+            csp.contains(
+                "img-src 'self' data: blob: https://www.google.com https://t0.gstatic.com"
+            )
+        );
         assert!(csp.contains("frame-ancestors 'none'"));
         assert!(!csp.contains("'unsafe-eval'"));
         // A setting can not add a directive.
@@ -596,6 +662,15 @@ mod tests {
             ..PublicSettings::default()
         };
         assert!(!content_security_policy(b"", &bad).contains('*'));
+        // With the domain icons off, no Google host may serve an image.
+        let off = PublicSettings::from_lookup(
+            |k| (k == ENV_CONSOLE_FAVICONS).then(|| "0".to_owned()),
+            None,
+        );
+        assert_eq!(off.favicons.as_deref(), Some("0"));
+        let csp = content_security_policy(b"", &off);
+        assert!(csp.contains("img-src 'self' data: blob:;"));
+        assert!(!csp.contains("google"));
     }
 
     #[tokio::test]

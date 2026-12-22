@@ -26,15 +26,16 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ls_audit::{Actor, Attrs, Code, Event, Host, Target, Text, attr, kind, outcome};
 use serde::{Deserialize, Serialize};
+use sqlx_core::sql_str::AssertSqlSafe;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_sessions::{SessionUse, tag_event};
-use super::agents::{GrantMode, GrantScope, grant_cols, optional_utc, scope_from_row};
+use super::agents::{GrantMode, GrantScope};
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, InternalWriteErrors};
-use super::{all, exists_or_404, one};
+use super::{exists_or_404, one};
 use crate::agent_profile;
 use crate::app::AppState;
 use crate::auth::ServiceOrgBinding;
@@ -133,16 +134,36 @@ pub async fn material(
             Box::pin(async move {
                 // RLS limits the read to the bound org; the explicit org_id is belt and braces.
                 // A sealed version's key_id is `seal:<seal key id>`; its seal key must be the secret's environment's.
-                let row = sql::query(
-                    "SELECT v.ciphertext, v.wrapped_dek, v.key_id, \
+                // A connection's typed-in token (`integration_credentials`) is read the same way, as version 1 of its
+                // id, sealed to its environment's key. An id is a secret's or a token's, never both (the token's
+                // store refuses a secret's id), and a secret comes first. A token is served only to a connection
+                // that names it, or to the check that runs just before one is saved: an unused one is never opened.
+                let row = sql::query(AssertSqlSafe(format!(
+                    "SELECT * FROM ( \
+                       SELECT 0 AS pick, v.ciphertext, v.wrapped_dek, v.key_id, \
                             k.environment_id AS seal_environment_id, k.wrap_key_id AS seal_wrap_key_id, \
                             k.wrapped_private_key AS seal_wrapped_private_key \
-                     FROM secret_versions v \
-                     JOIN secrets s ON s.org_id = v.org_id AND s.id = v.secret_id \
-                     LEFT JOIN environment_seal_keys k ON k.org_id = v.org_id \
-                          AND k.environment_id = s.environment_id AND 'seal:' || k.id::text = v.key_id \
-                     WHERE v.org_id = $1 AND v.secret_id = $2 AND v.version = $3",
-                )
+                       FROM secret_versions v \
+                       JOIN secrets s ON s.org_id = v.org_id AND s.id = v.secret_id \
+                       LEFT JOIN environment_seal_keys k ON k.org_id = v.org_id \
+                            AND k.environment_id = s.environment_id AND 'seal:' || k.id::text = v.key_id \
+                       WHERE v.org_id = $1 AND v.secret_id = $2 AND v.version = $3 \
+                       UNION ALL \
+                       SELECT 1, t.ciphertext, t.wrapped_dek, t.key_id, \
+                            k.environment_id, k.wrap_key_id, k.wrapped_private_key \
+                       FROM integration_credentials t \
+                       LEFT JOIN environment_seal_keys k ON k.org_id = t.org_id \
+                            AND k.environment_id = t.environment_id AND 'seal:' || k.id::text = t.key_id \
+                       WHERE t.org_id = $1 AND t.id = $2 AND $3 = 1 \
+                         AND (EXISTS (SELECT 1 FROM integration_connections n \
+                                      WHERE n.org_id = t.org_id AND {conn_names}) \
+                              OR EXISTS (SELECT 1 FROM integration_checks k \
+                                      WHERE k.org_id = t.org_id AND k.created_at > now() - interval '2 minutes' \
+                                        AND {check_names})) \
+                     ) m ORDER BY pick LIMIT 1",
+                    conn_names = super::integrations::names_token("n.credentials"),
+                    check_names = super::integrations::names_token("k.credentials"),
+                )))
                 .bind(org_id)
                 .bind(secret_id)
                 .bind(stored)
@@ -202,6 +223,16 @@ pub struct ActiveGrant {
     /// The secret's newest version, so an agent can relay without naming one; `null` when the
     /// secret has no version yet.
     pub current_version: Option<i32>,
+    /// Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
+    /// grant's, each present only when set. The gateway checks each and the strictest decides.
+    #[schema(value_type = Vec<ls_agent_token::limits::Limits>)]
+    pub limits: Vec<ls_agent_token::limits::Limits>,
+    /// How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
+    /// agent, whichever key the agent reaches, and the grant's by grant.
+    pub agent_docs: usize,
+    /// The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
+    /// environment or project also hold for a key in it that the agent has a grant of its own on.
+    pub limit_grants: Vec<Uuid>,
 }
 
 /// An agent's unexpired grants at the time of the request.
@@ -244,56 +275,70 @@ pub async fn agent_grants(
                     sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
                 )
                 .await?;
-                // A person's agent gets what its person may use now (GP-2): role changes, new
-                // secrets and policy changes reach the gateway within its grant cache.
-                crate::policy::sync_agent(c, source, org_id, agent_id).await?;
-                // Grants on one key, then grants on a whole environment or project expanded to one per secret
-                // there now (restricted ones only when the giver managed the project; disabled ones never),
-                // except a key the agent holds on its own. Each secret appears once.
-                let rows = sql::query(concat!(
-                    "SELECT * FROM ((SELECT ",
-                    grant_cols!(),
-                    " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-                     WHERE g.agent_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())) \
-                     UNION ALL \
-                     (SELECT DISTINCT ON (s.id) g.id, g.agent_id, s.id AS secret_id, s.name AS secret_name, \
-                       'relay' AS mode, NULL::text AS scope, g.expires_at, g.created_at \
-                     FROM agent_scope_grants g \
-                     JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
-                       AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
-                     JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-                     WHERE g.agent_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now()) \
-                       AND s.disabled_at IS NULL \
-                       AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
-                       AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id \
-                         AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now())) \
-                     ORDER BY s.id, g.expires_at DESC NULLS FIRST)) x \
-                     CROSS JOIN LATERAL (SELECT max(v.version) AS current_version FROM secret_versions v \
-                       WHERE v.secret_id = x.secret_id) cv \
-                     CROSS JOIN LATERAL (SELECT p.public_id AS secret_public_id, pr.name AS project_name, \
-                       en.name AS environment_name FROM secrets p \
-                       JOIN projects pr ON pr.org_id = p.org_id AND pr.id = p.project_id \
-                       JOIN environments en ON en.org_id = p.org_id AND en.id = p.environment_id \
-                       WHERE p.id = x.secret_id) sp \
-                     ORDER BY x.id, x.secret_id"
-                ))
-                .bind(agent_id)
-                .fetch_all(c)
+                // A person's agent gets what its person may use now (GP-2, DM-3): role changes, new secrets and
+                // policy changes reach the gateway within its grant cache.
+                let reached = super::agent_reach::reached(c, source, org_id, agent_id).await?;
+                let agent_limits: Option<String> =
+                    sql::query_scalar("SELECT limits::text FROM agents WHERE id = $1")
+                        .bind(agent_id)
+                        .fetch_one(&mut *c)
+                        .await?;
+                let agent_limits: Option<ls_agent_token::limits::Limits> = agent_limits
+                    .map(|t| serde_json::from_str(&t))
+                    .transpose()
+                    .map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
+                let secrets: Vec<Uuid> = reached.iter().map(|g| g.secret_id).collect();
+                let rows = sql::query(
+                    "SELECT s.id, s.public_id, s.name, pr.name AS project_name, en.name AS environment_name, \
+                       (SELECT max(v.version) FROM secret_versions v WHERE v.secret_id = s.id) AS current_version \
+                     FROM secrets s \
+                     JOIN projects pr ON pr.org_id = s.org_id AND pr.id = s.project_id \
+                     JOIN environments en ON en.org_id = s.org_id AND en.id = s.environment_id \
+                     WHERE s.id = ANY($1)",
+                )
+                .bind(&secrets)
+                .fetch_all(&mut *c)
                 .await?;
-                all(&rows, |r| {
-                    Ok(ActiveGrant {
-                        grant_id: r.try_get("id")?,
-                        secret_id: r.try_get("secret_id")?,
-                        secret_public_id: r.try_get("secret_public_id")?,
-                        secret_name: r.try_get("secret_name")?,
-                        project_name: r.try_get("project_name")?,
-                        environment_name: r.try_get("environment_name")?,
-                        mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
-                        scope: scope_from_row(r)?,
-                        expires_at: optional_utc(r, "expires_at")?,
-                        current_version: r.try_get("current_version")?,
-                    })
-                })
+                let mut facts = std::collections::BTreeMap::new();
+                for r in &rows {
+                    let id: Uuid = r.try_get("id")?;
+                    facts.insert(
+                        id,
+                        (
+                            r.try_get::<String, _>("public_id")?,
+                            r.try_get::<String, _>("name")?,
+                            r.try_get::<String, _>("project_name")?,
+                            r.try_get::<String, _>("environment_name")?,
+                            r.try_get::<Option<i32>, _>("current_version")?,
+                        ),
+                    );
+                }
+                Ok::<_, ApiError>(
+                    reached
+                        .into_iter()
+                        .filter_map(|g| {
+                            let (public_id, name, project, environment, version) =
+                                facts.get(&g.secret_id)?.clone();
+                            let (limit_grants, limits): (Vec<Uuid>, Vec<_>) =
+                                g.limits.into_iter().unzip();
+                            Some(ActiveGrant {
+                                grant_id: g.grant_id,
+                                secret_id: g.secret_id,
+                                secret_public_id: public_id,
+                                secret_name: name,
+                                project_name: project,
+                                environment_name: environment,
+                                mode: g.mode,
+                                scope: g.scope,
+                                expires_at: g.expires_at,
+                                current_version: version,
+                                limits: agent_limits.iter().cloned().chain(limits).collect(),
+                                agent_docs: usize::from(agent_limits.is_some()),
+                                limit_grants,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )
             })
         })
         .await?;
@@ -384,6 +429,7 @@ pub enum RelayOutcome {
     DeniedAddress,
     MaterialError,
     DecryptFailed,
+    CredentialUnavailable,
     InjectFailed,
     UpstreamUnreachable,
     UpstreamTimeout,
@@ -402,6 +448,7 @@ impl RelayOutcome {
             Self::DeniedAddress => Code::new("denied_address"),
             Self::MaterialError => Code::new("material_error"),
             Self::DecryptFailed => Code::new("decrypt_failed"),
+            Self::CredentialUnavailable => Code::new("credential_unavailable"),
             Self::InjectFailed => Code::new("inject_failed"),
             Self::UpstreamUnreachable => Code::new("upstream_unreachable"),
             Self::UpstreamTimeout => Code::new("upstream_timeout"),
@@ -1167,6 +1214,18 @@ pub enum McpUpstreamPhase {
     Call,
     /// `mcp.upstream_outcome`: how a forwarded call ended (`ok` or `error`); needs `attempt_id`.
     Outcome,
+    /// `mcp.input_required`: the upstream asked the agent's user a question, relayed (`ok`) or refused (`denied`
+    /// with an `input_*` reason); needs `input`.
+    InputRequired,
+    /// `mcp.input_answered`: the agent's client came back with answers, taken (`ok`, with `input.action`) or
+    /// refused (`denied` with an `input_*` reason); needs `input`.
+    InputAnswered,
+    /// `mcp.skill_load`: an agent loaded a skill (`tool` is `skill.<name>`): `ok`, or `denied` (hide, deny,
+    /// unknown_tool).
+    SkillLoad,
+    /// `mcp.skill_file_read`: an agent read a skill's file: `ok`, `denied` (a refusal or a `skill_*` reason), or
+    /// `error` with a failure reason.
+    SkillFileRead,
 }
 
 /// The decision the gateway's tool policy took for an upstream call.
@@ -1212,6 +1271,8 @@ pub enum McpUpstreamReason {
     UpstreamUnreachable,
     SecretUnavailable,
     SecretUnusable,
+    /// The credential's value is too short for the gateway to find in an answer.
+    SecretTooShort,
     UpstreamError,
     UpstreamUnsupported,
     /// The upstream refused the credential (HTTP 401 or 403).
@@ -1223,6 +1284,30 @@ pub enum McpUpstreamReason {
     UpstreamUnavailable,
     RedactionFailed,
     Internal,
+    /// A question the gateway does not relay (not an elicitation, or malformed).
+    InputRequestUnsupported,
+    /// A question in a mode the client did not declare, or links the server's settings do not allow.
+    InputModeNotAllowed,
+    /// A form that asks for a credential or card data.
+    InputAsksForSecret,
+    /// A link that is not https, holds credentials, or leads to a host the settings do not allow.
+    InputLinkRefused,
+    /// Over the limits on questions, rounds, fields or size.
+    InputTooLarge,
+    /// The sealed state the client sent back is missing, expired, forged or for another call.
+    InputStateInvalid,
+    /// Answers that do not fit the questions asked.
+    InputAnswerInvalid,
+    /// An answer that holds the server's stored credential.
+    InputAnswerHoldsSecret,
+    /// A skill file no allowed skill names.
+    SkillUnknown,
+    /// A skill file that is not the size or digest its skill's list says.
+    SkillChanged,
+    /// A skill or file over the limits.
+    SkillTooLarge,
+    /// A skill file that holds the server's stored credential: withheld whole.
+    SkillContainsSecret,
 }
 
 impl McpUpstreamReason {
@@ -1239,6 +1324,7 @@ impl McpUpstreamReason {
             Self::UpstreamUnreachable => Code::new("upstream_unreachable"),
             Self::SecretUnavailable => Code::new("secret_unavailable"),
             Self::SecretUnusable => Code::new("secret_unusable"),
+            Self::SecretTooShort => Code::new("secret_too_short"),
             Self::UpstreamError => Code::new("upstream_error"),
             Self::UpstreamUnsupported => Code::new("upstream_unsupported"),
             Self::UpstreamUnauthorized => Code::new("upstream_unauthorized"),
@@ -1247,7 +1333,46 @@ impl McpUpstreamReason {
             Self::UpstreamUnavailable => Code::new("upstream_unavailable"),
             Self::RedactionFailed => Code::new("redaction_failed"),
             Self::Internal => Code::new("internal"),
+            Self::InputRequestUnsupported => Code::new("input_request_unsupported"),
+            Self::InputModeNotAllowed => Code::new("input_mode_not_allowed"),
+            Self::InputAsksForSecret => Code::new("input_asks_for_secret"),
+            Self::InputLinkRefused => Code::new("input_link_refused"),
+            Self::InputTooLarge => Code::new("input_too_large"),
+            Self::InputStateInvalid => Code::new("input_state_invalid"),
+            Self::InputAnswerInvalid => Code::new("input_answer_invalid"),
+            Self::InputAnswerHoldsSecret => Code::new("input_answer_holds_secret"),
+            Self::SkillUnknown => Code::new("skill_unknown"),
+            Self::SkillChanged => Code::new("skill_changed"),
+            Self::SkillTooLarge => Code::new("skill_too_large"),
+            Self::SkillContainsSecret => Code::new("skill_contains_secret"),
         }
+    }
+
+    /// A reason for refusing a skill or one of its files.
+    fn is_skill(self) -> bool {
+        matches!(
+            self,
+            Self::SkillUnknown
+                | Self::SkillChanged
+                | Self::SkillTooLarge
+                | Self::SkillContainsSecret
+        )
+    }
+
+    /// A reason for refusing a relayed question or its answers. `input_answer_holds_secret` is also a failure
+    /// after forwarding: the gateway's hop refuses such answers before the upstream sees them.
+    fn is_input(self) -> bool {
+        matches!(
+            self,
+            Self::InputRequestUnsupported
+                | Self::InputModeNotAllowed
+                | Self::InputAsksForSecret
+                | Self::InputLinkRefused
+                | Self::InputTooLarge
+                | Self::InputStateInvalid
+                | Self::InputAnswerInvalid
+                | Self::InputAnswerHoldsSecret
+        )
     }
 
     /// A reason for a refusal (`denied`), as against a failure after forwarding (`error`).
@@ -1314,6 +1439,62 @@ pub struct NewMcpUpstreamCall {
     /// The MCP access rule that decided the call, when an org server's rules did.
     #[serde(default)]
     pub rule_id: Option<Uuid>,
+    /// What a relayed question held, or what the user did with it: counts and a host only, never the words or
+    /// the answers. Required with the two input phases, refused with the others.
+    #[serde(default)]
+    pub input: Option<McpInputDetail>,
+}
+
+/// Counts of a relayed MCP question, as the gateway records them.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpInputDetail {
+    /// The round of the call, from 1.
+    #[schema(minimum = 1, maximum = 64)]
+    pub round: u32,
+    #[schema(maximum = 64)]
+    pub forms: u32,
+    #[schema(maximum = 64)]
+    pub links: u32,
+    #[schema(maximum = 1024)]
+    pub fields: u32,
+    /// The host of the first link (a DNS name or address).
+    #[serde(default)]
+    #[schema(max_length = 253)]
+    pub link_host: Option<String>,
+    /// On `input_answered` only: what the user did.
+    #[serde(default)]
+    pub action: Option<McpInputAction>,
+}
+
+/// What the user did with a relayed question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpInputAction {
+    Accept,
+    Decline,
+    Cancel,
+}
+
+impl McpInputAction {
+    fn code(self) -> Code {
+        match self {
+            Self::Accept => Code::new("accept"),
+            Self::Decline => Code::new("decline"),
+            Self::Cancel => Code::new("cancel"),
+        }
+    }
+}
+
+/// Whether `host` is a plain host name or address as a URL parser gives it: lowercase letters, digits, `.`, `-`,
+/// and `:`/`[`/`]` for IPv6, at most 253 bytes.
+fn valid_host(host: &str) -> bool {
+    (1..=253).contains(&host.len())
+        && host.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+        })
 }
 
 /// Whether `name` is a configured upstream name: `[a-z0-9-]{1,32}`.
@@ -1360,8 +1541,57 @@ impl NewMcpUpstreamCall {
                     && self.reason.is_some_and(|r| !r.is_refusal())
                     && self.attempt_id.is_some()
             }
+            // A relayed question or its answers: taken, or refused for an `input_*` reason.
+            (
+                McpUpstreamPhase::InputRequired | McpUpstreamPhase::InputAnswered,
+                McpUpstreamOutcome::Ok | McpUpstreamOutcome::Denied,
+            ) => {
+                self.decision == McpUpstreamDecision::Allow
+                    && self.attempt_id.is_none()
+                    && match self.outcome {
+                        McpUpstreamOutcome::Ok => self.reason.is_none(),
+                        _ => self.reason.is_some_and(McpUpstreamReason::is_input),
+                    }
+            }
+            // A skill load or file read: taken, refused by the rules or the skill checks, or failed.
+            (McpUpstreamPhase::SkillLoad | McpUpstreamPhase::SkillFileRead, outcome) => {
+                self.attempt_id.is_none()
+                    && match outcome {
+                        McpUpstreamOutcome::Ok => {
+                            self.decision == McpUpstreamDecision::Allow && self.reason.is_none()
+                        }
+                        McpUpstreamOutcome::Denied => self.reason.is_some_and(|r| {
+                            (r.is_refusal() && r.decision().is_none_or(|d| d == self.decision))
+                                || r.is_skill()
+                        }),
+                        McpUpstreamOutcome::Error => {
+                            self.decision == McpUpstreamDecision::Allow
+                                && self.reason.is_some_and(|r| {
+                                    !r.is_refusal() && !r.is_input() && !r.is_skill()
+                                })
+                        }
+                        McpUpstreamOutcome::Pending => false,
+                    }
+            }
             _ => false,
         };
+        let input_phase = matches!(
+            self.phase,
+            McpUpstreamPhase::InputRequired | McpUpstreamPhase::InputAnswered
+        );
+        let input_fits = match &self.input {
+            None => !input_phase,
+            Some(i) => {
+                input_phase
+                    && (1..=64).contains(&i.round)
+                    && i.forms <= 64
+                    && i.links <= 64
+                    && i.fields <= 1024
+                    && i.link_host.as_deref().is_none_or(valid_host)
+                    && (i.action.is_none() || self.phase == McpUpstreamPhase::InputAnswered)
+            }
+        };
+        let fits = fits && input_fits;
         if !fits {
             return Err(ApiError::validation(
                 "`phase`, `outcome`, `decision`, `reason` and `attempt_id` do not fit together",
@@ -1388,10 +1618,29 @@ impl NewMcpUpstreamCall {
         if let Some(r) = self.rule_id {
             attrs = attrs.id(attr::RULE_ID, r);
         }
+        if let Some(i) = &self.input {
+            attrs = attrs
+                .int(attr::ROUND, i64::from(i.round))
+                .int(attr::FORMS, i64::from(i.forms))
+                .int(attr::LINKS, i64::from(i.links))
+                .int(attr::FIELDS, i64::from(i.fields));
+            if let Some(h) = &i.link_host {
+                let host = Text::parse(h)
+                    .map_err(|_| ApiError::validation("`link_host` is not recordable"))?;
+                attrs = attrs.text(attr::HOST, host);
+            }
+            if let Some(a) = i.action {
+                attrs = attrs.code(attr::ACTION, a.code());
+            }
+        }
         let event = Event {
             kind: match self.phase {
                 McpUpstreamPhase::Call => kind::MCP_UPSTREAM_CALL,
                 McpUpstreamPhase::Outcome => kind::MCP_UPSTREAM_OUTCOME,
+                McpUpstreamPhase::InputRequired => kind::MCP_INPUT_REQUIRED,
+                McpUpstreamPhase::InputAnswered => kind::MCP_INPUT_ANSWERED,
+                McpUpstreamPhase::SkillLoad => kind::MCP_SKILL_LOAD,
+                McpUpstreamPhase::SkillFileRead => kind::MCP_SKILL_FILE_READ,
             },
             actor: Actor::Agent(self.agent_id),
             target: Some(Target::Org(org_id)),
@@ -1405,7 +1654,7 @@ impl NewMcpUpstreamCall {
         };
         let once = match self.phase {
             McpUpstreamPhase::Outcome => self.attempt_id,
-            McpUpstreamPhase::Call => None,
+            _ => None,
         };
         Ok((event, once))
     }
@@ -1692,5 +1941,164 @@ mod mcp_upstream_call_tests {
         assert_eq!(attrs["rule_id"]["id"], rule.to_string(), "{attrs}");
         let (event, _) = call(None).into_event(Uuid::from_u128(2)).unwrap();
         assert!(event.attrs.stored().to_json().get("rule_id").is_none());
+    }
+
+    fn input(
+        phase: &str,
+        outcome: &str,
+        reason: Option<&str>,
+        detail: serde_json::Value,
+    ) -> NewMcpUpstreamCall {
+        let mut body = serde_json::json!({
+            "phase": phase,
+            "agent_id": Uuid::from_u128(1),
+            "upstream": "docs",
+            "tool": "read",
+            "decision": "allow",
+            "outcome": outcome,
+            "input": detail,
+        });
+        if let Some(r) = reason {
+            body["reason"] = r.into();
+        }
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn a_relayed_question_records_counts_and_the_link_host_only() {
+        let detail = serde_json::json!({"round": 2, "forms": 1, "links": 1, "fields": 3, "link_host": "auth.vendor.io"});
+        let (event, once) = input("input_required", "ok", None, detail)
+            .into_event(Uuid::from_u128(2))
+            .unwrap();
+        assert_eq!(event.kind, kind::MCP_INPUT_REQUIRED);
+        assert!(once.is_none());
+        let attrs = event.attrs.stored().to_json().to_string();
+        for want in ["round", "forms", "links", "fields", "auth.vendor.io"] {
+            assert!(attrs.contains(want), "{want}: {attrs}");
+        }
+        let answered = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1, "action": "decline"});
+        let (event, _) = input("input_answered", "ok", None, answered)
+            .into_event(Uuid::from_u128(2))
+            .unwrap();
+        assert_eq!(event.kind, kind::MCP_INPUT_ANSWERED);
+        assert!(
+            event
+                .attrs
+                .stored()
+                .to_json()
+                .to_string()
+                .contains("decline")
+        );
+    }
+
+    #[test]
+    fn skill_events_take_rule_and_skill_refusals() {
+        let org = Uuid::from_u128(2);
+        let skill = |phase: &str, decision: &str, outcome: &str, reason: Option<&str>| {
+            let mut body = serde_json::json!({
+                "phase": phase, "agent_id": Uuid::from_u128(1), "upstream": "docs",
+                "tool": "skill.deploy", "decision": decision, "outcome": outcome,
+            });
+            if let Some(r) = reason {
+                body["reason"] = r.into();
+            }
+            serde_json::from_value::<NewMcpUpstreamCall>(body)
+                .unwrap()
+                .into_event(org)
+        };
+        let (event, _) = skill("skill_load", "allow", "ok", None).unwrap();
+        assert_eq!(event.kind, kind::MCP_SKILL_LOAD);
+        assert!(
+            event
+                .attrs
+                .stored()
+                .to_json()
+                .to_string()
+                .contains("skill.deploy")
+        );
+        let (event, _) = skill(
+            "skill_file_read",
+            "allow",
+            "denied",
+            Some("skill_contains_secret"),
+        )
+        .unwrap();
+        assert_eq!(event.kind, kind::MCP_SKILL_FILE_READ);
+        assert!(skill("skill_load", "hide", "denied", Some("hide")).is_ok());
+        assert!(
+            skill(
+                "skill_file_read",
+                "allow",
+                "error",
+                Some("upstream_timeout")
+            )
+            .is_ok()
+        );
+        assert!(skill("skill_load", "allow", "denied", Some("input_too_large")).is_err());
+        assert!(skill("skill_load", "allow", "ok", Some("skill_changed")).is_err());
+        assert!(skill("skill_file_read", "allow", "error", Some("skill_changed")).is_err());
+    }
+
+    #[test]
+    fn input_events_that_do_not_fit_are_refused() {
+        let ok = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1});
+        let org = Uuid::from_u128(2);
+        // A refusal needs an input reason, and an input reason fits only an input phase.
+        assert!(
+            input("input_required", "denied", Some("deny"), ok.clone())
+                .into_event(org)
+                .is_err()
+        );
+        assert!(
+            input(
+                "input_required",
+                "denied",
+                Some("input_asks_for_secret"),
+                ok.clone()
+            )
+            .into_event(org)
+            .is_ok()
+        );
+        assert!(
+            input("input_required", "ok", Some("input_too_large"), ok.clone())
+                .into_event(org)
+                .is_err()
+        );
+        assert!(
+            input(
+                "input_answered",
+                "error",
+                Some("input_answer_invalid"),
+                ok.clone()
+            )
+            .into_event(org)
+            .is_err()
+        );
+        // An action only on answers; round from 1; a host that is a host.
+        let acted = serde_json::json!({"round": 1, "forms": 1, "links": 0, "fields": 1, "action": "accept"});
+        assert!(
+            input("input_required", "ok", None, acted)
+                .into_event(org)
+                .is_err()
+        );
+        let zero = serde_json::json!({"round": 0, "forms": 1, "links": 0, "fields": 1});
+        assert!(
+            input("input_required", "ok", None, zero)
+                .into_event(org)
+                .is_err()
+        );
+        let path = serde_json::json!({"round": 1, "forms": 0, "links": 1, "fields": 0, "link_host": "a.io/x?y"});
+        assert!(
+            input("input_required", "ok", None, path)
+                .into_event(org)
+                .is_err()
+        );
+        // The input detail belongs to the input phases only, and they need it.
+        let mut plain = call(None);
+        plain.input = serde_json::from_value(ok).ok();
+        assert!(plain.into_event(org).is_err());
+        let mut bare = input("input_required", "ok", None, serde_json::json!(null));
+        bare.input = None;
+        assert!(bare.into_event(org).is_err());
     }
 }

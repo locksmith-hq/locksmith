@@ -35,6 +35,9 @@ minor, major and `latest` tags. Pin a full version in production. Two more chann
 | `rc` | The newest release candidate (`0.2.0-rc.1`), before its release. A server on a release is never offered one |
 | `nightly` | Built from `main` every night. Not a release and not supported |
 
+The `smith` command line follows the same rule: its stable channel takes releases without a suffix and its beta
+channel takes every release (see [Install the CLI](../get-started/install-the-cli.md)).
+
 No image gets a tag before a scan for known vulnerabilities passes: a critical one with a fix available stops it.
 
 ## Verify a release

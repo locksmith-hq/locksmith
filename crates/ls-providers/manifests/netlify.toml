@@ -1,0 +1,81 @@
+# Netlify: a site's environment variables for one deploy context
+# (https://open-api.netlify.com/#tag/environmentVariables).
+id = "netlify"
+name = "Netlify"
+category = "hosting"
+docs = "https://open-api.netlify.com/#tag/environmentVariables"
+egress = ["api.netlify.com"]
+base_url = "https://api.netlify.com/api/v1"
+
+[capabilities]
+sync_out = true
+# A key holds one value per deploy context and deleting it removes them all, so a sync never deletes: it could take
+# away another context's value.
+delete = false
+# Every key a sync creates is a Netlify secret (`is_secret`), whose values Netlify never shows again in its UI, CLI or
+# API, so nothing is imported and every run writes. Netlify wants secret values in explicit deploy contexts and shows
+# a `dev` value to anyone on the team, so the context is one of the hosted ones. A secret cannot have the
+# post-processing scope. A key that already exists as a plain variable stays plain: an update sets its value only.
+write_only = true
+
+[naming]
+allowed = "^[A-Za-z_][A-Za-z0-9_]*$"
+max_len = 255
+
+[[auth]]
+method = "api-key"
+label = "Personal access token"
+fields = [{ name = "token", label = "Personal access token", secret = true, help = "User settings > Applications > Personal access tokens in Netlify." }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+
+# Sign in with Netlify (https://docs.netlify.com/api-and-cli-guides/api-guides/get-started-with-api/#authentication):
+# Netlify's OAuth apps have no scopes; the token acts as the person who signed in.
+[[auth]]
+method = "oauth2"
+label = "Sign in with Netlify"
+fields = [{ name = "token", label = "Netlify sign-in", secret = true }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+authorization_url = "https://app.netlify.com/authorize"
+token_url = "https://api.netlify.com/oauth/token"
+
+[[config]]
+name = "account"
+label = "Team slug"
+pattern = "[A-Za-z0-9_-]+"
+example = "acme"
+help = "Team settings > General > Team details in Netlify."
+
+[scope]
+fields = [
+  { name = "site_id", label = "Site ID", example = "3b4c1a2d-5e6f-4a7b-8c9d-0e1f2a3b4c5d" },
+  { name = "context", label = "Deploy context", enum = ["production", "deploy-preview", "branch-deploy"], default = "production" },
+]
+
+# The team the sign-in may use (a wrong token or team slug is refused here, not at the first sync).
+[ops.check]
+request = { path = "/accounts/{{config.account}}" }
+
+# The team's sites, for the Site picker (https://open-api.netlify.com/#tag/site/operation/listSitesForAccount).
+[[ops.options]]
+field = "site_id"
+request = { path = "/{{config.account}}/sites", query = { per_page = "100" } }
+items = "$[*]"
+value = "$.id"
+label = "$.name"
+
+[ops.list]
+request = { path = "/accounts/{{config.account}}/env", query = { site_id = "{{scope.site_id}}" } }
+items = "$[*]"
+key = "$.key"
+# Variables are addressed by key: the key is the id an update needs.
+remote_id = "$.key"
+
+[ops.create]
+request = { method = "POST", path = "/accounts/{{config.account}}/env", query = { site_id = "{{scope.site_id}}" }, body = [{ key = "{{key}}", is_secret = true, scopes = ["builds", "functions", "runtime"], values = [{ value = "{{value}}", context = "{{scope.context}}" }] }] }
+
+# Sets this context's value and leaves the key's other contexts as they are.
+[ops.update]
+request = { method = "PATCH", path = "/accounts/{{config.account}}/env/{{remote_id}}", query = { site_id = "{{scope.site_id}}" }, body = { value = "{{value}}", context = "{{scope.context}}" } }
+
+[limits]
+rps = 5

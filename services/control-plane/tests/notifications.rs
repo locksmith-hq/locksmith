@@ -55,7 +55,7 @@ struct Setup {
     alice: Person,
 }
 
-/// The app with a mailer and a console address; Bob and Alice each own their personal org.
+/// The app with a mailer and a console address; Bob and Alice each own their first workspace.
 async fn setup() -> Setup {
     let outbox = Arc::new(Outbox::default());
     let mailer = outbox.clone();
@@ -200,6 +200,31 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
 }
 
 #[tokio::test]
+async fn an_inbox_read_does_not_wait_for_a_fanout_pass_that_holds_the_cursor() {
+    let Setup { w, bob, .. } = setup().await;
+    inbox(&w, "bob").await;
+    // Another pass (a second tab, the minute timer) holds the org's cursor.
+    let mut other = w.pg.admin().await;
+    sql::query("BEGIN").execute(&mut other).await.unwrap();
+    let held: Option<i64> =
+        sql::query_scalar("SELECT last_seq FROM notification_cursors WHERE org_id = $1 FOR UPDATE")
+            .bind(bob.org)
+            .fetch_optional(&mut other)
+            .await
+            .unwrap();
+    assert!(held.is_some(), "the org has a cursor to hold");
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    // The read answers well inside the 10 s request limit instead of queueing behind the lock.
+    let page = tokio::time::timeout(std::time::Duration::from_secs(3), inbox(&w, "bob"))
+        .await
+        .expect("the inbox answered while the cursor was held");
+    assert!(!has_kind(&page, "agents.paused"));
+    sql::query("COMMIT").execute(&mut other).await.unwrap();
+    // Once the other pass is done, the next read catches up.
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
+}
+
+#[tokio::test]
 async fn ignores_kinds_that_are_not_notifiable_and_never_writes_an_item_twice() {
     let Setup { w, outbox, bob, .. } = setup().await;
     let before = items(&inbox(&w, "bob").await).len();
@@ -224,8 +249,8 @@ async fn names_the_agent_of_a_one_session_revoke_and_counts_a_revoke_all() {
     let Setup { w, bob, .. } = setup().await;
     let agent = Uuid::now_v7();
     w.exec(
-        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
-         VALUES ($1, $2, 'claude-laptop', '$argon2id$stub')",
+        "INSERT INTO agents (org_id, id, name) \
+         VALUES ($1, $2, 'claude-laptop')",
         &[bob.org, agent],
     )
     .await;
@@ -617,8 +642,8 @@ async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_re
         Uuid::now_v7(),
     );
     w.exec(
-        "INSERT INTO agents (org_id, id, name, enrollment_hash) \
-         VALUES ($1, $2, 'deploy-bot', '$argon2id$stub')",
+        "INSERT INTO agents (org_id, id, name) \
+         VALUES ($1, $2, 'deploy-bot')",
         &[bob.org, agent],
     )
     .await;
@@ -767,4 +792,297 @@ async fn a_hold_and_its_release_reach_the_owners_inbox_once() {
         released["body"],
         "Billing lifted its hold, so what it stopped works again."
     );
+}
+
+#[tokio::test]
+async fn a_project_restore_tells_the_owners_with_the_project_and_the_changes() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    let project = Uuid::now_v7();
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'shop')",
+        &[bob.org, project],
+    )
+    .await;
+    let restore = Uuid::now_v7();
+    ledger(
+        &w,
+        bob.org,
+        audit::project_restored(
+            Actor::User(bob.id),
+            bob.org,
+            project,
+            restore,
+            1_700_000_000,
+            14,
+        ),
+    )
+    .await;
+    let page = inbox(&w, "bob").await;
+    let item = items(&page)
+        .iter()
+        .find(|i| i["kind"] == "project.restored")
+        .expect("the owner is told");
+    assert_eq!(item["title"], "shop was restored to an earlier moment");
+    assert!(
+        item["body"]
+            .as_str()
+            .unwrap()
+            .contains("restored 14 changes in shop")
+    );
+    assert_eq!(item["payload"]["count"], 14);
+    assert!(
+        item["payload"]["link"]
+            .as_str()
+            .unwrap()
+            .ends_with("/history"),
+        "{item}"
+    );
+    // And by email, on the plan's default rules.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !outbox.sent().iter().any(|m| m.subject.contains("shop")) {
+        assert!(std::time::Instant::now() < deadline, "no email");
+        w.as_("bob").get("/v1/notifications").await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_login_that_cannot_be_removed_tells_the_owners_and_admins_which_secret_and_why() {
+    let Setup { w, bob, .. } = setup().await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    let (project, environment, secret) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'shop')",
+        &[bob.org, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO environments (org_id, id, project_id, name) VALUES ($1, $2, $3, 'live')",
+        &[bob.org, environment, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO secrets (org_id, id, project_id, environment_id, name, kind) \
+         VALUES ($1, $2, $3, $4, 'ORDERS_DB', 'dynamic')",
+        &[bob.org, secret, project, environment],
+    )
+    .await;
+    let event = Event {
+        kind: ls_audit::kind::LEASE_CLEANUP_FAILED,
+        actor: Actor::Service(ls_audit::service::GATEWAY),
+        target: Some(ls_audit::Target::Secret(secret)),
+        outcome: ls_audit::outcome::ERROR,
+        attrs: ls_audit::Attrs::new()
+            .id(ls_audit::attr::LEASE_ID, Uuid::now_v7())
+            .code(ls_audit::attr::REASON, ls_audit::Code::new("sign_in")),
+    };
+    ledger(&w, bob.org, event).await;
+    let inbox_in = async |who: &str| {
+        w.as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    for who in ["bob", "carol"] {
+        let page = inbox_in(who).await;
+        let item = items(&page)
+            .iter()
+            .find(|i| i["kind"] == "lease.cleanup_failed")
+            .unwrap_or_else(|| panic!("{who} is told"));
+        assert_eq!(
+            item["title"],
+            "A login of live / ORDERS_DB could not be removed"
+        );
+        assert!(
+            item["body"]
+                .as_str()
+                .unwrap()
+                .contains("refused the admin login"),
+            "{item}"
+        );
+        assert_eq!(
+            item["payload"]["link"],
+            format!("/secrets/{project}/dynamic")
+        );
+    }
+    assert!(!has_kind(&inbox_in("dave").await, "lease.cleanup_failed"));
+}
+
+#[tokio::test]
+async fn a_failing_sync_tells_the_owners_and_admins_with_the_connection_and_the_fix() {
+    let Setup { w, bob, .. } = setup().await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    let project = Uuid::now_v7();
+    let connection = Uuid::now_v7();
+    w.exec(
+        "INSERT INTO projects (org_id, id, name) VALUES ($1, $2, 'shop')",
+        &[bob.org, project],
+    )
+    .await;
+    w.exec(
+        "INSERT INTO integration_connections (org_id, id, project_id, name, provider, auth_method) \
+         VALUES ($1, $2, $3, 'Render production', 'render', 'api-key')",
+        &[bob.org, connection, project],
+    )
+    .await;
+    let facts = audit::IntegrationFacts {
+        org_id: bob.org,
+        project_id: project,
+        connection_id: connection,
+        provider: "render".into(),
+        sync: Some((Uuid::now_v7(), Uuid::now_v7())),
+    };
+    ledger(
+        &w,
+        bob.org,
+        audit::integration_sync_failing(
+            Actor::Service(ls_audit::service::CONTROL_PLANE),
+            &facts,
+            ls_audit::Code::new("auth"),
+        ),
+    )
+    .await;
+    let inbox_in = async |who: &str| {
+        w.as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    for who in ["bob", "carol"] {
+        let page = inbox_in(who).await;
+        let item = items(&page)
+            .iter()
+            .find(|i| i["kind"] == "integration.sync_failing")
+            .unwrap_or_else(|| panic!("{who} is told"));
+        assert_eq!(item["title"], "A sync to Render production is failing");
+        assert!(
+            item["body"].as_str().unwrap().contains("Sign in again"),
+            "{item}"
+        );
+        assert_eq!(item["payload"]["link"], format!("/secrets/{project}/syncs"));
+    }
+    // A member is not: only owners and admins can fix a connection.
+    assert!(!has_kind(
+        &inbox_in("dave").await,
+        "integration.sync_failing"
+    ));
+}
+
+#[tokio::test]
+async fn every_owner_hears_of_a_custom_role_change_and_no_rule_turns_it_off() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    let erin = w.person("erin").await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, erin.id, "owner").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+
+    // A rule cannot name it, and every rule and email alert the workspace has may be off.
+    let refused = w
+        .as_("bob")
+        .put(
+            "/v1/notification-rules",
+            json!({ "rules": [{ "kind": "role.changed", "channel": "email", "enabled": false }] }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    w.exec(
+        "INSERT INTO notification_rules (org_id, kind, channel, audience, enabled) \
+         VALUES ($1, 'role.changed', 'inbox', 'owner', false), ($1, 'role.changed', 'email', 'owner', false)",
+        &[bob.org],
+    )
+    .await;
+    w.exec(
+        "UPDATE notification_rules SET enabled = false WHERE org_id = $1",
+        &[bob.org],
+    )
+    .await;
+    let rules = w
+        .as_("bob")
+        .get("/v1/notification-rules")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert!(!rules.to_string().contains("role.changed"), "{rules}");
+
+    let role = Uuid::now_v7();
+    let event = |kind, attrs| Event {
+        kind,
+        actor: Actor::User(carol.id),
+        target: Some(ls_audit::Target::Org(bob.org)),
+        outcome: ls_audit::outcome::OK,
+        attrs,
+    };
+    let attrs = || ls_audit::Attrs::new().id(ls_audit::attr::ROLE_ID, role);
+    ledger(&w, bob.org, event(ls_audit::kind::ROLE_CHANGED, attrs())).await;
+    for change in ["given", "somehow"] {
+        ledger(
+            &w,
+            bob.org,
+            event(
+                ls_audit::kind::MEMBER_CUSTOM_ROLE_CHANGED,
+                attrs()
+                    .id(ls_audit::attr::MEMBER_ID, dave.id)
+                    .code(ls_audit::attr::CHANGE, ls_audit::Code::new(change)),
+            ),
+        )
+        .await;
+    }
+
+    let titles = async |who: &str| -> Vec<String> {
+        let page = w
+            .as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        items(&page)
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for owner in ["bob", "erin"] {
+        let got = titles(owner).await;
+        assert_eq!(got.len(), 3, "{owner}: {got:?}");
+        assert!(
+            got.contains(&"A custom role was changed".to_owned()),
+            "{got:?}"
+        );
+        assert!(
+            got.iter().any(|t| t.ends_with(" got a custom role")),
+            "{got:?}"
+        );
+        // A change the words do not know is still told, without repeating it.
+        assert!(
+            got.iter().any(|t| t.starts_with("The custom role of ")),
+            "{got:?}"
+        );
+    }
+    for other in ["carol", "dave"] {
+        assert!(titles(other).await.is_empty(), "{other}");
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while outbox
+        .sent()
+        .iter()
+        .filter(|m| m.subject.contains("custom role"))
+        .count()
+        < 6
+    {
+        assert!(std::time::Instant::now() < deadline, "no email");
+        w.as_("bob").get("/v1/notifications").await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }

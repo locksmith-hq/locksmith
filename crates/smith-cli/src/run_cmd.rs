@@ -1,4 +1,4 @@
-//! `smith run`, `smith env-template`, `smith init --binding-only`.
+//! `smith run`, `smith env-template`.
 //! Secret values go only into the child's environment: never argv, never disk.
 
 use crate::input::{self, Opts};
@@ -82,39 +82,32 @@ pub struct RunArgs {
 
 #[derive(Args)]
 pub struct TemplateArgs {
+    /// List the keys of this project in the vault, instead of the binding's.
     #[arg(short, long)]
     project: Option<String>,
+    /// List the keys of this environment in the vault, instead of the binding's.
     #[arg(short, long)]
     env: Option<String>,
 }
 
-pub fn init(binding_only: bool) -> Result<ExitCode, Fail> {
-    if !binding_only {
-        return Err(Fail(
-            ExitCode::Usage,
-            "use `smith vault init` to create the vault, or `smith init --binding-only`".into(),
-        ));
-    }
-    let cwd = cwd()?;
-    let f = binding::init(&cwd)?;
-    println!("wrote {}", f.display());
-    Ok(ExitCode::Ok)
-}
-
-fn cwd() -> Result<std::path::PathBuf, Fail> {
-    std::env::current_dir().map_err(|e| Fail(ExitCode::Failure, format!("no current dir: {e}")))
-}
-
-pub(crate) fn bound() -> Result<Option<(binding::Binding, Vec<u8>)>, Fail> {
-    binding::find(&cwd()?)
-        .map(|p| binding::load(&p))
-        .transpose()
-}
+/// Said on stderr when a binding lists no keys: without it a command just runs with nothing set.
+const NO_KEYS: &str = "smith: note: .locksmith.toml lists no `keys`, so no secret is injected; \
+                       add the key names there, or use --only";
 
 pub fn env_template(o: &Opts, a: TemplateArgs) -> Result<ExitCode, Fail> {
-    let b = bound()?;
-    let keys = match &b {
-        Some((b, _)) => b.keys.clone(),
+    // `-p` and `-e` select from the vault; without them the binding says which keys.
+    let b = if a.project.is_some() || a.env.is_some() {
+        None
+    } else {
+        binding::bound()?
+    };
+    let keys: Vec<String> = match b {
+        Some((b, _)) => {
+            if b.keys.is_empty() {
+                eprintln!("{NO_KEYS}");
+            }
+            b.keys
+        }
         None => {
             let (p, e) = (a.project.as_deref(), a.env.as_deref());
             let items = unlock(o)?
@@ -126,8 +119,12 @@ pub fn env_template(o: &Opts, a: TemplateArgs) -> Result<ExitCode, Fail> {
             items.into_iter().map(|m| m.name).collect()
         }
     };
-    for k in keys {
-        println!("{k}=");
+    if o.json {
+        println!("{}", serde_json::json!({ "keys": keys }));
+    } else {
+        for k in keys {
+            println!("{k}=");
+        }
     }
     Ok(ExitCode::Ok)
 }
@@ -145,6 +142,15 @@ pub fn run(o: &Opts, a: RunArgs) -> Result<ExitCode, Fail> {
             "smith run is not supported on this OS yet".into(),
         ));
     }
+    let b = binding::bound()?;
+    if let Some((b, _)) = &b
+        && b.keys.is_empty()
+        && b.http.keys.is_empty()
+        && a.only.is_empty()
+        && a.aws.is_none()
+    {
+        eprintln!("{NO_KEYS}");
+    }
     if crate::session::in_session() {
         let keys = a.only;
         return crate::session::run_via_daemon(
@@ -159,7 +165,6 @@ pub fn run(o: &Opts, a: RunArgs) -> Result<ExitCode, Fail> {
     // Only the direct path holds secret values in this process. The daemon path must stay
     // dumpable: on Linux a non-dumpable process hides /proc/<pid>/exe, so the daemon could
     // not attest it.
-    let b = bound()?;
     if a.aws.is_some() || b.as_ref().is_some_and(|(b, _)| !b.http.keys.is_empty()) {
         return crate::session::run_leased(
             o,

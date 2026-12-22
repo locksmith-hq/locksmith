@@ -51,6 +51,18 @@ it("closes into the ring and opens again", () => {
   expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
 });
 
+it("starts as its pill on a phone, without storing that, and opens on a tap", () => {
+  window.matchMedia = ((q: string) => ({
+    matches: q.includes("max-width"),
+    media: q,
+  })) as unknown as typeof window.matchMedia;
+  render(<Onboarding workspace="acme" steps={steps} />);
+  expect(screen.queryByRole("heading", { name: CHAPTER_TITLE })).toBeNull();
+  expect(onboardingState("acme")).toBe("open");
+  fireEvent.click(screen.getByRole("button", { name: /Open Locksmith Setup/ }));
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
+});
+
 it("goes for good when closed with Don't show again ticked", () => {
   const { unmount } = render(<Onboarding workspace="acme" steps={steps} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "Don't show again" }));

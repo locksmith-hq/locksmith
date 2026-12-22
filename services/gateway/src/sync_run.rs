@@ -30,7 +30,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ls_providers::manifest::{Granularity, Manifest};
 use ls_providers::runtime::{self, Deletion, Existing, Retry, SyncNames, SyncOptions};
-use ls_providers::{AuthContext, HttpProvider, Provider, ProviderError, Scope, SecretBytes};
+use ls_providers::{AuthContext, Choice, ProviderError, Scope, SecretBytes};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -41,6 +41,10 @@ use crate::internal_hosts::InternalHosts;
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/syncs/{sync_id}/run";
+/// Connect means verified (CV-1): sign in with a connection the control plane is about to save.
+pub const CHECK_PATH: &str = "/internal/v1/integration-checks/{check_id}/run";
+/// A whole check: one call of at most [`CALL_LIMIT`], with room for reading the spec and opening secrets.
+const CHECK_LIMIT: Duration = Duration::from_secs(20);
 
 /// Largest spec read from the control plane.
 const MAX_SPEC: usize = 1024 * 1024;
@@ -60,6 +64,10 @@ pub struct SyncState {
     pub local_test_provider: bool,
     /// The install's internal hosts: a self-managed GitLab on a private address is reachable when it is listed.
     pub internal_hosts: Arc<InternalHosts>,
+    /// The install's OAuth apps: an OAuth sign-in's expired access token is refreshed with its app.
+    pub oauth_apps: Arc<crate::oauth_broker::Apps>,
+    /// Where an `aws-role` sign-in's STS calls go.
+    pub aws_trust: crate::aws_role::AwsTrust,
 }
 
 impl SyncState {
@@ -75,7 +83,21 @@ impl SyncState {
             manifests: Arc::new(ls_providers::registry::find),
             local_test_provider: false,
             internal_hosts: Arc::new(InternalHosts::default()),
+            oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
+            aws_trust: crate::aws_role::AwsTrust::default(),
         }
+    }
+
+    /// Send `aws-role` sign-ins' STS calls here.
+    pub fn with_aws_trust(mut self, trust: crate::aws_role::AwsTrust) -> Self {
+        self.aws_trust = trust;
+        self
+    }
+
+    /// Refresh OAuth sign-ins with these apps.
+    pub fn with_oauth_apps(mut self, apps: Arc<crate::oauth_broker::Apps>) -> Self {
+        self.oauth_apps = apps;
+        self
     }
 
     /// Syncs may reach these internal hosts too.
@@ -115,6 +137,8 @@ struct SpecOptions {
 struct Spec {
     sync_id: Uuid,
     #[serde(default)]
+    connection_id: Option<Uuid>,
+    #[serde(default)]
     sync_public_id: String,
     #[serde(default)]
     org_public_id: String,
@@ -138,6 +162,11 @@ struct Spec {
     /// the internal list, as a relay reaches one only through a binding an owner or admin saved.
     #[serde(default)]
     internal_allowed: bool,
+    /// Set while a person imports (`skip` or `overwrite`): read the other system into the environment instead.
+    #[serde(default)]
+    import: Option<String>,
+    #[serde(default)]
+    environment_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Default)]
@@ -190,7 +219,168 @@ fn written_secrets(written: &[runtime::Written], entries: &[SpecSecret]) -> Vec<
 }
 
 pub fn router(state: SyncState) -> Router {
-    Router::new().route(PATH, post(run)).with_state(state)
+    Router::new()
+        .route(PATH, post(run))
+        .route(CHECK_PATH, post(check))
+        .with_state(state)
+}
+
+/// What the control plane serves for a check: a connection that is not saved yet. Ids, names and settings only.
+#[derive(Deserialize)]
+struct CheckSpec {
+    check_id: Uuid,
+    #[serde(default)]
+    org_public_id: String,
+    provider: String,
+    auth_method: String,
+    #[serde(default)]
+    config: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    credentials: Vec<SpecCredential>,
+    #[serde(default)]
+    scope: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    internal_allowed: bool,
+    /// Set when the console asks for a picker's choices (`ops.options`) rather than a check.
+    #[serde(default)]
+    options_field: Option<String>,
+    /// The saved connection whose own sign-in the check uses.
+    #[serde(default)]
+    connection_id: Option<Uuid>,
+}
+
+/// The answer: the check, and a fixed reason when it did not pass. Never the provider's own text. A picker's run
+/// carries its choices: ids and names, never a value.
+#[derive(Serialize)]
+struct CheckReport {
+    check_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choices: Option<Vec<Choice>>,
+}
+
+/// `POST /internal/v1/integration-checks/{check_id}/run`: the provider's one read-only check call, with the
+/// connection's settings and sign-in, through the same egress rules as a sync run. Nothing is written anywhere.
+async fn check(
+    State(state): State<SyncState>,
+    Path(check_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Response {
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
+    };
+    let org_ref = std::sync::Mutex::new(String::from("-"));
+    let (choices, error) = match tokio::time::timeout(
+        CHECK_LIMIT,
+        carry_out_check(&state, org, check_id, &org_ref),
+    )
+    .await
+    .unwrap_or(Err("transient"))
+    {
+        Ok(choices) => (choices, None),
+        Err(e) => (None, Some(e)),
+    };
+    let org_ref = org_ref.lock().map(|g| g.clone()).unwrap_or_default();
+    tracing::info!(
+        org.id = %org_ref,
+        outcome = error.unwrap_or("ok"),
+        picker = choices.is_some(),
+        "integration connection checked"
+    );
+    Json(CheckReport {
+        check_id,
+        error,
+        choices,
+    })
+    .into_response()
+}
+
+async fn carry_out_check(
+    state: &SyncState,
+    org: Uuid,
+    check_id: Uuid,
+    org_ref: &std::sync::Mutex<String>,
+) -> Result<Option<Vec<Choice>>, &'static str> {
+    let cp = Arc::new(state.control_plane.for_org(org));
+    let body = cp
+        .internal_get(
+            &format!("internal/v1/integration-checks/{check_id}"),
+            MAX_SPEC,
+        )
+        .await
+        .map_err(|e| match e {
+            // Gone, already read or past its minute: not the provider's answer, so not `not_found`.
+            Internal::NotFound => "expired",
+            _ => "spec",
+        })?;
+    let spec: CheckSpec = serde_json::from_slice(&body).map_err(|_| "spec")?;
+    if spec.check_id != check_id {
+        return Err("spec");
+    }
+    if let Ok(mut g) = org_ref.lock() {
+        *g = spec.org_public_id.clone();
+    }
+    let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
+    let internal = if spec.internal_allowed {
+        state.internal_hosts.clone()
+    } else {
+        Arc::new(InternalHosts::default())
+    };
+    if !config_hosts_allowed(&spec.config, state.local_test_provider, &internal) {
+        return Err("egress_denied");
+    }
+    let refused = Arc::new(AtomicBool::new(false));
+    let decryptor = Decryptor::new(
+        org,
+        cp.clone(),
+        state.unwrapper.clone(),
+        Arc::new(DekCache::new(CacheSettings::default())),
+    );
+    let auth = sign_in(
+        state,
+        SignIn {
+            cp: &cp,
+            org,
+            decryptor: &decryptor,
+            manifest: &manifest,
+            auth_method: &spec.auth_method,
+            connection_id: spec.connection_id,
+            credentials: &spec.credentials,
+            org_public_id: &spec.org_public_id,
+            config: &spec.config,
+        },
+    )
+    .await?;
+    let http = client(state.local_test_provider, internal, refused.clone())?;
+    let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
+        .map_err(|e| e.slug())?;
+    let mut scope = Scope::new();
+    for (k, v) in &spec.scope {
+        scope = scope.field(k, v);
+    }
+    for (k, v) in &spec.config {
+        scope = scope.config(k, v);
+    }
+    let refusal = |e: ProviderError| {
+        if refused.load(Ordering::Relaxed) {
+            "egress_denied"
+        } else {
+            e.slug()
+        }
+    };
+    match &spec.options_field {
+        Some(field) => provider
+            .options(field, &scope)
+            .await
+            .map(Some)
+            .map_err(refusal),
+        None => provider.check(&scope).await.map(|()| None).map_err(refusal),
+    }
 }
 
 async fn run(
@@ -313,6 +503,103 @@ pub(crate) fn config_hosts_allowed(
     })
 }
 
+/// The connection's sign-in fields, opened: an OAuth sign-in's field is its access token, refreshed first when it is
+/// about to expire; a GitHub App sign-in's is a token for its installation.
+async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'static str> {
+    let SignIn {
+        cp,
+        org,
+        decryptor,
+        manifest,
+        auth_method,
+        connection_id,
+        credentials,
+        org_public_id,
+        config,
+    } = sign;
+    // An assumed role: the run's workspace is the external id, the gateway's own AWS identity signs the call.
+    if auth_method == ls_providers::manifest::AuthMode::AwsRole.as_str() {
+        let field = |name: &str| {
+            credentials
+                .iter()
+                .find(|c| c.field == name)
+                .and_then(|c| c.text.as_deref())
+        };
+        let role_arn = field("role_arn").ok_or("spec")?;
+        let region = config.get("region").ok_or("spec")?;
+        if org_public_id.is_empty() {
+            return Err("spec");
+        }
+        let http = client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        return crate::aws_role::sign_in(&state.aws_trust, &http, role_arn, region, org_public_id)
+            .await;
+    }
+    let oauth = auth_method == ls_providers::manifest::AuthMode::Oauth2.as_str();
+    let github_app = auth_method == ls_providers::manifest::AuthMode::GithubApp.as_str();
+    let http = if oauth || github_app {
+        Some(client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?)
+    } else {
+        None
+    };
+    let mut auth = AuthContext::new(auth_method);
+    for c in credentials {
+        let value = match (c.secret_id, c.version, &c.text, &http) {
+            // A GitHub App sign-in names the installation; a token for it is minted with the install's app.
+            (Some(id), Some(v), _, Some(http)) if github_app => {
+                let raw = decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?;
+                let installation =
+                    crate::github_app::installation_of(raw.expose()).ok_or("invalid")?;
+                drop(raw);
+                let app = state.oauth_apps.github().ok_or("not_configured")?;
+                app.installation_token(http, installation).await?
+            }
+            (Some(id), Some(v), _, Some(http)) => {
+                let raw = decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?;
+                let refresher = crate::oauth_broker::Refresher {
+                    cp,
+                    unwrapper: state.unwrapper.as_ref(),
+                    decryptor,
+                    apps: &state.oauth_apps,
+                    manifest,
+                    org,
+                    connection_id,
+                    http,
+                };
+                crate::oauth_broker::access_token(&refresher, id, raw).await?
+            }
+            (Some(id), Some(v), _, None) => {
+                text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?
+            }
+            (None, _, Some(v), _) => Zeroizing::new(v.clone()),
+            _ => return Err("spec"),
+        };
+        auth = auth.with(&c.field, value);
+    }
+    Ok(auth)
+}
+
+/// What [`sign_in`] opens.
+struct SignIn<'a> {
+    cp: &'a ControlPlane,
+    org: Uuid,
+    decryptor: &'a Decryptor,
+    manifest: &'a Manifest,
+    auth_method: &'a str,
+    connection_id: Option<Uuid>,
+    credentials: &'a [SpecCredential],
+    /// The run's workspace: an assumed role's external id.
+    org_public_id: &'a str,
+    config: &'a std::collections::BTreeMap<String, String>,
+}
+
 fn text(v: SecretBytes) -> Result<Zeroizing<String>, &'static str> {
     std::str::from_utf8(v.expose())
         .map(|s| Zeroizing::new(s.to_owned()))
@@ -351,7 +638,13 @@ async fn carry_out(
         *g = (spec.org_public_id.clone(), spec.sync_public_id.clone());
     }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
-    if !manifest.capabilities.sync_out {
+    let importing = match spec.import.as_deref() {
+        None => None,
+        Some("skip") => Some(false),
+        Some("overwrite") => Some(true),
+        Some(_) => return Err("spec"),
+    };
+    if importing.is_none() && !manifest.capabilities.sync_out {
         return Err("unsupported");
     }
     // The internal list counts only for a connection an owner or admin pointed somewhere.
@@ -379,14 +672,65 @@ async fn carry_out(
         state.unwrapper.clone(),
         Arc::new(DekCache::new(CacheSettings::default())),
     );
-    let mut auth = AuthContext::new(&spec.auth_method);
-    for c in &spec.credentials {
-        let value = match (c.secret_id, c.version, &c.text) {
-            (Some(id), Some(v), _) => text(decryptor.decrypt(id, v).await.map_err(|_| "decrypt")?)?,
-            (None, _, Some(v)) => Zeroizing::new(v.clone()),
-            _ => return Err("spec"),
+    let auth = sign_in(
+        state,
+        SignIn {
+            cp: &cp,
+            org,
+            decryptor: &decryptor,
+            manifest: &manifest,
+            auth_method: &spec.auth_method,
+            connection_id: spec.connection_id,
+            credentials: &spec.credentials,
+            org_public_id: &spec.org_public_id,
+            config: &spec.config,
+        },
+    )
+    .await?;
+    if let Some(overwrite) = importing {
+        let http = client(state.local_test_provider, internal, refused.clone())?;
+        let provider = ls_providers::build(manifest, http, auth, state.local_test_provider)
+            .map_err(|e| e.slug())?;
+        let mut scope = Scope::new();
+        for (k, v) in &spec.scope {
+            scope = scope.field(k, v);
+        }
+        for (k, v) in &spec.config {
+            scope = scope.config(k, v);
+        }
+        let job = crate::sync_import::ImportJob {
+            org,
+            sync_id,
+            environment_id: spec.environment_id.ok_or("spec")?,
+            overwrite,
+            prefix: &spec.options.prefix,
+            suffix: &spec.options.suffix,
+            env_name: &spec.environment_name,
+            project_name: &spec.project_name,
+            existing: spec
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), e.secret_id, e.version))
+                .collect(),
         };
-        auth = auth.with(&c.field, value);
+        let done = crate::sync_import::import(
+            &cp,
+            state.unwrapper.as_ref(),
+            &decryptor,
+            provider.as_ref(),
+            &scope,
+            job,
+            &why,
+        )
+        .await?;
+        return Ok(RunReport {
+            sync_id,
+            created: done.created,
+            updated: done.updated,
+            unchanged: done.unchanged,
+            skipped: done.skipped,
+            ..RunReport::default()
+        });
     }
     let mut desired: Vec<(String, SecretBytes)> = Vec::with_capacity(spec.entries.len());
     for s in &spec.entries {
@@ -398,10 +742,8 @@ async fn carry_out(
     }
 
     let http = client(state.local_test_provider, internal, refused.clone())?;
-    let mut provider = HttpProvider::new(manifest.clone(), http, auth).map_err(|e| e.slug())?;
-    if state.local_test_provider {
-        provider = provider.allow_http_for_tests();
-    }
+    let provider = ls_providers::build(manifest.clone(), http, auth, state.local_test_provider)
+        .map_err(|e| e.slug())?;
     let mut scope = Scope::new();
     for (k, v) in &spec.scope {
         scope = scope.field(k, v);
@@ -458,7 +800,7 @@ async fn carry_out(
     )
     .map_err(|e| e.slug())?;
     let report = runtime::apply_sync(
-        &provider,
+        provider.as_ref(),
         &scope,
         &plan,
         &desired,
@@ -573,6 +915,23 @@ write_only = true
 method = "api-key"
 fields = [{ name = "token", label = "Token", secret = true }]
 headers = { Authorization = "Bearer {{auth.token}}" }
+
+[[auth]]
+method = "oauth2"
+fields = [{ name = "token", label = "Sign-in", secret = true }]
+headers = { Authorization = "Bearer {{auth.token}}" }
+authorization_url = "https://fake.test/authorize"
+token_url = "https://fake.test/token"
+
+[ops.check]
+request = { path = "/apps/{{scope.app}}/env" }
+
+[[ops.options]]
+field = "app"
+request = { path = "/apps" }
+items = "$.apps[*]"
+value = "$.id"
+label = "$.name"
 
 [ops.list]
 request = { path = "/apps/{{scope.app}}/env" }
@@ -700,6 +1059,326 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             Some("y"),
             "an entry it did not write stays"
         );
+    }
+
+    const CHECK: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
+
+    /// Serves check `CHECK` signing in with `credential` (a secret by id, or a plain text field).
+    async fn check_answer(
+        server: &MockServer,
+        credential: serde_json::Value,
+        url: &str,
+    ) -> serde_json::Value {
+        spec_answer(server, credential, url, None).await
+    }
+
+    async fn spec_answer(
+        server: &MockServer,
+        credential: serde_json::Value,
+        url: &str,
+        options_field: Option<&str>,
+    ) -> serde_json::Value {
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .and(header("x-locksmith-org", ORG.to_string().as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "org_public_id": "org_test",
+                "provider": "fake",
+                "auth_method": "api-key",
+                "config": { "url": url },
+                "credentials": [credential],
+                "scope": { "app": "web" },
+                "options_field": options_field,
+            })))
+            .mount(server)
+            .await;
+        let (app, store) = app(server, url, &[]).await;
+        // Anything the right token does not open is refused, as a provider refuses a wrong token.
+        Mock::given(path_regex("^/apps/"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(server)
+            .await;
+        let resp = app
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(
+            !text.contains("canary-sync-value"),
+            "the answer carries no value"
+        );
+        assert!(store.0.lock().unwrap().is_empty(), "a check writes nothing");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_picker_lists_choices_with_the_sealed_credential() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/apps"))
+            .and(header("authorization", "Bearer canary-sync-value"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "apps": [{ "id": "a2", "name": "web" }, { "id": "a1", "name": "api" }]
+            })))
+            .mount(&server)
+            .await;
+        let r = spec_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            &uri,
+            Some("app"),
+        )
+        .await;
+        assert_eq!(
+            r,
+            serde_json::json!({ "check_id": CHECK, "choices": [
+                { "value": "a1", "label": "api" }, { "value": "a2", "label": "web" }
+            ] })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oauth_sign_in_signs_in_with_the_access_token_of_its_sealed_token_set() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let set = br#"{"access_token":"canary-oauth-access","refresh_token":"canary-refresh","expires_at":99999999999}"#;
+        let sealed = testkit::seal(ORG, SECRET, 1, set);
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "provider": "fake",
+                "auth_method": "oauth2",
+                "config": { "url": uri },
+                "credentials": [{ "field": "token", "secret_id": SECRET, "version": 1 }],
+                "scope": { "app": "web" },
+                "connection_id": Uuid::from_u128(77),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/1/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 1)))
+            .mount(&server)
+            .await;
+        Mock::given(path("/apps/web/env"))
+            .and(header("authorization", "Bearer canary-oauth-access"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "items": [] })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "check_id": CHECK }),
+            "a token that is not about to expire is used as it is, with no refresh"
+        );
+    }
+
+    /// The gateway's own AWS keys, for the `aws-role` tests.
+    struct GatewayKeys;
+
+    impl crate::aws_role::Env for GatewayKeys {
+        fn var(&self, name: &str) -> Option<String> {
+            match name {
+                "AWS_ACCESS_KEY_ID" => Some("AKIDGATEWAY".into()),
+                "AWS_SECRET_ACCESS_KEY" => Some("gateway-secret".into()),
+                _ => None,
+            }
+        }
+        fn file(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Runs a check whose sign-in is an assumed role, with STS answered on `server` at `/sts/`.
+    async fn role_check(server: &MockServer, org_public_id: &str) -> serde_json::Value {
+        let uri = server.uri();
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "org_public_id": org_public_id,
+                "provider": "fake",
+                "auth_method": "aws-role",
+                "config": { "url": uri, "region": "eu-west-1" },
+                "credentials": [{ "field": "role_arn", "text": "arn:aws:iam::123456789012:role/locksmith" }],
+                "scope": { "app": "web" },
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/sts/"))
+            .and(wiremock::matchers::body_string_contains("Action=GetCallerIdentity"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<GetCallerIdentityResponse><GetCallerIdentityResult>\
+                 <Account>111122223333</Account></GetCallerIdentityResult></GetCallerIdentityResponse>",
+            ))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/sts/"))
+            .and(wiremock::matchers::body_string_contains("Action=AssumeRole"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "<AssumeRoleResponse><AssumeRoleResult><Credentials>\
+                 <AccessKeyId>ASIATEMP</AccessKeyId><SecretAccessKey>temp-secret</SecretAccessKey>\
+                 <SessionToken>temp-token</SessionToken><Expiration>2030-01-01T00:00:00Z</Expiration>\
+                 </Credentials></AssumeRoleResult></AssumeRoleResponse>",
+            ))
+            .mount(server)
+            .await;
+        Mock::given(path_regex("^/apps/"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "items": [] })),
+            )
+            .mount(server)
+            .await;
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: None,
+                calls: Default::default(),
+            }),
+            None,
+        )
+        .with_aws_trust(crate::aws_role::AwsTrust {
+            sts_endpoint: Some(format!("{uri}/sts/")),
+            env: Arc::new(GatewayKeys),
+            own_account: Default::default(),
+        });
+        state.manifests = Arc::new(|_: &str| Some(manifest_of(false)));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    fn sts_calls(reqs: &[wiremock::Request]) -> Vec<std::collections::HashMap<String, String>> {
+        reqs.iter()
+            .filter(|r| {
+                r.url.path() == "/sts/"
+                    && String::from_utf8_lossy(&r.body).contains("Action=AssumeRole")
+            })
+            .map(|r| url::form_urlencoded::parse(&r.body).into_owned().collect())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_assumed_role_uses_the_run_s_workspace_as_its_external_id() {
+        let server = MockServer::start().await;
+        let r = role_check(&server, "org_7Hq2Lm").await;
+        let calls = sts_calls(&server.received_requests().await.unwrap());
+        assert_eq!(calls.len(), 1, "{r}");
+        assert_eq!(
+            calls[0]["RoleArn"],
+            "arn:aws:iam::123456789012:role/locksmith"
+        );
+        assert_eq!(calls[0]["ExternalId"], "org_7Hq2Lm");
+        assert_eq!(calls[0]["RoleSessionName"], crate::aws_role::SESSION_NAME);
+    }
+
+    #[tokio::test]
+    async fn an_assumed_role_with_no_workspace_is_refused_before_sts() {
+        let server = MockServer::start().await;
+        let r = role_check(&server, "").await;
+        assert_eq!(r["error"], "spec");
+        assert!(sts_calls(&server.received_requests().await.unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_check_signs_in_with_the_sealed_credential_and_writes_nothing() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            &uri,
+        )
+        .await;
+        assert_eq!(r, serde_json::json!({ "check_id": CHECK }));
+    }
+
+    #[tokio::test]
+    async fn a_check_reports_a_refused_credential_and_a_private_address() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "text": "wrong" }),
+            &uri,
+        )
+        .await;
+        assert_eq!(r["error"], "auth");
+
+        let server = MockServer::start().await;
+        let r = check_answer(
+            &server,
+            serde_json::json!({ "field": "token", "secret_id": SECRET, "version": 2 }),
+            "http://169.254.169.254",
+        )
+        .await;
+        assert_eq!(r["error"], "egress_denied");
     }
 
     #[tokio::test]
@@ -879,5 +1558,139 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 (Uuid::from_u128(2), "created")
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_import_seals_the_new_keys_to_the_environment_and_leaves_unchanged_ones() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use ls_envelope::{
+            Binding, DataKey, Header, Purpose, SealKeyKind, SealPrivateKey, open_dek_hpke,
+            open_version,
+        };
+        const ENV: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e1);
+        const SEAL_KEY: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e2);
+        let server = MockServer::start().await;
+        let sealed = testkit::seal(ORG, SECRET, 2, b"canary-sync-value");
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/spec")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sync_id": SYNC,
+                "provider": "fake",
+                "auth_method": "api-key",
+                "config": { "url": server.uri() },
+                "credentials": [{ "field": "token", "secret_id": SECRET, "version": 2 }],
+                "scope": { "app": "web" },
+                "options": { "prefix": "{env}_" },
+                "environment_name": "PROD",
+                "project_name": "shop",
+                "entries": [{ "name": "API_KEY", "secret_id": SECRET, "version": 2 }],
+                "managed": [],
+                "import": "overwrite",
+                "environment_id": ENV,
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/2/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/environments/{ENV}/reseal-key")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "key_id": SEAL_KEY,
+                "environment_id": ENV,
+                "wrap_key_id": testkit::key().to_string(),
+                "wrapped_key": B64.encode(&sealed.wrapped),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/imported")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let store = Store::default();
+        Mock::given(path_regex("^/apps/web/env.*"))
+            .and(header("authorization", "Bearer canary-sync-value"))
+            .respond_with(store.clone())
+            .mount(&server)
+            .await;
+        {
+            let mut s = store.0.lock().unwrap();
+            // The same value as ours: unchanged. A new one: imported. One without the prefix: not this sync's.
+            s.insert("PROD_API_KEY".into(), "canary-sync-value".into());
+            s.insert("PROD_NEW_KEY".into(), "canary-imported-value".into());
+            s.insert("DEV_OTHER".into(), "canary-other-value".into());
+        }
+        let cp = ControlPlane::new(
+            Url::parse(&server.uri()).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.manifests = Arc::new(move |id| (id == "fake").then(|| manifest_of(true)));
+        state.local_test_provider = true;
+        let r = report(router(state)).await;
+        assert_eq!(r["error"], serde_json::Value::Null, "{r}");
+        assert_eq!(
+            (
+                r["created"].as_u64(),
+                r["unchanged"].as_u64(),
+                r["updated"].as_u64()
+            ),
+            (Some(1), Some(1), Some(0))
+        );
+        // Nothing was written to the other system.
+        assert_eq!(store.0.lock().unwrap().len(), 3);
+
+        let put = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.method.as_str() == "PUT" && r.url.path().ends_with("/imported"))
+            .unwrap();
+        let text = String::from_utf8(put.body.clone()).unwrap();
+        assert!(!text.contains("canary-"), "only sealed values leave");
+        let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let entries = body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!(
+            (e["name"].as_str(), e["version"].as_u64()),
+            (Some("NEW_KEY"), Some(1))
+        );
+        assert_eq!(e["key_id"], SEAL_KEY.to_string());
+        let secret: Uuid = e["secret_id"].as_str().unwrap().parse().unwrap();
+        assert_ne!(secret, SECRET);
+        // The environment key opens it, bound to the new secret's first version.
+        let bound = |purpose| Binding {
+            org_id: *ORG.as_bytes(),
+            secret_id: *secret.as_bytes(),
+            version: 1,
+            purpose,
+        };
+        let private = SealPrivateKey::from_secret(
+            SealKeyKind::XWing,
+            ls_envelope::SecretKey32::from_bytes(sealed.dek),
+        );
+        let wrapped = B64.decode(e["wrapped_dek"].as_str().unwrap()).unwrap();
+        let ciphertext = B64.decode(e["ciphertext"].as_str().unwrap()).unwrap();
+        let dek = open_dek_hpke(&private, &bound(Purpose::DekWrap), &wrapped).unwrap();
+        let key = DataKey::from_parts(Header::parse(&ciphertext).unwrap().key_id, dek);
+        let value = open_version(&key, &bound(Purpose::SecretPayload), &ciphertext).unwrap();
+        assert_eq!(value.expose(), b"canary-imported-value");
     }
 }

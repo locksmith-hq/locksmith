@@ -7,7 +7,9 @@ import {
   domainFields,
   domainOf,
   domainsOf,
+  domainMatches,
   domainUsage,
+  faviconUrl,
   fieldsOf,
   guessFor,
   hostOf,
@@ -365,4 +367,48 @@ test("hosts on a private network are marked internal", () => {
     expect(isInternalHost(h), h).toBe(true);
   for (const h of ["api.stripe.com", "8.8.8.8", "172.32.0.1", "gitlab.example.com"])
     expect(isInternalHost(h), h).toBe(false);
+});
+
+describe("domain icons", () => {
+  const at = (host: string) => ({ key: host, label: host });
+  test("a public host name goes to Google's favicon service", () => {
+    expect(faviconUrl(at("api.stripe.com"))).toBe("https://www.google.com/s2/favicons?domain=api.stripe.com&sz=32");
+    expect(faviconUrl(at("*.acme.io"))).toContain("domain=acme.io&");
+    expect(faviconUrl(at("api.acme.io:8443"))).toContain("domain=api.acme.io&");
+  });
+  test("private names, addresses, AWS accounts and hosts with no address are never sent", () => {
+    for (const host of ["vault.corp", "db.internal", "localhost", "jira", "10.0.0.4", "8.8.8.8", "[2001:db8::1]"])
+      expect(faviconUrl(at(host)), host).toBeNull();
+    expect(faviconUrl({ key: "aws:123456789012", label: "AWS account 123456789012" })).toBeNull();
+    expect(faviconUrl({ key: "?:No address", label: "No address" })).toBeNull();
+  });
+  test("nothing is sent when the install turns favicons off", () => {
+    expect(faviconUrl(at("api.stripe.com"), false)).toBeNull();
+  });
+});
+
+describe("domain search and filters", () => {
+  const S1 = "0190a3b4-dddd-7222-8333-444455556666";
+  const d = domainsOf([
+    {
+      id: "s",
+      kind: "http",
+      name: "stripe",
+      source: "first_use",
+      spec: { secret_id: S1, origin: "https://api.stripe.com", header: "Authorization", template: "Bearer {secret}" },
+    },
+  ])[0]!;
+  const name = (id: string) => (id === S1 ? "STRIPE_SECRET_KEY" : "");
+  test("search finds a domain by its host or a secret's name", () => {
+    expect(domainMatches(d, "", {}, name)).toBe(true);
+    expect(domainMatches(d, " Stripe.com ", {}, name)).toBe(true);
+    expect(domainMatches(d, "secret_key", {}, name)).toBe(true);
+    expect(domainMatches(d, "openai", {}, name)).toBe(false);
+  });
+  test("Type and Source keep only the picked ones", () => {
+    expect(domainMatches(d, "", { type: ["HTTP API"] }, name)).toBe(true);
+    expect(domainMatches(d, "", { type: ["Git"] }, name)).toBe(false);
+    expect(domainMatches(d, "", { source: [sourceLabel("first_use")] }, name)).toBe(true);
+    expect(domainMatches(d, "", { source: [sourceLabel("manual")] }, name)).toBe(false);
+  });
 });

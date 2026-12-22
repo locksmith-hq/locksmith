@@ -922,8 +922,8 @@ test("agent sessions: lists live sessions, revokes one, revokes all and pauses a
     id,
     agent_id: `a-${agent}`,
     agent_name: agent,
-    kind,
-    slug: "stripe",
+    used: [{ kind, slug: "stripe" }],
+    credential_kind: null,
     started_at: "2026-01-01T00:00:00Z",
     last_seen_at: "2026-01-01T00:05:00Z",
   });

@@ -29,6 +29,13 @@ impl Scope {
     }
 }
 
+/// One entry of a picker: what the scope field stores and the name shown. Never a secret value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
 /// A key as the provider holds it. No value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteKey {

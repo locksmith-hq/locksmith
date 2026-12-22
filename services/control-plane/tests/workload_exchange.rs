@@ -643,6 +643,107 @@ async fn workload_exchange_policy_delete_and_grant_revoke_cut_access() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
 }
 
+/// Agent data model v2: past the mapped agent's absolute end (`agents.expires_at`) a valid workload token gets no
+/// agent token, with the same 401 as every other refusal.
+#[tokio::test]
+async fn workload_exchange_refuses_an_agent_past_its_end() {
+    let f = Fixture::start().await;
+    let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+
+    let mut c = f.pg.admin().await;
+    sql::query("UPDATE agents SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(f.agent)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    let r = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+}
+
+/// Agent data model v2, slice V2c: a trust policy's mapping is a live `workload` credential of its agent; the exchange
+/// needs it, stamps its use, and deleting the policy revokes it (kept, not deleted).
+#[tokio::test]
+async fn workload_exchange_reads_the_workload_credential() {
+    let f = Fixture::start().await;
+    let live = async || -> Vec<(bool, bool)> {
+        let mut c = f.pg.admin().await;
+        let rows = sql::query_as(
+            "SELECT revoked_at IS NOT NULL, last_used_at IS NOT NULL FROM agent_credentials \
+             WHERE agent_id = $1 AND kind = 'workload'",
+        )
+        .bind(f.agent)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+        c.close().await.unwrap();
+        rows
+    };
+    assert_eq!(live().await, [(false, false)]);
+    let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!(live().await, [(false, true)]);
+    // Every run is its own connection (slice V3): each exchange opens a session on the credential. The replay guard
+    // refuses the same token twice, so the second run brings its own token.
+    let ok = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    let mut c = f.pg.admin().await;
+    let sessions: i64 = sql::query_scalar(
+        "SELECT count(*) FROM agent_sessions s JOIN agent_credentials cr ON cr.id = s.credential_id \
+         WHERE s.agent_id = $1 AND cr.kind = 'workload'",
+    )
+    .bind(f.agent)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(sessions, 2);
+
+    // A revoked credential stops the exchange though the policy stays.
+    let mut c = f.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET revoked_at = now() WHERE agent_id = $1 AND kind = 'workload'",
+    )
+    .bind(f.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let r = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    sql::query(
+        "UPDATE agent_credentials SET revoked_at = NULL WHERE agent_id = $1 AND kind = 'workload'",
+    )
+    .bind(f.agent)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    c.close().await.unwrap();
+
+    // Deleting the policy revokes its credential and keeps the row.
+    let d = call(
+        &f.app,
+        "DELETE",
+        &format!("/v1/workload-identities/{}", f.policy),
+        Some(f.org),
+        None,
+    )
+    .await;
+    assert_eq!(d.status, StatusCode::NO_CONTENT, "{}", d.raw);
+    assert_eq!(live().await, [(true, true)]);
+    // Deleting the agent then takes its credentials along (into deleted_rows).
+    let d = call(
+        &f.app,
+        "DELETE",
+        &format!("/v1/agents/{}", f.agent),
+        Some(f.org),
+        None,
+    )
+    .await;
+    assert_eq!(d.status, StatusCode::NO_CONTENT, "{}", d.raw);
+    assert!(live().await.is_empty());
+}
+
 #[tokio::test]
 async fn workload_exchange_unconfigured_is_503_and_private_issuers_are_refused_at_create() {
     // No verifier: the exchange answers 503 before touching the database.

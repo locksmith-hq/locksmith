@@ -6,6 +6,7 @@
 //! [`Payload`]: typed ledger columns and names looked up by id, never a copy of an event body,
 //! so no secret value can reach an inbox or an email.
 
+pub mod account;
 pub mod delivery;
 pub mod email;
 pub mod fanout;
@@ -79,13 +80,66 @@ pub enum Kind {
     /// the inbox. The payload names the server (`object_name`).
     #[serde(rename = "mcp.server_reconnected")]
     McpServerReconnected,
+    /// Someone asked for a new MCP server, for access to one, or for one held tool call to go through (the ledger's
+    /// `mcp.request_opened`). The people who may decide it are told: the server's stewards, owners and admins, never
+    /// the people who asked. The payload names the server (`object_name`) and what was asked (`reason`: `server`,
+    /// `access` or `call`).
+    #[serde(rename = "mcp.request_opened")]
+    McpRequestOpened,
+    /// A request was decided (the ledger's `mcp.request_decided`). The people who asked are told. The payload names the
+    /// server (`object_name`) and what became of it (`reason`: `approved`, `denied`, `withdrawn`, `expired` or
+    /// `connected`).
+    #[serde(rename = "mcp.request_decided")]
+    McpRequestDecided,
+    /// An MCP client's sign-in for an agent ends soon (the ledger's `agent.sign_in_ending`). The person who connected
+    /// the agent is told. The payload names the agent (`object_name`) and the days left (`count`).
+    #[serde(rename = "agent.sign_in_ending")]
+    AgentSignInEnding,
+    /// An agent's call waits for a person's yes (the ledger's `agent.approval_requested`, agent data model v2, V6).
+    /// A user's agent asks its person; an agent identity's ask goes to owners and admins. The payload names the agent
+    /// (`object_name`) and the key (`secret_name`).
+    #[serde(rename = "agent.approval_requested")]
+    AgentApprovalRequested,
+    /// An approval was decided, or nobody decided it in time (the ledger's `agent.approval_decided`). The agent's
+    /// person is told. The payload names the agent (`object_name`) and what became of it (`reason`: `approved`,
+    /// `denied` or `expired`).
+    #[serde(rename = "agent.approval_decided")]
+    AgentApprovalDecided,
+    /// A project was restored to an earlier moment (the ledger's `project.restored`, which a paid build's
+    /// point-in-time recovery writes). Owners are told. The payload names the project (`object_name`) and how many
+    /// changes the restore made (`count`).
+    #[serde(rename = "project.restored")]
+    ProjectRestored,
+    /// A sync failed and Locksmith will not try it again on its own (the ledger's `integration.sync_failing`, written
+    /// once until a run works again). Owners and admins are told. The payload names the connection the sync writes through
+    /// (`object_name`) and why it failed (`reason`, a static code).
+    #[serde(rename = "integration.sync_failing")]
+    SyncFailing,
+    /// The login that a dynamic secret made for an agent could not be removed after several tries, and removing it is
+    /// still tried (the ledger's `lease.cleanup_failed`, which a paid build's leases write once for each). Owners and
+    /// admins are told. The payload names the secret (`secret_name`) and why (`reason`, a static code).
+    #[serde(rename = "lease.cleanup_failed")]
+    LeaseCleanupFailed,
+    /// A custom role was created, changed or deleted (the ledger's `role.*`, which a paid build writes). Every owner is
+    /// told, whatever the rules say ([`Kind::always_told`]).
+    #[serde(rename = "role.created")]
+    RoleCreated,
+    #[serde(rename = "role.changed")]
+    RoleChanged,
+    #[serde(rename = "role.deleted")]
+    RoleDeleted,
+    /// A member got a custom role, another one, or lost it (the ledger's `member.custom_role_changed`). Every owner is
+    /// told, whatever the rules say. The payload names the member (`object_name`) and what happened (`reason`:
+    /// `given`, `changed` or `removed`).
+    #[serde(rename = "member.custom_role_changed")]
+    MemberCustomRoleChanged,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 31] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -104,6 +158,18 @@ impl Kind {
         Self::CertificateExpiring,
         Self::McpServerNeedsAttention,
         Self::McpServerReconnected,
+        Self::McpRequestOpened,
+        Self::McpRequestDecided,
+        Self::AgentSignInEnding,
+        Self::AgentApprovalRequested,
+        Self::AgentApprovalDecided,
+        Self::ProjectRestored,
+        Self::SyncFailing,
+        Self::LeaseCleanupFailed,
+        Self::RoleCreated,
+        Self::RoleChanged,
+        Self::RoleDeleted,
+        Self::MemberCustomRoleChanged,
         Self::Test,
     ];
 
@@ -127,6 +193,18 @@ impl Kind {
             Self::CertificateExpiring => "certificate.expiring",
             Self::McpServerNeedsAttention => "mcp.server_needs_attention",
             Self::McpServerReconnected => "mcp.server_reconnected",
+            Self::McpRequestOpened => "mcp.request_opened",
+            Self::McpRequestDecided => "mcp.request_decided",
+            Self::AgentSignInEnding => "agent.sign_in_ending",
+            Self::AgentApprovalRequested => "agent.approval_requested",
+            Self::AgentApprovalDecided => "agent.approval_decided",
+            Self::ProjectRestored => "project.restored",
+            Self::SyncFailing => "integration.sync_failing",
+            Self::LeaseCleanupFailed => "lease.cleanup_failed",
+            Self::RoleCreated => "role.created",
+            Self::RoleChanged => "role.changed",
+            Self::RoleDeleted => "role.deleted",
+            Self::MemberCustomRoleChanged => "member.custom_role_changed",
             Self::Test => "notification.test",
         }
     }
@@ -135,26 +213,52 @@ impl Kind {
         Self::ALL.into_iter().find(|k| k.as_str() == s)
     }
 
+    /// Kinds that say who may do what in the workspace. Every owner is told of them in the inbox and by email, the one
+    /// who acted included, and no rule turns that off: someone who can change the rules must not be able to hide a
+    /// change of access.
+    pub fn always_told(self) -> bool {
+        matches!(
+            self,
+            Self::RoleCreated
+                | Self::RoleChanged
+                | Self::RoleDeleted
+                | Self::MemberCustomRoleChanged
+        )
+    }
+
     /// Where the console shows this kind (a route without the `#`).
     pub fn link(self) -> &'static str {
         match self {
             Self::AgentsPaused
             | Self::AgentsResumed
             | Self::AgentDeleted
-            | Self::AgentQuarantined => "/access/agents",
+            | Self::AgentQuarantined
+            | Self::AgentSignInEnding => "/access/agents",
             Self::SessionRevoked => "/access/sessions",
             Self::GrantRevoked => "/access/grants",
             Self::RelayDenied | Self::GitDenied => "/access/activity/blocked",
             Self::BindingPinned => "/access/bindings",
             Self::HoneyTriggered => "/app/scan/decoys",
             Self::SecurityAlert => "/app/scan/detections",
-            Self::SignInPassGiven => "/members",
+            Self::SignInPassGiven
+            | Self::RoleCreated
+            | Self::RoleChanged
+            | Self::RoleDeleted
+            | Self::MemberCustomRoleChanged => "/members",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
             Self::AuditStreamFailing => "/settings/audit",
             Self::CertificateExpiring => "/app/certs/certificates",
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
+            Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
+            Self::AgentApprovalRequested | Self::AgentApprovalDecided => "/access/approvals",
+            // The project's History, where the restore is listed: the fan-out names the project in the link.
+            Self::ProjectRestored => "/secrets",
+            // The project's Syncs page: the fan-out names the project in the link.
+            Self::SyncFailing => "/secrets",
+            // The project's Dynamic secrets page: the fan-out names the project in the link.
+            Self::LeaseCleanupFailed => "/secrets",
             Self::Test => "/notifications",
         }
     }
@@ -486,6 +590,15 @@ pub fn describe(p: &Payload) -> Described {
                 "Certificates",
             )
         }
+        Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("credential_refused") => words(
+            format!(
+                "{} refused its credential",
+                p.object_name.as_deref().unwrap_or("An MCP server")
+            ),
+            "The server keeps refusing the token Locksmith holds for it, so its sign-in probably expired or was revoked at the vendor. That is the server's own sign-in, separate from your agents' sign-in to Smith MCP, and no agent can fix it. Put a new token in its secret in the server's settings and agents get its tools again.".into(),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
         Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("disconnected") => words(
             format!(
                 "{} is disconnected",
@@ -495,6 +608,106 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Agent Gateway",
         ),
+        Kind::SyncFailing => {
+            let title = match p.object_name.as_deref() {
+                Some(c) => format!("A sync to {c} is failing"),
+                None => "A sync is failing".to_owned(),
+            };
+            let why = match p.reason.as_deref() {
+                Some("auth") => "The other system refused the connection's sign-in, so it probably expired or was revoked. Sign in again on the connection.",
+                Some("not_found") => "The place it writes to is gone or was renamed. Pick it again in the sync's settings.",
+                Some("egress_denied") => "The gateway is not allowed to reach that system's address.",
+                Some("some_keys_failed") => "Some keys were not written. The sync's last run lists which ones and why.",
+                Some("not_configured") => "This server is not set up to sign in to that system.",
+                _ => "Its last run lists what went wrong.",
+            };
+            words(
+                title,
+                format!(
+                    "{why} Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::LeaseCleanupFailed => {
+            let secret = p.secret_name.as_deref().unwrap_or("a dynamic secret");
+            let why = match p.reason.as_deref() {
+                Some("unreachable") => "The gateway cannot connect to the target. Check that it is up and that its address and firewall did not change.",
+                Some("sign_in") => "The target refused the admin login. Check its name and the secret that holds its password.",
+                Some("not_allowed") => "The admin login is no longer allowed to remove logins.",
+                Some("missing") => "Something the settings name is gone from the target.",
+                Some("in_use") => "Something at the target still depends on the login.",
+                Some("credential") => "The admin password could not be opened. Check that its secret has a value.",
+                _ => "The target refused it. Its own log says why.",
+            };
+            words(
+                format!("A login of {secret} could not be removed"),
+                format!(
+                    "It was made for an agent whose use of it is over. {why} Locksmith tries again every hour, and the project's Dynamic secrets page shows the login."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => {
+            let (what, then) = match p.kind {
+                Kind::RoleCreated => (
+                    "created",
+                    "Nobody has it until an owner or admin gives it to a user.",
+                ),
+                Kind::RoleChanged => (
+                    "changed",
+                    "What its users may do changed with it, from their next request.",
+                ),
+                _ => ("deleted", "Users who had it are plain members now."),
+            };
+            words(
+                format!("A custom role was {what}"),
+                format!("{who} {what} a custom role. {then} Activity has the details."),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::MemberCustomRoleChanged => {
+            let member = p.object_name.as_deref().unwrap_or("a user");
+            let (title, body) = match p.reason.as_deref() {
+                Some("given") => (
+                    format!("{member} got a custom role"),
+                    format!("{who} gave {member} a custom role."),
+                ),
+                Some("removed") => (
+                    format!("{member} no longer has a custom role"),
+                    format!("{who} took the custom role of {member} away."),
+                ),
+                _ => (
+                    format!("The custom role of {member} changed"),
+                    format!("{who} changed the custom role of {member}."),
+                ),
+            };
+            words(
+                title,
+                format!("{body} Activity has the details."),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::ProjectRestored => {
+            let project = p.object_name.as_deref().unwrap_or("A project");
+            let changes = match p.count {
+                Some(1) => "1 change".to_owned(),
+                Some(n) => format!("{n} changes"),
+                None => "its changes".to_owned(),
+            };
+            words(
+                format!("{project} was restored to an earlier moment"),
+                format!(
+                    "{who} restored {changes} in {project}. Any access that came back is listed in the restore's Activity entry; a restore can be undone from the project's History."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
         Kind::McpServerReconnected => words(
             format!(
                 "{} is connected again",
@@ -520,6 +733,109 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Agent Gateway",
         ),
+        Kind::McpRequestOpened => {
+            let server = p.object_name.as_deref();
+            let (title, body) = match (p.reason.as_deref(), server) {
+                (Some("call"), Some(s)) => (
+                    format!("{who} wants to run a tool on {s}"),
+                    "The tool needs approval, so the call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.".to_owned(),
+                ),
+                (Some("call"), None) => (
+                    format!("{who} wants to run a tool that needs approval"),
+                    "The call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.".to_owned(),
+                ),
+                (Some("server"), Some(s)) => (
+                    format!("{who} asked to connect {s}"),
+                    "Nothing is connected until an owner or admin approves it and picks how it signs in.".to_owned(),
+                ),
+                (Some("server"), None) => (
+                    format!("{who} asked for a new MCP server"),
+                    "Nothing is connected until an owner or admin approves it and picks how it signs in.".to_owned(),
+                ),
+                (_, Some(s)) => (
+                    format!("{who} asked for access to {s}"),
+                    "Nobody gets access until it is approved. Approve or deny it on the request.".to_owned(),
+                ),
+                (_, None) => (
+                    format!("{who} asked for access to an MCP server"),
+                    "Nobody gets access until it is approved. Approve or deny it on the request.".to_owned(),
+                ),
+            };
+            words(title, body, Level::Action, GATEWAY)
+        }
+        Kind::McpRequestDecided => {
+            let what = match p.object_name.as_deref() {
+                Some(s) => format!("Your request for {s}"),
+                None => "Your MCP request".to_owned(),
+            };
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{what} was approved"),
+                    format!("{who} approved it. Your agents can use what you asked for now; a held call goes through when the agent tries it again."),
+                    Level::Info,
+                ),
+                Some("connected") => (
+                    format!("{what} is connected"),
+                    format!("{who} connected the server you asked for. Your agents get its tools as the access rules allow."),
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{what} was denied"),
+                    format!("{who} denied it. The request says why when they left a note; ask again if something changed."),
+                    Level::Action,
+                ),
+                Some("expired") => (
+                    format!("{what} expired"),
+                    "Nobody decided it in time, so it closed. Ask again if you still need it.".to_owned(),
+                    Level::Info,
+                ),
+                _ => (
+                    format!("{what} was withdrawn"),
+                    format!("{who} withdrew it, so nobody needs to decide it."),
+                    Level::Info,
+                ),
+            };
+            words(title, body, level, GATEWAY)
+        }
+        Kind::AgentSignInEnding => words(
+            match p.count {
+                Some(1) => format!("The sign-in of {agent} ends tomorrow"),
+                Some(d) => format!("The sign-in of {agent} ends in {d} days"),
+                None => format!("The sign-in of {agent} ends soon"),
+            },
+            "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.".into(),
+            Level::Action,
+            GATEWAY,
+        ),
+        Kind::AgentApprovalRequested => words(
+            match p.secret_name.as_deref() {
+                Some(k) => format!("{agent} is waiting for your yes to use {k}"),
+                None => format!("{agent} is waiting for your yes"),
+            },
+            "One of its limits asks a person before this call. Approve it once or for a while, or deny it; the agent then tries again. Nobody answering in a day closes it.".into(),
+            Level::Action,
+            GATEWAY,
+        ),
+        Kind::AgentApprovalDecided => {
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{who} let a call of {agent} through"),
+                    "The held call goes through when the agent tries it again.".to_owned(),
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{who} refused a call of {agent}"),
+                    "The same call is refused for an hour. The approval says why when they left a note.".to_owned(),
+                    Level::Action,
+                ),
+                _ => (
+                    format!("A call of {agent} was not approved in time"),
+                    "Nobody decided it within a day, so it closed. The agent asks again when it tries the call again.".to_owned(),
+                    Level::Info,
+                ),
+            };
+            words(title, body, level, GATEWAY)
+        }
         Kind::Test => words(
             "Email alerts work".into(),
             "This is the test you asked for. Security alerts for this workspace will reach this address.".into(),
@@ -532,7 +848,7 @@ pub fn describe(p: &Payload) -> Described {
                 p.object_name.as_deref().unwrap_or("your account")
             ),
             format!(
-                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe and tell a workspace owner.",
+                "{} sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe.",
                 p.count.unwrap_or(0)
             ),
             Level::Urgent,

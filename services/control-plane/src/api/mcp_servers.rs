@@ -35,9 +35,11 @@ use super::responses::{
     CreateErrors, DeleteErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors,
 };
 use super::utc;
+use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec as spec;
 use crate::mcp_access::{
@@ -171,6 +173,8 @@ pub struct McpServer {
     /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
     /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
     pub credential_hidden: bool,
+    /// What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP.
+    pub user_input: UserInput,
     #[schema(required = true)]
     pub created_by: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
@@ -179,6 +183,76 @@ pub struct McpServer {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: OffsetDateTime,
+}
+
+/// What a server may ask the agent's user through Smith MCP: forms, and links to the listed hosts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UserInput {
+    /// Pass the server's forms on (a form asking for a credential is always refused).
+    pub forms: bool,
+    /// Pass the server's links on, to the hosts in `link_domains` only.
+    pub links: bool,
+    /// `example.com` or `*.example.com` (any name under it), lowercase, at most 50.
+    #[schema(max_items = 50)]
+    pub link_domains: Vec<String>,
+    /// Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
+    /// object replaces the stored one whole, so leaving it out never turns it off unnoticed.
+    pub dynamic_skills: bool,
+}
+
+/// Most link hosts one server allows.
+const MAX_LINK_DOMAINS: usize = 50;
+
+/// `example.com` or `*.example.com`: lowercase DNS labels, at least two, no punycode (as the gateway checks them).
+fn valid_link_domain(pattern: &str) -> bool {
+    let wildcard = pattern.strip_prefix("*.");
+    let host = wildcard.unwrap_or(pattern);
+    // `*.github.io` or `*.co.uk` would allow any site anyone can register there: a wildcard needs a parent that is
+    // not a public suffix (the Public Suffix List).
+    if wildcard.is_some_and(|parent| psl::suffix_str(parent) == Some(parent)) {
+        return false;
+    }
+    host.len() <= 253
+        && host.contains('.')
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with("xn--")
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// The settings as stored: patterns trimmed, lowercased, deduplicated and checked; links need a host.
+fn user_input(mut input: UserInput) -> Result<UserInput, ApiError> {
+    let mut domains: Vec<String> = input
+        .link_domains
+        .iter()
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+    domains.sort();
+    domains.dedup();
+    if domains.len() > MAX_LINK_DOMAINS {
+        return Err(ApiError::validation(
+            "`link_domains` holds at most 50 hosts",
+        ));
+    }
+    if let Some(bad) = domains.iter().find(|d| !valid_link_domain(d)) {
+        return Err(ApiError::validation(format!(
+            "`{bad}` is not a host name like `example.com` or `*.example.com` (a `*.` needs a name under a public suffix such as `.com` or `.github.io`)"
+        )));
+    }
+    if input.links && domains.is_empty() {
+        return Err(ApiError::validation(
+            "links need at least one host in `link_domains`",
+        ));
+    }
+    input.link_domains = domains;
+    Ok(input)
 }
 
 /// A server's status in Smith MCP.
@@ -216,6 +290,7 @@ pub fn status_of(
         Some(
             "secret_unavailable"
             | "secret_unusable"
+            | "secret_too_short"
             | "upstream_unauthorized"
             | "upstream_oauth_required",
         ) => ServerStatus::NeedsSignIn,
@@ -284,6 +359,8 @@ pub struct McpServerPatch {
     pub project_grant_max: Option<GrantMax>,
     /// Owners, admins and the server's stewards change it. Exceptions keep their answer.
     pub default_access: Option<Defaults>,
+    /// Owners, admins and the server's stewards change it.
+    pub user_input: Option<UserInput>,
 }
 
 macro_rules! server_columns {
@@ -291,7 +368,8 @@ macro_rules! server_columns {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
          disconnected_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
-         default_service_read, default_service_write, default_service_destructive"
+         default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive, input_forms, input_links, \
+         input_link_domains, dynamic_skills"
     };
 }
 
@@ -331,6 +409,12 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             .map(|o| check_failed(o).to_owned()),
         disconnected_at: super::agents::optional_utc(r, "disconnected_at")?,
         credential_hidden: false,
+        user_input: UserInput {
+            forms: r.try_get("input_forms")?,
+            links: r.try_get("input_links")?,
+            link_domains: r.try_get("input_link_domains")?,
+            dynamic_skills: r.try_get("dynamic_skills")?,
+        },
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -349,10 +433,10 @@ fn defaults_from_row(r: &PgRow) -> Result<Defaults, ApiError> {
             write: one("default_user_write")?,
             destructive: one("default_user_destructive")?,
         },
-        service_agents: TierDefaults {
-            read: one("default_service_read")?,
-            write: one("default_service_write")?,
-            destructive: one("default_service_destructive")?,
+        agent_identities: TierDefaults {
+            read: one("default_agent_identity_read")?,
+            write: one("default_agent_identity_write")?,
+            destructive: one("default_agent_identity_destructive")?,
         },
     })
 }
@@ -363,9 +447,9 @@ fn default_columns(d: &Defaults) -> [&'static str; 6] {
         d.user_agents.read.as_str(),
         d.user_agents.write.as_str(),
         d.user_agents.destructive.as_str(),
-        d.service_agents.read.as_str(),
-        d.service_agents.write.as_str(),
-        d.service_agents.destructive.as_str(),
+        d.agent_identities.read.as_str(),
+        d.agent_identities.write.as_str(),
+        d.agent_identities.destructive.as_str(),
     ]
 }
 
@@ -525,14 +609,21 @@ pub(crate) async fn is_server_secret(
 pub enum Power {
     /// No more than any member.
     Member,
-    /// A member of the server's steward group.
+    /// A member of the server's steward group, or a holder of `mcp.rules`.
     Steward,
     /// A workspace owner or admin, or the dev org with no person.
     Admin,
 }
 
-pub fn is_admin(org: &OrgBinding) -> bool {
-    org.is_owner_or_admin()
+/// The power the caller's workspace permissions give on every server, before any steward group.
+fn workspace_power(org: &OrgBinding) -> Power {
+    if org.has(Permission::McpServers) {
+        Power::Admin
+    } else if org.has(Permission::McpRules) {
+        Power::Steward
+    } else {
+        Power::Member
+    }
 }
 
 /// The caller's power on a server whose steward group is `steward_group`.
@@ -541,11 +632,24 @@ pub async fn power(
     org: &OrgBinding,
     steward_group: Option<Uuid>,
 ) -> Result<Power, ApiError> {
-    if is_admin(org) {
-        return Ok(Power::Admin);
+    let everywhere = workspace_power(org);
+    if everywhere > Power::Member {
+        return Ok(everywhere);
     }
-    let (Some(user), Some(group)) = (org.user, steward_group) else {
-        return Ok(Power::Member);
+    Ok(if in_group(c, org, steward_group).await? {
+        Power::Steward
+    } else {
+        Power::Member
+    })
+}
+
+async fn in_group(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    group: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let (Some(user), Some(group)) = (org.user, group) else {
+        return Ok(false);
     };
     let found: Option<i32> =
         sql::query_scalar("SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2")
@@ -553,11 +657,64 @@ pub async fn power(
             .bind(user)
             .fetch_optional(c)
             .await?;
-    Ok(if found.is_some() {
-        Power::Steward
-    } else {
-        Power::Member
+    Ok(found.is_some())
+}
+
+/// Whether the caller sets rules here only because they hold `mcp.rules`: not one who also manages servers, nor a
+/// member of the server's steward group, whom an owner or admin chose for it. Such a caller gives nobody's tools to
+/// themselves ([`reaches_caller`]).
+async fn rules_by_permission_only(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    steward_group: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    Ok(workspace_power(org) == Power::Steward && !in_group(c, org, steward_group).await?)
+}
+
+/// Whether a rule for this subject would also decide for the caller: their own agents, a group or project they are
+/// in, or agents they can sign in as.
+async fn reaches_caller(
+    c: &mut PgConnection,
+    access: &Access,
+    org: &OrgBinding,
+    kind: SubjectKind,
+    id: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let id = match (kind, id) {
+        (SubjectKind::AgentIdentities, _) => {
+            if org.has(Permission::AgentsManage) {
+                return Ok(true);
+            }
+            return Ok(sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agents WHERE owner_user_id IS NULL AND created_by = $1)",
+            )
+            .bind(org.user)
+            .fetch_one(c)
+            .await?);
+        }
+        (SubjectKind::Everyone | SubjectKind::UserAgents, _) | (_, None) => return Ok(true),
+        (_, Some(id)) => id,
+    };
+    Ok(match kind {
+        SubjectKind::Everyone | SubjectKind::UserAgents | SubjectKind::AgentIdentities => true,
+        SubjectKind::User => org.user == Some(id),
+        SubjectKind::Group => in_group(c, org, Some(id)).await?,
+        SubjectKind::Project => access.reach(c).await?.opens(id),
+        SubjectKind::Agent => match agent_rights::agent_people(c, id).await? {
+            Some(p) => {
+                agent_rights::owns(org, &p)
+                    || (p.person.is_none() && org.has(Permission::AgentsManage))
+            }
+            None => true,
+        },
     })
+}
+
+fn not_for_yourself() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "This would give tools to you or your own agents. Ask a workspace owner or admin.",
+    )
 }
 
 /// The server as a caller with `power` sees it: a member does not see how its credential is set up.
@@ -667,7 +824,8 @@ pub async fn list(
                 .bind(MAX_SERVERS)
                 .fetch_all(&mut *c)
                 .await?;
-                let groups = if is_admin(&org) {
+                let everywhere = workspace_power(&org);
+                let groups = if everywhere > Power::Member {
                     Vec::new()
                 } else {
                     my_groups(c, &org).await?
@@ -675,8 +833,8 @@ pub async fn list(
                 rows.iter()
                     .map(|r| {
                         let s = server_from_row(r)?;
-                        let power = if is_admin(&org) {
-                            Power::Admin
+                        let power = if everywhere > Power::Member {
+                            everywhere
                         } else if s.steward_group_id.is_some_and(|g| groups.contains(&g)) {
                             Power::Steward
                         } else {
@@ -741,9 +899,7 @@ pub async fn create(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewMcpServer>,
 ) -> Result<Response, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     spec::name(&input.slug).map_err(|_| {
         ApiError::validation(
             "`slug` must be 1 to 32 lowercase letters, digits or hyphens, not starting with a hyphen",
@@ -903,7 +1059,7 @@ pub async fn create(
                     "INSERT INTO mcp_servers (org_id, slug, display_name, source, catalog_key, url, auth, \
                      secret_id, secret_version, header, template, enabled, project_grant_max, icon, created_by, \
                      check_outcome, checked_at, default_user_read, default_user_write, default_user_destructive, \
-                     default_service_read, default_service_write, default_service_destructive) \
+                     default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'ok', now(), \
                      $16, $17, $18, $19, $20, $21) \
                      ON CONFLICT DO NOTHING RETURNING ",
@@ -1007,8 +1163,11 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
         "denied_address" => {
             "that address is private or internal, and this gateway may not reach it"
         }
+        "secret_too_short" => {
+            "the credential's secret is too short: the gateway uses values of at least 8 characters"
+        }
         "secret_unavailable" | "secret_unusable" => {
-            "the gateway could not open the credential's secret: check that it has a value"
+            "the gateway could not use the credential's secret: check its value"
         }
         "spec" => "that URL or credential cannot be used by the gateway",
         _ => "the gateway could not connect to the server",
@@ -1250,6 +1409,7 @@ pub async fn update(
     if let Some(name) = &input.display_name {
         display_name(name)?;
     }
+    let new_input = input.user_input.clone().map(user_input).transpose()?;
     // A new address or credential is saved only after the gateway reached the server with it (CV-1), as on Connect.
     let checked = if input.url.is_some() || input.credential.is_some() {
         Some(
@@ -1265,6 +1425,7 @@ pub async fn update(
     } else {
         None
     };
+    let access = state.access(org);
     let server = state
         .db()
         .with_org(org, move |c| {
@@ -1282,6 +1443,28 @@ pub async fn update(
                 };
                 if !allowed {
                     return Err(ApiError::forbidden());
+                }
+                if let Some(new) = &input.default_access
+                    && rules_by_permission_only(c, &org, current.steward_group_id).await?
+                {
+                    for (kind, new, now) in [
+                        (
+                            SubjectKind::UserAgents,
+                            new.user_agents,
+                            current.default_access.user_agents,
+                        ),
+                        (
+                            SubjectKind::AgentIdentities,
+                            new.agent_identities,
+                            current.default_access.agent_identities,
+                        ),
+                    ] {
+                        if new.opens_more_than(now)
+                            && reaches_caller(c, &access, &org, kind, None).await?
+                        {
+                            return Err(not_for_yourself());
+                        }
+                    }
                 }
                 if input.default_access.as_ref().is_some_and(defaults_use_approve)
                     && !approvals_on(c, org.org_id).await?
@@ -1323,9 +1506,13 @@ pub async fn update(
                      default_user_read = coalesce($12, default_user_read), \
                      default_user_write = coalesce($13, default_user_write), \
                      default_user_destructive = coalesce($14, default_user_destructive), \
-                     default_service_read = coalesce($15, default_service_read), \
-                     default_service_write = coalesce($16, default_service_write), \
-                     default_service_destructive = coalesce($17, default_service_destructive), \
+                     default_agent_identity_read = coalesce($15, default_agent_identity_read), \
+                     default_agent_identity_write = coalesce($16, default_agent_identity_write), \
+                     default_agent_identity_destructive = coalesce($17, default_agent_identity_destructive), \
+                     input_forms = coalesce($18, input_forms), \
+                     input_links = coalesce($19, input_links), \
+                     input_link_domains = coalesce($20, input_link_domains), \
+                     dynamic_skills = coalesce($21, dynamic_skills), \
                      updated_at = now() \
                      WHERE id = $1 RETURNING ",
                     server_columns!()
@@ -1347,6 +1534,10 @@ pub async fn update(
                 .bind(new_defaults.map(|d| d[3]))
                 .bind(new_defaults.map(|d| d[4]))
                 .bind(new_defaults.map(|d| d[5]))
+                .bind(new_input.as_ref().map(|i| i.forms))
+                .bind(new_input.as_ref().map(|i| i.links))
+                .bind(new_input.as_ref().map(|i| i.link_domains.clone()))
+                .bind(new_input.as_ref().map(|i| i.dynamic_skills))
                 .fetch_one(&mut *c)
                 .await?;
                 if let Some((check_id, secret_id, seen)) = checked {
@@ -1489,9 +1680,7 @@ pub async fn delete(
     org: OrgBinding,
     ApiPath(server_id): ApiPath<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     state
         .db()
         .with_org(org, move |c| {
@@ -1727,7 +1916,7 @@ pub enum SubjectKind {
     /// Every agent a person connected.
     UserAgents,
     /// Every agent no person connected.
-    ServiceAgents,
+    AgentIdentities,
     /// The agents one person connected.
     User,
     /// The agents of a group's members (Team plan).
@@ -1743,7 +1932,7 @@ impl SubjectKind {
         match self {
             Self::Everyone => "everyone",
             Self::UserAgents => "user_agents",
-            Self::ServiceAgents => "service_agents",
+            Self::AgentIdentities => "agent_identities",
             Self::User => "user",
             Self::Group => "group",
             Self::Project => "project",
@@ -1755,7 +1944,7 @@ impl SubjectKind {
         [
             Self::Everyone,
             Self::UserAgents,
-            Self::ServiceAgents,
+            Self::AgentIdentities,
             Self::User,
             Self::Group,
             Self::Project,
@@ -2014,7 +2203,7 @@ fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiErr
     let subject = match rule.subject_kind {
         SubjectKind::Everyone => Subject::Everyone,
         SubjectKind::UserAgents => Subject::UserAgents,
-        SubjectKind::ServiceAgents => Subject::ServiceAgents,
+        SubjectKind::AgentIdentities => Subject::AgentIdentities,
         SubjectKind::User => Subject::User(id()?),
         SubjectKind::Group => Subject::Group(id()?),
         SubjectKind::Project => Subject::Project(id()?),
@@ -2174,8 +2363,16 @@ async fn may_write_rule(
     server: &McpServer,
     rule: &NewMcpRule,
 ) -> Result<bool, ApiError> {
+    let mut yours = false;
     if power(c, org, server.steward_group_id).await? >= Power::Steward {
-        return Ok(false);
+        yours = rule.effect != RuleEffect::Deny
+            && rules_by_permission_only(c, org, server.steward_group_id).await?
+            && reaches_caller(c, access, org, rule.subject_kind, rule.subject_id).await?;
+        if !yours {
+            return Ok(false);
+        }
+        // As any member from here: a project admin gives up to the server's ceiling, and a member may hold back the
+        // agents they connected.
     }
     match (rule.subject_kind, rule.subject_id) {
         (SubjectKind::Project, Some(project_id)) => {
@@ -2237,6 +2434,7 @@ async fn may_write_rule(
                 _ => Err(not_your_agent()),
             }
         }
+        _ if yours => Err(not_for_yourself()),
         _ => Err(not_yours()),
     }
 }
@@ -2611,8 +2809,16 @@ async fn callers_of(
         groups_of.entry(*user).or_default().insert(*group);
     }
     let all_groups: Vec<Uuid> = memberships.iter().map(|(_, g)| *g).collect();
+    let managers: BTreeSet<Uuid> = sql::query_scalar(
+        "SELECT user_id FROM memberships WHERE user_id = ANY($1) AND role IN ('owner', 'admin')",
+    )
+    .bind(&persons)
+    .fetch_all(&mut *c)
+    .await?
+    .into_iter()
+    .collect();
     let scoped: Vec<(Uuid, Uuid)> = sql::query_as(
-        "SELECT agent_id, project_id FROM agent_scope_grants WHERE agent_id = ANY($1) \
+        "SELECT agent_id, project_id FROM agent_grants WHERE secret_id IS NULL AND agent_id = ANY($1) \
            AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(agent_ids)
@@ -2651,6 +2857,7 @@ async fn callers_of(
                 person,
                 groups,
                 projects,
+                manager: person.is_some_and(|p| managers.contains(&p)),
             },
         );
     }
@@ -2728,7 +2935,7 @@ pub async fn check(
                 let server = load_server(c, server_id, false).await?;
                 // An agent that does not exist answers as one the caller may not see: a `404`, so the answer does
                 // not tell a member which agent ids exist. Managers get `caller_of`'s plain validation error.
-                if !org.manages_workspace()
+                if !org.has(Permission::AgentsView)
                     && crate::agent_rights::agent_people(c, q.agent_id)
                         .await?
                         .is_none()
@@ -2767,7 +2974,7 @@ pub async fn check(
                         &tool,
                         now,
                     );
-                    let d = mcp_access::without_approvals(d, approvals);
+                    let d = mcp_access::for_caller(d, &caller, approvals);
                     answers.push(answer(tool.name, d));
                 }
                 Ok::<_, ApiError>(AccessCheck {
@@ -2931,7 +3138,7 @@ pub async fn preview(
                                 rules: &[mcp_access::Rule],
                                 tool: &mcp_access::Tool| {
                     let d = mcp_access::decide_with(caller, enabled, defaults, rules, tool, now);
-                    answer(String::new(), mcp_access::without_approvals(d, approvals)).decision
+                    answer(String::new(), mcp_access::for_caller(d, caller, approvals)).decision
                 };
                 let mut changes = Vec::new();
                 let mut agents_changed = 0;
@@ -3305,7 +3512,7 @@ pub async fn decisions(
                             &tool,
                             now,
                         );
-                        answer(tool.name, mcp_access::without_approvals(d, approvals))
+                        answer(tool.name, mcp_access::for_caller(d, &caller, approvals))
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
@@ -3335,6 +3542,11 @@ pub enum LinkFailure {
     UpstreamTimeout,
     /// The server, or the proxy in front of it, answered HTTP 499 or above.
     UpstreamUnavailable,
+    /// The server refused the credential Locksmith holds for it (HTTP 401 or 403): the server's own sign-in ended at
+    /// its vendor (an expired or revoked token), which no agent sign-in fixes.
+    UpstreamUnauthorized,
+    /// The server wants an OAuth sign-in instead of the credential Locksmith holds for it.
+    UpstreamOauthRequired,
 }
 
 impl LinkFailure {
@@ -3343,6 +3555,8 @@ impl LinkFailure {
             Self::UpstreamUnreachable => "upstream_unreachable",
             Self::UpstreamTimeout => "upstream_timeout",
             Self::UpstreamUnavailable => "upstream_unavailable",
+            Self::UpstreamUnauthorized => "upstream_unauthorized",
+            Self::UpstreamOauthRequired => "upstream_oauth_required",
         }
     }
 }
@@ -3562,6 +3776,17 @@ pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Va
             fields.insert("header".into(), s.header.unwrap_or_default().into());
             fields.insert("template".into(), s.template.unwrap_or_default().into());
         }
+        if let Some(fields) = entry.as_object_mut() {
+            fields.insert(
+                "user_input".into(),
+                serde_json::json!({
+                    "forms": s.user_input.forms,
+                    "links": s.user_input.links,
+                    "link_domains": s.user_input.link_domains,
+                    "dynamic_skills": s.user_input.dynamic_skills,
+                }),
+            );
+        }
         out.push(entry);
     }
     Ok(out)
@@ -3665,7 +3890,7 @@ impl Everything {
                     .map(|t| {
                         (
                             t.name.clone(),
-                            mcp_access::without_approvals(
+                            mcp_access::for_caller(
                                 mcp_access::decide_with(
                                     caller,
                                     on,
@@ -3674,6 +3899,7 @@ impl Everything {
                                     t,
                                     now,
                                 ),
+                                caller,
                                 self.approvals,
                             ),
                         )
@@ -3697,7 +3923,7 @@ async fn may_see_agent(
     agent_id: Uuid,
     caller: &mcp_access::Caller,
 ) -> Result<(), ApiError> {
-    if org.manages_workspace() {
+    if org.has(Permission::AgentsView) {
         return Ok(());
     }
     let people = crate::agent_rights::agent_people(c, agent_id)
@@ -3735,9 +3961,7 @@ pub async fn set_icon(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<McpServerIcon>,
 ) -> Result<Json<McpServer>, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     if let Some(icon) = &input.icon {
         server_icon(icon)?;
     }
@@ -3877,7 +4101,7 @@ pub struct MapQuery {
 pub struct McpMapAgent {
     pub agent_id: Uuid,
     pub name: String,
-    /// The person who connected it; `null` for a service agent.
+    /// The person who connected it; `null` for an agent identity.
     #[schema(required = true)]
     pub person_id: Option<Uuid>,
 }
@@ -3944,14 +4168,14 @@ async fn map_agents(
             .await?
         }
         (Some(project), false) => {
-            if !org.manages_workspace() {
+            if !org.has(Permission::AgentsView) {
                 access
                     .scope(c)
                     .await?
                     .require(project, crate::project_access::ProjectRole::Viewer)?;
             }
             sql::query_as(agents_where!(
-                "WHERE EXISTS (SELECT 1 FROM agent_scope_grants g WHERE g.agent_id = a.id \
+                "WHERE EXISTS (SELECT 1 FROM agent_grants g WHERE g.secret_id IS NULL AND g.agent_id = a.id \
                      AND g.project_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())) \
                    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = $1 \
                      AND (m.user_id = p.connected_by OR m.group_id IN \
@@ -3964,7 +4188,7 @@ async fn map_agents(
             .await?
         }
         (None, false) => {
-            org.require_manager()?;
+            org.require(Permission::AgentsView)?;
             sql::query_as(agents_where!("ORDER BY a.name LIMIT $1"))
                 .bind(MAX_MAP_AGENTS + 1)
                 .fetch_all(&mut *c)
@@ -4087,7 +4311,7 @@ pub async fn rules_across(
             Box::pin(async move {
                 let rows = match (q.project_id, q.mine.unwrap_or(false)) {
                     (Some(project), false) => {
-                        if !org.manages_workspace() {
+                        if !org.has(Permission::AgentsView) {
                             access.scope(c).await?.require(
                                 project,
                                 crate::project_access::ProjectRole::Viewer,
@@ -4136,3 +4360,5 @@ pub async fn rules_across(
         .await?;
     Ok(Json(McpRuleList { items }))
 }
+
+pub(crate) mod held;

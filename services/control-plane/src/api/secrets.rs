@@ -20,6 +20,7 @@ use super::{
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::policy;
 use crate::problem::ApiError;
@@ -44,6 +45,9 @@ pub struct Secret {
     /// admins are told: to everyone else a decoy reads `false`, like any real secret, so nobody
     /// who can list secrets can step around it.
     pub decoy: bool,
+    /// A dynamic secret: its credential is made when it is used and removed after, so it has no
+    /// stored value and no versions, and `POST .../versions` answers `409`.
+    pub dynamic: bool,
     /// When an agent last used it through the gateway, to the minute; `null` when never.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -70,13 +74,14 @@ macro_rules! version_count_col {
     () => {
         "(SELECT count(*) FROM secret_versions v \
           WHERE v.org_id = secrets.org_id AND v.secret_id = secrets.id) AS version_count, \
-          secrets.restricted, secrets.kind = 'honey' AS decoy, secrets.last_used_at, "
+          secrets.restricted, secrets.kind = 'honey' AS decoy, \
+          secrets.kind = 'dynamic' AS dynamic, secrets.last_used_at, "
     };
 }
 
 /// The secret as the caller may see it: `decoy` only for those who manage the workspace.
 fn for_caller(mut secret: Secret, org: &OrgBinding) -> Secret {
-    if !org.manages_workspace() {
+    if !org.has(Permission::DecoysView) {
         secret.decoy = false;
     }
     secret
@@ -94,6 +99,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
         version_count: u32::try_from(r.try_get::<i64, _>("version_count")?).unwrap_or(u32::MAX),
         restricted: r.try_get("restricted")?,
         decoy: r.try_get("decoy")?,
+        dynamic: r.try_get("dynamic")?,
         last_used_at: super::agents::optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -141,9 +147,18 @@ pub async fn create(
                 .bind(environment_id)
                 .bind(input.name)
                 .bind(input.description)
-                .fetch_one(c)
+                .fetch_one(&mut *c)
                 .await?;
-                Ok::<_, ApiError>(from_row(&row)?)
+                let secret = from_row(&row)?;
+                // In the same transaction: a failed append rolls the secret back (gap H-7).
+                let event = crate::audit::secret_created(
+                    org.actor(),
+                    project_id,
+                    environment_id,
+                    secret.id,
+                );
+                crate::audit::append(c, org.org_id, &event).await?;
+                Ok::<_, ApiError>(secret)
             })
         })
         .await?;
@@ -498,7 +513,8 @@ pub async fn usages(
                        LEFT JOIN groups gr ON gr.org_id = ag.org_id AND gr.id = ag.group_id \
                        WHERE ag.secret_id = $1 AND (ag.expires_at IS NULL OR ag.expires_at > now()) LIMIT $2) \
                      UNION ALL (SELECT 'share', NULL, label, count(*) OVER () FROM secret_shares \
-                       WHERE secret_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY label LIMIT $2)",
+                       WHERE secret_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) \
+                         AND (max_views IS NULL OR views < max_views) ORDER BY label LIMIT $2)",
                 )
                 .bind(secret_id)
                 .bind(MAX_USAGES)

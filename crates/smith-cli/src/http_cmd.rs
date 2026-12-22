@@ -4,6 +4,7 @@
 
 use crate::input::{self, Opts};
 use crate::session::{call, connect};
+use crate::util::{answer, sh};
 use crate::vault_cmds::{fail as vfail, unlock};
 use crate::{Fail, binding};
 use clap::{Args, Subcommand};
@@ -12,7 +13,6 @@ use ls_ipc::{Client, Request, Response};
 use ls_proxy::{ca, catalog};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
     Fail(c, m.into())
@@ -20,14 +20,6 @@ fn fail(c: ExitCode, m: impl Into<String>) -> Fail {
 
 fn unexpected() -> Fail {
     fail(ExitCode::Failure, "unexpected daemon reply")
-}
-
-fn binding_bytes() -> Result<Option<Vec<u8>>, Fail> {
-    let cwd = std::env::current_dir().map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
-    Ok(match binding::find(&cwd) {
-        Some(p) => Some(binding::load(&p)?.1),
-        None => None,
-    })
 }
 
 #[derive(Subcommand)]
@@ -69,7 +61,7 @@ pub fn token(json: bool, cmd: TokenCmd) -> Result<ExitCode, Fail> {
                 provider: a.provider,
                 hosts: a.host,
                 placement: a.placement,
-                binding: binding_bytes()?,
+                binding: binding::bound()?.map(|(_, bytes)| bytes),
             };
             let mut c = connect(false).map_err(|Fail(_, m)| {
                 fail(
@@ -146,17 +138,21 @@ pub fn token(json: bool, cmd: TokenCmd) -> Result<ExitCode, Fail> {
         }
         TokenCmd::Revoke { token, .. } => {
             let Ok(mut c) = connect(false) else {
-                println!("locksmithd is not running; no tokens exist");
+                answer(
+                    json,
+                    "locksmithd is not running; no tokens exist",
+                    json!({ "revoked": 0 }),
+                );
                 return Ok(ExitCode::Ok);
             };
             let Response::Revoked { count } = call(&mut c, &Request::TokenRevoke { token })? else {
                 return Err(unexpected());
             };
-            if json {
-                println!("{}", json!({ "revoked": count }));
-            } else {
-                println!("revoked {count} token(s)");
-            }
+            answer(
+                json,
+                &format!("revoked {count} token(s)"),
+                json!({ "revoked": count }),
+            );
             Ok(ExitCode::Ok)
         }
     }
@@ -274,14 +270,13 @@ fn enabled_hosts(a: &CaArgs) -> Result<Vec<String>, Fail> {
     if !a.host.is_empty() {
         add(catalog::resolve(None, None, &a.host, None).map_err(|e| fail(ExitCode::Usage, e))?);
     }
-    if a.provider.is_empty() && a.host.is_empty() {
-        let cwd = std::env::current_dir().map_err(|e| fail(ExitCode::Failure, e.to_string()))?;
-        if let Some(p) = binding::find(&cwd) {
-            let (b, _) = binding::load(&p)?;
-            for (k, v) in &b.http.keys {
-                add(catalog::resolve(Some(v), None, &[], None)
-                    .map_err(|e| fail(ExitCode::Usage, format!("[http.keys] {k}: {e}")))?);
-            }
+    if a.provider.is_empty()
+        && a.host.is_empty()
+        && let Some((b, _)) = binding::bound()?
+    {
+        for (k, v) in &b.http.keys {
+            add(catalog::resolve(Some(v), None, &[], None)
+                .map_err(|e| fail(ExitCode::Usage, format!("[http.keys] {k}: {e}")))?);
         }
     }
     hosts.sort();
@@ -315,19 +310,6 @@ fn write_file(path: &Path, body: &[u8], private: bool) -> Result<(), Fail> {
     }
     .map_err(io)?;
     std::io::Write::write_all(&mut f, body).map_err(io)
-}
-
-fn sh(prog: &str, args: &[&str]) -> Result<(), Fail> {
-    let ok = Command::new(prog)
-        .args(args)
-        .status()
-        .is_ok_and(|s| s.success());
-    ok.then_some(()).ok_or_else(|| {
-        fail(
-            ExitCode::Failure,
-            format!("`{prog} {}` failed", args.join(" ")),
-        )
-    })
 }
 
 fn have(prog: &str) -> bool {
@@ -534,7 +516,11 @@ fn ca_uninstall(o: &Opts, a: CaArgs) -> Result<ExitCode, Fail> {
                 .map(|s| s.split(',').next().unwrap_or(s).trim().to_string())
         });
     if !cert_path.exists() && state.is_empty() {
-        println!("no local CA is installed");
+        answer(
+            o.json,
+            "no local CA is installed",
+            json!({ "removed": false }),
+        );
         return Ok(ExitCode::Ok);
     }
     if !a.no_trust_store {
@@ -549,9 +535,12 @@ fn ca_uninstall(o: &Opts, a: CaArgs) -> Result<ExitCode, Fail> {
     for p in [cert_path, ca::hosts_path(&cfg), trust_state_path(&cfg)] {
         let _ = std::fs::remove_file(p);
     }
-    if !o.json {
-        println!("Local CA removed from the trust store, the vault and disk.");
-    }
+    let text = if a.no_trust_store {
+        "Local CA removed from the vault and disk; the trust store was not changed (--no-trust-store)."
+    } else {
+        "Local CA removed from the trust store, the vault and disk."
+    };
+    answer(o.json, text, json!({ "removed": true }));
     Ok(ExitCode::Ok)
 }
 

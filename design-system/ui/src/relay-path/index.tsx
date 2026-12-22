@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import { cn } from "cn";
 import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
-import { Bot, Check, Cloud, KeyRound } from "lucide-react";
+import { Bot, Check, Cloud, KeyRound, Pause, Play } from "lucide-react";
+import { Button } from "../button";
+import { useLabels } from "../labels";
 import { Mark } from "../mark";
 
 export interface RelayPathProps extends Omit<ComponentProps<"figure">, "children"> {
@@ -55,7 +57,10 @@ export function RelayPath({
   const seen = useInView(root, { amount: 0.4 });
   const still = useReducedMotion();
   const [n, setN] = useState(0);
-  const run = seen && !paused && !still;
+  // A loop that moves on its own needs a way to stop it (WCAG 2.2.2): the Pause button.
+  const [stopped, setStopped] = useState(false);
+  const t = useLabels();
+  const run = seen && !paused && !still && !stopped;
   const i = still ? 2 : n;
   const step = STEPS[i]!;
   useEffect(() => {
@@ -182,6 +187,17 @@ export function RelayPath({
             {step.text}
           </motion.span>
         </AnimatePresence>
+        {still || paused ? null : (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="ls-relay-toggle"
+            aria-label={stopped ? t.play : t.pause}
+            onClick={() => setStopped(!stopped)}
+          >
+            {stopped ? <Play /> : <Pause />}
+          </Button>
+        )}
       </figcaption>
     </figure>
   );

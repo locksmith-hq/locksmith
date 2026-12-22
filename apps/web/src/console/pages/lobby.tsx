@@ -2,6 +2,9 @@
 // Secrets and grants come from the same store as the Agent Gateway Grants page, so a fix here shows there. Connected,
 // that store holds the workspace's own secrets, and each fix goes through the API first.
 import { Button } from "@locksmith-hq/ui/button";
+import { Card } from "@locksmith-hq/ui/card";
+import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { useState } from "react";
 import {
@@ -23,6 +26,7 @@ import { useSecrets, type Secret } from "./gateway-data";
 import { counted } from "../data";
 import "./lobby.css";
 import { SecretUsages } from "../secret-usages";
+import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 
 type Kind = "stale" | "noexpiry" | "unused";
 const KINDS: Record<Kind, { label: string; why: (s: Secret) => string }> = {
@@ -49,15 +53,55 @@ const attentionOf = (ss: Secret[]) =>
     const add = (kind: Kind) => out.push({ id: `${s.id}-${kind}`, kind, s });
     if (NOW - s.updated >= 90 * DAY) add("stale");
     if (s.grants.some((g) => g.expires === null)) add("noexpiry");
-    if (s.lastUsed === null) add("unused");
+    // A secret made this month is new, not unused.
+    if (s.lastUsed === null && NOW - s.updated >= 30 * DAY) add("unused");
     return out;
   });
 
-// Secret Management overview: what to fix first across every project, then a line per project.
+// The overview's charts read the same secrets as the list beside them, so a fix there moves a bar here.
+const AGES = [
+  { bucket: "< 7 days", max: 7 },
+  { bucket: "7–30 days", max: 30 },
+  { bucket: "30–90 days", max: 90 },
+  { bucket: "90+ days", max: Infinity },
+] as const;
+const ageRows = (ss: Secret[]) =>
+  AGES.map((a, i) => ({
+    bucket: a.bucket,
+    count: ss.filter((s) => {
+      const days = (NOW - s.updated) / DAY;
+      return days < a.max && (i === 0 || days >= AGES[i - 1]!.max);
+    }).length,
+  }));
+const ageConfig: ChartConfig = { count: { label: "Secrets", color: "var(--chart-1)" } };
+const grantConfig: ChartConfig = {
+  expiring: { label: "Expires", color: "var(--chart-1)" },
+  open: { label: "No expiry", color: "var(--warning)" },
+};
+const axis = { tickLine: false, axisLine: false, fontSize: 12 } as const;
+/** Rows shown before "Show all": enough to act on without pushing the charts and projects out of sight. */
+const FIRST = 6;
+
+// Secret Management overview: what to fix first across every project, beside the evidence, then a line per project.
 function Overview({ say }: PageProps) {
   const [secs, setSecs] = useSecrets();
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   const open = attentionOf(counted(secs));
+  const shown = all ? open : open.slice(0, FIRST);
+  const ages = ageRows(counted(secs));
+  const grants = projects.map((p) => {
+    const gs = counted(secs)
+      .filter((s) => s.project === p.id)
+      .flatMap((s) => s.grants);
+    return {
+      project: p.id,
+      expiring: gs.filter((g) => g.expires !== null).length,
+      open: gs.filter((g) => g.expires === null).length,
+    };
+  });
+  const anyGrant = grants.some((g) => g.expiring + g.open > 0);
+  const doomed = open.find((a) => a.id === confirm);
   const edit = (id: string, f: (s: Secret) => Secret) => setSecs((ss) => ss.map((s) => (s.id === id ? f(s) : s)));
   const rows = projects.map((p) => {
     const ss = counted(secs).filter((s) => s.project === p.id);
@@ -123,7 +167,7 @@ function Overview({ say }: PageProps) {
     if (a.kind === "unused")
       return (
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           type="button"
           aria-label={`Delete ${where}`}
@@ -137,71 +181,145 @@ function Overview({ say }: PageProps) {
 
   return (
     <section>
-      <Head title="Overview" sub="What to look at first across all your projects, and how each project stands." />
-      <SectionHead>
-        <h2>Needs attention</h2>
-        <span className="n">{plural(open.length, "item")}</span>
-      </SectionHead>
-      {open.length === 0 ? (
-        <Empty icon="shield">
-          <b>Nothing needs attention.</b> New items appear here as secrets age or are shared.
-        </Empty>
-      ) : (
-        <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
-          {open.map((a) => (
-            <li
-              key={a.id}
-              className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border lb-row"
-            >
-              <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                <Icon name={a.kind === "unused" ? "search" : a.kind === "stale" ? "clock" : "alert"} />
-              </span>
-              <div>
-                <a href={`#/secrets/${a.s.project}`} className="strong mono">
-                  {a.s.name}
-                </a>{" "}
-                <span className="text-muted-foreground small">
-                  {a.s.project} / {a.s.env}
+      <Head title="Overview" />
+      <div className="lb-grid">
+        <Card variant="panel" className="panel block" role="region" aria-labelledby="lb-need">
+          <div className="lb-card-head">
+            <h2 id="lb-need" className="lb-card-h">
+              Needs attention
+            </h2>
+            <span className="text-muted-foreground small">{plural(open.length, "item")}</span>
+          </div>
+          {open.length === 0 ? (
+            <Empty icon="shield">
+              <b>Nothing needs attention.</b> New items appear here as secrets age or are shared.
+            </Empty>
+          ) : (
+            <>
+              <ul className="lb-need">
+                {shown.map((a) => (
+                  <li key={a.id}>
+                    <span className="lb-mark" aria-hidden="true">
+                      <Icon name={a.kind === "unused" ? "search" : a.kind === "stale" ? "clock" : "alert"} />
+                    </span>
+                    <div className="min-w-0">
+                      <a href={`#/secrets/${a.s.project}`} className="font-medium mono lb-name">
+                        {a.s.name}
+                      </a>{" "}
+                      <span className="text-muted-foreground small">
+                        {a.s.project} / {a.s.env}
+                      </span>
+                      <p>
+                        <span className="text-(--warning-text)">{KINDS[a.kind].label}.</span> {KINDS[a.kind].why(a.s)}
+                      </p>
+                    </div>
+                    <span className="lb-fix">{fix(a)}</span>
+                  </li>
+                ))}
+              </ul>
+              {open.length > FIRST && (
+                <Button variant="link" size="sm" type="button" className="lb-more" onClick={() => setAll((x) => !x)}>
+                  {all ? "Show fewer" : `Show all ${open.length}`}
+                </Button>
+              )}
+            </>
+          )}
+        </Card>
+        <div className="lb-side">
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="lb-age">
+            <h2 id="lb-age" className="lb-card-h">
+              Time since last change
+            </h2>
+            <p className="text-muted-foreground small lb-card-sub">
+              Secrets, by how long ago they last got a new version.
+            </p>
+            <ChartContainer config={ageConfig} className="lb-chart w-full">
+              <BarChart data={ages} margin={{ left: 0, right: 8, top: 8 }}>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="bucket" {...axis} interval={0} />
+                <YAxis allowDecimals={false} width={28} {...axis} />
+                <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
+                <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={44}>
+                  {/* Over 90 days is what Needs attention lists as not updated: the same amber. */}
+                  {ages.map((r, i) => (
+                    <Cell key={r.bucket} fill={i === AGES.length - 1 ? "var(--warning)" : "var(--color-count)"} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ChartContainer>
+          </Card>
+          <Card variant="panel" className="panel block" role="region" aria-labelledby="lb-grants">
+            <div className="lb-card-head">
+              <h2 id="lb-grants" className="lb-card-h">
+                Agent access by project
+              </h2>
+              <span className="lb-legend" aria-hidden="true">
+                <span>
+                  <i />
+                  Expires
                 </span>
-                <p>
-                  <span className="text-(--warning-text)">{KINDS[a.kind].label}.</span> {KINDS[a.kind].why(a.s)}
-                </p>
-                {confirm === a.id && (
-                  <div className="mt-2 max-w-xl">
-                    <SecretUsages project={a.s.project} env={a.s.env} secretId={a.s.id} />
-                  </div>
-                )}
-                {confirm === a.id && (
-                  <p className="lb-confirm" role="alert">
-                    Delete {a.s.name} from {a.s.project}/{a.s.env}? Its versions go with it and this cannot be undone.
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      type="button"
-                      onClick={() =>
-                        write(
-                          (r) => r.deleteSecret(a.s.project, a.s.env, a.s.id),
-                          () => {
-                            setSecs((ss) => ss.filter((x) => x.id !== a.s.id));
-                            setConfirm(null);
-                            say(`Deleted ${a.s.name}`);
-                          },
-                          warn,
-                        )
-                      }
-                    >
-                      Delete secret
-                    </Button>
-                    <Button variant="ghost" size="sm" type="button" onClick={() => setConfirm(null)}>
-                      Keep it
-                    </Button>
-                  </p>
-                )}
-              </div>
-              <span className="meta">{confirm !== a.id && fix(a)}</span>
-            </li>
-          ))}
-        </ul>
+                <span>
+                  <i data-k="open" />
+                  No expiry
+                </span>
+              </span>
+            </div>
+            <p className="text-muted-foreground small lb-card-sub">Grants on each project's secrets.</p>
+            {anyGrant ? (
+              <ChartContainer
+                config={grantConfig}
+                className="w-full"
+                style={{ height: Math.max(120, grants.length * 36 + 28) }}
+              >
+                <BarChart data={grants} layout="vertical" margin={{ left: 0, right: 12 }}>
+                  <CartesianGrid horizontal={false} />
+                  <XAxis type="number" allowDecimals={false} {...axis} />
+                  <YAxis type="category" dataKey="project" width={84} {...axis} />
+                  <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
+                  <Bar dataKey="expiring" stackId="g" fill="var(--color-expiring)" maxBarSize={20} />
+                  <Bar dataKey="open" stackId="g" fill="var(--color-open)" radius={[0, 4, 4, 0]} maxBarSize={20} />
+                </BarChart>
+              </ChartContainer>
+            ) : (
+              <p className="text-muted-foreground small m-0">No agent has access to a secret yet.</p>
+            )}
+          </Card>
+        </div>
+      </div>
+      {doomed && (
+        <Modal onClose={() => setConfirm(null)}>
+          <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
+            <ModalTitle>Delete {doomed.s.name}?</ModalTitle>
+            <ModalDescription>
+              From {doomed.s.project}/{doomed.s.env}. Its versions go with it and this cannot be undone.
+            </ModalDescription>
+          </ModalHeader>
+          <ModalBody>
+            <SecretUsages project={doomed.s.project} env={doomed.s.env} secretId={doomed.s.id} />
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="ghost" type="button" onClick={() => setConfirm(null)}>
+              Keep it
+            </Button>
+            <Button
+              variant="destructive"
+              type="button"
+              onClick={() =>
+                write(
+                  (r) => r.deleteSecret(doomed.s.project, doomed.s.env, doomed.s.id),
+                  () => {
+                    setSecs((ss) => ss.filter((x) => x.id !== doomed.s.id));
+                    setConfirm(null);
+                    say(`Deleted ${doomed.s.name}`);
+                  },
+                  warn,
+                )
+              }
+            >
+              Delete secret
+            </Button>
+          </ModalFooter>
+        </Modal>
       )}
       <SectionHead top={28}>
         <h2>Projects</h2>
@@ -222,7 +340,7 @@ function Overview({ say }: PageProps) {
             {rows.map(({ p, n, agents, last }) => (
               <TableRow key={p.id}>
                 <TableCell>
-                  <a href={`#/secrets/${p.id}`} className="strong">
+                  <a href={`#/secrets/${p.id}`} className="font-medium">
                     {p.id}
                   </a>
                 </TableCell>

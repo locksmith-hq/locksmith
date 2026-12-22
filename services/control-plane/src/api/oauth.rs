@@ -44,6 +44,7 @@ use crate::auth::OrgBinding;
 use crate::caller::{self, Caller};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::enrollment::{EnrollmentInput, EnrollmentSecret};
+use crate::hub_connections;
 use crate::oauth_clients::{self as clients, OAuthClient};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind, Problem};
@@ -442,21 +443,35 @@ pub async fn authorize(
                 plans::room(c, org_id, Counted::Agents).await?;
                 let name = free_name(c, &a.client.name).await?;
                 sql::query(
-                    "INSERT INTO agents (id, org_id, name, description, enrollment_hash) \
-                     VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO agents (id, org_id, name, description, kind, owner_user_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6)",
                 )
                 .bind(agent_id)
                 .bind(org_id)
                 .bind(&name)
                 .bind(format!("Connected from {} on the console", a.client.name))
-                .bind(enrollment_hash)
+                // The person who allowed it owns it; the dev org header has no person, so its agent is an
+                // agent identity.
+                .bind(if org.user.is_some() { "user" } else { "agent_identity" })
+                .bind(org.user)
                 .execute(&mut *c)
                 .await?;
+                agents::new_secret(c, agent_id, &enrollment_hash, None).await?;
                 audit::append(c, org_id, &audit::agent_created(org.actor(), agent_id)).await?;
-                for secret_id in &ids {
+                // A person's agent that follows the person gets its keys from the person's access when it uses
+                // them (agent data model v2, DM-3): no copies. One narrowed to some keys, and an agent identity (no
+                // person), get grants of their own.
+                let own_grants = if follows_person && org.user.is_some() {
+                    &[][..]
+                } else {
+                    &ids[..]
+                };
+                for secret_id in own_grants {
                     let grant_id: Uuid = sql::query_scalar(
-                        "INSERT INTO agent_grants (org_id, agent_id, secret_id, mode, created_by) \
-                         VALUES ($1, $2, $3, 'relay', $4) RETURNING id",
+                        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
+                           created_by) \
+                         SELECT $1, $2, s.project_id, s.environment_id, s.id, 'relay', $4 FROM secrets s \
+                         WHERE s.id = $3 RETURNING id",
                     )
                     .bind(org_id)
                     .bind(agent_id)
@@ -622,6 +637,8 @@ impl From<ApiError> for TokenError {
 
 const BAD_CODE: &str = "the code is not valid";
 const BAD_REFRESH: &str = "the refresh token is not valid";
+const SIGN_IN_ENDED: &str =
+    "the agent's sign-in reached the workspace's sign-in length; sign the agent in again";
 
 /// The fields of a form or JSON body. Only strings count: anything else is a missing field.
 fn fields(headers: &HeaderMap, body: &Bytes) -> HashMap<String, SecretString> {
@@ -708,17 +725,31 @@ async fn exchange(
                 if crate::agent_rights::person_left(&mut *c, agent_id).await? {
                     return Err(TokenError::Grant(BAD_CODE));
                 }
-                let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
-                let updated = sql::query(
-                    "UPDATE agents SET enrollment_hash = $2, updated_at = now() WHERE id = $1",
+                // Past the agent's absolute end nothing signs it in again (agent data model v2).
+                let expired: bool = sql::query_scalar(
+                    "SELECT coalesce(expires_at <= now(), false) FROM agents WHERE id = $1",
                 )
                 .bind(agent_id)
-                .bind(hash)
-                .execute(&mut *c)
-                .await?;
-                if updated.rows_affected() == 0 {
-                    return Err(TokenError::Grant("the agent no longer exists"));
+                .fetch_optional(&mut *c)
+                .await?
+                .unwrap_or(false);
+                if expired {
+                    return Err(TokenError::Grant(BAD_CODE));
                 }
+                let (secret, hash) = agents::new_enrollment(org_id, agent_id).await?;
+                // The sign-in lasts the workspace's agent sign-in length, counted from now: a
+                // leaked refresh token still ends, however often it is used.
+                let days: Option<i32> = sql::query_scalar(
+                    "UPDATE agents SET updated_at = now() WHERE id = $1 \
+                     RETURNING (SELECT agent_sign_in_days FROM orgs WHERE id = agents.org_id)",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                let Some(days) = days else {
+                    return Err(TokenError::Grant("the agent no longer exists"));
+                };
+                agents::new_secret(c, agent_id, &hash, Some(days)).await?;
                 // Fail closed: the refresh token is handed out only once the change is on the
                 // ledger.
                 let event = audit::agent_rotated(Actor::Agent(agent_id), agent_id);
@@ -727,6 +758,25 @@ async fn exchange(
                     .agent_signer()
                     .and_then(|s| s.mint(agent_id, org_id, OffsetDateTime::now_utc()).ok())
                     .ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
+                // A new sign-in is a new connection: its own session, on the credential the
+                // sign-in just started.
+                let credential: Option<Uuid> = sql::query_scalar(
+                    "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL \
+                       AND kind IN ('secret', 'oauth')",
+                )
+                .bind(agent_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                super::agent_sessions::open_for_token(
+                    &mut *c,
+                    org_id,
+                    agent_id,
+                    credential,
+                    false,
+                    minted.jti,
+                    minted.expires_at,
+                )
+                .await?;
                 tracing::info!(agent.id = %agent_id, "MCP client signed its agent in");
                 Ok::<_, TokenError>((minted, secret))
             })
@@ -740,14 +790,17 @@ async fn exchange(
 async fn refresh(
     state: &AppState,
     mut f: HashMap<String, SecretString>,
+    ip: Option<String>,
 ) -> Result<Response, TokenError> {
     let token = f
         .remove("refresh_token")
         .filter(|t| t.expose_secret().len() <= MAX_REFRESH_TOKEN)
         .ok_or(TokenError::Grant(BAD_REFRESH))?;
     let presented = EnrollmentInput::from(SecretString::from(token.expose_secret().to_owned()));
-    match agents::mint_for(state, presented).await {
+    match agents::mint_for(state, presented, ip).await {
         Ok(minted) => Ok(token_response(minted, RefreshToken::Same(Presented(token)))),
+        // The secret was right, so the client may hear why: a person signs it in again.
+        Err(agents::Outcome::SignInEnded) => Err(TokenError::Grant(SIGN_IN_ENDED)),
         Err(outcome) if outcome.refused() => Err(TokenError::Grant(BAD_REFRESH)),
         Err(outcome) => Err(outcome.into_error().into()),
     }
@@ -773,15 +826,50 @@ async fn refresh(
 )]
 pub async fn token(
     State(state): State<AppState>,
+    from: Caller,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let oauth = configured(&state)?.clone();
     let f = fields(&headers, &body);
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
+    // Codes and refresh tokens of apps authorized on the hub MCP (`lshc_`, `lshr_`) go to the hub's grant.
+    let hub = match grant.as_deref() {
+        Some("authorization_code")
+            if f.get("code")
+                .is_some_and(|c| c.expose_secret().starts_with(hub_connections::CODE_PREFIX)) =>
+        {
+            Some(super::hub_oauth::exchange(&state, &f).await)
+        }
+        Some("refresh_token")
+            if f.get("refresh_token").is_some_and(|t| {
+                t.expose_secret()
+                    .starts_with(hub_connections::REFRESH_PREFIX)
+                    && t.expose_secret().len() <= MAX_REFRESH_TOKEN
+            }) =>
+        {
+            let token = f
+                .get("refresh_token")
+                .map(|t| t.expose_secret().to_owned())
+                .unwrap_or_default();
+            let client = f.get("client_id").map(|c| c.expose_secret().to_owned());
+            Some(super::hub_oauth::refresh(&state, &token, client).await)
+        }
+        _ => None,
+    };
+    if let Some(outcome) = hub {
+        return match outcome {
+            Ok(response) => Ok(response),
+            Err(super::hub_oauth::Refused::Grant(d)) => Ok(oauth_error("invalid_grant", d)),
+            Err(super::hub_oauth::Refused::Api(e)) if e.kind == Kind::NotFound => {
+                Ok(oauth_error("invalid_grant", BAD_CODE))
+            }
+            Err(super::hub_oauth::Refused::Api(e)) => Err(e),
+        };
+    }
     let outcome = match grant.as_deref() {
         Some("authorization_code") => exchange(&state, &f).await,
-        Some("refresh_token") => refresh(&state, f).await,
+        Some("refresh_token") => refresh(&state, f, from.ip).await,
         Some(oauth_wag::GRANT_TYPE) if oauth_wag::enabled(&state) => {
             return oauth_wag::token(&state, &oauth, f).await;
         }

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --ssr src/entry-server.tsx --outDir .ssr && node prerender.mjs",
     "preview": "vite preview",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "test": "vitest run",
@@ -15,8 +15,9 @@
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",
+    "@locksmith/browser-telemetry": "*",
     "lucide-react": "^1.82.0",
-    "motion": "^14.14.0",
+    "motion": "^15.0.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

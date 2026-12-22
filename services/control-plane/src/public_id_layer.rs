@@ -16,8 +16,9 @@
 //! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
 //!
 //! Left alone: `/internal` (service calls name rows by uuid), the OAuth flows and the token endpoints machines call
-//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), the `/mcp` endpoint, and the ledger copy
-//! (`/v1/audit/ledger`, owners and admins only), whose chain digests cover the ids the ledger holds. The uuids sealing binds a value
+//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), the `/mcp` endpoint, the ledger copy
+//! (`/v1/audit/ledger`, owners and admins only), whose chain digests cover the ids the ledger holds, and the
+//! diagnostics logs (`/v1/admin/diagnostics/`, owners and admins of a self-hosted install), which are operational text. The uuids sealing binds a value
 //! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
 
 use std::collections::{BTreeSet, HashMap};
@@ -43,6 +44,9 @@ pub fn applies(path: &str) -> bool {
         && path != "/v1/workload-tokens"
         // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.
         && path != "/v1/audit/ledger"
+        // Diagnostics logs: operational text, with the install's own ids in it, and exports far
+        // larger than any JSON body this layer reads.
+        && !path.starts_with(crate::api::diagnostics::PATH_PREFIX)
 }
 
 /// Whether a request carries a credential that holds: a human bearer token that verifies against the issuer's keys,
@@ -224,6 +228,46 @@ async fn uuids_of(
     Ok(rows.into_iter().collect())
 }
 
+/// The arguments of a hub MCP tool call, with the public id in each `*_id` argument turned into its row's uuid; a uuid
+/// stays as it is. Runs before anything reads the arguments (the scope, limit and approval checks included). A public
+/// id that names no row is a `404`, as another org's is; one of the wrong kind stays, and the tool refuses it.
+pub async fn arguments_to_uuids(
+    state: &AppState,
+    args: &mut serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    let named = |key: &str, v: &Value| -> Option<String> {
+        let s = v.as_str()?;
+        Kind::of_attr(key)
+            // A grant on a whole environment or project keeps its own prefix.
+            .is_some_and(|k| k.is(s) || (k == Kind::Grant && Kind::ScopeGrant.is(s)))
+            .then(|| s.to_owned())
+    };
+    let wanted: Vec<String> = args.iter().filter_map(|(k, v)| named(k, v)).collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let found = uuids_of(state, wanted).await?;
+    for (k, v) in args.iter_mut() {
+        if let Some(s) = named(k, v) {
+            let id = found.get(&s).ok_or_else(ApiError::not_found)?;
+            *v = Value::String(id.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// A hub MCP tool's answer with every row named by its public id. A uuid without one stays.
+pub async fn answer_to_public(state: &AppState, v: &mut Value) -> Result<(), ApiError> {
+    let kept = kept("");
+    let mut ids = BTreeSet::new();
+    collect_uuids(v, &kept, &mut ids);
+    if !ids.is_empty() {
+        let found = publics_of(state, ids.into_iter().collect()).await?;
+        swap_uuids(v, &kept, &found, &mut Vec::new(), "$".to_owned());
+    }
+    Ok(())
+}
+
 // ---- responses ----
 
 async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Response, ApiError> {
@@ -251,7 +295,7 @@ async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Respo
         ids.extend(uuids_in(l));
     }
     if let Some(v) = &value {
-        collect_uuids(v, &mut ids);
+        collect_uuids(v, &kept(path), &mut ids);
     }
     if ids.is_empty() {
         return Ok(Response::from_parts(parts, Body::from(bytes)));
@@ -267,7 +311,7 @@ async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Respo
     }
     let body = match value.as_mut() {
         Some(v) => {
-            swap_uuids(v, &found, &mut leaks, "$".to_owned());
+            swap_uuids(v, &kept(path), &found, &mut leaks, "$".to_owned());
             parts.headers.remove(header::CONTENT_LENGTH);
             Body::from(serde_json::to_vec(v).map_err(|_| ApiError::bare(ProblemKind::Internal))?)
         }
@@ -312,15 +356,29 @@ const FREE_TEXT: &[&str] = &[
     "email",
 ];
 
-fn collect_uuids(v: &Value, out: &mut BTreeSet<Uuid>) {
+/// Keys whose values are another system's own: where a sync writes on the provider's side, and the provider's examples.
+/// A provider may name its things by uuid (a Netlify site), which is not a row of ours.
+const PROVIDER_TEXT: &[&str] = &["scope", "check_scope", "example"];
+
+/// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
+/// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).
+fn kept(path: &str) -> Vec<&'static str> {
+    let mut keys = [FREE_TEXT, PROVIDER_TEXT].concat();
+    if path.starts_with("/v1/connections/") && path.contains("/options/") {
+        keys.push("value");
+    }
+    keys
+}
+
+fn collect_uuids(v: &Value, kept: &[&str], out: &mut BTreeSet<Uuid>) {
     match v {
         Value::String(s) => out.extend(uuids_in(s)),
-        Value::Array(items) => items.iter().for_each(|i| collect_uuids(i, out)),
+        Value::Array(items) => items.iter().for_each(|i| collect_uuids(i, kept, out)),
         Value::Object(map) => {
             for (k, v) in map {
                 out.extend(uuids_in(k));
-                if !FREE_TEXT.contains(&k.as_str()) {
-                    collect_uuids(v, out);
+                if !kept.contains(&k.as_str()) {
+                    collect_uuids(v, kept, out);
                 }
             }
         }
@@ -328,7 +386,13 @@ fn collect_uuids(v: &Value, out: &mut BTreeSet<Uuid>) {
     }
 }
 
-fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<String>, at: String) {
+fn swap_uuids(
+    v: &mut Value,
+    kept: &[&str],
+    found: &HashMap<Uuid, String>,
+    leaks: &mut Vec<String>,
+    at: String,
+) {
     match v {
         Value::String(s) => {
             if !uuids_in(s).is_empty() {
@@ -337,7 +401,7 @@ fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<Stri
         }
         Value::Array(items) => {
             for (i, item) in items.iter_mut().enumerate() {
-                swap_uuids(item, found, leaks, format!("{at}[{i}]"));
+                swap_uuids(item, kept, found, leaks, format!("{at}[{i}]"));
             }
         }
         Value::Object(map) => {
@@ -348,8 +412,8 @@ fn swap_uuids(v: &mut Value, found: &HashMap<Uuid, String>, leaks: &mut Vec<Stri
                 } else {
                     replace_uuids(&k, found, leaks, &format!("{at} (a key)"))
                 };
-                if !FREE_TEXT.contains(&key.as_str()) {
-                    swap_uuids(&mut item, found, leaks, format!("{at}.{key}"));
+                if !kept.contains(&key.as_str()) {
+                    swap_uuids(&mut item, kept, found, leaks, format!("{at}.{key}"));
                 }
                 map.insert(key, item);
             }
@@ -449,10 +513,37 @@ mod tests {
         let mut leaks = Vec::new();
         let mut v =
             serde_json::json!({ "id": a, "list": [format!("agent:{a}")], (b.to_string()): 1 });
-        swap_uuids(&mut v, &found, &mut leaks, "$".into());
+        swap_uuids(&mut v, FREE_TEXT, &found, &mut leaks, "$".into());
         assert_eq!(v["id"], "prj_AAAAAAAAAAAAAA");
         assert_eq!(v["list"][0], "agent:prj_AAAAAAAAAAAAAA");
         assert_eq!(leaks, ["$ (a key)"]);
+    }
+
+    #[test]
+    fn leaves_a_provider_s_own_ids_as_they_are() {
+        let site = "3b4c1a2d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+        let ours: Uuid = "0198c0de-0000-7000-8000-000000000001".parse().unwrap();
+        let found = HashMap::from([(ours, "cnx_AAAAAAAAAAAAAA".to_owned())]);
+        let mut v = serde_json::json!({ "connection_id": ours, "scope": { "site_id": site } });
+        let mut ids = BTreeSet::new();
+        collect_uuids(&v, &kept("/v1/syncs"), &mut ids);
+        assert_eq!(ids, BTreeSet::from([ours]));
+        let mut leaks = Vec::new();
+        swap_uuids(&mut v, &kept("/v1/syncs"), &found, &mut leaks, "$".into());
+        assert!(leaks.is_empty());
+        assert_eq!(v["scope"]["site_id"], site);
+        assert_eq!(v["connection_id"], "cnx_AAAAAAAAAAAAAA");
+        // A picker's choices keep the provider's ids; elsewhere a `value` is still checked.
+        let choices = serde_json::json!({ "items": [{ "value": site, "label": "web" }] });
+        let mut ids = BTreeSet::new();
+        collect_uuids(
+            &choices,
+            &kept("/v1/connections/x/options/site_id"),
+            &mut ids,
+        );
+        assert!(ids.is_empty());
+        collect_uuids(&choices, &kept("/v1/settings"), &mut ids);
+        assert_eq!(ids.len(), 1);
     }
 
     #[test]

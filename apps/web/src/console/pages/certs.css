@@ -4,7 +4,8 @@
 .ct-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .ct-wide { grid-column: 1 / -1; }
-.ct-issue-off { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.ct-issue-off { display: inline-flex; border-radius: var(--radius-md); }
+.ct-issue-off > button { pointer-events: none; }
 .ct-card-h { margin: 0 0 4px; font-size: 15px; line-height: 22px; font-weight: 600; }
 .ct-card-sub { margin: 0 0 12px; }
 /* A card's title with a link or a legend at its right. */

@@ -59,7 +59,8 @@ export async function saveSecret(page: Page, project: string, env: string, name:
   await open(page, `#/secrets/${project}/secrets/${env}`);
   await page.getByRole("button", { name: "Add secret" }).click();
   await page.locator('input[name="name"]').fill(name);
-  await page.locator('input[name="value"]').fill(value);
+  // A text area now, an input in the release the upgrade test starts from.
+  await page.locator('[name="value"]').fill(value);
   const stored = page.waitForResponse((r) => r.url().endsWith("/sealed-versions"));
   await page.getByRole("button", { name: "Save secret" }).click();
   expect((await stored).status()).toBe(201);

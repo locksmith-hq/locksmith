@@ -28,8 +28,9 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { Search } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Dropdown, Option } from "../../Dropdown";
 import { Crumbs, Head, Icon, NOW, days, inTime, plural, type PageProps, type Pages } from "../kit";
@@ -130,11 +131,11 @@ function Failed({ error }: { error?: string }) {
 }
 
 /**
- * "Issue certificate", or, while no authority can sign, the button turned off with the reason beside it: with none
- * yet, a link to make one.
+ * "Issue certificate", or, while no authority can sign, the button turned off with the reason in a tooltip. A button
+ * that is off takes no hover or focus, so the span around it does; a tap opens the tooltip too.
  */
 function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIssue: () => void }) {
-  const why = useId();
+  const [open, setOpen] = useState(false);
   const ready = pki.state === "ready";
   if (!ready || pki.authorities.some((a) => canIssue(pki.authorities, a.id)))
     return (
@@ -143,20 +144,25 @@ function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIs
       </Button>
     );
   return (
-    <span className="ct-issue-off">
-      <span id={why} className="text-muted-foreground small">
-        {pki.authorities.length === 0 ? (
-          <a className="ct-link" href={href("authorities")}>
-            Make an authority first
-          </a>
-        ) : (
-          "No authority is active to sign it"
-        )}
-      </span>
-      <Button disabled aria-describedby={why}>
-        Issue certificate
-      </Button>
-    </span>
+    <TooltipProvider>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger
+          asChild
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.preventDefault(); // Radix closes the tooltip on a click.
+            setOpen(true);
+          }}
+        >
+          <span className="ct-issue-off" role="group" aria-label="Issue certificate" tabIndex={0}>
+            <Button disabled>Issue certificate</Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>
+          {pki.authorities.length === 0 ? "Make an authority first" : "No authority is active to sign it"}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 

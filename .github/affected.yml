@@ -51,7 +51,7 @@ adversarial:
 # server crate, its smoke tests or the lockfiles change. The code inside it is tested by the rust and web jobs; main,
 # the nightly run and manual runs build and smoke-test the image every time.
 image:
-  - '{infra/docker/**,infra/helm/**,services/server/**,scripts/{bundle-smoke,image-smoke}.sh,tests/playwright/ui/selfhost/**,.github/workflows/image.yml,Cargo.lock,package-lock.json}'
+  - '{infra/docker/**,infra/helm/**,services/server/**,scripts/{bundle-smoke,image-smoke}.sh,tests/playwright/{ui/selfhost/**,fixtures/{selfhost,invite}.ts},.github/workflows/image.yml,Cargo.lock,package-lock.json}'
 
 # The macOS job (15 minutes): crates with platform-specific code, the desktop app, the toolchain and the test profile.
 platform:

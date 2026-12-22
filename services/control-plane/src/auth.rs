@@ -246,7 +246,7 @@ pub(crate) async fn bind_human(
     // a removed member is refused next time. A miss is `404` and never another org.
     let (org_id, access) = match (selected, install) {
         (Some(public), _) => {
-            let chosen = users::org_by_public_id(state.db(), user.user_id, public)
+            let (chosen, access) = users::access_by_public_id(state, user.user_id, public)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
             if install.is_some_and(|w| w != chosen) {
@@ -254,7 +254,7 @@ pub(crate) async fn bind_human(
             }
             // Naming a workspace does not make it the default: only an explicit switch does (`PUT
             // /v1/me/workspace`), so an agent's calls that name none stay where they were.
-            (chosen, users::access_in(state, user.user_id, chosen).await?)
+            (chosen, access)
         }
         (None, Some(workspace)) => (
             workspace,

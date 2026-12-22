@@ -207,7 +207,38 @@ pub async fn access_in(
     user_id: Uuid,
     org_id: Uuid,
 ) -> Result<WorkspaceAccess, ApiError> {
-    type Row = (String, bool, bool, bool, bool, bool);
+    Ok(access_to(state, user_id, Named::Id(org_id))
+        .await?
+        .map(|(_, access)| access)
+        .unwrap_or_default())
+}
+
+/// [`access_in`] for the workspace whose public id is `public_id` (the `X-Locksmith-Org` header), with its uuid, in one
+/// transaction. `None` when the user is not a member of it, the same as a workspace that does not exist.
+pub async fn access_by_public_id(
+    state: &AppState,
+    user_id: Uuid,
+    public_id: String,
+) -> Result<Option<(Uuid, WorkspaceAccess)>, ApiError> {
+    access_to(state, user_id, Named::Public(public_id)).await
+}
+
+/// How a request names a workspace.
+enum Named {
+    Id(Uuid),
+    Public(String),
+}
+
+async fn access_to(
+    state: &AppState,
+    user_id: Uuid,
+    named: Named,
+) -> Result<Option<(Uuid, WorkspaceAccess)>, ApiError> {
+    type Row = (Uuid, String, bool, bool, bool, bool, bool);
+    let (id, public) = match named {
+        Named::Id(id) => (Some(id), None),
+        Named::Public(public) => (None, Some(public)),
+    };
     let db = state.db();
     let row: Option<Row> = db
         .without_org(move |c| {
@@ -217,23 +248,25 @@ pub async fn access_in(
                     .execute(&mut *c)
                     .await?;
                 let row = sql::query_as(
-                    "SELECT m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code, \
+                    "SELECT o.id, m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code, \
                        m.role = 'member' AND EXISTS (SELECT 1 FROM member_roles r \
                          WHERE r.org_id = m.org_id AND r.user_id = m.user_id) \
                      FROM memberships m JOIN orgs o ON o.id = m.org_id \
-                     WHERE m.org_id = $1 AND m.user_id = $2 AND o.deleted_at IS NULL",
+                     WHERE (o.id = $1 OR o.public_id = $3) AND m.user_id = $2 AND o.deleted_at IS NULL",
                 )
-                .bind(org_id)
+                .bind(id)
                 .bind(user_id)
+                .bind(public)
                 .fetch_optional(c)
                 .await?;
                 Ok::<_, ApiError>(row)
             })
         })
         .await?;
-    let Some((role, allow_password, allow_google, allow_github, require_email_code, more)) = row
+    let Some((org_id, role, allow_password, allow_google, allow_github, require_email_code, more)) =
+        row
     else {
-        return Ok(WorkspaceAccess::default());
+        return Ok(None);
     };
     let held = if more {
         let roles = state.roles().clone();
@@ -244,7 +277,7 @@ pub async fn access_in(
     } else {
         Held::NONE
     };
-    Ok(WorkspaceAccess {
+    let access = WorkspaceAccess {
         role: OrgRole::parse(&role),
         held,
         rules: SignInRules {
@@ -253,32 +286,8 @@ pub async fn access_in(
             allow_github,
             require_email_code,
         },
-    })
-}
-
-/// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` is a member of it
-/// (migration 0024 shows those orgs to `app.login_user`). `None` otherwise, the same as an org that does not exist.
-pub async fn org_by_public_id(
-    db: &Database,
-    user_id: Uuid,
-    public_id: String,
-) -> Result<Option<Uuid>, ApiError> {
-    db.without_org(move |c| {
-        Box::pin(async move {
-            sql::query("SELECT set_config('app.login_user', $1, true)")
-                .bind(user_id.to_string())
-                .execute(&mut *c)
-                .await?;
-            let id = sql::query_scalar(
-                "SELECT id FROM orgs WHERE public_id = $1 AND deleted_at IS NULL",
-            )
-            .bind(public_id)
-            .fetch_optional(c)
-            .await?;
-            Ok(id)
-        })
-    })
-    .await
+    };
+    Ok(Some((org_id, access)))
 }
 
 /// A workspace `user_id` is a member of, for a request that names none when the one they last opened is gone: the

@@ -16,7 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use secrecy::{ExposeSecret, SecretString};
+use sqlx_core::connection::Connection as _;
 use sqlx_postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions};
+use tokio::sync::Semaphore;
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -54,6 +56,19 @@ pub fn connect_options(url: &SecretString) -> Result<PgConnectOptions, InvalidDa
     url.expose_secret().parse().map_err(|_| InvalidDatabaseUrl)
 }
 
+/// A connection taken from the pool within this long of its last use is used without a check. An older one is pinged
+/// first: a paused database or a frozen process may have dropped it.
+const TRUST_IDLE_FOR: Duration = Duration::from_secs(1);
+
+/// How many connections background jobs may hold at once. After a pause every job is due at the same moment, and
+/// without a limit they take the whole pool ahead of the request that woke the process.
+const BACKGROUND_TRANSACTIONS: usize = 3;
+
+tokio::task_local! {
+    /// Set while a background transaction runs, so one opened inside it does not wait for the slot it already has.
+    static IN_BACKGROUND: ();
+}
+
 /// App-pool sizing.
 #[derive(Debug, Clone, Copy)]
 pub struct PoolSettings {
@@ -79,6 +94,8 @@ pub struct Database {
     used: Arc<LastUse>,
     /// A background job's handle ([`Database::for_background`]): its transactions are not a use.
     background: bool,
+    /// The slots of [`BACKGROUND_TRANSACTIONS`], shared by every clone.
+    background_slots: Arc<Semaphore>,
 }
 
 /// When request code last opened a transaction, as milliseconds since the pool was built (0: never).
@@ -120,11 +137,23 @@ impl Database {
         let pool = PgPoolOptions::new()
             .max_connections(settings.max_connections)
             .acquire_timeout(settings.acquire_timeout)
+            // sqlx pings a connection each time it goes back to the pool, and by default again each time it is taken:
+            // a round trip before every transaction. Only a connection that sat idle can have died in between.
+            .test_before_acquire(false)
+            .before_acquire(|conn, meta| {
+                Box::pin(async move {
+                    if meta.idle_for < TRUST_IDLE_FOR {
+                        return Ok(true);
+                    }
+                    Ok(conn.ping().await.is_ok())
+                })
+            })
             .connect_lazy_with(options);
         Self {
             pool,
             used: Arc::new(LastUse::new()),
             background: false,
+            background_slots: Arc::new(Semaphore::new(BACKGROUND_TRANSACTIONS)),
         }
     }
 
@@ -267,49 +296,51 @@ impl Database {
     {
         if !self.background {
             self.used.mark();
+            return self.run_now(scope, login, account, f).await;
         }
+        if IN_BACKGROUND.try_with(|()| ()).is_ok() {
+            return self.run_now(scope, login, account, f).await;
+        }
+        // Never closed, so this only fails if that changes; the transaction then runs unlimited.
+        let _slot = self.background_slots.acquire().await.ok();
+        IN_BACKGROUND
+            .scope((), self.run_now(scope, login, account, f))
+            .await
+    }
+
+    async fn run_now<T, E, F>(
+        &self,
+        scope: Option<Scope>,
+        login: Option<Login>,
+        account: Option<Uuid>,
+        f: F,
+    ) -> Result<T, E>
+    where
+        E: From<sql::Error>,
+        F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E>,
+    {
         let mut tx = self.pool.begin().await.inspect_err(|_| mark_error())?;
         if let Some(scope) = scope {
-            if let Some(user_id) = scope.member {
-                // Before any org is bound, `app.login_user` shows exactly that person's own
-                // membership rows. It is cleared again so `f` sees the bound org only.
-                let member: bool = sql::query_scalar(
-                    "SELECT set_config('app.login_user', $1, true) IS NOT NULL \
-                        AND EXISTS (SELECT 1 FROM memberships WHERE org_id = $2 AND user_id = $3)",
-                )
-                .bind(user_id.to_string())
+            // One round trip (migration 0144) for: is this person still a member (when the scope names one), bind the
+            // org, is it deleted. A deleted organization is kept, with its data, until the retention purge, but
+            // nothing acts in it any more: people, agents and the gateway all stop here. An id
+            // with no row at all (the dev header may name one) is not a deleted organization.
+            let opened: String = sql::query_scalar("SELECT open_tenant($1, $2)")
                 .bind(scope.org_id)
-                .bind(user_id)
+                .bind(scope.member)
                 .fetch_one(&mut *tx)
                 .await
                 .inspect_err(|_| mark_error())?;
-                if !member {
-                    mark_error();
-                    let _ = tx.rollback().await;
-                    return Err(sql::Error::Configuration(Box::new(NotAMember)).into());
-                }
-                sql::query("SELECT set_config('app.login_user', '', true)")
-                    .execute(&mut *tx)
-                    .await
-                    .inspect_err(|_| mark_error())?;
-            }
-            bind_org(&mut tx, scope.org_id)
-                .await
-                .inspect_err(|_| mark_error())?;
-            // A deleted organization is kept, with its data, until the retention purge, but
-            // nothing acts in it any more: people, agents and the gateway all stop here. An id
-            // with no row at all (the dev header may name one) is not a deleted organization.
-            let deleted: bool = sql::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM orgs WHERE id = $1 AND deleted_at IS NOT NULL)",
-            )
-            .bind(scope.org_id)
-            .fetch_one(&mut *tx)
-            .await
-            .inspect_err(|_| mark_error())?;
-            if deleted {
+            let refused = match opened.as_str() {
+                "ok" => None,
+                "not_a_member" => Some(sql::Error::Configuration(Box::new(NotAMember))),
+                "deleted" => Some(sql::Error::Configuration(Box::new(OrgDeleted))),
+                _ => Some(sql::Error::Protocol("open_tenant: unknown answer".into())),
+            };
+            if let Some(e) = refused {
                 mark_error();
                 let _ = tx.rollback().await;
-                return Err(sql::Error::Configuration(Box::new(OrgDeleted)).into());
+                return Err(e.into());
             }
         }
         if let Some(login) = login {

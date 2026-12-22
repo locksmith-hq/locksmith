@@ -23,6 +23,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection};
 use crate::problem::ApiError;
 
@@ -165,7 +166,7 @@ pub async fn put(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewAgentSignIn>,
 ) -> Result<Json<AgentSignIn>, ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::AgentsManage)?;
     if input.days.is_some_and(|d| !PRESET_DAYS.contains(&d)) {
         return Err(ApiError::validation(
             "`days` must be 30, 60, 90, 180 or 365",

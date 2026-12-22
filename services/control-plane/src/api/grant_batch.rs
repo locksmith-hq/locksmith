@@ -32,6 +32,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
@@ -551,7 +552,9 @@ pub async fn list_scopes(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let visible = agent_rights::visible_projects(c, &org, &access).await?;
+                let visible =
+                    agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
+                        .await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {SCOPE_COLS} FROM agent_grants \
                      WHERE secret_id IS NULL AND ($1::uuid IS NULL OR agent_id = $1) \
@@ -603,7 +606,7 @@ pub async fn revoke_scope(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                if !org.manages_workspace() {
+                if !org.has(Permission::AgentsStop) {
                     let reach = access.require_open(c, project_id).await?;
                     let manages =
                         policy::manages_production(&access.caller(), &reach.scope, project_id);

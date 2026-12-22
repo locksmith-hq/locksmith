@@ -38,6 +38,7 @@ use crate::agent_token::{AUDIENCE, JwkSet, MintedToken};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 
 use crate::db::sql::{self, PgConnection, Row};
 use crate::enrollment::{EnrollmentInput, EnrollmentSecret};
@@ -911,7 +912,7 @@ pub async fn list_grants(
                 )
                 .await?;
                 // Only grants on secrets of projects the caller may open.
-                let visible = agent_rights::visible_projects(c, &org, &access).await?;
+                let visible = agent_rights::visible_projects(c, &org, &access, Permission::AgentsView).await?;
                 let rows = sql::query(concat!(
                     "SELECT ",
                     grant_cols!(),
@@ -1038,7 +1039,7 @@ pub async fn revoke_grant_as(
                         // Not a key that follows the person either.
                         .ok_or_else(ApiError::not_found)?,
                 };
-                if !org.manages_workspace() {
+                if !org.has(Permission::AgentsStop) {
                     let could = agent_rights::could_give(c, &access, secret_id)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
@@ -1143,8 +1144,8 @@ pub async fn set_agent_limits(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
-                let manager = org.manages_workspace();
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsManage).await?;
+                let manager = org.has(Permission::AgentsManage);
                 let by_admin: bool =
                     sql::query_scalar("SELECT limits_by_admin FROM agents WHERE id = $1 FOR UPDATE")
                         .bind(agent_id)
@@ -1213,8 +1214,8 @@ pub async fn set_grant_limits(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
-                let manager = org.manages_workspace();
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsManage).await?;
+                let manager = org.has(Permission::AgentsManage);
                 let by_admin: bool = sql::query_scalar(
                     "SELECT limits_by_admin FROM agent_grants WHERE id = $1 AND agent_id = $2 FOR UPDATE",
                 )

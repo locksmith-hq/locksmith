@@ -42,6 +42,7 @@ use super::responses::{
 use super::{created, utc};
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::kms::DekWrapper;
 use crate::plans::{self, Counted};
@@ -732,7 +733,7 @@ pub async fn set_defaults(
     org: OrgBinding,
     ApiJson(input): ApiJson<KmsDefaultsUpdate>,
 ) -> Result<Json<KmsDefaults>, ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::WorkspaceSettings)?;
     if let Some(d) = input.rotation_days.filter(|d| *d != 0) {
         check_rotation(d)?;
     }

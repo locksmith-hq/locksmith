@@ -40,6 +40,7 @@ use super::{created, utc, utc_opt};
 use crate::app::AppState;
 use crate::audit::{self, ShareFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::{
     bind_org,
     sql::{self, PgRow, Row},
@@ -312,7 +313,7 @@ fn from_row(r: &PgRow, now: OffsetDateTime) -> sql::Result<Share> {
 
 /// Workspace owners and admins (and the dev header) see and revoke every share.
 fn sees_all(org: &OrgBinding) -> bool {
-    org.manages_workspace()
+    org.has(Permission::SharesManage)
 }
 
 /// The projects whose every share the caller sees and revokes: those they manage (a project admin). Anyone sees and

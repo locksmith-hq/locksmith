@@ -14,6 +14,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use super::validate_name;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::plans;
 use crate::problem::ApiError;
@@ -125,7 +126,7 @@ pub async fn put(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewDefaultEnvironments>,
 ) -> Result<Json<DefaultEnvironments>, ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::WorkspaceSettings)?;
     if input.items.is_empty() {
         return Err(ApiError::validation(
             "`items` must hold at least one environment",

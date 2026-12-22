@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::OrgRole;
+use crate::authz::Permission;
 use crate::db::sql;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{
@@ -106,10 +107,10 @@ pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uui
         return true;
     }
     match caller.org_role {
-        Some(OrgRole::Owner | OrgRole::Admin) => true,
+        Some(role) if Permission::ProjectsAll.granted_to(role) => true,
         // A signed-in person always has a role in the workspace they act in (the binding refuses any other).
         None => false,
-        Some(OrgRole::Member) => scope.projects.get(&project_id) == Some(&ProjectRole::Admin),
+        Some(_) => scope.projects.get(&project_id) == Some(&ProjectRole::Admin),
     }
 }
 

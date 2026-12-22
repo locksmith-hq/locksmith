@@ -43,6 +43,7 @@ use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, AuthorityFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::pki::{self as clients, PkiError};
 use crate::problem::{ApiError, Kind};
@@ -329,7 +330,7 @@ pub struct Revocation {
 
 /// [`OrgBinding::manages_workspace`], answered with this API's own refusal.
 fn require_manager(org: &OrgBinding) -> Result<(), ApiError> {
-    if org.manages_workspace() {
+    if org.has(Permission::CertificatesManage) {
         Ok(())
     } else {
         Err(ApiError::new(

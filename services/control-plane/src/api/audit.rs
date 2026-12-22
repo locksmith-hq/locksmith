@@ -25,6 +25,7 @@ use super::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, all, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind as PublicKind;
@@ -491,10 +492,11 @@ pub async fn list_events(
             Box::pin(async move {
                 // Owners and admins read every event. A member reads the events of the projects
                 // they may open, the events about themselves and those about their own agents.
-                let restricted = !org.manages_workspace();
+                let restricted = !org.has(Permission::AuditView);
                 let (visible, own_agents) = match org.user.filter(|_| restricted) {
                     Some(me) => (
-                        agent_rights::visible_projects(c, &org, &access).await?,
+                        agent_rights::visible_projects(c, &org, &access, Permission::AuditView)
+                            .await?,
                         agent_rights::own_agent_refs(c, me).await?,
                     ),
                     None => (None, Vec::new()),
@@ -756,7 +758,7 @@ pub async fn ledger(
     org: OrgBinding,
     params: Result<ApiQuery<AuditLedgerParams>, ApiError>,
 ) -> Result<Json<AuditLedgerPage>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AuditView)?;
     let ApiQuery(params) = params?;
     let limit = params.limit.unwrap_or(MAX_LEDGER_PAGE);
     if limit == 0 || limit > MAX_LEDGER_PAGE {

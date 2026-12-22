@@ -29,6 +29,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{HumanSession, OrgBinding, SignInMethod};
+use crate::authz::Permission;
 use crate::problem::{ApiError, Kind};
 use crate::second_step::{self, Checked, CodeState, Sent};
 use crate::users::SignInRules;
@@ -363,7 +364,7 @@ pub async fn set_rules(
     s: HumanSession,
     ApiJson(body): ApiJson<SignInRulesBody>,
 ) -> Result<Json<SignInRulesView>, ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::SignInRules)?;
     let rules: SignInRules = body.into();
     if !(rules.allow_password || rules.allow_google || rules.allow_github) {
         return Err(ApiError::validation(
@@ -384,7 +385,7 @@ pub async fn set_rules(
         || (rules.allow_password && !before.allow_password)
         || (rules.allow_google && !before.allow_google)
         || (rules.allow_github && !before.allow_github);
-    if loosens && org.role != Some(crate::auth::OrgRole::Owner) {
+    if loosens && !org.has(Permission::SignInLoosen) {
         return Err(ApiError::new(
             crate::problem::Kind::Forbidden,
             "Only a workspace owner turns off the sign-in code or lets a sign-in method back in.",
@@ -456,7 +457,7 @@ pub async fn give_pass(
     org: OrgBinding,
     ApiPath(target): ApiPath<String>,
 ) -> Result<(StatusCode, Json<SignInPass>), ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::SignInRecover)?;
     let member = super::resolve(&state, org, crate::public_id::Kind::User, &target).await?;
     if member == me {
         return Err(ApiError::conflict(
@@ -464,7 +465,7 @@ pub async fn give_pass(
         ));
     }
     let org_id = org.org_id;
-    let caller_is_owner = org.role == Some(crate::auth::OrgRole::Owner);
+    let caller_is_owner = org.has(Permission::OwnersManage);
     let (expires_at, email) = state
         .db()
         .with_org(org, move |c| {

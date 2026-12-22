@@ -37,6 +37,7 @@ use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, IntegrationFacts, RunCounts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::policy;
@@ -876,7 +877,7 @@ fn workspace_admins_only() -> ApiError {
 /// Whether this caller decides where secrets go: an owner or admin of the workspace (or the dev
 /// header, which stands for one).
 fn decides_targets(org: OrgBinding) -> bool {
-    org.is_owner_or_admin()
+    org.has(Permission::ConnectionsManage)
 }
 
 // ---- connect means verified (CV-1) ----
@@ -1214,9 +1215,11 @@ pub async fn create_connection(
     let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
     // Lending a sign-in to every project is the workspace's call: owners and admins get it by default.
     let all_projects = match input.all_projects {
-        Some(true) if !org.is_owner_or_admin() => return Err(workspace_admins_only()),
+        Some(true) if !org.has(Permission::ConnectionsManage) => {
+            return Err(workspace_admins_only());
+        }
         Some(wanted) => wanted,
-        None => org.is_owner_or_admin(),
+        None => org.has(Permission::ConnectionsManage),
     };
     // Connect means verified (CV-1): the gateway signs in with it before anything is saved.
     verify(
@@ -1858,7 +1861,7 @@ pub async fn share_connection(
     let org_id = org.org_id;
     let actor = org.actor();
     let me = org.user;
-    let admin = org.is_owner_or_admin();
+    let admin = org.has(Permission::ConnectionsManage);
     let access = state.access(org);
     let wanted: BTreeSet<Uuid> = input.project_ids.into_iter().collect();
     if wanted.len() > MAX_SHARED {

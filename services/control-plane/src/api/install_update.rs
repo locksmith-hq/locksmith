@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 
 use super::responses::ReadErrors;
 use crate::app::AppState;
-use crate::auth::{HumanSession, OrgBinding, OrgRole};
+use crate::auth::{HumanSession, OrgBinding};
+use crate::authz::Permission;
 use crate::problem::ApiError;
 
 /// The running version and the newest release after it.
@@ -53,9 +54,7 @@ pub async fn get(
     org: OrgBinding,
     _s: HumanSession,
 ) -> Result<Json<InstallUpdate>, ApiError> {
-    if !matches!(org.role, Some(OrgRole::Owner | OrgRole::Admin)) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::WorkspaceSettings)?;
     Ok(Json(match state.update_check() {
         Some(check) => {
             let (newer, checked_at) = check.latest();

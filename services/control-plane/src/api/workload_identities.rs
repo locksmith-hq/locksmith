@@ -21,6 +21,7 @@ use super::{Page, PageParams, Paged, all, created, deleted_or_404, exists_or_404
 use crate::app::AppState;
 use crate::audit::{self, DEV_AUTH_ACTOR};
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind, Problem};
@@ -182,10 +183,13 @@ pub async fn create(
     ApiJson(input): ApiJson<NewWorkloadIdentity>,
 ) -> Result<Response, ApiError> {
     // Trust for CI platforms is a workspace setting: owners and admins only.
-    org.require_manager()?;
+    org.require(Permission::AgentsManage)?;
     super::validate_name(&input.name)?;
     let kind = IssuerKind::parse(&input.issuer_kind)
         .ok_or_else(|| ApiError::validation("issuer_kind must be `github`, `oidc` or `wag`"))?;
+    if kind == IssuerKind::Wag {
+        org.require(Permission::AgentsTrust)?;
+    }
     // A grant's audience is this authorization server, whatever the caller sent.
     let audience = if kind == IssuerKind::Wag {
         let oauth = state.agent_oauth().ok_or_else(|| {
@@ -422,7 +426,7 @@ pub async fn delete(
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<axum::http::StatusCode, ApiError> {
     // Trust for CI platforms is a workspace setting: owners and admins only.
-    org.require_manager()?;
+    org.require(Permission::AgentsManage)?;
     let status = state
         .db()
         .with_org(org, move |c| {

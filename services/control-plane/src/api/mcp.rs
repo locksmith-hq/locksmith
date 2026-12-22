@@ -25,6 +25,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit::DEV_AUTH_ACTOR;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::mcp_store;
 use crate::problem::ApiError;
@@ -221,7 +222,7 @@ pub async fn update_tool(
     ApiJson(input): ApiJson<McpToolSettingUpdate>,
 ) -> Result<Json<McpToolSetting>, ApiError> {
     // A switch applies to everyone in the workspace: owners and admins only.
-    org.require_manager()?;
+    org.require(Permission::McpRules)?;
     let def = layer
         .tools()
         .into_iter()
@@ -323,7 +324,7 @@ pub async fn revoke_client(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                if !org.manages_workspace() {
+                if !org.has(Permission::AgentsStop) {
                     require_own_client(c, &org, row_id).await?;
                 }
                 let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(

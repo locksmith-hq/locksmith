@@ -12,12 +12,11 @@ use utoipa::ToSchema;
 
 use super::extract::ApiJson;
 use super::mcp_registry::{self as registry_api, McpRegistryServer};
-use super::mcp_servers::{
-    check_failed, is_admin, note_check, outcome_slug, seen_tools, server_url,
-};
+use super::mcp_servers::{check_failed, note_check, outcome_slug, seen_tools, server_url};
 use super::responses::WriteErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql;
 use crate::mcp_catalog;
 use crate::mcp_check;
@@ -139,9 +138,7 @@ pub async fn probe(
     org: OrgBinding,
     ApiJson(input): ApiJson<McpProbeRequest>,
 ) -> Result<Json<McpProbe>, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     let url = input.url.trim().to_owned();
     server_url(&url)?;
     let checker = state.mcp_check().cloned().ok_or_else(|| {

@@ -34,7 +34,8 @@ use super::extract::ApiQuery;
 use super::responses::ListErrors;
 use crate::app::AppState;
 use crate::audit::{LogExport, diagnostics_logs_exported, diagnostics_logs_viewed};
-use crate::auth::{OrgBinding, Permission};
+use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::problem::ApiError;
 
 /// The path prefix of these routes (kept out of the public-id layer).

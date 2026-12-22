@@ -30,6 +30,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
 
@@ -551,7 +552,7 @@ pub async fn list(
                 .map(ApprovalState::as_str)
         })
         .transpose()?;
-    let me = if org.manages_workspace() {
+    let me = if org.has(Permission::AgentsView) {
         None
     } else {
         Some(org.user.ok_or_else(ApiError::forbidden)?)
@@ -638,7 +639,7 @@ async fn decide(
                 .fetch_optional(&mut *c)
                 .await?;
                 let (agent_id, current) = found.ok_or_else(ApiError::not_found)?;
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove).await?;
                 if current != "open" {
                     return Err(ApiError::new(
                         crate::problem::Kind::Conflict,

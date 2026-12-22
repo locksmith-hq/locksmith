@@ -26,6 +26,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind as PublicKind;
@@ -164,14 +165,14 @@ async fn read_sessions(
     org: OrgBinding,
     one: Option<String>,
 ) -> Result<Vec<AgentSession>, ApiError> {
-    let network = org.sees_network();
+    let network = org.has(Permission::AgentsView);
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 // `NULL` for a workspace manager: every agent.
                 let own: Option<Vec<String>> = match org.user {
-                    Some(me) if !org.manages_workspace() => {
+                    Some(me) if !org.has(Permission::AgentsView) => {
                         Some(agent_rights::own_agent_refs(c, me).await?)
                     }
                     _ => None,
@@ -289,7 +290,7 @@ pub async fn revoke(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop).await?;
                 sql::query(
                     "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 \
                      WHERE id = $1 AND revoked_at IS NULL",
@@ -329,7 +330,7 @@ pub async fn revoke_all(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<RevokedSessions>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let revoked = state
         .db()
         .with_org(org, move |c| {
@@ -442,9 +443,13 @@ pub async fn set_pause(
     org: OrgBinding,
     input: Result<ApiJson<NewAgentPause>, ApiError>,
 ) -> Result<Json<AgentPause>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let ApiJson(input) = input?;
     let paused = input.paused;
+    // Lifting a pause undoes a safety stop, so it takes more than stopping does.
+    if !paused {
+        org.require(Permission::HoldsManage)?;
+    }
     state
         .db()
         .with_org(org, move |c| {
@@ -581,7 +586,7 @@ pub async fn block(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop).await?;
                 let (at, interval) = block_end(input, now)?;
                 let row = sql::query(
                     "UPDATE agents SET blocked_until = CASE \
@@ -644,10 +649,10 @@ pub async fn unblock(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id).await?;
+                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsStop).await?;
                 // A member lifts only a block they set themselves on their own agent: a block an
                 // owner or admin set stays until one of them lifts it.
-                if !org.manages_workspace() {
+                if !org.has(Permission::HoldsManage) {
                     // Outer `None`: not blocked. Inner `None`: blocked by the dev header.
                     let block: Option<Option<Uuid>> = sql::query_scalar(
                         "SELECT blocked_by FROM agents WHERE id = $1 AND blocked_until > now()",
@@ -696,7 +701,7 @@ async fn require_manages_member(
     org: &OrgBinding,
     member: Uuid,
 ) -> Result<(), ApiError> {
-    org.require_manager()?;
+    org.require(Permission::AgentsStop)?;
     let theirs: Option<String> =
         sql::query_scalar("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2")
             .bind(org.org_id)
@@ -708,7 +713,7 @@ async fn require_manages_member(
         .and_then(crate::auth::OrgRole::parse)
         .ok_or_else(ApiError::not_found)?;
     // The dev header has no role here and manages it all.
-    if org.role.is_some() && !super::members::may_manage(org.role, theirs, None) {
+    if !org.dev && !super::members::may_manage(org.role, theirs, None) {
         return Err(ApiError::forbidden());
     }
     Ok(())
@@ -817,6 +822,20 @@ pub async fn unblock_member(
             Box::pin(async move {
                 let member = PublicKind::User.resolve(c, &member).await?;
                 require_manages_member(c, &org, member).await?;
+                // As for one agent: a block someone else set takes more to lift than to place.
+                if !org.has(Permission::HoldsManage) {
+                    let block: Option<Option<Uuid>> = sql::query_scalar(
+                        "SELECT agents_blocked_by FROM memberships \
+                         WHERE org_id = $1 AND user_id = $2 AND agents_blocked_until > now()",
+                    )
+                    .bind(org.org_id)
+                    .bind(member)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if block.is_some_and(|by| by.is_none() || by != org.user) {
+                        return Err(Permission::HoldsManage.refusal());
+                    }
+                }
                 let changed = sql::query(
                     "UPDATE memberships SET agents_blocked_until = NULL, agents_blocked_by = NULL \
                      WHERE org_id = $1 AND user_id = $2 AND agents_blocked_until > now()",

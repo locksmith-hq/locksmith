@@ -4,7 +4,8 @@
 //! The rule: you can only give what you can use yourself, and only the workspace's owners and
 //! admins act on the whole workspace.
 //!
-//! * Workspace managers: owners and admins, and the dev org header (no person). They act on every agent, grant and switch.
+//! * Holders of the workspace permission for it ([`crate::authz::Permission`], `agents.*`): owners and admins, and the dev
+//!   org header (no person). They act on every agent, grant and switch.
 //! * An agent's own people: the person who connected it (a person's agent) and the person who
 //!   registered it (`agents.created_by`). They manage that agent: delete it, reset its enrollment
 //!   secret, block it, end its sessions, revoke its grants.
@@ -18,6 +19,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql;
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
@@ -150,17 +152,18 @@ pub fn owns(org: &OrgBinding, people: &AgentPeople) -> bool {
     org.user.is_some_and(|me| people.includes(me))
 }
 
-/// `404` for an unknown agent, `403` unless the caller manages the workspace or the agent is
-/// theirs. Returns the agent's people.
+/// `404` for an unknown agent, `403` unless the agent is the caller's or they hold `everyone`, the permission to do
+/// this to any agent. Returns the agent's people.
 pub async fn require_own_agent(
     c: &mut PgConnection,
     org: &OrgBinding,
     agent_id: Uuid,
+    everyone: Permission,
 ) -> Result<AgentPeople, ApiError> {
     let people = agent_people(c, agent_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    if org.manages_workspace() || owns(org, &people) {
+    if org.has(everyone) || owns(org, &people) {
         Ok(people)
     } else {
         Err(ApiError::forbidden())
@@ -170,7 +173,7 @@ pub async fn require_own_agent(
 /// `403` unless the caller manages the workspace: only owners and admins enroll an agent identity
 /// (the Roles page: "Enroll and remove agents", members no).
 pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
-    if org.manages_workspace() {
+    if org.has(Permission::AgentsManage) {
         Ok(())
     } else {
         Err(not_an_enroller())
@@ -197,7 +200,7 @@ pub async fn require_agent_remover(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let own_client = people.person.is_some() && people.person == org.user;
-    if org.manages_workspace() || own_client {
+    if org.has(Permission::AgentsManage) || own_client {
         Ok(people)
     } else {
         Err(not_an_enroller())
@@ -208,7 +211,7 @@ pub async fn require_agent_remover(
 /// own agent or to an agent identity (one no person connected). A person's agent never gets
 /// another person's access.
 pub fn may_grant_to(org: &OrgBinding, people: &AgentPeople) -> Result<(), ApiError> {
-    if org.manages_workspace() || owns(org, people) || people.person.is_none() {
+    if org.has(Permission::AgentsGrant) || owns(org, people) || people.person.is_none() {
         Ok(())
     } else {
         Err(ApiError::forbidden())
@@ -250,14 +253,15 @@ pub async fn could_give(
     Ok(Some(true))
 }
 
-/// The projects whose grants and events the caller sees: `None` for all of them (a workspace
-/// manager, or a role on every project).
+/// The projects whose grants and events the caller sees: `None` for all of them (a holder of
+/// `everything`, or a role on every project).
 pub async fn visible_projects(
     c: &mut PgConnection,
     org: &OrgBinding,
     access: &Access,
+    everything: Permission,
 ) -> Result<Option<Vec<Uuid>>, ApiError> {
-    if org.manages_workspace() {
+    if org.has(everything) {
         return Ok(None);
     }
     Ok(access.scope(c).await?.visible())
@@ -288,24 +292,8 @@ mod tests {
             role,
             member: None,
             user: user.then(Uuid::now_v7),
+            dev: false,
         }
-    }
-
-    #[test]
-    fn owners_admins_and_the_dev_header_manage_the_workspace() {
-        assert!(org(false, None).manages_workspace());
-        // A signed-in user with no role (one kind of workspace, decision WA-2) manages nothing.
-        assert!(!org(true, None).manages_workspace());
-        assert!(org(true, Some(OrgRole::Owner)).manages_workspace());
-        assert!(org(true, Some(OrgRole::Admin)).manages_workspace());
-        assert!(!org(true, Some(OrgRole::Member)).manages_workspace());
-        assert!(org(true, Some(OrgRole::Member)).require_manager().is_err());
-        assert!(org(true, None).require_manager().is_err());
-        assert!(org(false, None).is_owner_or_admin());
-        assert!(org(true, Some(OrgRole::Admin)).is_owner_or_admin());
-        assert!(!org(true, None).is_owner_or_admin());
-        assert!(!org(true, Some(OrgRole::Member)).is_owner_or_admin());
-        assert!(org(true, None).require_owner_or_admin().is_err());
     }
 
     #[test]

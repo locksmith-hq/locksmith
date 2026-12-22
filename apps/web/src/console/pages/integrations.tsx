@@ -186,7 +186,7 @@ export function LiveIntegrations() {
         </EmptyState>
       ) : loaded && rows.length === 0 ? (
         <Empty icon="relay">
-          <b>No connections yet.</b> Open a project's Syncs page and connect a system there.
+          <b>No connections yet.</b> Add one to sync secrets to the services that run your code.
         </Empty>
       ) : (
         <Table aria-label="Connections">

@@ -15,6 +15,8 @@ value. You can also import a `.env` file into a project from the command line wi
 The console encrypts the value in your browser before it is sent. It seals the value to the environment's key, and
 only the Locksmith gateway can open it again. The API and the database never see the value.
 
+A value may have several lines, such as a private key or a JSON file: paste it as it is and its line breaks are kept.
+
 > [!IMPORTANT]
 > The console checks that the environment's key was signed by your install's signing key, which is built into the
 > console. A server that tried to hand out a key of its own would be refused, so the browser never seals a value to a

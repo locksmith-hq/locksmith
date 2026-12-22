@@ -22,6 +22,8 @@ const base = readRequest(search);
 if ("error" in base) throw new Error(base.error);
 const request = readHubRequest(base, search)!;
 
+const app = { clientName: request.clientName, returnsTo: request.returnsTo };
+
 const consent = (over: Partial<Consent> = {}): Consent => ({
   role: "member",
   areas: [
@@ -76,13 +78,18 @@ test("the hub request needs a resource", () => {
   expect(readHubRequest(base, "?client_id=x")).toBeNull();
 });
 
-test("shows only what the role can authorize, names no app and no length", async () => {
+test("shows only what the role can authorize, names no app in its heading and no length", async () => {
   render(
-    <Authorize orgs={[{ id: "o", name: "Acme" }]} person="Tomer" load={async () => consent()} authorize={vi.fn()} />,
+    <Authorize
+      app={app}
+      orgs={[{ id: "o", name: "Acme" }]}
+      person="Tomer"
+      load={async () => consent()}
+      authorize={vi.fn()}
+    />,
   );
   await screen.findByText("Secrets");
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Authorize access to your Locksmith account");
-  expect(screen.queryByText(/Any app/)).toBeNull();
   expect(screen.queryByText(/days/)).toBeNull();
   // A member can only view agent access: the change level is not shown at all.
   const agent = screen.getByRole("radiogroup", { name: "Agent access" });
@@ -96,6 +103,7 @@ test("Authorize sends the chosen levels and places and goes back to the app", as
   const navigate = vi.fn();
   render(
     <Authorize
+      app={app}
       orgs={[{ id: "o", name: "Acme" }]}
       person="Tomer"
       load={async () => consent()}
@@ -120,6 +128,7 @@ test("Authorize sends the chosen levels and places and goes back to the app", as
 test("asking again opens with what the app has and marks the new place", async () => {
   render(
     <Authorize
+      app={app}
       orgs={[{ id: "o", name: "Acme" }]}
       person="Tomer"
       load={async () =>
@@ -143,6 +152,7 @@ test("asking again opens with what the app has and marks the new place", async (
 test("Authorize waits until an environment is picked", async () => {
   render(
     <Authorize
+      app={app}
       orgs={[{ id: "o", name: "Acme" }]}
       person="Tomer"
       load={async () =>
@@ -155,4 +165,21 @@ test("Authorize waits until an environment is picked", async () => {
   );
   await screen.findByText("Pick at least one environment to continue.");
   expect(screen.getByRole("button", { name: "Authorize" })).toBeDisabled();
+});
+
+test("it says what the app calls itself, that nobody checked the name, and where the person goes back to", async () => {
+  render(
+    <Authorize
+      app={app}
+      orgs={[{ id: "o", name: "Acme" }]}
+      person="Tomer"
+      load={async () => consent()}
+      authorize={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/The app calls itself/).textContent).toBe(
+    "The app calls itself Any app and returns you to this computer.",
+  );
+  expect(screen.getByText("Name not verified")).toBeTruthy();
+  expect((await screen.findByRole("heading", { level: 1 })).textContent).not.toContain("Any app");
 });

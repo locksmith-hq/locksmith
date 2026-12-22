@@ -76,70 +76,73 @@ for (const [screen, options] of Object.entries(SCREENS)) {
     const { viewport } = options;
     await page.setViewportSize(WIDE);
     const me = await owner(page);
-    await fill(me);
-    await reload(page);
-    // The setup card would cover the corner of every screenshot.
-    const hide = page.getByRole("checkbox", { name: "Don't show again" });
-    if (!TARGET.shared) await expect(hide).toBeVisible();
-    if (await hide.isVisible()) {
-      await hide.click();
-      await page.getByRole("button", { name: "Close Locksmith Setup for good" }).click();
-    }
+    try {
+      await fill(me);
+      await reload(page);
+      // The setup card would cover the corner of every screenshot.
+      const hide = page.getByRole("checkbox", { name: "Don't show again" });
+      if (!TARGET.shared) await expect(hide).toBeVisible();
+      if (await hide.isVisible()) {
+        await hide.click();
+        await page.getByRole("button", { name: "Close Locksmith Setup for good" }).click();
+      }
 
-    const errors = new Set<string>();
-    page.on("pageerror", (e) => errors.add(String(e).slice(0, 160)));
-    page.on("response", (r) => {
-      if (r.status() >= 400 && r.url().includes("/v1/")) errors.add(`${r.status()} ${new URL(r.url()).pathname}`);
-    });
-    rmSync(`${out}${screen}`, { recursive: true, force: true });
-    mkdirSync(`${out}${screen}`, { recursive: true });
-
-    const queue = ["#/home", "#/projects", "#/projects/app/settings", "#/secrets/app/secrets", "#/account"];
-    const shots: { hash: string; file: string }[] = [];
-    const times: { hash: string; ms: number }[] = [];
-    const rules = new Map<string, string[]>();
-    for (const hash of queue) {
-      const ms = await timedOpen(page, hash);
-      times.push({ hash, ms });
-      for (const next of await links(page)) if (!queue.includes(next)) queue.push(next);
-      if (viewport) await page.setViewportSize(viewport);
-
-      await page.waitForTimeout(400); // charts and lists fill in just after the page shows
-      const file = `${out}${screen}/${hash.replace(/\W+/g, "-").slice(1)}.jpg`;
-      await page.screenshot({ path: file, type: "jpeg", quality: 70, animations: "disabled" });
-      shots.push({ hash, file });
-
-      const main = await page.locator("main").innerText();
-      expect.soft(/Page not found/.test(main), `${hash}: the console links to a page that is not found`).toBe(false);
-      const [wide, width] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
-      expect.soft((wide ?? 0) <= (width ?? 0), `${hash}: scrolls sideways (${wide} px on ${width})`).toBe(true);
-
-      await page.evaluate(axe.source);
-      const found = await page.evaluate(async () => {
-        const { violations } = await (window as unknown as { axe: Axe }).axe.run(document, {
-          runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
-        });
-        return violations.map((v) => `${v.id} at ${v.nodes[0]?.target.join(" ").slice(0, 80)}`);
+      const errors = new Set<string>();
+      page.on("pageerror", (e) => errors.add(String(e).slice(0, 160)));
+      page.on("response", (r) => {
+        if (r.status() >= 400 && r.url().includes("/v1/")) errors.add(`${r.status()} ${new URL(r.url()).pathname}`);
       });
-      await page.setViewportSize(WIDE);
-      for (const f of found) rules.set(f, [...(rules.get(f) ?? []), hash]);
-    }
-    await sheets(page, screen, shots);
-    await me.tidy();
-    await context.close();
+      rmSync(`${out}${screen}`, { recursive: true, force: true });
+      mkdirSync(`${out}${screen}`, { recursive: true });
 
-    // One line per rule and per error, however many pages share it.
-    for (const [rule, on] of rules)
-      expect.soft(on, `accessibility: ${rule}, on ${on.length} pages, first ${on[0]}`).toEqual([]);
-    for (const e of errors) expect.soft(e, `error while walking: ${e}`).toBe("");
-    const slow = times.filter((t) => t.ms > SLOW_MS);
-    const median = times.map((t) => t.ms).sort((a, b) => a - b)[Math.floor(times.length / 2)];
-    const worst = slow.sort((a, b) => b.ms - a.ms)[0];
-    expect
-      .soft(
-        slow.length,
-        `speed: ${slow.length} of ${times.length} pages over ${SLOW_MS} ms, median ${median}, worst ${worst?.hash} ${worst?.ms}`,
-      )
-      .toBe(0);
+      const queue = ["#/home", "#/projects", "#/projects/app/settings", "#/secrets/app/secrets", "#/account"];
+      const shots: { hash: string; file: string }[] = [];
+      const times: { hash: string; ms: number }[] = [];
+      const rules = new Map<string, string[]>();
+      for (const hash of queue) {
+        const ms = await timedOpen(page, hash);
+        times.push({ hash, ms });
+        for (const next of await links(page)) if (!queue.includes(next)) queue.push(next);
+        if (viewport) await page.setViewportSize(viewport);
+
+        await page.waitForTimeout(400); // charts and lists fill in just after the page shows
+        const file = `${out}${screen}/${hash.replace(/\W+/g, "-").slice(1)}.jpg`;
+        await page.screenshot({ path: file, type: "jpeg", quality: 70, animations: "disabled" });
+        shots.push({ hash, file });
+
+        const main = await page.locator("main").innerText();
+        expect.soft(/Page not found/.test(main), `${hash}: the console links to a page that is not found`).toBe(false);
+        const [wide, width] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+        expect.soft((wide ?? 0) <= (width ?? 0), `${hash}: scrolls sideways (${wide} px on ${width})`).toBe(true);
+
+        await page.evaluate(axe.source);
+        const found = await page.evaluate(async () => {
+          const { violations } = await (window as unknown as { axe: Axe }).axe.run(document, {
+            runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
+          });
+          return violations.map((v) => `${v.id} at ${v.nodes[0]?.target.join(" ").slice(0, 80)}`);
+        });
+        await page.setViewportSize(WIDE);
+        for (const f of found) rules.set(f, [...(rules.get(f) ?? []), hash]);
+      }
+      await sheets(page, screen, shots);
+
+      // One line per rule and per error, however many pages share it.
+      for (const [rule, on] of rules)
+        expect.soft(on, `accessibility: ${rule}, on ${on.length} pages, first ${on[0]}`).toEqual([]);
+      for (const e of errors) expect.soft(e, `error while walking: ${e}`).toBe("");
+      const slow = times.filter((t) => t.ms > SLOW_MS);
+      const median = times.map((t) => t.ms).sort((a, b) => a - b)[Math.floor(times.length / 2)];
+      const worst = slow.sort((a, b) => b.ms - a.ms)[0];
+      expect
+        .soft(
+          slow.length,
+          `speed: ${slow.length} of ${times.length} pages over ${SLOW_MS} ms, median ${median}, worst ${worst?.hash} ${worst?.ms}`,
+        )
+        .toBe(0);
+    } finally {
+      await me.tidy();
+      await context.close();
+    }
   });
 }

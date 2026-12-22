@@ -20,7 +20,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
@@ -732,7 +732,7 @@ function ConnectModal({
   onDone: (s: McpServer) => void;
   onClose: () => void;
 }) {
-  const [f, setF] = useState(() =>
+  const [start] = useState(() =>
     probed
       ? formFromProbe(
           probed,
@@ -748,6 +748,7 @@ function ConnectModal({
             servers.map((s) => s.slug),
           ),
   );
+  const [f, setF] = useState(start);
   const [tried, setTried] = useState(false);
   const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -780,7 +781,7 @@ function ConnectModal({
     );
   };
   return (
-    <Modal wide onClose={onClose} label={title}>
+    <Modal wide onClose={onClose} label={title} unsaved={JSON.stringify(f) !== JSON.stringify(start)}>
       <form className="contents" onSubmit={submit} aria-label={title} noValidate>
         <ModalHeader
           icon={
@@ -901,17 +902,20 @@ function ConnectModal({
             </FieldDescription>
             <DefaultsGrid value={f.defaults} onChange={(defaults) => set({ defaults })} />
           </FieldSet>
+        </ModalBody>
+        <ModalFooter>
+          {/* Beside the button that was pressed, not at the end of a form longer than the window. */}
           {failed && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="min-w-0 flex-1 text-left">
               <AlertTitle>Couldn't connect</AlertTitle>
               <AlertDescription>{sentence(failed)}</AlertDescription>
             </Alert>
           )}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={onClose}>
-            Cancel
-          </Button>
+          <ModalClose asChild>
+            <Button variant="outline" type="button">
+              Cancel
+            </Button>
+          </ModalClose>
           <Button type="submit" disabled={busy}>
             {busy ? <Spinner /> : null}
             {busy ? "Checking…" : entry ? "Connect" : "Add server"}
@@ -1358,6 +1362,7 @@ function RuleModal({
 }) {
   const admin = setsRules();
   const groupsLocked = useLocked("groups");
+  const approvalLocked = useLocked("mcpRequests");
   const [f, setF] = useState<RuleForm>(() => ({ ...blankRule(), ...(admin ? {} : { effect: "deny" as Effect }) }));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1581,7 +1586,7 @@ function RuleModal({
                   aria-label="Effect"
                 >
                   {effects.map((e) => (
-                    <ToggleGroupItem key={e.id} value={e.id}>
+                    <ToggleGroupItem key={e.id} value={e.id} disabled={e.id === "approve" && approvalLocked}>
                       {e.label}
                       {e.id === "approve" && <GateBadge feature="mcpRequests" />}
                     </ToggleGroupItem>
@@ -1760,6 +1765,7 @@ function DefaultsGrid({
   /** Inside a card: no box of its own, a line above, and the first and last columns in line with the card's text. */
   flush?: boolean;
 }) {
+  const approvalLocked = useLocked("mcpRequests");
   return (
     <div
       className={
@@ -1795,8 +1801,10 @@ function DefaultsGrid({
                       }
                     >
                       {DEFAULT_EFFECTS.map((d) => (
-                        <Option key={d.id} value={d.id}>
+                        // A plan without approvals keeps the choice in view, but it cannot be picked and refused later.
+                        <Option key={d.id} value={d.id} disabled={d.id === "approve" && approvalLocked}>
                           {d.label}
+                          {d.id === "approve" && <GateBadge feature="mcpRequests" />}
                         </Option>
                       ))}
                     </Dropdown>

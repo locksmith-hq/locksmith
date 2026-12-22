@@ -41,7 +41,6 @@ import { Input } from "@locksmith-hq/ui/input";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { SecretUsages } from "./secret-usages";
 import { McpAttention } from "./mcp-attention";
-import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { Dropdown, Option } from "../Dropdown";
 import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
@@ -77,6 +76,7 @@ import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
 import { current, menuOf, movedSetting, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
+import { SecretValueField, takeSecretValue } from "./SecretValueField";
 import {
   DetailTrail,
   Head,
@@ -84,12 +84,11 @@ import {
   agentLogoOf,
   Logo,
   Switch,
-  TabBusy,
-  TabLoader,
   UnderTabs,
   warn,
   type Trail,
   type PageSecrets,
+  ScopeNote,
 } from "./kit";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
@@ -909,18 +908,10 @@ export function Console() {
     }
     setSaved(opened);
   }, [opened]);
-  // On a page with tabs of its own, a change of tab reloads only what is under the tabs (TabLoader), not the page;
-  // the toggle of environments or a filter is not a new page either (pageKey). A new scope is: the page shows its
-  // loader, then draws again from that scope's data, so nothing of the old scope shows meanwhile.
+  // What the page is drawn for: a new page or a new project scope starts it afresh, so nothing of the old one shows. A
+  // change of tab, the toggle of environments or a filter is not a new page (pageKey). A page that reads its own data
+  // shows its own loading state; the shell adds no wait.
   const whole = `${pageKey(route)}@${scope}`;
-  const [loaded, setLoaded] = useState({ whole: "", where: "" });
-  useEffect(() => {
-    const t = setTimeout(
-      () => setLoaded({ whole, where }),
-      Number(new URLSearchParams(location.search).get("load")) || 1000,
-    );
-    return () => clearTimeout(t);
-  }, [whole, where]);
   // Secret Management with one project in scope opens that project.
   useEffect(() => {
     if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${part(scope)}`);
@@ -1267,7 +1258,11 @@ export function Console() {
           title={`${viewerRow().name}, your account`}
           summary={
             <>
-              <PictureAvatar name={viewerRow().name} src={viewerRow().avatar} className="size-[26px]" />
+              <PictureAvatar
+                name={viewerRow().name}
+                src={viewerRow().avatar}
+                className="size-[26px] *:data-[slot=avatar-fallback]:text-foreground"
+              />
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate">{viewerRow().name.split(" ")[0]}</span>
@@ -1429,55 +1424,52 @@ export function Console() {
                 <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />
               </div>
             </header>
-            <TabBusy value={loaded.where !== where}>
-              <main
-                className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-[calc(40px+var(--onb-h,0px))]"
-                aria-busy={loaded.where !== where}
-                // The page can scroll past Locksmith Setup's panel or pill, so it never hides the last row for good.
-                style={{ "--onb-h": `${onbHeight}px` } as CSSProperties}
-              >
-                {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
-                {paid.Banner && (
-                  <paid.Banner
-                    isAdmin={isAdmin}
-                    owner={viewer.role === "Owner"}
-                    compact={page !== "home" && page !== "billing"}
-                  />
-                )}
-                {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
-                <HoldNotice holds={holds} />
-                {/* A self-hosted install's owners and admins: a newer release is out. */}
-                <UpdateNotice asked={acl.can("workspace.settings")} />
-                {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
-                {here && tabs.length > 0 && !detail && (
-                  <>
-                    <PageHeader title={here.page.label} />
-                    <div className="page-tabs mb-6 border-b border-border">
-                      {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
-                      <PageTabs
-                        label={here.page.label}
-                        current={here.section.id}
-                        items={tabs.map((t) => ({
-                          id: t.id,
-                          href: t.href,
-                          label:
-                            t.label === here.page.label
-                              ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
-                              : t.label,
-                        }))}
-                      />
-                    </div>
-                  </>
-                )}
-                <DetailTrail.Provider value={setTrail}>
-                  <UnderTabs.Provider
-                    value={here && tabs.length > 0 && !detail ? [here.page.label, here.section.label] : null}
-                  >
-                    {loaded.whole !== whole ? (
-                      <Loader />
-                    ) : gate &&
-                      (lacks(planOf[at]!, gate) ||
-                        !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
+            <main
+              className="mx-auto w-full max-w-[1240px] px-7 pt-7 pb-[calc(40px+var(--onb-h,0px))]"
+              // The page can scroll past Locksmith Setup's panel or pill, so it never hides the last row for good.
+              style={{ "--onb-h": `${onbHeight}px` } as CSSProperties}
+            >
+              {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
+              {paid.Banner && (
+                <paid.Banner
+                  isAdmin={isAdmin}
+                  owner={viewer.role === "Owner"}
+                  compact={page !== "home" && page !== "billing"}
+                />
+              )}
+              {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
+              <HoldNotice holds={holds} />
+              {/* A self-hosted install's owners and admins: a newer release is out. */}
+              <UpdateNotice asked={acl.can("workspace.settings")} />
+              {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
+              {here && tabs.length > 0 && !detail && (
+                <>
+                  <PageHeader title={here.page.label} />
+                  <div className="page-tabs mb-6 border-b border-border">
+                    {/* A tab never repeats the page title above it: the first tab of Secrets is "All secrets" (an acronym keeps its case: "All MCP servers"). */}
+                    <PageTabs
+                      label={here.page.label}
+                      current={here.section.id}
+                      items={tabs.map((t) => ({
+                        id: t.id,
+                        href: t.href,
+                        label:
+                          t.label === here.page.label
+                            ? `All ${t.label.replace(/^[A-Z][a-z]/, (c) => c.toLowerCase())}`
+                            : t.label,
+                      }))}
+                    />
+                  </div>
+                </>
+              )}
+              <DetailTrail.Provider value={setTrail}>
+                <UnderTabs.Provider
+                  value={here && tabs.length > 0 && !detail ? [here.page.label, here.section.label] : null}
+                >
+                  <Fragment key={whole}>
+                    {gate &&
+                    (lacks(planOf[at]!, gate) ||
+                      !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                       <section>
                         {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
                         {here && tabs.length === 0 && (
@@ -1649,10 +1641,10 @@ export function Console() {
                     ) : (
                       <Hub db={db} name={ws.name} />
                     )}
-                  </UnderTabs.Provider>
-                </DetailTrail.Provider>
-              </main>
-            </TabBusy>
+                  </Fragment>
+                </UnderTabs.Provider>
+              </DetailTrail.Provider>
+            </main>
           </div>
         </div>
       </SidebarProvider>
@@ -1758,12 +1750,14 @@ function Hub({ db, name }: { db: Db; name: string }) {
   return (
     <section className="hub">
       <Head title={`${name} home`} />
+      <ScopeNote what="sessions and secrets" />
       <McpAttention />
       <Dashboard
         sessions={mine(db.sessions)}
         secrets={mine(db.secrets)}
         agents={db.agents}
-        members={seed.members}
+        // Whoever reads this page is active now, whatever the API last recorded.
+        members={seed.members.map((m) => (m.email === seed.viewer()?.email ? { ...m, seen: NOW } : m))}
         paused={db.paused}
         now={NOW}
       />
@@ -2151,7 +2145,6 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
           },
         ]}
       />
-      <TabLoader />
 
       {at === "users" && full && (
         <Alert>
@@ -2752,7 +2745,9 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                     >
                       {s.env}
                     </TableCell>
-                    <TableCell className="mono">v{s.version}</TableCell>
+                    <TableCell>
+                      <Version n={s.version} />
+                    </TableCell>
                     <TableCell title={timeTitle(s.updated)}>{ago(s.updated)}</TableCell>
                     <TableCell className="text-right">
                       <RowActions
@@ -3486,9 +3481,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         A secret lives in an environment, such as development or production. Add one to start.
       </EmptyState>
     );
-  // With none named, the project opens on its production environment, or its first one if it has none.
+  // With none named, the project opens where work starts: its first environment that is not production, unless only
+  // others hold secrets. Production is opened on purpose.
   const asked = envParam && decodePart(envParam);
-  const env = asked && p.envs.includes(asked) ? asked : (p.prod.find((e) => p.envs.includes(e)) ?? p.envs[0]!);
+  const env = asked && p.envs.includes(asked) ? asked : openingEnv(p, db.secrets);
   const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
   const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
   const rows = db.secrets.filter(
@@ -3530,6 +3526,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     setOpen(step || open !== sid ? sid : null);
   };
 
+  const taken = (name: string) => db.secrets.some((s) => s.project === id && s.env === env && s.name === name);
   const add = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saving) return;
@@ -3538,16 +3535,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     const name = secretKey(String(data.get("name")));
     // The value is read once, sent once, and the field is cleared now: the console never keeps what was typed.
     // The name stays, so a failed save only needs the value pasted again.
-    const field = form.elements.namedItem("value") as HTMLInputElement;
-    const value = field.value;
-    field.value = "";
-    if (!name || !value) return;
-    if (db.secrets.some((s) => s.project === id && s.env === env && s.name === name)) {
-      toast.error(`${name} already exists in ${env}`, {
-        description: "Open it and add a new version to change its value.",
-      });
-      return;
-    }
+    // A name already taken is said beside the name, and leaves the value where it is.
+    if (!name || taken(name)) return;
+    const value = takeSecretValue(form);
+    if (!value) return;
     // Sealing loads WebAssembly and the API may be waking up: say so at once, then turn the same toast into the result.
     setSaving(true);
     const busy = toast.loading(`Encrypting and saving ${name}…`);
@@ -3577,7 +3568,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
       (m) => {
         toast.error(`${name} was not saved`, { id: busy, description: m });
         setSaving(false);
-        field.focus();
+        (form.elements.namedItem("value") as HTMLElement | null)?.focus();
       },
     );
   };
@@ -3720,32 +3711,32 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                     spellCheck={false}
                     className="font-mono"
                     aria-describedby="new-secret-name"
+                    aria-invalid={(!saving && taken(secretKey(typedName))) || undefined}
                     onChange={(e) => setTypedName(e.target.value)}
                   />
                 </Label>
-                <p id="new-secret-name" className="m-0 text-[13px] text-muted-foreground" aria-live="polite">
-                  {typedName.trim() && secretKey(typedName) !== typedName.trim()
-                    ? `It will be called ${secretKey(typedName)}.`
-                    : "Upper case letters, digits and underscores."}
+                <p
+                  id="new-secret-name"
+                  className={cn(
+                    "m-0 text-[13px]",
+                    !saving && taken(secretKey(typedName)) ? "text-(--destructive-text)" : "text-muted-foreground",
+                  )}
+                  aria-live="polite"
+                >
+                  {!saving && taken(secretKey(typedName))
+                    ? `${secretKey(typedName)} already exists in ${env}. Open it and add a new version to change its value.`
+                    : typedName.trim() && secretKey(typedName) !== typedName.trim()
+                      ? `It will be called ${secretKey(typedName)}.`
+                      : "Upper case letters, digits and underscores."}
                 </p>
               </div>
-              <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Value
-                <Input
-                  name="value"
-                  type="password"
-                  required
-                  readOnly={saving}
-                  autoComplete="off"
-                  placeholder="Paste the value"
-                />
-              </Label>
+              <SecretValueField busy={saving} />
             </ModalBody>
             <ModalFooter>
               <Button variant="ghost" type="button" disabled={saving} onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || taken(secretKey(typedName))}>
                 {saving && <Spinner />}
                 {saving ? "Saving…" : "Save secret"}
               </Button>
@@ -3799,7 +3790,9 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                         </Badge>
                       )}
                     </TableCell>
-                    <TableCell className="mono">v{s.version}</TableCell>
+                    <TableCell>
+                      <Version n={s.version} />
+                    </TableCell>
                     <TableCell>{ago(s.updated)}</TableCell>
                     <TableCell className={s.lastUsed === null ? "text-muted-foreground" : undefined}>
                       {ago(s.lastUsed)}
@@ -3867,6 +3860,22 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
 }
 
 type DetailStep = "rotate";
+
+/** The environment a project opens on when the address names none. */
+function openingEnv(p: Pick<seed.Project, "id" | "envs" | "prod">, secrets: Pick<Secret, "project" | "env">[]) {
+  const order = [...p.envs.filter((e) => !p.prod.includes(e)), ...p.envs.filter((e) => p.prod.includes(e))];
+  return order.find((e) => secrets.some((s) => s.project === p.id && s.env === e)) ?? order[0]!;
+}
+
+/** A secret's current version; one made without a value (through the hub MCP) has none yet. */
+const Version = ({ n }: { n: number }) =>
+  n > 0 ? (
+    <span className="mono">v{n}</span>
+  ) : (
+    <Badge variant="outline" title="Add a version to give it a value">
+      No value yet
+    </Badge>
+  );
 
 /** A secret's name as it is saved: upper case, with anything but letters, digits and `_` turned into `_`. */
 const secretKey = (typed: string) =>
@@ -3951,11 +3960,10 @@ function SecretDetail({
     if (saving) return;
     // Read once, sent once, and the field is cleared now: the console never keeps what was typed.
     const form = e.currentTarget;
-    const value = String(new FormData(form).get("value") ?? "");
-    form.reset();
+    const value = takeSecretValue(form);
     if (!value) {
       setError("Paste the new value first.");
-      form.querySelector("input")?.focus();
+      form.querySelector("textarea")?.focus();
       return;
     }
     setError(undefined);
@@ -4024,21 +4032,13 @@ function SecretDetail({
               </ModalDescription>
             </ModalHeader>
             <ModalBody>
-              <PasswordField
+              <SecretValueField
                 label={`Value for v${next}`}
-                name="value"
-                required
-                disabled={saving}
                 placeholder="Paste the new value"
                 error={error}
-                help="Encrypted in this browser before it is sent."
-                ref={(el: HTMLDivElement | null) => {
-                  if (el && !el.dataset["focused"]) {
-                    el.dataset["focused"] = "1";
-                    el.querySelector("input")?.focus();
-                  }
-                }}
-                onChange={() => error && setError(undefined)}
+                busy={saving}
+                autoFocus
+                onEdit={() => error && setError(undefined)}
               />
             </ModalBody>
             <ModalFooter>
@@ -4672,7 +4672,7 @@ export function Agents({ db }: { db: Db }) {
                   <span className="grid justify-items-end gap-0.5 text-muted-foreground small min-[761px]:contents">
                     <span>{plural(gs.length, "secret")}</span>
                     <span className="text-right nowrap">
-                      {a.lastSeen === null ? "Never seen" : `Last seen ${ago(a.lastSeen)}`}
+                      {a.lastSeen === null ? "Waiting for first sign-in" : `Last seen ${ago(a.lastSeen)}`}
                     </span>
                   </span>
                   <span className="hidden min-[761px]:block" />

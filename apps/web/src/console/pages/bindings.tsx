@@ -36,10 +36,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { KeyRound, ShieldCheck, Sparkles } from "lucide-react";
 import { KIND_ICONS, KindIcon, type KindIconComponent } from "@locksmith-hq/ui/kind-icon";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { write } from "../live";
+import { send, write } from "../live";
 import { setting } from "../runtimeSettings";
 import { can } from "../permissions";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
@@ -791,11 +791,11 @@ function BindingPanel({
 /** A secret as a chip: its name, and where it lives on hover and for screen readers. */
 function SecretChip({ s, fallback }: { s: Secret | undefined; fallback: string }) {
   return (
-    <Badge variant="outline" className="mono whitespace-nowrap" title={s ? label(s) : fallback}>
+    <Badge variant="outline" className="mono max-w-full whitespace-nowrap" title={s ? label(s) : fallback}>
       <KeyRound />
       {s ? s.name : fallback}
       {s && (
-        <span className="font-sans font-normal opacity-75">
+        <span className="min-w-0 overflow-hidden font-sans font-normal text-ellipsis opacity-75">
           {s.project}/{s.env}
         </span>
       )}
@@ -954,6 +954,17 @@ function Bindings({ say }: PageProps) {
   const [list, setList] = useBindings();
   const [secs] = useSecrets();
   const [reqs] = useReqs();
+  // Saving a secret and its first use make bindings on their own, so the list is read again each time the page opens.
+  useEffect(() => {
+    let on = true;
+    send((r) => r.bindings()).then(
+      (now) => on && now && setList(() => now),
+      () => {}, // what is shown stays; the next visit tries again
+    );
+    return () => {
+      on = false;
+    };
+  }, [setList]);
   const [open, setOpen] = useState<Open | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const secretOf = (id: string) => secs.find((x) => x.id === id);

@@ -2,11 +2,12 @@
 // thin adapters over the design system, so the console's pages keep their own short call shapes while
 // everything on screen is a kit component. Sample data comes from ./data.
 import { Children, Fragment, createContext, useContext, useLayoutEffect, useSyncExternalStore } from "react";
-import { Loader } from "@locksmith-hq/ui/loader";
+import { Button } from "@locksmith-hq/ui/button";
 import type { ComponentType, ReactNode } from "react";
 import type { Agent } from "./data";
 import type { BlockEnd } from "./AgentBlock";
 import { cn } from "cn";
+import { useScope } from "./scope";
 import { toast } from "sonner";
 import {
   Activity,
@@ -315,17 +316,23 @@ export const Crumbs = ({ trail }: { trail: Trail }) => {
   );
 };
 
-/** True while the console waits on a tab of the page already open. Set by the Console. */
-export const TabBusy = createContext(false);
-
-// Goes right under a page's tabs. While that tab's content is on its way it shows the loader and hides what
-// follows it (console.css), so the page's heading and tabs stay where they are.
-export function TabLoader() {
-  return useContext(TabBusy) ? (
-    <div className="tab-busy">
-      <Loader />
-    </div>
-  ) : null;
+/**
+ * Says that a page shows one project only, when the header's switcher has one picked, with the way back to all of them:
+ * the pick is remembered, so without it a page reads as empty when it is only narrowed.
+ */
+export function ScopeNote({ what }: { what: string }) {
+  const { project, pick } = useScope();
+  if (!project) return null;
+  return (
+    <p className="m-0 mb-4 flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground" role="note">
+      <span>
+        Only the {what} of <b className="font-medium text-foreground">{project}</b> are shown.
+      </span>
+      <Button variant="link" size="sm" type="button" className="h-auto p-0" onClick={() => pick("all")}>
+        Show all projects
+      </Button>
+    </p>
+  );
 }
 
 /** A section heading with a quiet count or action beside it. `inset` lines it up with the overview's list rows. */

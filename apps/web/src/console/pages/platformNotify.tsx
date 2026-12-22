@@ -15,19 +15,7 @@ import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksm
 import { live } from "../data";
 import { can } from "../permissions";
 import { remote, write } from "../live";
-import {
-  Crumbs,
-  Empty,
-  Head,
-  Icon,
-  NOW,
-  ago,
-  localDateTime,
-  plural,
-  type IconName,
-  type PageProps,
-  TabLoader,
-} from "../kit";
+import { Crumbs, Empty, Head, Icon, NOW, ago, localDateTime, plural, type IconName, type PageProps } from "../kit";
 import { timeTitle } from "../time";
 import {
   CHANNEL_NAME,
@@ -96,7 +84,6 @@ export function Tabs({ at, unread }: { at: string; unread: number }) {
           ),
         }))}
       />
-      <TabLoader />
     </>
   );
 }

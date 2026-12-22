@@ -19,7 +19,6 @@ import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Label } from "@locksmith-hq/ui/label";
 import { NumberField } from "@locksmith-hq/ui/number-field";
-import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { reportError, withFlow } from "@locksmith/browser-telemetry";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Secret as SecretValue } from "@locksmith-hq/ui/secret";
@@ -33,6 +32,7 @@ import { toast } from "sonner";
 import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
+import { SecretValueField, takeSecretValue } from "./SecretValueField";
 import { isLive, linkFor, openSharedLink, send } from "./live";
 import { DocsLink } from "./docs";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
@@ -141,10 +141,8 @@ export function ShareSheet({
     const form = e.currentTarget;
     const data = new FormData(form);
     const label = String(data.get("label") ?? "").trim();
-    const field = form.querySelector<HTMLInputElement>("input[name=value]");
     // Read once and cleared now: the console never keeps a typed value.
-    const value = field?.value ?? "";
-    if (field) field.value = "";
+    const value = takeSecretValue(form);
     if (!label) return setError("Enter a name.");
     if (what === "value" && !s && !value) return setError("Enter a value.");
     if (s && prod && typed !== s.name) return setError(`Type ${s.name} to share a production secret.`);
@@ -284,13 +282,9 @@ export function ShareSheet({
                 <FieldDescription>Shares the current version.</FieldDescription>
               </Field>
             ) : (
-              <PasswordField
-                label="Value"
-                name="value"
-                required
-                disabled={busy}
-                placeholder="Paste the value"
-                autoComplete="off"
+              <SecretValueField
+                busy={busy}
+                relayed={false}
                 help="Encrypted in your browser. Locksmith cannot read it."
               />
             )}

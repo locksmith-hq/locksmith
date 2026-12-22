@@ -365,6 +365,7 @@ async function open(): Promise<boolean> {
         root.render(
           <StrictMode>
             <Authorize
+              app={hub}
               orgs={mine}
               initialOrg={chosen.id}
               person={s.user.name ?? s.user.email ?? ""}
@@ -430,6 +431,12 @@ const shareKey = /^#\/s\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
 /** Password reset (self-hosted): #/forgot and #/reset/<token> open without signing in, like a share link. */
 const forgot = location.hash === "#/forgot";
 const reset = /^#\/reset\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
+
+// A one-time link (a share, an invite, a setup or a password reset) pasted into a tab that is already open changes only
+// the part after the "#", which loads nothing: start over, so the link opens here as it does in a new tab.
+addEventListener("hashchange", () => {
+  if (/^#\/(s|invite|setup|reset)\/[\w-]+$/.test(location.hash)) location.reload();
+});
 
 try {
   if (settingsFailed) throw settingsFailed;

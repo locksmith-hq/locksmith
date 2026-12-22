@@ -19,6 +19,7 @@ function SecretRow({ s }: { s: Secret }) {
         </span>
         <span className="truncate text-xs text-muted-foreground">
           {s.project} · {s.env}
+          {s.version === 0 && <span className="text-(--warning-text)"> · No value yet</span>}
         </span>
       </span>
     </>

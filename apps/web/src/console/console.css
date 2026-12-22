@@ -137,7 +137,14 @@ a.brand { text-decoration: none; border-radius: 8px; }
 /* A long project name ends in an ellipsis instead of pushing the breadcrumbs onto a second line. */
 .crumbbar .org > span:not(.av) { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; }
 .crumbbar .org svg.sel { margin-left: 2px; }
-.crumbbar .org .av, .crumbbar .org .pic { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.crumbbar .org .av, .crumbbar .org .pic { flex: none; width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+/* On a phone the switcher takes what the header's buttons leave, so a long name ends in an ellipsis before them. */
+@media (max-width: 860px) {
+  .crumbbar { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
+  .crumbbar .ws { min-width: 0; }
+  .crumbbar .org { max-width: 100%; }
+  .crumbbar .org > span:not(.av) { flex: 0 1 auto; min-width: 0; }
+}
 /* The project scope is not a brand tile: a quiet outlined chip, so the switcher reads as a breadcrumb step. */
 .org .av.scope, .ws-menu .av.scope { background: transparent; border: 1px solid var(--border); color: var(--muted-foreground); }
 .crumbbar .org .av.scope svg { width: 13px; height: 13px; }
@@ -252,17 +259,13 @@ a.brand .ls-wordmark { font-size: 1em; }
 }
 
 /* The unread count on the notification bell in the top bar. */
-.bell-n { position: absolute; top: 4px; right: 3px; min-width: 11px; height: 11px; padding: 0 2px; border-radius: 6px; background: var(--destructive); color: #fff; font-size: 8px; font-weight: 700; line-height: 11px; text-align: center; }
+.bell-n { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--destructive-text); color: var(--background); font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; }
 
 /* Tab bars scroll sideways inside themselves when there are more tabs than room. */
 .tabs { overflow-x: auto; scrollbar-width: none; }
 .tabs a, .tabs button { white-space: nowrap; flex: none; }
 
 .matrix .yes { color: var(--live-text); font-weight: 600; }
-
-/* A tab's content on its way: the loader under the tabs, and nothing of the tab that was there before. */
-.tab-busy { display: grid; place-items: center; min-height: 240px; }
-.tab-busy ~ * { display: none; }
 
 /* ---------- No sideways scrolling ----------
    A page is as wide as its column. Table cells wrap (the kit's cells do not by default), headings stay on one

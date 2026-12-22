@@ -4,7 +4,8 @@
 // what their role can authorize is shown. When the app asks again for more (step-up), the page opens with what it
 // already has, the new request marked, and Authorize replaces the access with what is chosen now.
 //
-// The page names no app: the request's client name is the app's own word, so the page reads the same for any client.
+// The app's name in the request is the app's own word, so the page says so and never puts it in the heading; where the
+// person goes back to is a fact, and is shown beside it.
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -152,6 +153,7 @@ function newPlaces(consent: Consent): string[] {
 type Phase = { at: "loading" } | { at: "ask" } | { at: "sending" } | { at: "done" } | { at: "cancelled" };
 
 export function Authorize({
+  app,
   orgs,
   initialOrg,
   person,
@@ -159,6 +161,8 @@ export function Authorize({
   authorize,
   navigate = (u) => window.location.assign(u),
 }: {
+  /** What the app calls itself, and where the person goes back to. */
+  app: Pick<ConnectRequest, "clientName" | "returnsTo">;
   orgs: ConnectOrg[];
   initialOrg?: string | undefined;
   person: string;
@@ -269,6 +273,15 @@ export function Authorize({
           Signed in as {person}
           {chosen && consent ? `, ${roleName} in ${chosen.name}` : ""}. Only authorize access if you trust this
           application.
+        </p>
+        <p className="m-0 flex max-w-[60ch] flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm">
+          <span className="min-w-0 break-words">
+            The app calls itself <bdi className="font-semibold">{app.clientName}</bdi> and returns you to{" "}
+            <b>{app.returnsTo}</b>.
+          </span>
+          <Badge variant="outline" title="Any app can give itself any name. Check that you started this sign-in.">
+            Name not verified
+          </Badge>
         </p>
       </header>
 

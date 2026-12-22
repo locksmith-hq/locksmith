@@ -9,18 +9,22 @@
 # shellcheck disable=SC2154 # root, logs and mode come from e2e-dev.sh
 
 export E2E_REVIEW=1 E2E_SUMMARY=1
-# The suites a preset names do not run here: `--quick` builds every saved setup, the others keep the review's meaning.
-args=()
-quick=""
-for a in "$@"; do
-  case "$a" in
-    --project=web) quick=1 ;;
-    --project=* | --grep-invert | @slow) ;;
-    *) args+=("$a") ;;
-  esac
-done
-if [ -n "$quick" ]; then args=(-g "saved setup" ${args[@]+"${args[@]}"}); fi
-run() { playwright --project=review ${args[@]+"${args[@]}"}; }
+# The suites `--quick` names (five words, first) do not run here: it builds every saved setup instead. The other presets
+# name the review themselves. What the caller added is passed on as it is.
+case "${1:-}" in
+  --project=web) shift 5; set -- -g "saved setup" "$@" ;;
+  --project=review) shift ;;
+esac
+args=("$@")
+run() {
+  # Where the containers reach the fake outside services, and no other machine does: Docker's own bridge on Linux;
+  # Docker Desktop brings them to this machine's loopback.
+  if [ "$E2E_ON" = onprem ] && [ "$(uname)" = Linux ]; then
+    E2E_MOCK_BIND="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+    export E2E_MOCK_BIND
+  fi
+  playwright --project=review ${args[@]+"${args[@]}"}
+}
 
 if [ "$E2E_ON" = dev ]; then
   if [ "$mode" != run ]; then echo "e2e: nothing to start or stop on dev" >&2; return 0; fi

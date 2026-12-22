@@ -13,7 +13,7 @@ import type { Agent } from "../data";
 import { blockOf, blockedUntil, type Block } from "../AgentBlock";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { mcpAddresses } from "../agentLogin";
-import { Empty, Head, Icon, Switch, ago, plural, type PageProps, TabLoader, warn } from "../kit";
+import { Empty, Head, Icon, Switch, ago, plural, type PageProps, warn } from "../kit";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Gallery, Logo, integrationFor } from "./mcpConnect";
 import {
@@ -99,7 +99,6 @@ function Tabs({ at }: { at: string }) {
           ),
         }))}
       />
-      <TabLoader />
     </>
   );
 }

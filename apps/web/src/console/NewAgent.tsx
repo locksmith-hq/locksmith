@@ -231,7 +231,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
       return;
     }
     db.setAgents((as) => [
-      { name, description, icon: "s_terminal", machine: "not enrolled yet", enrolled: NOW, lastSeen: NOW },
+      { name, description, icon: "s_terminal", machine: "not enrolled yet", enrolled: NOW, lastSeen: null },
       ...as,
     ]);
     let accessError: string | null = null;

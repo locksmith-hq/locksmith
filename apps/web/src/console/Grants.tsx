@@ -41,7 +41,7 @@ import { Item, ItemActions } from "@locksmith-hq/ui/item";
 import { Label } from "@locksmith-hq/ui/label";
 import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { Tabs, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Dropdown, Option } from "../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
@@ -331,7 +331,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
           Give access
         </Button>
       </Head>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="mb-4">
+      <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
         <TabsList variant="line" aria-label="Grants">
           <TabsTrigger value="agents">
             Agents{" "}
@@ -341,154 +341,156 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
             Users <span className="n">{people.length}</span>
           </TabsTrigger>
         </TabsList>
-      </Tabs>
-      {tab === "people" ? (
-        <PeopleGrants
-          rows={project ? people.filter((g) => g.project === project) : people}
-          setRows={setPeople}
-          db={db}
-          place={place}
-          onGive={() => setGiving(true)}
-        />
-      ) : (
-        <>
-          {db.paused && (
-            <Alert className="mb-4">
-              <AlertDescription>
-                Agents are paused. Grants stay in place, but no agent can use them until you resume.{" "}
-                <a href="#/access/settings">Open settings</a>
-              </AlertDescription>
-            </Alert>
-          )}
-          <FilterBar
-            collapsed
-            className="mb-4"
-            defaultValue={start}
-            onChange={(v) => {
-              setFilters(v);
-              setPicked([]);
-            }}
-            filters={[
-              { key: "person", label: "User", options: options((r) => r.person) },
-              { key: "agent", label: "Agent", options: options((r) => r.g.agent) },
-              { key: "type", label: "Agent type", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
-              ...(project ? [] : [{ key: "project", label: "Project", options: options((r) => r.s.project) }]),
-              { key: "env", label: "Environment", options: options((r) => r.s.env) },
-              { key: "secret", label: "Secret", options: options((r) => r.s.name) },
-              {
-                key: "expiry",
-                label: "Expiry",
-                options: ["No expiry", "Ends within a day", "Has an end date", "Expired"],
-              },
-              { key: "access", label: "Access", options: ["Relay", "Delegated credentials"] },
-            ]}
-          >
-            <InputGroup className="h-8 w-full sm:w-64">
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                aria-label="Search grants"
-                placeholder="Agent, user, secret or project"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
+        <TabsContent value={tab} className="mt-4">
+          {tab === "people" ? (
+            <PeopleGrants
+              rows={project ? people.filter((g) => g.project === project) : people}
+              setRows={setPeople}
+              db={db}
+              place={place}
+              onGive={() => setGiving(true)}
+            />
+          ) : (
+            <>
+              {db.paused && (
+                <Alert className="mb-4">
+                  <AlertDescription>
+                    Agents are paused. Grants stay in place, but no agent can use them until you resume.{" "}
+                    <a href="#/access/settings">Open settings</a>
+                  </AlertDescription>
+                </Alert>
+              )}
+              <FilterBar
+                collapsed
+                className="mb-4"
+                defaultValue={start}
+                onChange={(v) => {
+                  setFilters(v);
                   setPicked([]);
                 }}
-              />
-            </InputGroup>
-          </FilterBar>
-          <ActionBar count={ticked.length} noun="grants" onClear={() => setPicked([])} className="mb-3">
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              onClick={() => {
-                setPick(DEFAULT_EXPIRY);
-                setChanging(ticked);
-              }}
-            >
-              Change expiry
-            </Button>
-            <Button variant="destructive" size="sm" type="button" onClick={() => setRevoking(ticked)}>
-              Revoke
-            </Button>
-          </ActionBar>
-          <ScopeGrants
-            rows={project ? scopes.filter((g) => g.project === project) : scopes}
-            setRows={setScopes}
-            db={db}
-          />
-          {all.length === 0 && scopes.length > 0 ? null : all.length === 0 ? (
-            <EmptyState
-              kind="first-use"
-              title="No agent has a grant yet"
-              action={
-                db.agents.length > 0 && (
-                  <Button type="button" onClick={() => setGiving(true)}>
-                    Give access
-                  </Button>
-                )
-              }
-            >
-              A user's agent can use what its user may use, through the user's projects. Give an agent identity access
-              to the secrets it needs here.
-            </EmptyState>
-          ) : (
-            <div className="table-wrap">
-              <DataTable
-                selectable
-                selected={picked}
-                onSelectionChange={setPicked}
-                rowLabel={(row) => {
-                  const r = rowOf(row);
-                  return r ? `${agentLabel(r.g.agent).name} on ${where(r)}` : row.id;
-                }}
-                defaultSort={{ key: "expires", dir: "asc" }}
-                columns={[
-                  { key: "agent", label: "Agent", sortable: true, sortBy: (row) => rowOf(row)?.g.agent },
+                filters={[
+                  { key: "person", label: "User", options: options((r) => r.person) },
+                  { key: "agent", label: "Agent", options: options((r) => r.g.agent) },
+                  { key: "type", label: "Agent type", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
+                  ...(project ? [] : [{ key: "project", label: "Project", options: options((r) => r.s.project) }]),
+                  { key: "env", label: "Environment", options: options((r) => r.s.env) },
+                  { key: "secret", label: "Secret", options: options((r) => r.s.name) },
                   {
-                    key: "secret",
-                    label: "Secret",
-                    sortable: true,
-                    sortBy: (row) => {
-                      const r = rowOf(row);
-                      return r && `${r.s.project}/${r.s.env}/${r.s.name}`;
-                    },
+                    key: "expiry",
+                    label: "Expiry",
+                    options: ["No expiry", "Ends within a day", "Has an end date", "Expired"],
                   },
-                  { key: "host", label: "Sent to" },
-                  { key: "access", label: "How" },
-                  // Older grants carry no date: with none dated, a column of "Unknown" says nothing.
-                  ...(anyGiven
-                    ? [
-                        {
-                          key: "given",
-                          label: "Given",
-                          sortable: true,
-                          sortBy: (row: DataTableRow) => rowOf(row)?.g.given ?? 0,
-                        },
-                      ]
-                    : []),
-                  {
-                    key: "expires",
-                    label: "Expires",
-                    sortable: true,
-                    sortBy: (row) => rowOf(row)?.g.expires ?? Number.MAX_SAFE_INTEGER,
-                  },
-                  { key: "actions", label: "", num: true },
+                  { key: "access", label: "Access", options: ["Relay", "Delegated credentials"] },
                 ]}
-                rows={rows}
-                empty={
-                  <EmptyState kind="no-results" size="compact" title="No grant matches">
-                    Clear the filters or the search to see every grant.
-                  </EmptyState>
-                }
+              >
+                <InputGroup className="h-8 w-full sm:w-64">
+                  <InputGroupAddon>
+                    <Search />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    type="search"
+                    aria-label="Search grants"
+                    placeholder="Agent, user, secret or project"
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setPicked([]);
+                    }}
+                  />
+                </InputGroup>
+              </FilterBar>
+              <ActionBar count={ticked.length} noun="grants" onClear={() => setPicked([])} className="mb-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    setPick(DEFAULT_EXPIRY);
+                    setChanging(ticked);
+                  }}
+                >
+                  Change expiry
+                </Button>
+                <Button variant="destructive" size="sm" type="button" onClick={() => setRevoking(ticked)}>
+                  Revoke
+                </Button>
+              </ActionBar>
+              <ScopeGrants
+                rows={project ? scopes.filter((g) => g.project === project) : scopes}
+                setRows={setScopes}
+                db={db}
               />
-            </div>
+              {all.length === 0 && scopes.length > 0 ? null : all.length === 0 ? (
+                <EmptyState
+                  kind="first-use"
+                  title="No agent has a grant yet"
+                  action={
+                    db.agents.length > 0 && (
+                      <Button type="button" onClick={() => setGiving(true)}>
+                        Give access
+                      </Button>
+                    )
+                  }
+                >
+                  A user's agent can use what its user may use, through the user's projects. Give an agent identity
+                  access to the secrets it needs here.
+                </EmptyState>
+              ) : (
+                <div className="table-wrap">
+                  <DataTable
+                    selectable
+                    selected={picked}
+                    onSelectionChange={setPicked}
+                    rowLabel={(row) => {
+                      const r = rowOf(row);
+                      return r ? `${agentLabel(r.g.agent).name} on ${where(r)}` : row.id;
+                    }}
+                    defaultSort={{ key: "expires", dir: "asc" }}
+                    columns={[
+                      { key: "agent", label: "Agent", sortable: true, sortBy: (row) => rowOf(row)?.g.agent },
+                      {
+                        key: "secret",
+                        label: "Secret",
+                        sortable: true,
+                        sortBy: (row) => {
+                          const r = rowOf(row);
+                          return r && `${r.s.project}/${r.s.env}/${r.s.name}`;
+                        },
+                      },
+                      { key: "host", label: "Sent to" },
+                      { key: "access", label: "How" },
+                      // Older grants carry no date: with none dated, a column of "Unknown" says nothing.
+                      ...(anyGiven
+                        ? [
+                            {
+                              key: "given",
+                              label: "Given",
+                              sortable: true,
+                              sortBy: (row: DataTableRow) => rowOf(row)?.g.given ?? 0,
+                            },
+                          ]
+                        : []),
+                      {
+                        key: "expires",
+                        label: "Expires",
+                        sortable: true,
+                        sortBy: (row) => rowOf(row)?.g.expires ?? Number.MAX_SAFE_INTEGER,
+                      },
+                      { key: "actions", label: "", num: true },
+                    ]}
+                    rows={rows}
+                    empty={
+                      <EmptyState kind="no-results" size="compact" title="No grant matches">
+                        Clear the filters or the search to see every grant.
+                      </EmptyState>
+                    }
+                  />
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         danger

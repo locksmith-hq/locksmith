@@ -60,8 +60,9 @@ function target(): Target {
       gateway: process.env.SELFHOST_GATEWAY_URL ?? "http://localhost:8081",
       hub: false,
       shared: true,
-      // The bundle runs in containers, which see this machine under Docker's name for it (scripts/e2e-onprem.sh).
-      mocks: { bind: "0.0.0.0", host: "host.docker.internal" },
+      // The bundle runs in containers, which see this machine under Docker's name for it (scripts/e2e-elsewhere.sh,
+      // which also names the one address of it that only they reach).
+      mocks: { bind: process.env.E2E_MOCK_BIND ?? "127.0.0.1", host: "host.docker.internal" },
     };
   if (on !== "cloud") fail(`E2E_ON=${on}: expected cloud, onprem or dev`);
   return {

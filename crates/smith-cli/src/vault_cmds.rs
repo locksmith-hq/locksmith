@@ -2,7 +2,7 @@
 //! Secret values appear only in `reveal --print` output and in files the user asks `export` to write.
 
 use crate::input::{self, Opts};
-use crate::{Fail, audit_cmds, dotenv};
+use crate::{Fail, audit_cmds, dotenv, util};
 use clap::{Args, Subcommand};
 use ls_core::ExitCode;
 use ls_crypto::recovery::RecoveryPhrase;
@@ -73,10 +73,11 @@ pub enum RecoveryCmd {
 
 #[derive(Subcommand)]
 pub enum ProjectCmd {
-    Add {
-        name: String,
-    },
+    /// Create a project with a `development` environment.
+    Add { name: String },
+    /// List projects and their environments.
     Ls,
+    /// Remove a project and all its secrets.
     Rm {
         name: String,
         /// Skip the confirmation question.
@@ -87,14 +88,25 @@ pub enum ProjectCmd {
 
 #[derive(Subcommand)]
 pub enum EnvCmd {
+    /// Add an environment to a project.
     Add {
         name: String,
         #[arg(short, long, default_value = "default")]
         project: String,
     },
+    /// List a project's environments.
     Ls {
         #[arg(short, long, default_value = "default")]
         project: String,
+    },
+    /// Remove an environment and all its secrets.
+    Rm {
+        name: String,
+        #[arg(short, long, default_value = "default")]
+        project: String,
+        /// Skip the confirmation question.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -196,11 +208,7 @@ pub(crate) fn fail(e: VErr) -> Fail {
 }
 
 fn out(o: &Opts, msg: &str, j: serde_json::Value) {
-    if o.json {
-        println!("{j}");
-    } else {
-        println!("{msg}");
-    }
+    util::answer(o.json, msg, j);
 }
 
 /// Perms and existence are checked before any passphrase prompt.
@@ -222,6 +230,11 @@ pub(crate) fn unlock(o: &Opts) -> Result<Vault, Fail> {
 }
 
 pub fn run(cmd: VaultCmds, o: &Opts) -> Result<ExitCode, Fail> {
+    if matches!(cmd, VaultCmds::Reveal(_)) {
+        // Asked (and cached) while the daemon can still identify this process: on Linux a
+        // non-dumpable process hides its executable.
+        crate::session::in_session();
+    }
     let _ = ls_platform::disable_core_dumps();
     match cmd {
         VaultCmds::Vault { cmd } => match cmd {
@@ -251,7 +264,15 @@ pub fn run(cmd: VaultCmds, o: &Opts) -> Result<ExitCode, Fail> {
         VaultCmds::Export(a) => export(o, a)?,
         VaultCmds::Import {
             cmd: ImportCmd::Dotenv { file, t, yes, keep },
-        } => import_dotenv(o, &file, &t, yes, keep)?,
+        } => {
+            let (names, deleted) = import_dotenv(o, &file, &t, yes, keep)?;
+            out(
+                o,
+                &imported_text(names.len(), &t, deleted),
+                json!({ "imported": names.len(), "project": t.project, "environment": t.env,
+                        "names": names, "file_deleted": deleted }),
+            );
+        }
     }
     Ok(ExitCode::Ok)
 }
@@ -402,15 +423,7 @@ fn project(o: &Opts, cmd: ProjectCmd) -> Result<(), Fail> {
         ProjectCmd::Rm { name, yes } => {
             let mut v = unlock(o)?;
             if !yes {
-                let q = format!(
-                    "Delete project '{name}' and all its secrets? Type its name to confirm: "
-                );
-                if input::tty_line(&q).as_deref() != Some(name.as_str()) {
-                    return Err(Fail(
-                        ExitCode::Failure,
-                        "not confirmed; nothing deleted (use --yes in scripts)".into(),
-                    ));
-                }
+                confirm_delete(&format!("project '{name}'"), &name)?;
             }
             v.remove_project(&name).map_err(fail)?;
             out(
@@ -419,6 +432,18 @@ fn project(o: &Opts, cmd: ProjectCmd) -> Result<(), Fail> {
                 json!({ "removed": name }),
             );
         }
+    }
+    Ok(())
+}
+
+/// Asks for the name of what is deleted with all its secrets.
+fn confirm_delete(what: &str, name: &str) -> Result<(), Fail> {
+    let q = format!("Delete {what} and all its secrets? Type its name to confirm: ");
+    if input::tty_line(&q).as_deref() != Some(name) {
+        return Err(Fail(
+            ExitCode::Failure,
+            "not confirmed; nothing deleted (use --yes in scripts)".into(),
+        ));
     }
     Ok(())
 }
@@ -442,6 +467,18 @@ fn env(o: &Opts, cmd: EnvCmd) -> Result<(), Fail> {
                     println!("{e}");
                 }
             }
+        }
+        EnvCmd::Rm { name, project, yes } => {
+            let mut v = unlock(o)?;
+            if !yes {
+                confirm_delete(&format!("environment '{name}' of {project}"), &name)?;
+            }
+            v.remove_env(&project, &name).map_err(fail)?;
+            out(
+                o,
+                &format!("environment {name} removed from {project}"),
+                json!({ "project": project, "removed": name }),
+            );
         }
     }
     Ok(())
@@ -514,7 +551,11 @@ fn ls(o: &Opts, s: Scope) -> Result<(), Fail> {
         for m in items {
             println!(
                 "{}/{}  {}  v{}  updated {}",
-                m.project, m.environment, m.name, m.version, m.updated_at
+                m.project,
+                m.environment,
+                m.name,
+                m.version,
+                util::when(m.updated_at)
             );
         }
     }
@@ -536,7 +577,7 @@ fn history(o: &Opts, a: NameArgs) -> Result<(), Fail> {
             println!(
                 "v{}  {}{}",
                 x.version,
-                x.created_at,
+                util::when(x.created_at),
                 if x.current { "  (current)" } else { "" }
             );
         }
@@ -549,7 +590,10 @@ fn blocked(msg: &str) -> Fail {
 }
 
 fn reveal(o: &Opts, a: RevealArgs) -> Result<(), Fail> {
-    if let Some(k) = input::agent_detected() {
+    // The names are a hint a process can drop; a session is checked by the daemon.
+    let agent = input::agent_detected()
+        .or_else(|| crate::session::in_session().then(|| "an agent session".into()));
+    if let Some(k) = agent {
         return Err(blocked(&format!(
             "refusing to reveal a secret: an AI agent environment was detected ({k}). \
              Run `smith reveal` in your own terminal."
@@ -718,24 +762,41 @@ fn export(o: &Opts, a: ExportArgs) -> Result<(), Fail> {
                     format!("cannot write {}: {e}", p.display()),
                 )
             })?;
-            eprintln!(
+            let text = format!(
                 "wrote {} secret(s) to {} (mode 0600)",
                 items.len(),
                 p.display()
             );
+            if o.json {
+                println!("{}", json!({ "exported": items.len(), "file": p }));
+            } else {
+                eprintln!("{text}");
+            }
         }
         None => print!("{}", body.as_str()),
     }
     Ok(())
 }
 
+/// What an import did, in words.
+pub(crate) fn imported_text(count: usize, t: &Target, deleted: bool) -> String {
+    format!(
+        "imported {count} secret(s) into {}/{}{}",
+        t.project,
+        t.env,
+        if deleted { "; file deleted" } else { "" }
+    )
+}
+
+/// Moves the file's entries into the vault. Returns the key names and whether the file was
+/// deleted; the caller says so.
 pub(crate) fn import_dotenv(
     o: &Opts,
     file: &Path,
     t: &Target,
     yes: bool,
     keep: bool,
-) -> Result<(), Fail> {
+) -> Result<(Vec<String>, bool), Fail> {
     let src = Zeroizing::new(std::fs::read_to_string(file).map_err(|e| {
         Fail(
             ExitCode::Failure,
@@ -755,7 +816,7 @@ pub(crate) fn import_dotenv(
     for ((k, _), ver) in items.iter().zip(vers) {
         audit_write(&v, t, k, ver)?;
     }
-    let names: Vec<&String> = items.iter().map(|(k, _)| k).collect();
+    let names: Vec<String> = items.into_iter().map(|(k, _)| k).collect();
     let delete = if keep {
         false
     } else if yes {
@@ -782,16 +843,5 @@ pub(crate) fn import_dotenv(
             )
         })?;
     }
-    out(
-        o,
-        &format!(
-            "imported {} secret(s) into {}/{}{}",
-            names.len(),
-            t.project,
-            t.env,
-            if delete { "; file deleted" } else { "" }
-        ),
-        json!({ "imported": names.len(), "project": t.project, "environment": t.env, "names": names, "file_deleted": delete }),
-    );
-    Ok(())
+    Ok((names, delete))
 }

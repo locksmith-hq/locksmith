@@ -465,3 +465,18 @@ fn without_lease_falls_back_to_direct_path() {
     let _ = d.kill();
     let _ = d.wait();
 }
+
+/// A daemon that cannot start says why, not only that it did not.
+#[test]
+fn the_reason_a_daemon_did_not_start_is_shown() {
+    locksmithd();
+    let h = Home::new();
+    let o = h
+        .cmd(&["http", "status"])
+        .env("LOCKSMITH_RUNTIME_DIR", h.0.join("x".repeat(110)))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("did not start: socket path is"), "{err}");
+}

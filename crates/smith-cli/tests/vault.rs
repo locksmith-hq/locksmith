@@ -517,3 +517,23 @@ fn kill_during_add_never_corrupts_the_vault() {
         }
     }
 }
+
+#[test]
+fn an_environment_is_removed_with_its_secrets_only() {
+    let h = Home::new();
+    h.ready();
+    assert!(h.run(&["env", "add", "staging"], "").status.success());
+    assert!(h.add("K", VALUE).status.success());
+    let o = h.run(&["add", "K", "--env", "staging", "--stdin"], VALUE);
+    assert!(o.status.success());
+    assert!(
+        h.run(&["env", "rm", "staging", "--yes"], "")
+            .status
+            .success()
+    );
+    let again = h.run(&["env", "rm", "staging", "--yes"], "");
+    assert_eq!(again.status.code(), Some(5));
+    let left = String::from_utf8(h.run(&["ls"], "").stdout).unwrap();
+    assert_eq!(left.lines().count(), 1, "{left}");
+    assert!(left.starts_with("default/development  K"), "{left}");
+}

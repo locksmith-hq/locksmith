@@ -202,7 +202,7 @@ flowchart LR
 2. You start a session for an agent, or connect the agent once, with the scopes and hosts it may use.
 3. The agent gets an opaque `lsk_` token, a relay address or an MCP tool, never the value.
 4. The gateway decrypts the key, makes the call, redacts the response and writes an audit record.
-5. You watch, revoke or block from the console or `smith revoke`.
+5. You watch, revoke or block from the console, or with `smith revoke` for the sessions on your machine.
 
 ## Documentation
 

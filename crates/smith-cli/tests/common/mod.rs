@@ -33,6 +33,7 @@ impl Home {
             .env_remove("CLAUDECODE")
             .env_remove("CURSOR_TRACE_ID")
             .env_remove("CODEX_HOME")
+            .env_remove("AI_AGENT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -574,14 +574,13 @@ pub fn run(
     let server = match &a.server {
         Some(raw) => {
             let server = ls_connector::parse_endpoint(raw)?;
-            let (token, signed_in_to) =
-                crate::user_login::stored_access_token()?.ok_or_else(|| {
-                    fail("sign in first with smith login --user (as an owner or admin)")
-                })?;
+            let session = crate::user_login::session()?.ok_or_else(|| {
+                fail("sign in first with smith login --user (as an owner or admin)")
+            })?;
             Some(fetch_server_signed_in(
                 &server,
-                &token,
-                signed_in_to.as_deref(),
+                &session.access,
+                session.about.server.as_deref(),
                 a.org.as_deref(),
                 from,
             )?)

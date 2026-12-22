@@ -150,6 +150,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
                         Kind::McpServerNeedsAttention
                             | Kind::McpServerReconnected
                             | Kind::SyncFailing
+                            | Kind::LeaseCleanupFailed
                     ) =>
                 {
                     owners_and_admins.clone()
@@ -323,6 +324,14 @@ fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
     (known.contains(&kind.as_str()) && plain).then(|| (kind, id.to_ascii_lowercase()))
+}
+
+/// The secret an event is about, when its target is one.
+fn secret_target(target: &Option<(String, String)>) -> Option<Uuid> {
+    match target {
+        Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
+        _ => None,
+    }
 }
 
 /// An `int` attribute of a ledger event (`{"<key>": {"int": n}}`), or `None`. Nothing else in
@@ -578,10 +587,7 @@ async fn payload(
     );
     let (secret, host, reason) = if gateway {
         let attrs: &str = ev.try_get("attrs")?;
-        let secret_id = id_attr(attrs, "secret_id").or_else(|| match &target {
-            Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
-            _ => None,
-        });
+        let secret_id = id_attr(attrs, "secret_id").or_else(|| secret_target(&target));
         let secret = match secret_id {
             Some(id) => secret_name(&mut *c, org_id, id).await?,
             None => None,
@@ -641,6 +647,13 @@ async fn payload(
     } else if kind == Kind::SyncFailing {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))
+    } else if kind == Kind::LeaseCleanupFailed {
+        // The secret by name, and why, as a code the words switch on.
+        let secret = match secret_target(&target) {
+            Some(id) => secret_name(&mut *c, org_id, id).await?,
+            None => None,
+        };
+        (secret, None, code_attr(ev.try_get("attrs")?, "reason"))
     } else if kind == Kind::AuditStreamFailing {
         // The destination, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
@@ -685,6 +698,25 @@ async fn payload(
             Some(project) => format!("{}/{project}/syncs", kind.link()),
             None => kind.link().to_owned(),
         },
+        // The project's Dynamic secrets page, where the login and the next try are.
+        Kind::LeaseCleanupFailed => {
+            let project: Option<Uuid> = match secret_target(&target) {
+                Some(id) => {
+                    sql::query_scalar(
+                        "SELECT project_id FROM secrets WHERE org_id = $1 AND id = $2",
+                    )
+                    .bind(org_id)
+                    .bind(id)
+                    .fetch_optional(&mut *c)
+                    .await?
+                }
+                None => None,
+            };
+            match project {
+                Some(project) => format!("{}/{project}/dynamic", kind.link()),
+                None => kind.link().to_owned(),
+            }
+        }
         _ => payload_link(kind, reason.as_deref()),
     };
     Ok(Payload {

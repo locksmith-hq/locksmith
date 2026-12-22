@@ -10,6 +10,7 @@
 //!    are kept for the upstream.
 //! 3. `AuthenticationCleartextPassword`; the password message carries the agent token, verified
 //!    with [`crate::auth::AgentAuth`]. A bad token is `28P01`.
+//!    On the shared gateway it also names the org, whose relay serves the connection ([`PgRelays`]).
 //! 4. Check order (design decision 4): binding (`3D000`) → relay grant (`28000`) → address guard
 //!    (`28000`) → credential ([`crate::credential`]: the stored password, decrypted, unless a
 //!    source makes one) → [`PgUpstream::serve`]. Nothing before the credential fetches material or
@@ -21,6 +22,7 @@
 //! to the client are fixed texts: they never echo the token, the database name or a parameter.
 //! Logs carry slugs and ids only.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -53,7 +55,9 @@ use crate::credential::{self, Credential, CredentialError, CredentialRequest};
 use crate::decrypt::DecryptError;
 use crate::egress::{self, EgressError};
 use crate::grants::allows_unlimited_relay;
+use crate::org_app::OrgApp;
 use crate::relay::Relay;
+use crate::tenants::{NoApp, Tenants};
 
 /// Largest pre-authentication packet (startup, password), as Postgres's own limit.
 const MAX_STARTUP_PACKET: usize = 10_000;
@@ -207,6 +211,11 @@ const NOT_PERMITTED: Refusal = Refusal::answer(
     "access to this database is not permitted",
     "denied",
 );
+const NOT_READY: Refusal = Refusal::answer(
+    sqlstate::UNABLE_TO_CONNECT,
+    "the gateway cannot serve this workspace right now",
+    "org_unavailable",
+);
 const UNREACHABLE: Refusal = Refusal::answer(
     sqlstate::UNABLE_TO_CONNECT,
     "the upstream database is unavailable",
@@ -219,9 +228,66 @@ impl From<io::Error> for Refusal {
     }
 }
 
+/// Whose relay serves a connection.
+pub enum PgRelays {
+    /// A fixed-org gateway's one relay.
+    Fixed(Arc<Relay>),
+    /// The shared gateway: the relay of the org the agent token names.
+    Tenants(Arc<Tenants>),
+}
+
+impl From<Arc<Relay>> for PgRelays {
+    fn from(relay: Arc<Relay>) -> Self {
+        Self::Fixed(relay)
+    }
+}
+
+impl From<Arc<Tenants>> for PgRelays {
+    fn from(tenants: Arc<Tenants>) -> Self {
+        Self::Tenants(tenants)
+    }
+}
+
+/// The relay of one connection. On the shared gateway it keeps the org's app, and so its timers,
+/// alive until the session is over, also when the app was replaced meanwhile.
+struct Serving {
+    relay: Arc<Relay>,
+    _app: Option<Arc<OrgApp>>,
+}
+
+impl PgRelays {
+    /// The relay that serves the holder of `token`.
+    async fn serving(&self, token: &str) -> Result<Serving, Refusal> {
+        match self {
+            Self::Fixed(relay) => Ok(Serving {
+                relay: relay.clone(),
+                _app: None,
+            }),
+            Self::Tenants(tenants) => match tenants.app_for_agent(token).await {
+                Ok(app) => Ok(Serving {
+                    relay: app.relay.clone(),
+                    _app: Some(app),
+                }),
+                Err(NoApp::Token(e)) => {
+                    tracing::info!(reason = e.as_str(), "pg: agent token refused");
+                    Err(BAD_TOKEN)
+                }
+                Err(NoApp::Unavailable) => Err(NOT_READY),
+            },
+        }
+    }
+}
+
+/// An authorized session, its relay and its client.
+struct Accepted {
+    serving: Serving,
+    session: PgSession,
+    client: Box<dyn super::ClientIo>,
+}
+
 /// The Postgres listener. Cheap to share; one task per connection.
 pub struct PgListener {
-    relay: Arc<Relay>,
+    relays: PgRelays,
     tls: TlsAcceptor,
     upstream: Arc<dyn PgUpstream>,
     options: PgListenerOptions,
@@ -230,13 +296,13 @@ pub struct PgListener {
 
 impl PgListener {
     pub fn new(
-        relay: Arc<Relay>,
+        relays: impl Into<PgRelays>,
         tls: TlsAcceptor,
         upstream: Arc<dyn PgUpstream>,
         options: PgListenerOptions,
     ) -> Self {
         Self {
-            relay,
+            relays: relays.into(),
             tls,
             upstream,
             options,
@@ -304,7 +370,7 @@ impl PgListener {
         let _ = stream.set_nodelay(true);
         let deadline = self.options.handshake_timeout;
         match tokio::time::timeout(deadline, self.handshake(stream)).await {
-            Ok(Some((session, client))) => self.run_session(session, client).await,
+            Ok(Some(accepted)) => self.run_session(accepted).await,
             Ok(None) => {}
             Err(_) => tracing::info!(reason = "handshake_timeout", "pg: connection refused"),
         }
@@ -312,7 +378,13 @@ impl PgListener {
 
     /// One authorized session: `db.session.opened` before any upstream connect (no event, no
     /// session), the relay raced against the revocation watcher, then `db.session.closed`.
-    async fn run_session(&self, mut session: PgSession, mut client: Box<dyn super::ClientIo>) {
+    async fn run_session(&self, accepted: Accepted) {
+        let Accepted {
+            serving,
+            mut session,
+            mut client,
+        } = accepted;
+        let relay = &*serving.relay;
         // Kept here, not by the upstream leg: the credential's source hears that the session is over
         // only once both legs are gone.
         let _hold = session.hold.take();
@@ -338,12 +410,7 @@ impl PgListener {
             token_jti: agent.jti,
             internal: false,
         };
-        let opened_id = match self
-            .relay
-            .audit()
-            .append(event(EventKind::DbOpened, None))
-            .await
-        {
+        let opened_id = match relay.audit().append(event(EventKind::DbOpened, None)).await {
             Ok(id) => id,
             Err(e) => {
                 // Fail closed: the ledger could not record the session, so it does not start.
@@ -360,7 +427,7 @@ impl PgListener {
         let started = tokio::time::Instant::now();
         let reason = tokio::select! {
             () = self.upstream.serve(session, client) => stats.own_reason(),
-            r = self.watch(agent, secret_id, expires_at) => r,
+            r = self.watch(relay, agent, secret_id, expires_at) => r,
         };
         let closed = SessionClose {
             reason,
@@ -376,8 +443,7 @@ impl PgListener {
             "pg: session closed"
         );
         for _ in 0..3 {
-            match self
-                .relay
+            match relay
                 .audit()
                 .append(event(EventKind::DbClosed(closed), Some(opened_id)))
                 .await
@@ -393,19 +459,23 @@ impl PgListener {
     /// this session revoked (T8), or the grant is gone (or could not be read for three checks in
     /// a row). Dropping the relay future closes both legs. Each check also reports the session
     /// live for the console.
-    async fn watch(&self, agent: AgentIdentity, secret_id: Uuid, expires_at: i64) -> CloseReason {
+    async fn watch(
+        &self,
+        relay: &Relay,
+        agent: AgentIdentity,
+        secret_id: Uuid,
+        expires_at: i64,
+    ) -> CloseReason {
         let agent_id = agent.agent_id;
         let mut failures = 0u8;
         loop {
-            self.relay
-                .auth()
-                .keep_alive(&agent, "pg", secret_id.to_string());
+            relay.auth().keep_alive(&agent, "pg", secret_id.to_string());
             tokio::time::sleep(self.options.watch_interval).await;
             let now = time::OffsetDateTime::now_utc();
             if now.unix_timestamp() >= expires_at {
                 return CloseReason::Expired;
             }
-            match self.relay.auth().check_access(agent_id, agent.jti).await {
+            match relay.auth().check_access(agent_id, agent.jti).await {
                 Ok(()) => {}
                 // Paused, revoked, blocked, or the state is unreadable: fail closed at once.
                 Err(e) => {
@@ -413,7 +483,7 @@ impl PgListener {
                     return CloseReason::Revoked;
                 }
             }
-            match self.relay.grants().grants_uncached(agent_id).await {
+            match relay.grants().grants_uncached(agent_id).await {
                 Ok(g) => {
                     failures = 0;
                     if !allows_unlimited_relay(&g, secret_id, now) {
@@ -436,7 +506,7 @@ impl PgListener {
     }
 
     /// TLS, startup and every check. `None` when the connection was refused (and answered).
-    async fn handshake(&self, mut tcp: TcpStream) -> Option<(PgSession, Box<dyn super::ClientIo>)> {
+    async fn handshake(&self, mut tcp: TcpStream) -> Option<Accepted> {
         // Before TLS: negotiate, never read a startup message in the clear.
         match negotiate(&mut tcp).await {
             Ok(Negotiated::Tls) => {}
@@ -457,7 +527,11 @@ impl PgListener {
             }
         };
         match self.authorize(&mut tls).await {
-            Ok(session) => Some((session, Box::new(tls))),
+            Ok((serving, session)) => Some(Accepted {
+                serving,
+                session,
+                client: Box::new(tls),
+            }),
             Err(r) => {
                 refuse(&mut tls, r).await;
                 None
@@ -469,7 +543,7 @@ impl PgListener {
     async fn authorize<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         s: &mut S,
-    ) -> Result<PgSession, Refusal> {
+    ) -> Result<(Serving, PgSession), Refusal> {
         let mut packet = read_untyped(s).await?;
         if CancelRequest::is_cancel_request_packet(&packet) {
             self.cancel(packet).await;
@@ -511,7 +585,9 @@ impl PgListener {
         write_message(s, &Authentication::CleartextPassword).await?;
         s.flush().await?;
         let token = read_password(s).await?;
-        let (agent, token_exp) = match self.relay.auth().verify_expiring(token.as_str()).await {
+        let serving = self.relays.serving(token.as_str()).await?;
+        let relay = &*serving.relay;
+        let (agent, token_exp) = match relay.auth().verify_expiring(token.as_str()).await {
             Ok(a) => a,
             Err(e) => {
                 tracing::info!(reason = e.as_str(), "pg: agent token refused");
@@ -519,133 +595,158 @@ impl PgListener {
             }
         };
         drop(token);
-        self.check(agent, token_exp, &database, client_parameters)
-            .await
+        let session = check(relay, agent, token_exp, &database, client_parameters).await?;
+        Ok((serving, session))
     }
+}
 
-    /// Binding → relay grant → address guard → decrypt (design decision 4).
-    async fn check(
-        &self,
-        agent: AgentIdentity,
-        token_exp: i64,
-        database: &str,
-        client_parameters: BTreeMap<String, String>,
-    ) -> Result<PgSession, Refusal> {
-        let relay = &self.relay;
-        let Some(binding) = relay.bindings().pg_by_name(database) else {
-            // No binding, so no secret for the ledger to name: logs only.
-            tracing::info!(agent.id = %agent.agent_id, reason = "unbound", "pg: session refused");
-            return Err(UNBOUND);
-        };
-        let grants = match relay.grants().grants(agent.agent_id).await {
-            Ok(g) => g,
-            Err(e) => {
-                tracing::warn!(reason = e.as_str(), "pg: agent grants could not be read");
-                self.deny(agent, binding, Outcome::GrantsUnavailable).await;
-                return Err(NOT_PERMITTED);
-            }
-        };
-        let now = time::OffsetDateTime::now_utc();
-        if !allows_unlimited_relay(&grants, binding.secret_id, now) {
-            self.deny(agent, binding, Outcome::NoGrant).await;
+/// Binding → relay grant → address guard → decrypt (design decision 4).
+async fn check(
+    relay: &Relay,
+    agent: AgentIdentity,
+    token_exp: i64,
+    database: &str,
+    client_parameters: BTreeMap<String, String>,
+) -> Result<PgSession, Refusal> {
+    let found = find(relay, agent, database).await?;
+    let binding = &*found;
+    let grants = match relay.grants().grants(agent.agent_id).await {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::warn!(reason = e.as_str(), "pg: agent grants could not be read");
+            deny(relay, agent, binding, Outcome::GrantsUnavailable).await;
             return Err(NOT_PERMITTED);
         }
-        drop(grants);
-        let addrs = match egress::check_host(
-            &binding.host,
-            binding.port,
-            binding.allow_private_hosts,
-            relay.internal_hosts(),
-            relay.resolver(),
-        )
-        .await
-        {
-            Ok((a, internal)) => {
-                if internal {
-                    tracing::info!(
-                        upstream.internal = true,
-                        "postgres session to an internal host"
-                    );
-                }
-                a
-            }
-            Err(EgressError::AddressNotAllowed | EgressError::HostNotAllowed) => {
-                self.deny(agent, binding, Outcome::DeniedAddress).await;
-                return Err(NOT_PERMITTED);
-            }
-            Err(EgressError::Unresolvable) => {
-                self.deny(agent, binding, Outcome::UpstreamUnreachable)
-                    .await;
-                return Err(UNREACHABLE);
-            }
-        };
-        let request = CredentialRequest {
-            agent,
-            binding,
-            addrs: &addrs,
-        };
-        let made = credential::credential(relay.credentials(), relay.decryptor(), request).await;
-        let Credential {
-            user,
-            password,
-            expires_at,
-            hold,
-        } = match made {
-            Ok(c) => c,
-            Err(e) => {
-                let (why, answer) = match e {
-                    CredentialError::Stored(DecryptError::Material(_)) => {
-                        (Outcome::MaterialError, UNREACHABLE)
-                    }
-                    CredentialError::Unavailable => (Outcome::CredentialUnavailable, UNREACHABLE),
-                    CredentialError::Stored(DecryptError::Unwrap(_) | DecryptError::Open) => {
-                        (Outcome::DecryptFailed, UNREACHABLE)
-                    }
-                    CredentialError::Refused => (Outcome::Denied, NOT_PERMITTED),
-                };
-                self.deny(agent, binding, why).await;
-                return Err(answer);
-            }
-        };
-        Ok(PgSession {
-            agent,
-            binding: binding.clone(),
-            addrs,
-            client_parameters,
-            user,
-            password,
-            expires_at: expires_at.map_or(token_exp, |end| end.min(token_exp)),
-            hold,
-            stats: Arc::default(),
-        })
+    };
+    let now = time::OffsetDateTime::now_utc();
+    if !allows_unlimited_relay(&grants, binding.secret_id, now) {
+        deny(relay, agent, binding, Outcome::NoGrant).await;
+        return Err(NOT_PERMITTED);
     }
-
-    /// Log and append one `db.session.denied` event. The host is the binding's (configuration).
-    async fn deny(&self, agent: AgentIdentity, binding: &PgBinding, why: Outcome) {
-        tracing::info!(
-            agent.id = %agent.agent_id,
-            secret.id = %binding.secret_id,
-            reason = why.as_str(),
-            "pg: session refused"
-        );
-        let ev = RelayEvent {
-            kind: EventKind::DbDenied(why),
-            agent_id: agent.agent_id,
-            secret_id: binding.secret_id,
-            version: binding.version,
-            method: None,
-            host: Some(binding.host.clone()),
-            port: Some(binding.port),
-            status: None,
-            attempt_id: None,
-            issued: None,
-            token_jti: agent.jti,
-            internal: false,
-        };
-        if let Err(e) = self.relay.audit().append(ev).await {
-            tracing::warn!(error = %e, "pg: db.session.denied event not recorded");
+    drop(grants);
+    let addrs = match egress::check_host(
+        &binding.host,
+        binding.port,
+        binding.allow_private_hosts,
+        relay.internal_hosts(),
+        relay.resolver(),
+    )
+    .await
+    {
+        Ok((a, internal)) => {
+            if internal {
+                tracing::info!(
+                    upstream.internal = true,
+                    "postgres session to an internal host"
+                );
+            }
+            a
         }
+        Err(EgressError::AddressNotAllowed | EgressError::HostNotAllowed) => {
+            deny(relay, agent, binding, Outcome::DeniedAddress).await;
+            return Err(NOT_PERMITTED);
+        }
+        Err(EgressError::Unresolvable) => {
+            deny(relay, agent, binding, Outcome::UpstreamUnreachable).await;
+            return Err(UNREACHABLE);
+        }
+    };
+    let request = CredentialRequest {
+        agent,
+        binding,
+        addrs: &addrs,
+    };
+    let made = credential::credential(relay.credentials(), relay.decryptor(), request).await;
+    let Credential {
+        user,
+        password,
+        expires_at,
+        hold,
+    } = match made {
+        Ok(c) => c,
+        Err(e) => {
+            let (why, answer) = match e {
+                CredentialError::Stored(DecryptError::Material(_)) => {
+                    (Outcome::MaterialError, UNREACHABLE)
+                }
+                CredentialError::Unavailable => (Outcome::CredentialUnavailable, UNREACHABLE),
+                CredentialError::Stored(DecryptError::Unwrap(_) | DecryptError::Open) => {
+                    (Outcome::DecryptFailed, UNREACHABLE)
+                }
+                CredentialError::Refused => (Outcome::Denied, NOT_PERMITTED),
+            };
+            deny(relay, agent, binding, why).await;
+            return Err(answer);
+        }
+    };
+    Ok(PgSession {
+        agent,
+        binding: found.into_owned(),
+        addrs,
+        client_parameters,
+        user,
+        password,
+        expires_at: expires_at.map_or(token_exp, |end| end.min(token_exp)),
+        hold,
+        stats: Arc::default(),
+    })
+}
+
+/// Log and append one `db.session.denied` event. The host is the binding's (configuration).
+async fn deny(relay: &Relay, agent: AgentIdentity, binding: &PgBinding, why: Outcome) {
+    tracing::info!(
+        agent.id = %agent.agent_id,
+        secret.id = %binding.secret_id,
+        reason = why.as_str(),
+        "pg: session refused"
+    );
+    let ev = RelayEvent {
+        kind: EventKind::DbDenied(why),
+        agent_id: agent.agent_id,
+        secret_id: binding.secret_id,
+        version: binding.version,
+        method: None,
+        host: Some(binding.host.clone()),
+        port: Some(binding.port),
+        status: None,
+        attempt_id: None,
+        issued: None,
+        token_jti: agent.jti,
+        internal: false,
+    };
+    if let Err(e) = relay.audit().append(ev).await {
+        tracing::warn!(error = %e, "pg: db.session.denied event not recorded");
     }
+}
+
+/// The binding `database` names: the org's own, else one of its credential source's.
+async fn find<'a>(
+    relay: &'a Relay,
+    agent: AgentIdentity,
+    database: &str,
+) -> Result<Cow<'a, PgBinding>, Refusal> {
+    if let Some(binding) = relay.bindings().pg_by_name(database) {
+        return Ok(Cow::Borrowed(binding));
+    }
+    let found = match relay.credentials() {
+        Some(source) => source.database(agent, database).await,
+        None => Ok(None),
+    };
+    // No binding, so no secret for the ledger to name: logs only.
+    let (reason, answer) = match found {
+        Ok(Some(mut binding)) => {
+            // Only the install's internal hosts open private addresses to a source's database.
+            binding.allow_private_hosts = false;
+            return Ok(Cow::Owned(binding));
+        }
+        Ok(None) => ("unbound", UNBOUND),
+        Err(CredentialError::Refused) => ("denied", NOT_PERMITTED),
+        Err(CredentialError::Stored(_) | CredentialError::Unavailable) => {
+            ("lookup_unavailable", UNREACHABLE)
+        }
+    };
+    tracing::info!(agent.id = %agent.agent_id, reason, "pg: session refused");
+    Err(answer)
 }
 
 /// The negotiation request a packet carries (`SSLRequest` or `GSSENCRequest`), if any.

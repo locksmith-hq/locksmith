@@ -71,8 +71,7 @@ pub const ENV_CONTROL_PLANE_SIGV4: &str = "LOCKSMITH_GATEWAY_CONTROL_PLANE_SIGV4
 /// Whose requests the gateway serves: `fixed` (default; one org and its bindings from
 /// [`ENV_BINDINGS`] or [`ENV_BINDINGS_TOML`], tokens of any other org refused: self-hosted and
 /// on-premise) or `token` (the cloud: every org, each request in the org of its verified agent
-/// token, that org's bindings read from the control plane; no bindings setting and no Postgres
-/// listener). Owner decision GW-1, change g1-multi-tenant-gateway.
+/// token, that org's bindings read from the control plane; no bindings setting). Owner decision GW-1, change g1-multi-tenant-gateway.
 pub const ENV_ORG_MODE: &str = "LOCKSMITH_GATEWAY_ORG_MODE";
 /// Self-hosted key store (decision SH-1): the local key-encryption key (32 bytes, standard base64) that unwraps data
 /// keys when neither OpenBao nor AWS KMS is set. The same variable the API and the core read. Secret value.
@@ -987,10 +986,6 @@ impl Config {
 
         let pg_listen = match get(ENV_PG_LISTEN).filter(|v| !v.trim().is_empty()) {
             None => None,
-            // Postgres bindings are per org; the shared gateway has none to listen for.
-            Some(_) if org_mode == OrgMode::Token => {
-                return Err(ConfigError::Invalid(ENV_PG_LISTEN));
-            }
             Some(v) => Some(PgListenConfig {
                 addr: v.parse().map_err(|_| ConfigError::Invalid(ENV_PG_LISTEN))?,
                 cert_path: required(ENV_PG_TLS_CERT)?,
@@ -1332,7 +1327,7 @@ mod tests {
     }
 
     #[test]
-    fn org_mode_token_takes_no_bindings_and_no_pg_listener() {
+    fn org_mode_token_takes_no_bindings() {
         let toml = bindings_toml("");
         let mut e = env();
         e.insert(ENV_ORG_MODE, "token".to_owned());
@@ -1350,11 +1345,15 @@ mod tests {
             Some(ConfigError::Invalid(ENV_BINDINGS_TOML))
         );
         e.remove(ENV_BINDINGS_TOML);
+        // The Postgres listener takes the org from each connection's agent token.
         e.insert(ENV_PG_LISTEN, "127.0.0.1:5433".to_owned());
         assert_eq!(
             load(&e, &toml).err(),
-            Some(ConfigError::Invalid(ENV_PG_LISTEN))
+            Some(ConfigError::Missing(ENV_PG_TLS_CERT))
         );
+        e.insert(ENV_PG_TLS_CERT, "/etc/pg.crt".to_owned());
+        e.insert(ENV_PG_TLS_KEY, "/etc/pg.key".to_owned());
+        assert!(load(&e, &toml).unwrap().pg_listen.is_some());
         let mut e = env();
         e.insert(ENV_ORG_MODE, "shared".to_owned());
         assert_eq!(

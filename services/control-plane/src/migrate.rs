@@ -682,6 +682,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "dynamic_secret_kind",
         include_str!("../migrations/0136_dynamic_secret_kind.sql"),
     ),
+    (
+        137,
+        "lease_cleanup_alerts",
+        include_str!("../migrations/0137_lease_cleanup_alerts.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

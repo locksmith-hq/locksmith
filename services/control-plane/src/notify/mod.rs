@@ -115,13 +115,18 @@ pub enum Kind {
     /// (`object_name`) and why it failed (`reason`, a static code).
     #[serde(rename = "integration.sync_failing")]
     SyncFailing,
+    /// The login that a dynamic secret made for an agent could not be removed after several tries, and removing it is
+    /// still tried (the ledger's `lease.cleanup_failed`, which a paid build's leases write once for each). Owners and
+    /// admins are told. The payload names the secret (`secret_name`) and why (`reason`, a static code).
+    #[serde(rename = "lease.cleanup_failed")]
+    LeaseCleanupFailed,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -147,6 +152,7 @@ impl Kind {
         Self::AgentApprovalDecided,
         Self::ProjectRestored,
         Self::SyncFailing,
+        Self::LeaseCleanupFailed,
         Self::Test,
     ];
 
@@ -177,6 +183,7 @@ impl Kind {
             Self::AgentApprovalDecided => "agent.approval_decided",
             Self::ProjectRestored => "project.restored",
             Self::SyncFailing => "integration.sync_failing",
+            Self::LeaseCleanupFailed => "lease.cleanup_failed",
             Self::Test => "notification.test",
         }
     }
@@ -212,6 +219,8 @@ impl Kind {
             Self::ProjectRestored => "/secrets",
             // The project's Syncs page: the fan-out names the project in the link.
             Self::SyncFailing => "/secrets",
+            // The project's Dynamic secrets page: the fan-out names the project in the link.
+            Self::LeaseCleanupFailed => "/secrets",
             Self::Test => "/notifications",
         }
     }
@@ -578,6 +587,26 @@ pub fn describe(p: &Payload) -> Described {
                 title,
                 format!(
                     "{why} Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page."
+                ),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::LeaseCleanupFailed => {
+            let secret = p.secret_name.as_deref().unwrap_or("a dynamic secret");
+            let why = match p.reason.as_deref() {
+                Some("unreachable") => "The gateway cannot connect to the target. Check that it is up and that its address and firewall did not change.",
+                Some("sign_in") => "The target refused the admin login. Check its name and the secret that holds its password.",
+                Some("not_allowed") => "The admin login is no longer allowed to remove logins.",
+                Some("missing") => "Something the settings name is gone from the target.",
+                Some("in_use") => "Something at the target still depends on the login.",
+                Some("credential") => "The admin password could not be opened. Check that its secret has a value.",
+                _ => "The target refused it. Its own log says why.",
+            };
+            words(
+                format!("A login of {secret} could not be removed"),
+                format!(
+                    "It was made for an agent whose use of it is over. {why} Locksmith tries again every hour, and the project's Dynamic secrets page shows the login."
                 ),
                 Level::Action,
                 "Secret Management",

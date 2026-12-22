@@ -28,6 +28,7 @@ use crate::decrypt::{BoxFuture, CacheSettings, Decryptor, DekCache};
 use crate::egress::testkit::StubResolver;
 use crate::grants::Grant;
 use crate::grants::testkit::StubGrants;
+use crate::internal_hosts::InternalHosts;
 use crate::pg::{ClientIo, PgSession, PgUpstream};
 use crate::relay::{Relay, RelayOptions};
 
@@ -110,6 +111,66 @@ impl PgUpstream for RecordingUpstream {
             let _ = client.shutdown().await;
         })
     }
+}
+
+/// A listener with its own certificate, and a connector that trusts it.
+async fn listen(
+    relays: impl Into<PgRelays>,
+    upstream: Arc<RecordingUpstream>,
+    options: PgListenerOptions,
+) -> (std::net::SocketAddr, TlsConnector) {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let tls = tls_acceptor(
+        cert.cert.pem().as_bytes(),
+        cert.signing_key.serialize_pem().as_bytes(),
+    )
+    .unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(cert.cert.der().to_vec()))
+        .unwrap();
+    let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    client.alpn_protocols = vec![b"postgresql".to_vec()];
+    let listener = Arc::new(PgListener::new(relays, tls, upstream, options));
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = tcp.local_addr().unwrap();
+    tokio::spawn(listener.serve(tcp));
+    (addr, TlsConnector::from(Arc::new(client)))
+}
+
+/// TCP, `SSLRequest`, TLS.
+async fn tls(
+    addr: std::net::SocketAddr,
+    connector: &TlsConnector,
+) -> tokio_rustls::client::TlsStream<TcpStream> {
+    let mut tcp = TcpStream::connect(addr).await.unwrap();
+    send(&mut tcp, &SslRequest::new()).await;
+    assert_eq!(tcp.read_u8().await.unwrap(), b'S');
+    connector
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .unwrap()
+}
+
+/// TLS, startup for `database`, then the password. Returns every backend message.
+async fn login(
+    addr: std::net::SocketAddr,
+    connector: &TlsConnector,
+    database: &str,
+    password: &str,
+) -> Vec<(u8, BytesMut)> {
+    let mut s = tls(addr, connector).await;
+    send(&mut s, &startup(database, &[])).await;
+    let (tag, body) = read_message(&mut s).await.expect("auth request");
+    assert_eq!((tag, &body[..]), (b'R', &3i32.to_be_bytes()[..]));
+    send(&mut s, &Password::new(password.to_owned())).await;
+    read_all(&mut s).await
 }
 
 struct Harness {
@@ -197,6 +258,7 @@ impl Harness {
         let resolver = Arc::new(StubResolver::with(&[
             ("db.test", "127.0.0.1".parse().unwrap()),
             ("internal.test", "127.0.0.1".parse().unwrap()),
+            ("private.test", "10.9.8.7".parse().unwrap()),
         ]));
         let bindings = Bindings {
             org_id: ORG,
@@ -223,49 +285,24 @@ impl Harness {
             RelayOptions::default(),
         );
         let relay = Arc::new(match source {
-            Some(s) => relay.with_credentials(s),
+            Some(s) => relay
+                .with_credentials(s)
+                .with_internal_hosts(Arc::new(InternalHosts::parse("private.test").unwrap())),
             None => relay,
         });
-
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-        let tls = tls_acceptor(
-            cert.cert.pem().as_bytes(),
-            cert.signing_key.serialize_pem().as_bytes(),
-        )
-        .unwrap();
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(CertificateDer::from(cert.cert.der().to_vec()))
-            .unwrap();
-        let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        client.alpn_protocols = vec![b"postgresql".to_vec()];
-
+        let options = PgListenerOptions {
+            handshake_timeout: handshake,
+            watch_interval,
+            ..PgListenerOptions::default()
+        };
         let upstream = Arc::new(RecordingUpstream {
             hold,
             ..RecordingUpstream::default()
         });
-        let listener = Arc::new(PgListener::new(
-            relay,
-            tls,
-            upstream.clone(),
-            PgListenerOptions {
-                handshake_timeout: handshake,
-                watch_interval,
-                ..PgListenerOptions::default()
-            },
-        ));
-        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = tcp.local_addr().unwrap();
-        tokio::spawn(listener.serve(tcp));
+        let (addr, connector) = listen(relay, upstream.clone(), options).await;
         Self {
             addr,
-            connector: TlsConnector::from(Arc::new(client)),
+            connector,
             material,
             kms,
             grants,
@@ -296,23 +333,12 @@ impl Harness {
 
     /// TCP, `SSLRequest`, TLS.
     async fn tls(&self) -> tokio_rustls::client::TlsStream<TcpStream> {
-        let mut tcp = TcpStream::connect(self.addr).await.unwrap();
-        send(&mut tcp, &SslRequest::new()).await;
-        assert_eq!(tcp.read_u8().await.unwrap(), b'S');
-        self.connector
-            .connect(ServerName::try_from("localhost").unwrap(), tcp)
-            .await
-            .unwrap()
+        tls(self.addr, &self.connector).await
     }
 
     /// TLS, startup for `database`, then the password. Returns every backend message.
     async fn login(&self, database: &str, password: &str) -> Vec<(u8, BytesMut)> {
-        let mut s = self.tls().await;
-        send(&mut s, &startup(database, &[])).await;
-        let (tag, body) = read_message(&mut s).await.expect("auth request");
-        assert_eq!((tag, &body[..]), (b'R', &3i32.to_be_bytes()[..]));
-        send(&mut s, &Password::new(password.to_owned())).await;
-        read_all(&mut s).await
+        login(self.addr, &self.connector, database, password).await
     }
 
     /// Nothing was decrypted and nothing reached the upstream leg.
@@ -862,7 +888,7 @@ impl CredentialSource for TestSource {
             self.asked.fetch_add(1, Ordering::SeqCst);
             assert_eq!(r.agent.agent_id, AGENT);
             assert!(!r.addrs.is_empty(), "the guarded addresses");
-            if r.binding.name != "app" {
+            if r.binding.name != "app" && r.binding.name != "made" {
                 return Ok(None);
             }
             match self.makes {
@@ -882,6 +908,25 @@ impl CredentialSource for TestSource {
                 Makes::Refused => Err(CredentialError::Refused),
                 Makes::Unavailable => Err(CredentialError::Unavailable),
             }
+        })
+    }
+
+    /// Both say that private addresses are fine, which is not theirs to say.
+    fn database<'a>(
+        &'a self,
+        agent: AgentIdentity,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PgBinding>, CredentialError>> {
+        Box::pin(async move {
+            assert_eq!(agent.agent_id, AGENT);
+            assert_ne!(name, "app", "the org's own bindings come first");
+            Ok(match name {
+                "made" => Some(pg("made", APP, "private.test", true)),
+                "made-internal" => Some(pg("made", APP, "internal.test", true)),
+                "made-nogrant" => Some(pg("made", NOGRANT, "db.test", true)),
+                "down" => return Err(CredentialError::Unavailable),
+                _ => None,
+            })
         })
     }
 }
@@ -984,4 +1029,118 @@ async fn pg_source_is_asked_last_and_leaves_other_bindings_to_the_stored_secret(
     assert_eq!(sqlstate_of(&msgs), "08001");
     assert_eq!(source.asked.load(Ordering::SeqCst), 1);
     assert_eq!(h.material.fetches.load(Ordering::SeqCst), 1);
+}
+
+/// A source's own database is found by name when the org has no binding of that name, and passes
+/// the same grant and address checks.
+#[tokio::test]
+async fn pg_source_database_is_found_by_name_and_checked_as_any_other() {
+    let source = TestSource::new(Makes::Login(600));
+    let h = sourced(&source, MemoryAudit::default()).await;
+    for (database, code) in [
+        ("unknown", "3D000"),
+        ("down", "08001"),
+        ("made-nogrant", "28000"),
+        ("made-internal", "28000"),
+    ] {
+        let msgs = h.login(database, &h.valid_token()).await;
+        assert_eq!(sqlstate_of(&msgs), code, "{database}");
+    }
+    assert_eq!(
+        h.denied(),
+        [(Outcome::NoGrant, NOGRANT), (Outcome::DeniedAddress, APP)]
+    );
+    assert_eq!(source.asked.load(Ordering::SeqCst), 0);
+    h.assert_untouched();
+
+    let mut s = h.tls().await;
+    send(&mut s, &startup("made", &[])).await;
+    read_message(&mut s).await.expect("auth request");
+    send(&mut s, &Password::new(h.valid_token())).await;
+    let (tag, body) = read_message(&mut s).await.expect("signed in");
+    assert_eq!((tag, &body[..]), (b'R', &0i32.to_be_bytes()[..]));
+    assert_eq!(h.upstream.user.lock().unwrap().as_deref(), Some("ls_made"));
+    drop(s);
+    source.wait_ended().await;
+}
+
+/// The shared gateway: each connection runs in the org its agent token names, and a token that
+/// names none gets nowhere.
+#[tokio::test]
+async fn pg_shared_gateway_serves_the_org_of_the_token() {
+    use crate::credential::{CredentialSources, SourceParts};
+    use crate::tenants::tests::{AGENT_A, ORG_A, ORG_B, bindings_json, shared, signer, token};
+    use crate::tenants::{TenantSettings, Tenants};
+    use wiremock::matchers::{header, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// Notes which org was asked for which database.
+    #[derive(Default)]
+    struct Asked(Arc<Mutex<Vec<(Uuid, String)>>>);
+    struct OrgAsked(Uuid, Arc<Mutex<Vec<(Uuid, String)>>>);
+    impl CredentialSources for Asked {
+        fn for_org(&self, parts: SourceParts) -> Arc<dyn CredentialSource> {
+            Arc::new(OrgAsked(parts.control_plane.org_id(), self.0.clone()))
+        }
+    }
+    impl CredentialSource for OrgAsked {
+        fn get<'a>(
+            &'a self,
+            _: CredentialRequest<'a>,
+        ) -> BoxFuture<'a, Result<Option<Credential>, CredentialError>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn database<'a>(
+            &'a self,
+            _: AgentIdentity,
+            name: &'a str,
+        ) -> BoxFuture<'a, Result<Option<PgBinding>, CredentialError>> {
+            self.1.lock().unwrap().push((self.0, name.to_owned()));
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    // Only ORG_A's bindings can be read.
+    let cp = MockServer::start().await;
+    let org = ORG_A.to_string();
+    Mock::given(path("/internal/v1/gateway/org-bindings"))
+        .and(header("x-locksmith-org", org.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(bindings_json(ORG_A)))
+        .mount(&cp)
+        .await;
+    Mock::given(path("/internal/v1/agent-access"))
+        .and(header("x-locksmith-org", org.as_str()))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "agents_paused": false, "revoked_jtis": [] })),
+        )
+        .mount(&cp)
+        .await;
+    let s = signer();
+    let jwks = Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+    let asked = Asked::default();
+    let seen = asked.0.clone();
+    let mut shared = shared(&cp.uri(), jwks.clone());
+    shared.credentials = Some(Arc::new(asked));
+    let bindings = shared.control_plane.clone();
+    let verifier = Arc::new(AgentAuth::any_org(jwks, JwksSettings::default()));
+    let tenants = Tenants::new(shared, verifier, bindings, TenantSettings::default()).await;
+    let upstream = Arc::new(RecordingUpstream::default());
+    let (addr, connector) = listen(
+        Arc::new(tenants),
+        upstream.clone(),
+        PgListenerOptions::default(),
+    )
+    .await;
+
+    for (password, code) in [
+        ("not a token".to_owned(), "28P01"),
+        (token(&s, ORG_B, AGENT_A), "08001"),
+        (token(&s, ORG_A, AGENT_A), "3D000"),
+    ] {
+        let msgs = login(addr, &connector, "orders", &password).await;
+        assert_eq!(sqlstate_of(&msgs), code);
+    }
+    assert_eq!(*seen.lock().unwrap(), [(ORG_A, "orders".to_owned())]);
+    assert_eq!(upstream.calls.load(Ordering::SeqCst), 0);
 }

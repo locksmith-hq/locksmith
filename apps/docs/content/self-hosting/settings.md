@@ -170,6 +170,9 @@ Read by `locksmith serve gateway` (the `gateway` service). Set them in `compose.
 | `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_IAM_CACHE` | unset: the URL's password, if any | Sign in to an Amazon ElastiCache store with IAM instead of a password: the serverless cache's name, or `replication-group:<id>`, in `AWS_REGION`. |
 | `LOCKSMITH_GATEWAY_ORG_MODE` | *image*: `token` | `token`: each request acts in the workspace of the agent token it carries. Leave it as it is. |
 | `LOCKSMITH_GATEWAY_INTERNAL_HOSTS` | *compose*: `LOCKSMITH_INTERNAL_HOSTS`; otherwise empty | The internal hosts and networks bindings may reach (see `LOCKSMITH_INTERNAL_HOSTS`). A wrong entry stops the gateway at start, naming this setting. |
+| `LOCKSMITH_GATEWAY_PG_LISTEN` | unset: no such port | The address and port, such as `0.0.0.0:5432`, where agents connect to a [dynamic secret](../secrets/dynamic-secrets.md)'s database with `psql` or another PostgreSQL client. Needs the two settings below; publish the port too. |
+| `LOCKSMITH_GATEWAY_PG_TLS_CERT` | unset | The path, inside the container, of the PEM certificate chain that port presents. It must name the host agents connect to. The port accepts TLS only, because an agent's token crosses it. |
+| `LOCKSMITH_GATEWAY_PG_TLS_KEY` | unset | The path of that certificate's PEM private key. The container's user must be able to read it. |
 | `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_IP` | `1200` | Requests a minute the gateway accepts from one client address without a token, or with a token it refuses. `0` turns the limit off. |
 | `LOCKSMITH_GATEWAY_RATE_LIMIT_PER_TOKEN` | `1200` | Requests a minute the gateway accepts with one agent token. `0` turns the limit off. |
 | `LOCKSMITH_GATEWAY_RATE_LIMIT_SIGN_IN` | `60` | Requests a minute from one client address to the gateway's OAuth token and register routes. `0` turns the limit off. |

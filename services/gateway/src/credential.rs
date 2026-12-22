@@ -17,6 +17,7 @@ use ls_envelope::SecretBytes;
 use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
 use crate::decrypt::{BoxFuture, ControlPlane, DecryptError, Decryptor};
+use crate::internal_hosts::InternalHosts;
 
 /// One authorized session that needs a credential.
 pub struct CredentialRequest<'a> {
@@ -81,17 +82,35 @@ pub trait CredentialSource: Send + Sync {
         &'a self,
         request: CredentialRequest<'a>,
     ) -> BoxFuture<'a, Result<Option<Credential>, CredentialError>>;
+
+    /// The database `agent` means by `name`, asked when the org's bindings have none of that name.
+    /// `Ok(None)`: this source has none for this agent. The agent's grant on the binding's secret
+    /// and the address are checked afterwards, as for any binding, and private addresses only by
+    /// the install's internal hosts ([`InternalHosts`]): the binding cannot allow them itself.
+    fn database<'a>(
+        &'a self,
+        _agent: AgentIdentity,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PgBinding>, CredentialError>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// What a source works with.
+pub struct SourceParts {
+    /// The org's own control-plane client.
+    pub control_plane: Arc<ControlPlane>,
+    /// The org's own decryptor.
+    pub decryptor: Decryptor,
+    /// The internal hosts this install may reach, for a source that connects on its own
+    /// ([`crate::pg::PgClients`]).
+    pub internal_hosts: Arc<InternalHosts>,
 }
 
 /// Builds each org's [`CredentialSource`] when the org's app is built, so no state is shared
 /// between orgs.
 pub trait CredentialSources: Send + Sync {
-    /// `control_plane` and `decryptor` are the org's own.
-    fn for_org(
-        &self,
-        control_plane: Arc<ControlPlane>,
-        decryptor: Decryptor,
-    ) -> Arc<dyn CredentialSource>;
+    fn for_org(&self, parts: SourceParts) -> Arc<dyn CredentialSource>;
 }
 
 /// The credential for a session: `source`'s when it answers for the binding, else the stored secret.

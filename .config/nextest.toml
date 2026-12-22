@@ -22,6 +22,7 @@ not (
   | (package(/^(ls-control-plane|ls-core-service|ls-server|ls-audit|locksmith-audit)$/) & kind(test))
   | (package(ls-gateway) & test(/^relay::tests::(relay_events_land_in_the_ledger|outcome_resend_is_idempotent|mcp_short_lived::mcp_short_lived_issue_lands_in_the_ledger_without_value_or_credential)$/))
   | (package(ls-gateway) & test(/^mcp_upstream::audit::tests::upstream_calls_land_in_the_ledger_as_pairs_and_denials$/))
+  | (package(ls-gateway) & test(/^pg::client::tests::(statements_answer_rows_or_a_code|a_login_made_with_a_verifier_signs_in_with_its_password|only_allowed_addresses_and_the_asked_tls_are_used)$/))
   | (package(ls-gateway) & test(/^pg::upstream::pg_relay::pg_relay_(cancel_|md5_|options_|raise_|scram_|wrong_password)/))
   | (package(ls-gateway) & test(/^short_lived_redis::tests::(valkey_|a_revoke_also_refuses_an_entry_stored_just_after$)/))
   | (package(ls-control-plane) & test(/^console_sessions::tests::(valkey_|a_cluster_spreads_|signing_out_everywhere_also_ends_)/))

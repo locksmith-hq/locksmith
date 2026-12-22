@@ -4774,6 +4774,7 @@
           "agent.approval_decided",
           "project.restored",
           "integration.sync_failing",
+          "lease.cleanup_failed",
           "notification.test"
         ],
         "type": "string"

@@ -24,6 +24,37 @@ fn hmac256(key: &[u8], msg: &[u8]) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(hmac::sign(&k, msg).as_ref().to_vec())
 }
 
+/// Iterations of a verifier made here, Postgres's own default. Logins made here have random passwords, which gain
+/// nothing from more.
+const VERIFIER_ITERATIONS: NonZeroU32 = NonZeroU32::new(4096).unwrap();
+
+/// What Postgres stores for `password` (`SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>`). Given in place of
+/// the password in `CREATE ROLE ... PASSWORD`, so the password itself is in no statement, statement log or
+/// replication stream. For passwords of printable ASCII, which SASLprep leaves as they are.
+pub fn verifier(password: &[u8]) -> Zeroizing<String> {
+    let salt: [u8; 16] = super::random();
+    verifier_with(password, &salt, VERIFIER_ITERATIONS)
+}
+
+fn verifier_with(password: &[u8], salt: &[u8], iterations: NonZeroU32) -> Zeroizing<String> {
+    let mut salted = Zeroizing::new([0u8; 32]);
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        iterations,
+        salt,
+        password,
+        &mut salted[..],
+    );
+    let stored_key = digest::digest(&digest::SHA256, &hmac256(&salted[..], b"Client Key"));
+    let server_key = hmac256(&salted[..], b"Server Key");
+    Zeroizing::new(format!(
+        "SCRAM-SHA-256${iterations}:{}${}:{}",
+        B64.encode(salt),
+        B64.encode(stored_key),
+        B64.encode(&*server_key)
+    ))
+}
+
 impl Client {
     pub fn new(user: &str) -> Client {
         let raw: [u8; 18] = super::random();
@@ -148,6 +179,22 @@ mod tests {
                 .is_err()
         );
         assert!(c.verify(b"e=invalid-proof").is_err());
+    }
+
+    /// The verifier of RFC 7677's example, and what a client computes against it.
+    #[test]
+    fn a_verifier_holds_the_keys_a_client_proves() {
+        let salt = B64.decode("W22ZaJ0SNY7soEsUEjb6gQ==").unwrap();
+        let v = verifier_with(b"pencil", &salt, VERIFIER_ITERATIONS);
+        assert_eq!(
+            v.as_str(),
+            "SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=:wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU="
+        );
+        assert_ne!(
+            *verifier(b"pencil"),
+            *verifier(b"pencil"),
+            "a new salt each time"
+        );
     }
 
     #[test]

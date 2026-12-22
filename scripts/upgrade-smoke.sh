@@ -138,7 +138,8 @@ step "3. downgrade to $FROM (must be refused when $TO added migrations)"
 cp "$OLD_COMPOSE" "$DIR/compose.yaml"
 set_version "$FROM"
 # Only the server: the gateway waits for it to be healthy, which it must not become.
-compose up -d --no-deps locksmith
+# The old file may not know a service that holds the port now, so what it does not name goes first.
+compose up -d --remove-orphans --no-deps locksmith
 refused=0
 started=0
 for _ in $(seq 1 30); do

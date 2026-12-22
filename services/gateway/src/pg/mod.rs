@@ -6,7 +6,10 @@
 //!
 //! - [`upstream`]: the upstream leg (SCRAM/md5 with the decrypted password, splice and redaction,
 //!   cancel map); it plugs in through [`PgUpstream`].
+//!
+//! - [`client`]: the gateway's own session on a database server, for a build that administers one.
 
+pub mod client;
 pub mod listener;
 pub mod upstream;
 
@@ -23,7 +26,8 @@ use crate::config::PgBinding;
 use crate::credential::CredentialHold;
 use crate::decrypt::BoxFuture;
 
-pub use listener::{PgListener, PgListenerOptions, TlsSetupError, tls_acceptor};
+pub use client::{PgClient, PgClientError, PgClients, PgServer, SqlState};
+pub use listener::{PgListener, PgListenerOptions, PgRelays, TlsSetupError, tls_acceptor};
 pub use upstream::{CancelMap, Connector, PgRelayUpstream};
 
 /// The client side of a session after TLS and authentication.

@@ -30,7 +30,10 @@ test("an agent calls a reviewed read tool, the server gets the workspace's crede
   expect(mcpUpstream.calls("echo")).toBe(before + 1);
   expect(mcpUpstream.lastCallAuthorized("echo", `Bearer ${value}`), "the server's credential").toBe(true);
 
-  expect(await client.call("delete_repository", {})).toEqual({ ok: false, code: expect.stringMatching(/^protocol:/) });
+  expect(await client.call("delete_repository", {})).toMatchObject({
+    ok: false,
+    code: expect.stringMatching(/^protocol:/),
+  });
   expect(mcpUpstream.calls("delete_repository")).toBe(deletes);
   await client.close();
 });

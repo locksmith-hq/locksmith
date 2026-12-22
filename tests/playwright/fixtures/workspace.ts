@@ -39,14 +39,26 @@ export class Workspace {
     return new Workspace(api, org.id, `/v1/projects/${project.id}/environments/${env.id}/secrets`);
   }
 
+  /** An environment that is already there, by its project's name and its own. */
+  static async at(api: APIRequestContext, org: string, project: string, environment: string): Promise<Workspace> {
+    const p = await named(api, "/v1/projects", org, project);
+    if (!p) throw new Error(`no project ${project}`);
+    const e = await named(api, `/v1/projects/${p.id}/environments`, org, environment);
+    if (!e) throw new Error(`no environment ${environment} in ${project}`);
+    return new Workspace(api, org, `/v1/projects/${p.id}/environments/${e.id}/secrets`);
+  }
+
   /** A call in this workspace; returns the response for the test to check. */
   call(method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: unknown) {
     return this.api.fetch(path, { method, data, headers: { "x-locksmith-dev-org": this.org } });
   }
 
-  /** A secret with one version. The value is the caller's; never print it. */
+  /** A secret with a (new) version. The value is the caller's; never print it. */
   async secret(name: string, value: string): Promise<Secret> {
-    const s = await created(this.api, this.secretsPath, this.org, { name });
+    // A name made without a value (through the hub MCP, say) gets this one.
+    const s =
+      (await named(this.api, this.secretsPath, this.org, name)) ??
+      (await created(this.api, this.secretsPath, this.org, { name }));
     await created(this.api, `${this.secretsPath}/${s.id}/versions`, this.org, { value });
     return { id: s.id, name };
   }
@@ -121,7 +133,7 @@ async function created(api: APIRequestContext, path: string, org: string | undef
 
 /** The item called `name` in a list the API returns, if there is one. */
 async function named(api: APIRequestContext, path: string, org: string, name: string) {
-  const r = await api.get(path, { headers: { "x-locksmith-dev-org": org } });
+  const r = await api.get(`${path}?limit=100`, { headers: { "x-locksmith-dev-org": org } });
   expect(r.status(), `GET ${path}: ${r.ok() ? "" : await r.text()}`).toBe(200);
   const { items } = (await r.json()) as { items: { id: string; name: string }[] };
   return items.find((i) => i.name === name);

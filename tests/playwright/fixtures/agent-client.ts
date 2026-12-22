@@ -16,7 +16,9 @@ export class Credential {
 }
 
 /** A tool call's outcome: its text and JSON payload, or the error code (`protocol:<n>` for a JSON-RPC error). */
-export type Outcome = { ok: true; text: string; payload: Record<string, unknown> } | { ok: false; code: string };
+export type Outcome =
+  | { ok: true; text: string; payload: Record<string, unknown> }
+  | { ok: false; code: string; why?: string };
 
 /** The JSON object in a tool's text (Locksmith's errors read `Locksmith error: {…}`), if there is one. */
 function jsonIn(text: string): Record<string, unknown> | undefined {
@@ -53,6 +55,18 @@ export class AgentClient {
     return (await (await this.mcp()).listTools()).tools.map((t) => t.name);
   }
 
+  /** Each tool on one line: its name, its arguments (`?` marks an optional one) and what it does. */
+  async catalog(): Promise<string> {
+    const { tools } = await (await this.mcp()).listTools();
+    return tools
+      .map((t) => {
+        const { properties = {}, required = [] } = t.inputSchema;
+        const args = Object.keys(properties).map((a) => (required.includes(a) ? a : `${a}?`));
+        return `${t.name}(${args.join(", ")}): ${(t.description ?? "").split(/(?<=\.)\s/)[0]?.slice(0, 140)}`;
+      })
+      .join("\n");
+  }
+
   async call(name: string, args: Record<string, unknown>): Promise<Outcome> {
     try {
       const r = await (await this.mcp()).callTool({ name, arguments: args });
@@ -61,9 +75,9 @@ export class AgentClient {
         .join("")
         .trim();
       const payload = (r.structuredContent ?? jsonIn(text) ?? {}) as { error?: { code?: string } };
-      return r.isError ? { ok: false, code: payload.error?.code ?? "?" } : { ok: true, text, payload };
+      return r.isError ? { ok: false, code: payload.error?.code ?? "?", why: text } : { ok: true, text, payload };
     } catch (e) {
-      if (e instanceof McpError) return { ok: false, code: `protocol:${e.code}` };
+      if (e instanceof McpError) return { ok: false, code: `protocol:${e.code}`, why: e.message };
       throw e;
     }
   }

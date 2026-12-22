@@ -1,18 +1,19 @@
 ---
 name: run-e2e
-description: Runs Locksmith's end-to-end tests and product review with ready-made commands, presets, page walks and a report template, spending few tokens. Load when asked to run or re-run e2e tests, check main features in a sandbox, look for UI or backend issues across the product, or score the design from 0 to 10. To write a test, use e2e-playwright instead.
-argument-hint: "[quick | full | review | <feature>]"
+description: Runs Locksmith's end-to-end tests and product review with ready-made commands, presets, page walks, an explore mode that builds new setups with Locksmith's MCP tools, and a report template, spending few tokens. Load when asked to run or re-run e2e tests, check main features in a sandbox, look for UI or backend issues across the product, try a new setup or a "what if", or score the design from 0 to 10. To write a test, use e2e-playwright instead.
+argument-hint: "[quick | full | review | explore <what to try> | <feature>]"
 ---
 
 # Run the end-to-end tests
 
-Everything is scripted. Do not write a script, a crawler or a browser driver for a run: if a preset can't answer
-something, use `--look`, and if you need the same look twice, add it to `tests/playwright/ui/review/`.
+The repeated work is scripted, so do not write a script, a crawler or a browser driver for a run. The thinking is
+yours: `--explore` gives you Locksmith's MCP tools, agents and fake outside services, and you decide what to build with
+them and what to try. If you need the same look or setup twice, add it to `tests/playwright/ui/review/`.
 
 ## Presets
 
-Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6 s); without a hint, "run the e2e tests" is `quick`, and "find issues", "judge" or "score" is
-`review`. The commands need no `just` (cloud sandboxes don't have it) and start the stack themselves.
+Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6 s, an exploration 10 s); without a hint, "run the e2e tests" is `quick`, and "find issues", "judge" or "score" is
+`review`, and "try", "what if" or a new kind of setup is `explore`. The commands need no `just` (cloud sandboxes don't have it) and start the stack themselves.
 
 | Preset | Command (`bash scripts/e2e-dev.sh …`) | What it runs |
 | --- | --- | --- |
@@ -21,6 +22,7 @@ Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6
 | review | `--review` | Every console page on a light, dark and phone screen, and checks of known weak spots |
 | one feature | `--full -g "<word>"` | The tests and checks whose title has the word (`-g "invite"`) |
 | one look | `--look '<code>'` | A few lines of Playwright on the running console, signed in, workspace filled |
+| explore | `--explore '<code>'` | A setup you make up, tried as an owner, an agent and a user; no code: lists the MCP tools |
 
 `selfhost`, `upgrade` and `docs` are other stacks: see `tests/playwright/README.md`.
 
@@ -37,7 +39,7 @@ Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6
    `target/e2e-dev/failures.md` at that test only, then one `--look`.
 4. **For a review, look at the contact sheets**: `target/e2e-dev/pages/<light|dark|phone>-<n>.png`, 12 pages on each.
    Open a single page (`pages/<screen>/<page>.jpg`) only to confirm something you saw.
-5. **Use the features the walk can't judge** (below) with `--look`.
+5. **Use the features the walk can't judge** (below) with `--look` and `--explore`.
 6. **Report**, then `bash scripts/e2e-dev.sh --down`.
 
 ## Spend few tokens
@@ -62,9 +64,48 @@ bash scripts/e2e-dev.sh --look '
 The user stays the same between looks, so what one look makes, the next one finds. Never `say` a secret's value or a
 token.
 
-To set up more data, use the fixtures (`fixtures/workspace.ts`: secrets, bindings, agents, grants, MCP servers through
-the API) rather than clicking. The API's own MCP server (`/mcp`) can make projects, environments and secret names, but
-no values, agents or grants.
+## Explore: build a new setup and try it
+
+Use it when asked for something no preset covers, and after a `review` for the features the walk can't judge.
+
+1. **Pick what to find out.** Write three to six questions worth an answer, such as "what does an agent see when its key
+   moves to another environment?". Prefer what changed lately (`git log --oneline -20 origin/main`), what no test covers,
+   and mixes: two projects, two agents on one key, a second MCP server, a name with odd characters, a revoke mid-way.
+2. **Pick the tools.** Run `--explore` alone once: it prints each tool of the hub MCP and the agent MCP with its
+   arguments. Choose the ones the questions need. Build with the MCP tools first, because that also tests them, and use
+   the API (`w.call`) for what they can't make.
+3. **Build and try in one go**, one `--explore` for each setup, printing only the answers.
+4. **Follow what surprises you** with a second setup. Stop when the questions are answered, or after about eight runs.
+5. **Report** the setup, what you expected and what happened. A setup that found something becomes a check in
+   `ui/review/flows.spec.ts`.
+
+On top of the names of a look:
+
+| Name | Is |
+| --- | --- |
+| `hub` | The API's MCP server, authorized for every environment: `hub.catalog()`, `hub.call("create_project", { name })` |
+| `await at("project", "environment")` | That environment, to fill: `secret(name, value())`, `httpBinding(secret, origin)`, `agent(...secrets)`, `mcpServer(url, secret)`, `toolRisk(id, tool, risk)`, `call(method, path, body)` for any API route |
+| `as(agent)`, `as(agent, server.slug)` | The agent's MCP client: on the gateway's own tools, or on a connected server (Smith MCP) |
+| `relay(agent, "SECRET_NAME", url)` | A request through the gateway with that secret: `{ status, body }` |
+| `upstream`, `mcpUpstream` | A fake outside service (`origin`, `received(path)`) and a fake MCP server (`url`, `calls(tool)`), for this run only |
+
+```sh
+bash scripts/e2e-dev.sh --explore '
+  const { payload: { project_id } } = await hub.call("create_project", { name: "shop" });
+  const { payload: { environment_id } } = await hub.call("create_environment", { project_id, name: "qa" });
+  await hub.call("create_secret", { project_id, environment_id, name: "PAY_KEY" });
+  const w = await at("shop", "qa");
+  const pay = await w.secret("PAY_KEY", value());        // the hub makes names only; this sets the value
+  await w.httpBinding(pay, upstream.origin);
+  const agent = await w.agent(pay);
+  say((await relay(agent, "PAY_KEY", upstream.origin + "/charge")).status);   // 200
+  say((await relay(agent, "PAY_KEY", "https://example.com/")).status);        // 403: not its host
+  await go("#/access/bindings"); await shot("bindings")'
+```
+
+A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
+own lists. Projects stay for the next run, so give each a new name, or start clean
+with `E2E_LOOK_AS=<name>`. Explore only the local stack, never a deployed one.
 
 ## Judge the design
 

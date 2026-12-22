@@ -32,7 +32,7 @@ tests/playwright/
     docs/                project `docs`: the docs site (apps/docs), built and served  (docs stack)
     upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
                          made on the previous release, upgraded
-    review/              project `review`: a walk of every console page, checks of weak spots and `--look`; runs only
+    review/              project `review`: a walk of every console page, checks of weak spots, `--look` and `--explore`; runs only
                          when asked for, because a failure is a finding to report           (dev stack)
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
@@ -76,7 +76,7 @@ just e2e selfhost                # the self-hosted bundle and its browser test
 just e2e docs                    # the docs site, built and served locally
 ```
 
-`quick`, `full`, `review` and `look` are the presets of the `run-e2e` skill (`.claude/skills/run-e2e`), which says when
+`quick`, `full`, `review`, `look` and `explore` are the presets of the `run-e2e` skill (`.claude/skills/run-e2e`), which says when
 to use which. Without `just` (a cloud sandbox), call `bash scripts/e2e-dev.sh --quick` and so on. In a Claude Code cloud
 session `scripts/e2e-cloud.sh` starts Docker and builds the two images from binaries built on the host.
 

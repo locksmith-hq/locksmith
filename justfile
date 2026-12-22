@@ -333,7 +333,7 @@ e2e *args:
     stack=dev
     case "${1:-}" in dev|selfhost|upgrade|docs) stack=$1; shift ;; esac
     case "$stack:${1:-}" in
-      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look) preset=$1; shift; exec bash scripts/e2e-dev.sh "--$preset" "$@" ;;
+      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look | dev:explore) preset=$1; shift; exec bash scripts/e2e-dev.sh "--$preset" "$@" ;;
     esac
     case "$stack" in
       dev) exec bash scripts/e2e-dev.sh "$@" ;;

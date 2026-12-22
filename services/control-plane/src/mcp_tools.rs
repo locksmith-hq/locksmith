@@ -868,6 +868,14 @@ async fn update_environment(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
+    // Else an app could unmark production, hand a secret on, and mark it again (see `may_hand_on`). A `false` that
+    // changes nothing is not passed on, so one that races with a user marking it does not undo that.
+    if a.production == Some(false) && is_production(state, org, a.environment_id).await? {
+        return Err(ApiError::new(
+            Kind::Forbidden,
+            "an app may mark an environment as production, never unmark it: a user does that in the Locksmith console",
+        ));
+    }
     let Json(e) = environments::patch(
         State(state.clone()),
         org,
@@ -875,7 +883,7 @@ async fn update_environment(
         crate::api::extract::ApiJson(environments::EnvironmentPatch {
             name: a.name,
             description: a.description,
-            production: a.production,
+            production: a.production.filter(|p| *p),
         }),
     )
     .await?;
@@ -884,6 +892,23 @@ async fn update_environment(
               "description": e.description, "production": e.production,
               "updated_at": ts(e.updated_at)}),
     )
+}
+
+async fn is_production(state: &AppState, org: OrgBinding, id: Uuid) -> Result<bool, ApiError> {
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                Ok::<_, ApiError>(
+                    sql::query_scalar("SELECT production FROM environments WHERE id = $1")
+                        .bind(id)
+                        .fetch_optional(&mut *c)
+                        .await?
+                        .unwrap_or(false),
+                )
+            })
+        })
+        .await
 }
 
 /// Create a secret's metadata as the person: its name and description. The value is set by a person in the console.
@@ -918,20 +943,22 @@ const MAX_GRANT_DAYS: u16 = 365;
 
 /// Refuses a secret an app may not hand on: one outside its places, and any in production or restricted, whoever the
 /// user is. Those are given and bound by a user in the console, so text an app was misled by never sends them anywhere.
+/// Answers the secret's latest version, if it has a value.
 async fn may_hand_on(
     state: &AppState,
     principal: &McpPrincipal,
     org: OrgBinding,
     (project_id, environment_id, secret_id): (Uuid, Uuid, Uuid),
-) -> Result<(), ApiError> {
+) -> Result<Option<i32>, ApiError> {
     covers_environment(principal, project_id, environment_id)?;
-    let guarded: Option<bool> = state
+    let found: Option<(bool, Option<i32>)> = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 Ok::<_, ApiError>(
-                    sql::query_scalar(
-                        "SELECT e.production OR e.restricted OR s.restricted FROM secrets s \
+                    sql::query_as(
+                        "SELECT e.production OR e.restricted OR s.restricted, \
+                         (SELECT max(v.version) FROM secret_versions v WHERE v.secret_id = s.id) FROM secrets s \
                          JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
                          WHERE s.id = $1 AND s.project_id = $2 AND s.environment_id = $3",
                     )
@@ -944,14 +971,14 @@ async fn may_hand_on(
             })
         })
         .await?;
-    match guarded {
+    match found {
         None => Err(ApiError::not_found()),
-        Some(true) => Err(ApiError::new(
+        Some((true, _)) => Err(ApiError::new(
             Kind::Forbidden,
             "secrets in production and restricted secrets are given and bound by a user in the Locksmith console, \
              never by an app",
         )),
-        Some(false) => Ok(()),
+        Some((false, version)) => Ok(version),
     }
 }
 
@@ -1134,17 +1161,18 @@ async fn create_mcp_server(
     a: NewServerArgs,
 ) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
-    let auth = match (a.secret_id, a.project_id, a.environment_id) {
+    let (auth, secret_version) = match (a.secret_id, a.project_id, a.environment_id) {
         (Some(secret), Some(project), Some(environment)) => {
-            may_hand_on(state, principal, org, (project, environment, secret)).await?;
-            mcp_servers::ServerAuth::SecretHeader
+            let version =
+                may_hand_on(state, principal, org, (project, environment, secret)).await?;
+            (mcp_servers::ServerAuth::SecretHeader, version)
         }
         (Some(_), _, _) => {
             return Err(ApiError::validation(
                 "`secret_id` takes its `project_id` and `environment_id` too",
             ));
         }
-        (None, _, _) => mcp_servers::ServerAuth::None,
+        (None, _, _) => (mcp_servers::ServerAuth::None, None),
     };
     let response = mcp_servers::create(
         State(state.clone()),
@@ -1157,7 +1185,7 @@ async fn create_mcp_server(
             credential: mcp_servers::ServerCredential {
                 auth,
                 secret_id: a.secret_id,
-                secret_version: None,
+                secret_version,
                 header: a.header,
                 template: a.template,
             },

@@ -602,7 +602,8 @@ pub fn hub_tools() -> Vec<ToolDef> {
         schemas(
             tool(
                 "update_environment",
-                "Rename an environment, change its description or mark it as production.",
+                "Rename an environment, change its description or mark it as production. Only a user unmarks one, in the \
+                 console.",
                 true,
             ),
             obj(

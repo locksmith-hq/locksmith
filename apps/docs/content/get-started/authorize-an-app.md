@@ -37,7 +37,8 @@ change it.
 | Audit log | Read recent activity | |
 
 An app never sees a secret's value, an agent's access key or an invite link. It also never gives, binds or connects a
-secret that is restricted or in a production environment: a user does that in the console.
+secret that is restricted or in a production environment, and it can mark an environment as production but never unmark
+it: a user does those in the console.
 
 Press **Authorize**. The app gets access until you remove it, for 60 days at most; after that it asks you again.
 

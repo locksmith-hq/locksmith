@@ -180,7 +180,8 @@ async fn start_with(admin: bool) -> Fixture {
     )
     .with_kms(Arc::new(FakeKms(AtomicU32::new(0))))
     .with_human_auth(HumanAuth::new(&cfg).unwrap())
-    .with_mcp(McpEndpoint::new(&cfg, RESOURCE).unwrap());
+    .with_mcp(McpEndpoint::new(&cfg, RESOURCE).unwrap())
+    .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()));
     if admin {
         let admin_cfg = IssuerAdminConfig {
             url: server.uri(),
@@ -1551,4 +1552,64 @@ async fn mcp_an_agent_is_set_up_without_its_key_and_never_with_a_production_secr
         n
     };
     assert_eq!(count, 0);
+}
+
+/// The app that may not touch a production secret may not take the production mark off first either.
+#[tokio::test]
+async fn mcp_an_app_never_unmarks_production() {
+    let (_f, mut alice, _bob, a, _b) = two_people().await;
+    let env = |extra: Value| {
+        let mut v = json!({"project_id": a.project, "environment_id": a.env});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+    // Not production yet: saying so changes nothing.
+    let (err, out) = alice
+        .call(
+            "update_environment",
+            env(json!({"name": "stage", "production": false})),
+        )
+        .await;
+    assert!(!err && out["production"] == false, "{out}");
+    let (err, out) = alice
+        .call("update_environment", env(json!({"production": true})))
+        .await;
+    assert!(!err && out["production"] == true, "{out}");
+    let (err, out) = alice
+        .call(
+            "update_environment",
+            env(json!({"name": "live", "production": false})),
+        )
+        .await;
+    assert!(err && out["error"]["status"] == 403, "{out}");
+    let (err, out) = alice
+        .call("update_environment", env(json!({"name": "live"})))
+        .await;
+    assert!(!err && out["production"] == true, "{out}");
+    let give = env(json!({"secret_id": a.secret, "agent_id": a.agent}));
+    let (err, out) = alice.call("create_grant", give).await;
+    assert!(err && out["error"]["status"] == 403, "{out}");
+}
+
+#[tokio::test]
+async fn mcp_a_server_connects_with_the_secrets_latest_version() {
+    let (f, mut alice, _bob, a, _b) = two_people().await;
+    let (err, out) = alice
+        .call(
+            "create_mcp_server",
+            json!({"slug": "tools", "name": "Tools", "url": "https://mcp.example.com/mcp",
+                   "project_id": a.project, "environment_id": a.env, "secret_id": a.secret}),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let mut c = f.pg.admin().await;
+    let version: i32 = query_scalar("SELECT secret_version FROM mcp_servers WHERE secret_id = $1")
+        .bind(a.secret)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(version, 2);
 }

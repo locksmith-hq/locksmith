@@ -1,14 +1,14 @@
 //! `smith whoami` and `smith logout`: the user sign-in (OS keystore, [`crate::user_login`]) and
 //! the agent sign-in (`agent.json`, `ls-connector`) of this machine.
 
+use crate::server_cmd::Api;
 use crate::user_login::{self, TokenSet};
 use crate::{Fail, util};
 use clap::Args;
 use ls_connector::State;
 use ls_core::ExitCode;
-use secrecy::ExposeSecret;
+use reqwest::Method;
 use serde_json::{Value, json};
-use std::io::Read;
 use std::time::Duration;
 
 #[derive(Args)]
@@ -76,25 +76,10 @@ pub fn logout(json: bool, a: &LogoutArgs) -> Result<ExitCode, Fail> {
 /// The user's email and id, from the server the sign-in is for (never another one).
 fn profile(t: &TokenSet) -> Option<Value> {
     let server = t.about.server.as_deref()?;
-    let resp = ls_http::blocking_builder()
+    Api::new(server, &t.access, Duration::from_secs(20))
         .ok()?
-        .timeout(Duration::from_secs(20))
-        .build()
-        .ok()?
-        .get(format!("{server}/v1/me"))
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", t.access.expose_secret()),
-        )
-        .send()
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let mut body = Vec::new();
-    // Bounded; a profile carries a small picture.
-    resp.take(4 << 20).read_to_end(&mut body).ok()?;
-    serde_json::from_slice(&body).ok()
+        .json(Method::GET, "/v1/me", "read your profile")
+        .ok()
 }
 
 /// Exit code 5 (not found) when no sign-in here works.
@@ -109,7 +94,7 @@ pub fn whoami(json: bool) -> Result<ExitCode, Fail> {
             let email = me.as_ref().and_then(|m| m["email"].as_str());
             let at = t.about.server.as_deref().unwrap_or(&t.about.issuer);
             lines.push(match email {
-                Some(e) => format!("user:  {e} at {at}"),
+                Some(e) => format!("user:  {} at {at}", util::plain(e)),
                 None => format!("user:  signed in at {at} (the server did not say as whom)"),
             });
             json!({ "server": t.about.server, "issuer": t.about.issuer, "email": email,

@@ -32,6 +32,13 @@ pub fn when(unix: i64) -> String {
     )
 }
 
+/// Text from a server, safe on a terminal: control characters could rewrite what is shown.
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
+
 /// Run a system tool. What it prints goes to stderr, so stdout holds only smith's own answer.
 pub fn sh(prog: &str, args: &[&str]) -> Result<(), Fail> {
     let ok = Command::new(prog)

@@ -27,12 +27,14 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use ls_core::ExitCode;
 use ls_redact::shapes::Redactor;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::Fail;
+use crate::server_cmd::Api;
+use reqwest::Method;
 
 /// What replaces a removed setting.
 pub const REMOVED: &str = "[REMOVED]";
@@ -345,68 +347,22 @@ pub fn fetch_server(
     org: Option<&str>,
     from: OffsetDateTime,
 ) -> Result<ServerPart, Fail> {
-    let client = ls_http::blocking_builder()
-        .map_err(|_| fail("could not set up a secure connection"))?
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|_| fail("could not set up a secure connection"))?;
-    let unreachable = || fail(format!("could not reach the Locksmith server at {server}"));
-    let auth = format!("Bearer {}", token.expose_secret());
-    let get = |path: &str, org: Option<&str>| {
-        let mut req = client
-            .get(format!("{server}{path}"))
-            .header(reqwest::header::AUTHORIZATION, &auth);
-        if let Some(o) = org {
-            req = req.header("x-locksmith-org", o);
-        }
-        req.send().map_err(|_| unreachable())
-    };
+    let mut api = Api::new(server, token, Duration::from_secs(120))?;
+    api.choose_workspace(org)?;
     let read = |resp: reqwest::blocking::Response| -> Result<Vec<u8>, Fail> {
         let mut body = Vec::new();
         resp.take(MAX_SERVER_BYTES)
             .read_to_end(&mut body)
-            .map_err(|_| unreachable())?;
+            .map_err(|_| api.unreachable())?;
         Ok(body)
     };
-    let org = match org {
-        Some(o) => o.to_owned(),
-        None => {
-            let resp = get("/v1/orgs", None)?;
-            if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-                return Err(fail(
-                    "the server did not accept your sign-in: run smith login --user again",
-                ));
-            }
-            if !resp.status().is_success() {
-                return Err(fail(format!(
-                    "the server answered {} to the list of workspaces",
-                    resp.status().as_u16()
-                )));
-            }
-            let v: Value = serde_json::from_slice(&read(resp)?).map_err(|_| unreachable())?;
-            let shared: Vec<&str> = v["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|o| o["id"].as_str())
-                .collect();
-            match shared.as_slice() {
-                [one] => (*one).to_owned(),
-                [] => return Err(fail("you are not in a workspace on that server")),
-                _ => {
-                    return Err(usage(
-                        "you are in more than one workspace on that server: name one with --org",
-                    ));
-                }
-            }
-        }
-    };
+    let get = |path: &str| api.send(Method::GET, path);
     let from_text = from.format(&Rfc3339).map_err(|_| fail("bad time range"))?;
     let path = format!(
         "/v1/admin/diagnostics/logs/export?format=ndjson&from={}",
         url::form_urlencoded::byte_serialize(from_text.as_bytes()).collect::<String>()
     );
-    let resp = get(&path, Some(&org))?;
+    let resp = get(&path)?;
     match resp.status().as_u16() {
         200 => {}
         401 => {
@@ -427,13 +383,13 @@ pub fn fetch_server(
         s => return Err(fail(format!("the server answered {s} to the log export"))),
     }
     let logs = String::from_utf8_lossy(&read(resp)?).into_owned();
-    let version = get("/v1/install/update", Some(&org))
+    let version = get("/v1/install/update")
         .ok()
         .filter(|r| r.status().is_success())
         .and_then(|r| read(r).ok())
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v["current"].as_str().map(str::to_owned));
-    let ready = get("/readyz", None).ok().map(|r| r.status().is_success());
+    let ready = get("/readyz").ok().map(|r| r.status().is_success());
     Ok(ServerPart {
         logs,
         version,

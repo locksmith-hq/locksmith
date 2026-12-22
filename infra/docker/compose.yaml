@@ -206,7 +206,7 @@ services:
   # http://localhost:3000 (this machine only). It is not built for production use; point the endpoint at your own
   # collector instead when you have one.
   lgtm:
-    image: grafana/otel-lgtm:0.41.1
+    image: grafana/otel-lgtm:0.44.0
     profiles: ["observability"]
     restart: unless-stopped
     ports: ["127.0.0.1:3000:3000"]

@@ -37,7 +37,8 @@ import {
   type PageProps,
 } from "../kit";
 import { agentNames, refName, send } from "../live";
-import { projects, viewer } from "../data";
+import { projects } from "../data";
+import { can } from "../permissions";
 import { useScope } from "../scope";
 import {
   DEFAULT_SPEC,
@@ -106,7 +107,7 @@ const rotationsWith = (n: number | null | undefined): [number, string][] =>
 /** What a workspace that never changed its KMS defaults has (the API's own defaults). */
 const FALLBACK_DEFAULTS: KmsDefaults = { rotation_days: 90, deletion_days: 30 };
 /** Only workspace owners and admins change the KMS defaults. */
-const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
+const workspaceAdmin = () => can("workspace.settings");
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const keyHref = (id: string) => `#/app/keys/keys/${encodeURIComponent(id)}`;
 const clientHref = (n: string) => `#/app/keys/clients/${encodeURIComponent(n)}`;

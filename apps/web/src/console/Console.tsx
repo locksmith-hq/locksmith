@@ -110,6 +110,7 @@ import {
   write,
 } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
+import { can, type PermissionKey } from "./permissions";
 import { paid, type AccessPick } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
@@ -731,7 +732,10 @@ function Workspace({ at, limit, current }: { at: number; limit: number | null; c
 
 interface Acl {
   viewer: (typeof seed.members)[number];
+  /** An owner or admin, by their built-in role: only for what follows the role itself. Else ask `can`. */
   isAdmin: boolean;
+  /** Whether the viewer (or the member the sample previews) holds a workspace permission. */
+  can: (permission: PermissionKey) => boolean;
   pm: typeof seed.projectMembers;
   setPm: React.Dispatch<React.SetStateAction<typeof seed.projectMembers>>;
   roleIn: (projectId: string) => seed.ProjectRole | undefined;
@@ -849,13 +853,16 @@ export function Console() {
   const viewer = seed.members[viewerAt]!;
   const isAdmin = viewer.role === "Owner" || viewer.role === "Admin";
   const [onbHeight, setOnbHeight] = useState(0);
+  const allowed = (p: PermissionKey) => can(p, viewer);
+  const everyProject = allowed("projects.all");
   const acl: Acl = {
     viewer,
     isAdmin,
+    can: allowed,
     pm,
     setPm,
     preview,
-    roleIn: (pid) => (isAdmin ? "Admin" : pm[pid]?.[viewer.email]),
+    roleIn: (pid) => (everyProject ? "Admin" : pm[pid]?.[viewer.email]),
   };
   // A project the viewer cannot open is treated exactly like one that does not exist.
   const proj = page === "secrets" ? seed.projects.find((p) => p.id === route[1] && acl.roleIn(p.id)) : undefined;
@@ -874,7 +881,7 @@ export function Console() {
   // not to a product, so the scope sits in the header and every product reads it. Secret Management carries it in
   // the address; elsewhere it is remembered per workspace. Someone in exactly one project is simply in it.
   const visible = seed.projects.filter((p) => acl.roleIn(p.id));
-  const only = visible.length === 1 && !isAdmin ? visible[0]!.id : null;
+  const only = visible.length === 1 && !everyProject ? visible[0]!.id : null;
   const scopeKey = `locksmith.console.scope.${ws.name}`;
   const [saved, setSaved] = useState(() => {
     try {
@@ -953,9 +960,9 @@ export function Console() {
     // The all-projects pages (Secrets, Overview, Activity, Secret sharing) show their own menu whatever the scope.
     project: scope === "all" || lobby ? undefined : scope,
     projectAdmin: scope !== "all" && acl.roleIn(scope) === "Admin",
-    isAdmin,
+    can: acl.can,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
-    billing: !selfHosted() || !!paid.billing,
+    billing: isAdmin && (!selfHosted() || !!paid.billing),
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
   });
@@ -1322,20 +1329,20 @@ export function Console() {
               <nav className="crumbbar" aria-label="Breadcrumb">
                 {/* Workspace / project: the project scope comes first, then the product. */}
                 {/* The project switcher only on pages a project scopes: Administration is about the whole workspace (UX review L1). */}
-                {(isAdmin || visible.length > 0) && !workspaceWide && (
+                {(everyProject || visible.length > 0) && !workspaceWide && (
                   <ScopeSwitch
                     // The all-projects pages are about every project, whatever project was picked last.
                     shown={lobby && !only ? "all" : scope}
                     projects={visible}
                     all={!only}
-                    canCreate={isAdmin}
+                    canCreate={everyProject}
                   />
                 )}
                 {here && "sections" in here.page && (
                   <>
                     {here.product && (
                       <>
-                        {(isAdmin || visible.length > 0) && !workspaceWide && <i aria-hidden="true">/</i>}
+                        {(everyProject || visible.length > 0) && !workspaceWide && <i aria-hidden="true">/</i>}
                         <span>{here.product.name}</span>
                       </>
                     )}
@@ -1403,7 +1410,7 @@ export function Console() {
                     Stop preview
                   </Button>
                 )}
-                {paused && !otherStop && isAdmin && (
+                {paused && !otherStop && acl.can("holds.manage") && (
                   <Button type="button" onClick={resume}>
                     <Icon name="unlock" />
                     Resume agents
@@ -1433,7 +1440,7 @@ export function Console() {
                 {/* Why changes are stopped, when a hold stops them (a quarantine, a quota, an admin). */}
                 <HoldNotice holds={holds} />
                 {/* A self-hosted install's owners and admins: a newer release is out. */}
-                <UpdateNotice isAdmin={isAdmin} />
+                <UpdateNotice asked={acl.can("workspace.settings")} />
                 {/* A page with tabs: its title, then the tabs, then the open tab's own header and data (UnderTabs). */}
                 {here && tabs.length > 0 && !detail && (
                   <>
@@ -1500,7 +1507,7 @@ export function Console() {
                       ) : tab === "grants" ? (
                         <Grants key={route[2] ?? ""} db={db} />
                       ) : tab === "settings" ? (
-                        <GatewaySettings db={db} owner={viewer.role === "Owner"} admin={isAdmin} />
+                        <GatewaySettings db={db} owner={acl.can("policies.manage")} admin={acl.can("agents.manage")} />
                       ) : (
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
@@ -1551,8 +1558,9 @@ export function Console() {
                         tab={here?.page.id === "settings" ? here.section.id : "general"}
                         ws={ws}
                         say={say}
-                        canManage={isAdmin}
-                        canLoosen={viewer.role === "Owner"}
+                        canManage={acl.can("sign_in.rules")}
+                        canLoosen={acl.can("sign_in.loosen")}
+                        canHold={acl.can("holds.manage")}
                         holds={holds}
                         setHolds={changeHolds}
                         focus={settingsFocus}
@@ -1565,7 +1573,7 @@ export function Console() {
                         <Integrations say={say} />
                       )
                     ) : page === "sharing" ? (
-                      <Sharing secrets={db.secrets.filter((s) => acl.isAdmin || acl.roleIn(s.project) === "Admin")} />
+                      <Sharing secrets={db.secrets.filter((s) => acl.roleIn(s.project) === "Admin")} />
                     ) : page === "sm" && route[1] === "activity" ? (
                       <section>
                         <Head title="Activity" />
@@ -1573,9 +1581,9 @@ export function Console() {
                       </section>
                     ) : page === "sm" ? (
                       <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
-                    ) : page === "activity" && isAdmin ? (
+                    ) : page === "activity" && acl.can("audit.view") ? (
                       <WorkspaceActivity />
-                    ) : page === "diagnostics" && isAdmin && selfHosted() ? (
+                    ) : page === "diagnostics" && acl.can("diagnostics.export") && selfHosted() ? (
                       <Diagnostics say={say} />
                     ) : page === "members" && route[1] === "user" ? (
                       <UserPage
@@ -1584,7 +1592,7 @@ export function Console() {
                         pm={acl.pm}
                         agents={db.agents}
                         sessions={db.sessions}
-                        canManage={isAdmin}
+                        canManage={acl.can("sign_in.recover")}
                         viewerEmail={viewer.email}
                       />
                     ) : page === "members" && route[1] === "groups" && route[2] ? (
@@ -2017,14 +2025,22 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
           .filter((p) => acl.pm[p.id]?.[u.email])
           .map((p) => p.id)
           .join(", ") || "None yet";
-  // What the viewer may do here, as the API enforces it: owners and admins invite and manage users, only an owner
-  // makes or manages another owner, and nobody changes their own role from this table.
-  const manager = acl.isAdmin;
-  const owner = acl.viewer.role === "Owner";
-  const grantable = roles.filter((r) => owner || r.name !== "Owner");
-  const mayManage = (u: (typeof users)[number]) => manager && u.i !== 0 && (owner || u.role !== "Owner");
+  // What the viewer may do here, as the API enforces it: only an owner makes or manages another owner, a member with a
+  // role of their own acts only on members, and nobody changes their own role from this table.
+  const owner = acl.can("owners.manage");
+  const grantsRoles = acl.can("members.roles");
+  const grantable = roles.filter((r) => (r.name === "Owner" ? owner : r.name === "Member" || grantsRoles));
+  const within = (u: (typeof users)[number]) =>
+    u.i !== 0 && (owner || (acl.isAdmin ? u.role !== "Owner" : u.role === "Member"));
+  const may = (u: (typeof users)[number]) => ({
+    role: grantsRoles && within(u),
+    block: !u.invited && acl.can("agents.stop") && within(u),
+    // An invite that gives more than the member role was made with more than inviting takes.
+    invite: !!u.invited && acl.can("members.invite") && within(u) && (grantsRoles || !u.groups?.length),
+    remove: !u.invited && acl.can("members.remove") && within(u),
+  });
   const joined = users.length; // users and open invites, as the list shows them
-  const givesAccess = !noGroups && (!seed.live.on || !!paid.inviteGroups);
+  const givesAccess = !noGroups && grantsRoles && (!seed.live.on || !!paid.inviteGroups);
   const [inviteGroups, setInviteGroups] = useState<{ id: string; name: string }[]>([]);
   const openInvite = () => {
     setLink(null);
@@ -2077,7 +2093,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
   return (
     <section>
       <Head title="User Management">
-        {at === "users" && manager && (
+        {at === "users" && acl.can("members.invite") && (
           <Button
             type="button"
             onClick={openInvite}
@@ -2218,7 +2234,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                     </TableCell>
                     <TableCell>
                       {/* No endpoint changes a pending invite's role: connected, it is shown, not offered. */}
-                      {!mayManage(u) || (u.invited && isLive()) ? (
+                      {!may(u).role || (u.invited && isLive()) ? (
                         u.role
                       ) : (
                         <Dropdown
@@ -2275,9 +2291,10 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                       )}
                     </TableCell>
                     <TableCell className="num nowrap">
-                      {mayManage(u) && (
+                      {Object.values(may(u)).some(Boolean) && (
                         <MemberActions
                           u={u}
+                          may={may(u)}
                           preview={
                             u.i > 0
                               ? () => {
@@ -2397,6 +2414,7 @@ function ProjectMembers({ acl, id }: { acl: Acl; id: string }) {
  */
 function MemberActions({
   u,
+  may,
   preview,
   onBlock,
   onUnblock,
@@ -2404,6 +2422,8 @@ function MemberActions({
   onRemove,
 }: {
   u: seed.Member;
+  /** What the viewer may do to this user or invite. */
+  may: { block: boolean; invite: boolean; remove: boolean };
   preview?: () => void;
   onBlock: (d: BlockEnd) => void;
   onUnblock: () => void;
@@ -2421,7 +2441,7 @@ function MemberActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
           {preview && <DropdownMenuItem onSelect={preview}>Preview as {u.name.split(" ")[0]}</DropdownMenuItem>}
-          {!u.invited &&
+          {may.block &&
             (u.agentsBlock ? (
               <DropdownMenuItem onSelect={onUnblock}>Unblock agents</DropdownMenuItem>
             ) : (
@@ -2430,11 +2450,15 @@ function MemberActions({
                 <DropdownMenuSubContent className="min-w-56">{block.items}</DropdownMenuSubContent>
               </DropdownMenuSub>
             ))}
-          {onNewLink && <DropdownMenuItem onSelect={onNewLink}>New invite link</DropdownMenuItem>}
-          {(preview || !u.invited || onNewLink) && <DropdownMenuSeparator />}
-          <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
-            {u.invited ? "Cancel invite" : "Remove from workspace"}
-          </DropdownMenuItem>
+          {may.invite && onNewLink && <DropdownMenuItem onSelect={onNewLink}>New invite link</DropdownMenuItem>}
+          {(may.invite || may.remove) && (
+            <>
+              {(preview || may.block || onNewLink) && <DropdownMenuSeparator />}
+              <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+                {u.invited ? "Cancel invite" : "Remove from workspace"}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {block.dialogs}
@@ -2637,7 +2661,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
   const [q, setQ] = useState("");
   const [sharing, setSharing] = useState<Secret | null>(null);
   // Sharing a saved secret is for those who manage its project (owners, admins, the project's admins).
-  const canShare = (s: Secret) => acl.isAdmin || acl.roleIn(s.project) === "Admin";
+  const canShare = (s: Secret) => acl.roleIn(s.project) === "Admin";
   const mine = seed.projects.filter((p) => acl.roleIn(p.id));
   const rows = db.secrets.filter(
     (s) =>
@@ -3271,14 +3295,14 @@ function Projects({
   const projectsFull = projectCap !== null && seed.projects.length >= projectCap;
   const [naming, setNaming] = useState(false);
   useEffect(() => {
-    if (startNaming && acl.isAdmin && !projectsFull) setNaming(true);
+    if (startNaming && acl.can("projects.all") && !projectsFull) setNaming(true);
   }, [startNaming]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section>
       <Head title={all ? "Projects" : "Secret Management"}>
         {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
-        {all && acl.isAdmin && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
-        {acl.isAdmin && (
+        {all && acl.can("projects.all") && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
+        {acl.can("projects.all") && (
           <Button
             type="button"
             onClick={() => setNaming(true)}
@@ -3291,7 +3315,7 @@ function Projects({
         )}
       </Head>
       <NewProjectDialog open={naming} onOpenChange={setNaming} />
-      {projectsFull && acl.isAdmin && (
+      {projectsFull && acl.can("projects.all") && (
         <Alert>
           <AlertDescription>
             This workspace has {seed.projects.length} of the {projectCap} projects in the {plan} plan.
@@ -3309,7 +3333,7 @@ function Projects({
         </Alert>
       )}
       {mine.length === 0 &&
-        (acl.isAdmin ? (
+        (acl.can("projects.all") ? (
           <EmptyState
             title="No projects yet"
             action={
@@ -3459,7 +3483,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   const patch = (sid: string, f: (s: Secret) => Secret) =>
     db.setSecrets((ss) => ss.map((s) => (s.id === sid ? f(s) : s)));
   // Restricting a secret (PK-3) is for those who manage the project; the API refuses anyone else and says why.
-  const canRestrict = acl.isAdmin || role === "Admin";
+  const canRestrict = role === "Admin";
   const restrict = (s: Secret) =>
     write(
       (r) => r.restrict(s.id, s.project, s.env, !s.restricted),

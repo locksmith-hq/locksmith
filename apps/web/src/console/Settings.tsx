@@ -83,6 +83,7 @@ export function Settings({
   say,
   canManage = true,
   canLoosen = true,
+  canHold = canManage,
   holds = [],
   setHolds = () => {},
   focus,
@@ -92,9 +93,12 @@ export function Settings({
   tab?: string;
   ws: seed.Workspace;
   say: (note: string) => void;
+  /** Whether the viewer changes how users sign in. */
   canManage?: boolean;
   /** Owners only: turning the code off or letting a sign-in method back in (admins only tighten the rules). */
   canLoosen?: boolean;
+  /** Whether the viewer places and lifts holds. */
+  canHold?: boolean;
   /** The workspace's live holds, and how the console learns a change to them (the agents pill reads them too). */
   holds?: WorkspaceHold[];
   setHolds?: (items: WorkspaceHold[]) => void;
@@ -380,7 +384,7 @@ export function Settings({
       {tab === "holds" && (
         <>
           <Head title="Holds" />
-          <HoldsCard holds={holds} setHolds={setHolds} canManage={canManage} say={say} />
+          <HoldsCard holds={holds} setHolds={setHolds} canManage={canHold} say={say} />
         </>
       )}
 

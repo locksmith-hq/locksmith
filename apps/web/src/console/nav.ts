@@ -1,5 +1,6 @@
 // The console's navigation (change u1-console-navigation): products and their pages in one sidebar, a page's
 // sections as tabs. Pure, so nav.test.ts checks the mapping; the shell in Console.tsx only draws it.
+import type { PermissionKey } from "./permissions";
 import type { IconName } from "./kit";
 import { decodePart, part } from "./page-key";
 
@@ -43,8 +44,12 @@ export interface NavInput {
   /** The project in scope, or undefined for all projects. */
   project?: string;
   projectAdmin: boolean;
-  isAdmin: boolean;
-  /** Whether Administration has a Plan and billing page (not on a self-hosted install, which has no bill). */
+  /** Whether the viewer holds a workspace permission (permissions.ts): each page shows for whoever can use it. */
+  can: (permission: PermissionKey) => boolean;
+  /**
+   * Whether Administration has a Plan and billing page: for owners and admins, and not on a self-hosted install, which
+   * has no bill.
+   */
   billing?: boolean;
   /** A self-hosted install: its billing page is the licence page, so it is called Licence. */
   selfHosted?: boolean;
@@ -53,11 +58,11 @@ export interface NavInput {
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
-const SETTINGS_TABS: [id: string, label: string][] = [
-  ["general", "General"],
-  ["sign-in", "Authentication"],
-  ["github-app", "GitHub App"],
-  ["holds", "Holds"],
+const SETTINGS_TABS: [id: string, label: string, needs: PermissionKey][] = [
+  ["general", "General", "workspace.settings"],
+  ["sign-in", "Authentication", "sign_in.rules"],
+  ["github-app", "GitHub App", "github_app.manage"],
+  ["holds", "Holds", "holds.manage"],
 ];
 
 /**
@@ -119,7 +124,7 @@ export function navModel({
   products,
   project,
   projectAdmin,
-  isAdmin,
+  can,
   selfHosted = false,
   billing = true,
   mcpRequests = false,
@@ -131,7 +136,7 @@ export function navModel({
             "access",
             spaces,
             (t) => `#/access/${t}`,
-            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || isAdmin),
+            (t) => (t !== "mcp-requests" || mcpRequests) && (t !== "mcp-access" || can("agents.view")),
           )
         : p.id === "secrets"
           ? project
@@ -161,28 +166,20 @@ export function navModel({
     icon,
     sections: [{ id, label, href: `#/${id}` }],
   });
+  // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
+  const settings = SETTINGS_TABS.filter(([id, , needs]) => can(needs) && (selfHosted || id !== "github-app")).map(
+    ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
+  );
   const wsPages = [
     ws("mcp", "Connect AI tools", "s_terminal"),
-    ...(isAdmin
-      ? [
-          ws("members", "User Management", "sessions"),
-          ws("environments", "Environments", "s_layers"),
-          ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
-          ws("activity", "Activity", "doc"),
-          // The server's own logs: only a self-hosted install serves them (one process, one workspace).
-          ...(selfHosted ? [ws("diagnostics", "Diagnostics", "monitor")] : []),
-          {
-            id: "settings",
-            label: "Settings",
-            icon: "s_window" as IconName,
-            // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
-            sections: SETTINGS_TABS.filter(([id]) => selfHosted || id !== "github-app").map(([id, label]) => ({
-              id,
-              label,
-              href: id === "general" ? "#/settings" : `#/settings/${id}`,
-            })),
-          },
-        ]
+    ...(can("members.view") ? [ws("members", "User Management", "sessions")] : []),
+    ...(can("workspace.settings") ? [ws("environments", "Environments", "s_layers")] : []),
+    ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
+    ...(can("audit.view") ? [ws("activity", "Activity", "doc")] : []),
+    // The server's own logs: only a self-hosted install serves them (one process, one workspace).
+    ...(selfHosted && can("diagnostics.export") ? [ws("diagnostics", "Diagnostics", "monitor")] : []),
+    ...(settings.length
+      ? [{ id: "settings", label: "Settings", icon: "s_window" as IconName, sections: settings }]
       : []),
   ];
   return {
@@ -190,7 +187,9 @@ export function navModel({
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
       { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
       // Workspace admins' list of projects, in the main menu (its address is unchanged).
-      ...(isAdmin ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }] : []),
+      ...(can("projects.all")
+        ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }]
+        : []),
       // Connections every product uses, so not under Administration (its address is unchanged).
       { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
     ],

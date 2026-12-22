@@ -13,7 +13,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 import { ShareConnection } from "../ShareConnection";
-import { projects, viewer } from "../data";
+import { projects } from "../data";
+import { can } from "../permissions";
 import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
 import { SyncModal } from "./syncs";
@@ -68,7 +69,7 @@ const withNames = (c: Connection, listedIn: string): Row => ({
 });
 
 /** A workspace owner or admin: connects every project at once, and opens or closes a connection to all of them. */
-const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
+const workspaceAdmin = () => can("connections.manage");
 
 /** The settings of a connection that are addresses (a self-managed instance), shown under its name. */
 const urls = (c: Connection) => Object.values(c.config).filter((v) => /^https?:\/\//.test(v));

@@ -47,10 +47,10 @@ function readDismissed(): string | null {
  * releases once a day (it can be turned off with LOCKSMITH_UPDATE_CHECK=0); the console only asks the server. Dismissed,
  * it stays hidden until the next release.
  */
-export function UpdateNotice({ isAdmin }: { isAdmin: boolean }) {
+export function UpdateNotice({ asked }: { asked: boolean }) {
   const [update, setUpdate] = useState<InstallUpdate | null>(null);
   const [dismissed, setDismissed] = useState(readDismissed);
-  const asks = isAdmin && selfHosted();
+  const asks = asked && selfHosted();
 
   useEffect(() => {
     if (!asks) return;

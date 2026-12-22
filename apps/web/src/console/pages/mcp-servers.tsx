@@ -67,6 +67,7 @@ import {
 import { paid } from "../paid";
 import { GateBadge, Locked, useLocked } from "../plans";
 import { sessions, viewer } from "../data";
+import { can } from "../permissions";
 import { useBindings } from "./bindings-data";
 import { useSecrets, type Secret } from "./gateway-data";
 import {
@@ -418,8 +419,10 @@ export function call<T>(f: (r: Api) => Promise<T>): Promise<T> {
 // ---------------------------------------------------------------------------------------------------------------
 // Who the viewer is, and names for the ids the API answers with.
 
-/** Owners and admins change servers and tools; anyone may add the narrower rules the API lets them. */
-export const viewerIsAdmin = () => viewer()?.role === "Owner" || viewer()?.role === "Admin";
+/** Adds, repoints and removes servers. */
+const managesServers = () => can("mcp.servers");
+/** Sets every server's rules and defaults, and reviews its tools; anyone may add the narrower rules the API lets them. */
+const setsRules = () => can("mcp.rules");
 
 const subjectApiKind = (k: SubjectKind) =>
   k === "user" ? "member" : k === "agent" ? "agent" : k === "group" ? "group" : "project";
@@ -915,7 +918,7 @@ function ConnectModal({
 // The list
 
 function ServerList({ say }: { say: (note: string) => void }) {
-  const admin = viewerIsAdmin();
+  const admin = managesServers();
   const [catalog, setCatalog] = useState<McpCatalogEntry[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
   const [toolCount, setToolCount] = useState<Record<string, number>>({});
@@ -1112,7 +1115,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
                     <Switch
                       label={`${s.display_name} on`}
                       checked={s.enabled}
-                      disabled={!admin}
+                      disabled={!setsRules()}
                       onChange={(on) => void toggle(s, on)}
                     />
                   </TableCell>
@@ -1161,7 +1164,7 @@ function ToolsTab({
   setTools: (f: (t: McpServerTool[]) => McpServerTool[]) => void;
   say: (note: string) => void;
 }) {
-  const admin = viewerIsAdmin();
+  const admin = setsRules();
   const notices = toolNotices(tools, admin);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
@@ -1345,7 +1348,7 @@ function RuleModal({
   onDone: (r: McpRule) => void;
   onClose: () => void;
 }) {
-  const admin = viewerIsAdmin();
+  const admin = setsRules();
   const groupsLocked = useLocked("groups");
   const [f, setF] = useState<RuleForm>(() => ({ ...blankRule(), ...(admin ? {} : { effect: "deny" as Effect }) }));
   const [tried, setTried] = useState(false);
@@ -1882,7 +1885,7 @@ function RulesTab({
   setRules: (f: (r: McpRule[]) => McpRule[]) => void;
   say: (note: string) => void;
 }) {
-  const admin = viewerIsAdmin();
+  const admin = setsRules();
   const [adding, setAdding] = useState(false);
   const [editingDefaults, setEditingDefaults] = useState(false);
   const [removing, setRemoving] = useState<McpRule | null>(null);
@@ -2376,7 +2379,7 @@ function SettingsTab({
 }
 
 function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string) => void }) {
-  const admin = viewerIsAdmin();
+  const admin = managesServers();
   const [server, setServer] = useState<McpServer | null>(null);
   const [tools, setTools] = useState<McpServerTool[]>([]);
   const [rules, setRules] = useState<McpRule[]>([]);
@@ -2429,7 +2432,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={28} />}
       >
         <StatusPill server={server} />
-        {admin && (
+        {setsRules() && (
           <Button type="button" variant="outline" size="sm" disabled={checking} onClick={checkNow}>
             {checking && <Spinner />}
             {checking ? "Checking…" : "Check now"}

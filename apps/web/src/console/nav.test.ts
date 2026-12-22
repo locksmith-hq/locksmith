@@ -7,9 +7,11 @@ const input = (over: Partial<NavInput> = {}): NavInput => ({
   products: products.map((p) => ({ ...p, planned: !p.href })),
   project: "acme-api",
   projectAdmin: true,
-  isAdmin: true,
+  can: () => true,
   ...over,
 });
+/** A member with no role of their own: no workspace permission, and no bill to see. */
+const member: Partial<NavInput> = { can: () => false, billing: false };
 const at = (hash: string, over?: Partial<NavInput>) => current(navModel(input(over)), hash.split("/").filter(Boolean));
 const where = (hash: string, over?: Partial<NavInput>) => {
   const h = at(hash, over);
@@ -92,7 +94,7 @@ test("planned products: one page per section, under their own list", () => {
 });
 
 test("Administration: admin pages only for admins", () => {
-  const labels = (isAdmin: boolean) => navModel(input({ isAdmin })).workspace.pages.map((p) => p.label);
+  const labels = (admin: boolean) => navModel(input(admin ? {} : member)).workspace.pages.map((p) => p.label);
   expect(labels(false)).toEqual(["Connect AI tools"]);
   expect(labels(true)).toEqual([
     "Connect AI tools",
@@ -103,13 +105,13 @@ test("Administration: admin pages only for admins", () => {
     "Settings",
   ]);
   // Plan and billing shows a payment card.
-  expect(navModel(input({ isAdmin: true })).workspace.pages.find((p) => p.id === "billing")?.icon).toBe("card");
+  expect(navModel(input()).workspace.pages.find((p) => p.id === "billing")?.icon).toBe("card");
   // A self-hosted install's billing page is its licence (UX review M2).
-  expect(navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages.map((p) => p.label)).toContain("Licence");
+  expect(navModel(input({ selfHosted: true })).workspace.pages.map((p) => p.label)).toContain("Licence");
   // The server's logs are a self-hosted install's own, for its owners and admins: one page, no tabs.
-  const selfHostedPages = navModel(input({ isAdmin: true, selfHosted: true })).workspace.pages;
+  const selfHostedPages = navModel(input({ selfHosted: true })).workspace.pages;
   expect(selfHostedPages.find((p) => p.id === "diagnostics")?.sections.map((s) => s.href)).toEqual(["#/diagnostics"]);
-  expect(navModel(input({ isAdmin: false, selfHosted: true })).workspace.pages.map((p) => p.id)).not.toContain(
+  expect(navModel(input({ ...member, selfHosted: true })).workspace.pages.map((p) => p.id)).not.toContain(
     "diagnostics",
   );
   expect(where("members/user/bob%40example.com")).toEqual(["Administration", "User Management", "User Management"]);
@@ -193,7 +195,6 @@ test("Smith MCP has a Requests tab only in a build with the requests inbox", () 
 });
 
 test("the access map across every server is for owners and admins; everyone has My access and Tool calls", () => {
-  const member = { isAdmin: false };
   expect(tabs("access", "Smith MCP", member)).toEqual([
     "#/access/mcp-servers",
     "#/access/mcp-mine",
@@ -240,7 +241,7 @@ test("Administration > Settings: one tab each for General, Authentication (with 
 test("Projects and Integrations are their own sidebar items under Notifications, at the same address", () => {
   const n = navModel(input());
   expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "projects", "integrations"]);
-  expect(navModel(input({ isAdmin: false })).top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  expect(navModel(input(member)).top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
   expect(n.workspace.pages.some((p) => p.id === "projects")).toBe(false);
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
@@ -321,4 +322,18 @@ test("old addresses of settings that moved open the page they act on, with their
   expect(movedSetting(["settings", "sign-in"])).toBeUndefined();
   expect(movedSetting(["settings"])).toBeUndefined();
   expect(movedSetting(["activity"])).toBeUndefined();
+});
+
+test("a member with a role of their own sees the pages their permissions open, and no more", () => {
+  const pages = (...held: string[]) =>
+    navModel(input({ ...member, selfHosted: true, can: (p) => held.includes(p) })).workspace.pages;
+  const ids = (...held: string[]) => pages(...held).map((p) => p.id);
+  expect(ids()).toEqual(["mcp"]);
+  expect(ids("audit.view")).toEqual(["mcp", "activity"]);
+  expect(ids("members.view")).toEqual(["mcp", "members"]);
+  expect(ids("diagnostics.export")).toEqual(["mcp", "diagnostics"]);
+  // Settings holds only the tabs they can use, and opens on the first of them.
+  const settings = pages("sign_in.rules", "holds.manage").find((p) => p.id === "settings");
+  expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in", "#/settings/holds"]);
+  expect(navModel(input({ ...member, can: (p) => p === "projects.all" })).top.map((t) => t.id)).toContain("projects");
 });

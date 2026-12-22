@@ -20,7 +20,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { pollingAllowed, projectIdOf, projectNameOf, send } from "../live";
-import { viewer } from "../data";
+import { can } from "../permissions";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
@@ -87,7 +87,7 @@ const pointsSomewhere = (c: Pick<Connection, "config">) => Object.values(c.confi
  * Whether the viewer is a workspace owner or admin (the first member is the viewer). Only their save lets a
  * connection's syncs reach this install's internal hosts; another manager's save would take that away.
  */
-const workspaceAdmin = () => ["Owner", "Admin"].includes(viewer()?.role ?? "");
+const workspaceAdmin = () => can("connections.manage");
 
 const errorText = (code: string | null | undefined) => (code ? (ERRORS[code] ?? `It failed (${code}).`) : "");
 

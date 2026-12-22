@@ -12,7 +12,8 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { NotificationChannels, NotificationRule, NotifyKind } from "@locksmith/control-plane-client";
-import { live, viewer } from "../data";
+import { live } from "../data";
+import { can } from "../permissions";
 import { remote, write } from "../live";
 import {
   Crumbs,
@@ -62,8 +63,8 @@ const TABS: [string, string][] = [
   ["rules", "Rules"],
 ];
 
-/** Channels and rules are set by owners and admins; a member's notification center is the inbox alone. */
-const sets = () => !live.on || viewer()?.role === "Owner" || viewer()?.role === "Admin";
+/** Channels and rules are for whoever manages notifications; a member's notification center is the inbox alone. */
+const sets = () => !live.on || can("notifications.manage");
 const tabsFor = () => (sets() ? TABS : TABS.filter(([k]) => k === ""));
 
 const FALLBACK: NoticeMeta = {

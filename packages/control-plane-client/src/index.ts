@@ -178,6 +178,8 @@ export type NewKmsGrant = components["schemas"]["NewKmsGrant"];
 export type KmsGrantUpdate = components["schemas"]["KmsGrantUpdate"];
 /** The bound workspace's plan, its paid features, its limits (null is unlimited) and what it uses (T12). */
 export type Entitlements = Json<paths["/v1/entitlements"]["get"]["responses"][200]>;
+/** The caller's built-in role in the bound workspace, and the permissions they hold there by key. */
+export type MyPermissions = Json<paths["/v1/orgs/current/permissions"]["get"]["responses"][200]>;
 /** Release toggles, evaluated, by key. A `null` result means "use the default written in the code". */
 export type Flags = Json<paths["/v1/flags"]["get"]["responses"][200]>;
 export type DefaultEnvironment = Json<
@@ -479,6 +481,8 @@ export interface Client {
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
   /** The caller's own project roles: one role on every project, and roles on single projects. */
   projectRoles(): Promise<ProjectRoles>;
+  /** What the caller may do in the bound workspace: their role, and each permission they hold. */
+  myPermissions(): Promise<MyPermissions>;
   /** What the bound workspace's plan allows. Never gates reading or writing a secret. */
   entitlements(): Promise<Entitlements>;
   /** Release toggles. Empty on a build with no flag store: every flag uses its code default. */
@@ -1045,6 +1049,7 @@ export function createClient(
         }),
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
+    myPermissions: () => run(c.GET("/v1/orgs/current/permissions")),
     entitlements: () => run(c.GET("/v1/entitlements")),
     flags: () => run(c.GET("/v1/flags")),
     listDefaultEnvironments: async () => (await run(c.GET("/v1/orgs/current/default-environments"))).items,

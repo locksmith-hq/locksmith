@@ -20,7 +20,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
@@ -781,7 +781,7 @@ function ConnectModal({
     );
   };
   return (
-    <Modal wide onClose={onClose} label={title} unsaved={f !== start}>
+    <Modal wide onClose={onClose} label={title} unsaved={JSON.stringify(f) !== JSON.stringify(start)}>
       <form className="contents" onSubmit={submit} aria-label={title} noValidate>
         <ModalHeader>
           <ModalTitle className="flex items-center gap-2">
@@ -903,9 +903,11 @@ function ConnectModal({
               <AlertDescription>{sentence(failed)}</AlertDescription>
             </Alert>
           )}
-          <Button variant="outline" type="button" onClick={onClose}>
-            Cancel
-          </Button>
+          <ModalClose asChild>
+            <Button variant="outline" type="button">
+              Cancel
+            </Button>
+          </ModalClose>
           <Button type="submit" disabled={busy}>
             {busy ? <Spinner /> : null}
             {busy ? "Checking…" : entry ? "Connect" : "Add server"}

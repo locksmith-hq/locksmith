@@ -7,6 +7,8 @@ import { cn } from "cn";
 import { useState, type ReactNode } from "react";
 
 export {
+  /** Wraps a Cancel button (`asChild`): it closes like Escape does, so an `unsaved` modal asks first. */
+  DialogClose as ModalClose,
   DialogDescription as ModalDescription,
   DialogFooter as ModalFooter,
   DialogHeader as ModalHeader,
@@ -33,7 +35,7 @@ export function Modal({
    * an access key, so a stray click cannot lose it.
    */
   locked?: boolean;
-  /** Something was filled in: Escape, the close button and a click outside ask before it is thrown away. */
+  /** Something was filled in: Escape, the close button, `ModalClose` and a click outside ask before it is thrown away. */
   unsaved?: boolean;
   className?: string;
   children: ReactNode;

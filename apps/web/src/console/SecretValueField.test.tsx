@@ -47,3 +47,12 @@ test("it is masked until its lock is opened, and kept out of Session Replay", ()
   fireEvent.click(lock);
   expect(lock.getAttribute("aria-pressed")).toBe("true");
 });
+
+test("a browser that cannot draw dots draws nothing until the lock is opened", () => {
+  render(<SecretValueField />);
+  const field = screen.getByLabelText("Value");
+  // jsdom has no `CSS.supports`, as a browser without `-webkit-text-security`.
+  expect(field.style.color).toBe("transparent");
+  fireEvent.click(screen.getByRole("button", { name: "Show value" }));
+  expect(field.style.color).toBe("");
+});

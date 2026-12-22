@@ -25,6 +25,13 @@ export function takeSecretValue(form: HTMLFormElement): string {
   return value;
 }
 
+/** Dots over each character, as a password input shows. A browser without the property draws nothing at all instead. */
+function masked(): React.CSSProperties {
+  return typeof CSS !== "undefined" && CSS.supports?.("-webkit-text-security", "disc")
+    ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+    : { color: "transparent", caretColor: "var(--foreground)" };
+}
+
 /** What to say about the value before it is saved, without showing any of it. */
 function noteOf(value: string): { short: boolean; lines: number } {
   const v = secretValue(value);
@@ -89,7 +96,7 @@ export function SecretValueField({
           aria-describedby={`${id}-note`}
           className="max-h-48 min-h-9 overflow-auto font-mono text-(length:--font-size-sm) break-all"
           // As tall as its lines, and masked like a password input, which cannot hold more than one.
-          style={{ height: "auto", ...(shown ? {} : { WebkitTextSecurity: "disc" }) } as React.CSSProperties}
+          style={{ height: "auto", ...(shown ? {} : masked()) }}
           onChange={onEdit}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {

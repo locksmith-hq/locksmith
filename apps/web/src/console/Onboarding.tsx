@@ -257,6 +257,9 @@ const two = (n: number) => String(n).padStart(2, "0");
 // The page's header (what it is) and its main actions (what to do), the same on every page.
 const HEAD = 'main [data-slot="page-header"]';
 const ACT = 'main [data-tour="actions"]';
+const REQUIRE_2FA = 'main [role="switch"][aria-label="Require 2FA"]';
+/** The targets that are the button to press. The others are whole areas, whose filters and row actions are not it. */
+const PRESSED = new Set([ACT, REQUIRE_2FA]);
 const at = (target: string, title: string, body: string): TourStep => ({ target, title, body });
 
 /** What each step's tour points at on its page, in a few words each. */
@@ -295,7 +298,7 @@ const TOURS: Record<string, TourStep[]> = {
   ],
   "sign-in": [
     at(HEAD, "Authentication", "Sign-in methods and 2FA for everyone in this workspace."),
-    at('main [role="switch"][aria-label="Require 2FA"]', "Require 2FA", "Turn it on here."),
+    at(REQUIRE_2FA, "Require 2FA", "Turn it on here."),
   ],
   audit: [
     at(HEAD, "Audit log", "Every change and every agent call. Any edit to the log shows."),
@@ -435,7 +438,11 @@ export function Onboarding({
     if (!touring) return;
     const pressed = (e: MouseEvent) => {
       const control = e.target instanceof Element ? e.target.closest("button, a, [role=switch]") : null;
-      if (!control || !touring.steps.some((s) => document.querySelector(s.target)?.contains(control))) return;
+      if (
+        !control ||
+        !touring.steps.some((s) => PRESSED.has(s.target) && document.querySelector(s.target)?.contains(control))
+      )
+        return;
       saveSetup({ tours: [touring.id] });
       setTouring(null);
     };

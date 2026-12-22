@@ -74,6 +74,7 @@ pub(super) fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTi
         current_version: None,
         limits: Vec::new(),
         agent_docs: 0,
+        limit_grants: Vec::new(),
     }
 }
 

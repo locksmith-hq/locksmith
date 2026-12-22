@@ -6,6 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::mcp::*;
 use common::people::World;
+use ls_control_plane::db::sql;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -179,4 +180,83 @@ async fn an_admins_new_limit_ends_what_the_user_let_through() {
     assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "pass");
     put(&w, "adam", x.id, &grant, asks()).await;
     assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "waiting");
+}
+
+#[tokio::test]
+async fn a_users_own_grant_does_not_hide_an_admins_limit_on_the_project() {
+    let w = world().await;
+    let x = workspace(&w, "hides").await;
+    let carol = member(&w, x.id, "carol", "member").await;
+    member(&w, x.id, "adam", "admin").await;
+    // An agent identity carol registered, with the whole project from an admin.
+    let bot = agent(&w, x.id, "bot", None).await;
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE agents SET created_by = $2 WHERE id = $1")
+        .bind(bot)
+        .bind(carol)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let project: Uuid = sql::query_scalar(
+        "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, mode) \
+         SELECT new_public_id('sgr'), org_id, $2, project_id, 'relay' FROM secrets WHERE id = $1 RETURNING id",
+    )
+    .bind(x.secrets[0])
+    .bind(bot)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query(
+        "INSERT INTO project_members (org_id, project_id, user_id, role) \
+         SELECT org_id, project_id, $2, 'developer' FROM secrets WHERE id = $1",
+    )
+    .bind(x.secrets[0])
+    .bind(carol)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let limits = |grant: &str| format!("/v1/agents/{bot}/grants/{grant}/limits");
+    put(&w, "adam", x.id, &limits(&project.to_string()), asks()).await;
+    let own = as_in(&w, "carol", x.id)
+        .post(
+            &format!("/v1/agents/{bot}/grants"),
+            json!({ "secret_id": x.secrets[0], "mode": "relay" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let own = own.body["id"].as_str().unwrap();
+
+    // The grants the gateway limits this key by.
+    let limited_by = async || {
+        let r = gateway(&w, x.id)
+            .get(&format!("/internal/v1/agents/{bot}/grants"))
+            .await
+            .expect(StatusCode::OK);
+        let items = r.body["items"].as_array().unwrap().clone();
+        let key = items
+            .iter()
+            .find(|i| i["secret_id"] == json!(x.secrets[0]))
+            .unwrap()
+            .clone();
+        assert_eq!(key["grant_id"], own);
+        assert_eq!(
+            key["limits"].as_array().unwrap().len(),
+            key["limit_grants"].as_array().unwrap().len()
+        );
+        key["limit_grants"].clone()
+    };
+    assert_eq!(limited_by().await, json!([project]));
+    // Her own limits on her grant come on top, not instead.
+    let all = rules(json!([{ "effect": "allow" }]));
+    put(&w, "carol", x.id, &limits(own), all.clone()).await;
+    assert_eq!(limited_by().await, json!([own, project]));
+    let (_, held) = hold(&w, x.id, bot, x.secrets[0], '1').await;
+    let r = approves(&w, "carol", x.id, &held, json!({})).await;
+    assert_eq!(r, StatusCode::FORBIDDEN);
+
+    // An admin's own limits on that key are the exception: they take the project's place, for the approval too.
+    put(&w, "adam", x.id, &limits(own), all).await;
+    assert_eq!(limited_by().await, json!([own]));
+    let ok = approves(&w, "carol", x.id, &held, json!({})).await;
+    assert_eq!(ok, StatusCode::OK);
 }

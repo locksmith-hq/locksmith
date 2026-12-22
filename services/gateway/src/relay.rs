@@ -1682,6 +1682,7 @@ mod tests {
             current_version: Some(1),
             limits: Vec::new(),
             agent_docs: 0,
+            limit_grants: Vec::new(),
         }
     }
 

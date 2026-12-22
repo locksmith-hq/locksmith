@@ -189,6 +189,7 @@ impl Harness {
                 current_version: None,
                 limits: Vec::new(),
                 agent_docs: 0,
+                limit_grants: Vec::new(),
                 scope: None,
             }],
         );

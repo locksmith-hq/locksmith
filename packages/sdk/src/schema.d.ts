@@ -1200,7 +1200,7 @@ export interface paths {
         get?: never;
         /**
          * Limit what an agent can do with one grant
-         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
+         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. Limits an owner or admin set on a whole environment or project also hold for a key in it that the agent has a grant of its own on, unless an owner or admin set limits on that grant too. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
          */
         put: operations["set_agent_grant_limits"];
         post?: never;
@@ -4209,6 +4209,11 @@ export interface components {
             expires_at?: string | null;
             /** Format: uuid */
             grant_id: string;
+            /**
+             * @description The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
+             *     environment or project also hold for a key in it that the agent has a grant of its own on.
+             */
+            limit_grants: string[];
             /**
              * @description Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
              *     grant's, each present only when set. The gateway checks each and the strictest decides.

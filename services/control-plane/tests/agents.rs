@@ -1583,6 +1583,7 @@ async fn grants_lifecycle_and_internal_lookup() {
             "environment_name",
             "expires_at",
             "grant_id",
+            "limit_grants",
             "limits",
             "mode",
             "project_name",

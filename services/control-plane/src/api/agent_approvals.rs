@@ -25,6 +25,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::agent_reach::admin_scope_limit_applies;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{InternalWriteErrors, ListErrors, WriteErrors};
 use super::{Page, PageParams, Paged};
@@ -461,17 +462,21 @@ pub struct AgentApproval {
 }
 
 /// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
-/// the agent or on a grant that opens this key. Any such limit counts, not only the one that held the call: an agent's
+/// the agent or on a grant whose limits the gateway checks for this key. Any such limit counts, not only the one that held the call: an agent's
 /// own people could otherwise put a wider limit of their own in front of it and approve that.
 macro_rules! asked_by_admin {
     () => {
-        r#"((a.limits_by_admin AND coalesce(a.limits @> '{"rules": [{"effect": "approve"}]}', false))
-        OR EXISTS (SELECT 1 FROM agent_grants g
-           WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin
-             AND g.limits @> '{"rules": [{"effect": "approve"}]}'
-             AND (g.expires_at IS NULL OR g.expires_at > now())
-             AND (g.secret_id = k.id OR (g.secret_id IS NULL AND g.project_id = k.project_id
-               AND (g.environment_id IS NULL OR g.environment_id = k.environment_id)))))"#
+        concat!(
+            r#"((a.limits_by_admin AND coalesce(a.limits @> '{"rules": [{"effect": "approve"}]}', false))
+            OR EXISTS (SELECT 1 FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = k.id
+               JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
+               WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin
+                 AND g.limits @> '{"rules": [{"effect": "approve"}]}'
+                 AND ((g.secret_id = k.id AND g.mode = 'relay' AND (g.expires_at IS NULL OR g.expires_at > now()))
+                   OR "#,
+            admin_scope_limit_applies!(),
+            ")))"
+        )
     };
 }
 

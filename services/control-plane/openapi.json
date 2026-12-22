@@ -412,6 +412,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "limit_grants": {
+            "description": "The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole\nenvironment or project also hold for a key in it that the agent has a grant of its own on.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "limits": {
             "description": "Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the\ngrant's, each present only when set. The gateway checks each and the strictest decides.",
             "items": {
@@ -458,7 +466,8 @@
           "environment_name",
           "mode",
           "limits",
-          "agent_docs"
+          "agent_docs",
+          "limit_grants"
         ],
         "type": "object"
       },
@@ -20667,7 +20676,7 @@
     },
     "/v1/agents/{agent_id}/grants/{grant_id}/limits": {
       "put": {
-        "description": "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).",
+        "description": "The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. Limits an owner or admin set on a whole environment or project also hold for a key in it that the agent has a grant of its own on, unless an owner or admin set limits on that grant too. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).",
         "operationId": "set_agent_grant_limits",
         "parameters": [
           {

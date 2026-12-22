@@ -400,6 +400,8 @@ export const sampleProviders: IntegrationProvider[] = [
         sealed: false,
         required: true,
         default: "https://api.github.com",
+        pattern: "https://[A-Za-z0-9.-]+(:[0-9]+)?(/api/v3)?",
+        help: "Change it only for GitHub Enterprise Server (https://<host>/api/v3).",
       },
     ],
     scope: [

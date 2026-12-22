@@ -2023,9 +2023,16 @@ export function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount
   const cap = limitsOf(plan).users; // null on a per-seat plan: seats are bought on the billing page
   const full = cap !== null && users.length >= cap;
   const elevated = (role: string) => roles.find((r) => r.name === role)?.can.includes("sm.all");
+  // Roles a paid build adds. Whoever holds one keeps it on any plan; giving one takes the plan's feature.
+  const added = useMemberRoles(at === "users" && acl.can("members.roles"));
+  const noCustomRoles = useLocked("customRoles");
+  const opensAll = (u: (typeof users)[number]) => {
+    const held = u.role === "Member" ? added.held.get(u.email) : undefined;
+    return !!held?.everyProject && !held.ended;
+  };
   // Without project roles (the open product, Free), every user works on every project, whoever looks.
   const projectsOf = (u: (typeof users)[number]) =>
-    noGroups || elevated(u.role)
+    noGroups || elevated(u.role) || opensAll(u)
       ? "All projects"
       : seed.projects
           .filter((p) => acl.pm[p.id]?.[u.email])
@@ -2036,9 +2043,6 @@ export function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount
   const owner = acl.can("owners.manage");
   const grantsRoles = acl.can("members.roles");
   const grantable = roles.filter((r) => (r.name === "Owner" ? owner : r.name === "Member" || grantsRoles));
-  // Roles a paid build adds. Whoever holds one keeps it on any plan; giving one takes the plan's feature.
-  const added = useMemberRoles(at === "users" && grantsRoles);
-  const noCustomRoles = useLocked("customRoles");
   const within = (u: (typeof users)[number]) =>
     u.i !== 0 && (owner || (acl.isAdmin ? u.role !== "Owner" : u.role === "Member"));
   const may = (u: (typeof users)[number]) => ({
@@ -2254,7 +2258,7 @@ export function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount
                         <Dropdown
                           aria-label={`Role of ${u.name}`}
                           // One width for every row, so the role column reads as a column whichever role is picked.
-                          className={added.roles.length ? "w-40" : "w-28"}
+                          className={added.roles.length || added.held.size ? "w-48" : "w-28"}
                           value={(u.role === "Member" && added.held.get(u.email)?.id) || u.role}
                           onChange={(e) => {
                             const custom = rolesFor(u).find((r) => r.id === e);
@@ -2288,7 +2292,7 @@ export function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount
                         <span className="text-muted-foreground">None</span>
                       )}
                     </TableCell>
-                    <TableCell className={elevated(u.role) ? "text-muted-foreground" : undefined}>
+                    <TableCell className={elevated(u.role) || opensAll(u) ? "text-muted-foreground" : undefined}>
                       {u.invited ? <span className="text-muted-foreground">After they accept</span> : projectsOf(u)}
                     </TableCell>
                     <TableCell>

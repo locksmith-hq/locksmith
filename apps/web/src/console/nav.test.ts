@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { current, menuOf, navModel, pageRedirect, scopeHref, topIsCurrent, type NavInput } from "./nav";
+import {
+  current,
+  menuOf,
+  movedProjectPage,
+  navModel,
+  pageRedirect,
+  scopeHref,
+  topIsCurrent,
+  type NavInput,
+} from "./nav";
 import { products, spaces } from "./data";
 
 const input = (over: Partial<NavInput> = {}): NavInput => ({
@@ -39,7 +48,7 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
 test("a project in scope: its pages and their tabs keep today's addresses", () => {
   const p = (t: string) => `#/secrets/acme-api/${t}`;
   expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
-  expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
+  expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
   expect(tabs("secrets", "Access")).toEqual([
     p("access"),
@@ -49,23 +58,28 @@ test("a project in scope: its pages and their tabs keep today's addresses", () =
     p("machines"),
     p("approvals"),
   ]);
-  // Project Settings is one page with no tabs: its environments are on it.
-  expect(navModel(input()).projectSettings?.sections.map((s) => s.href)).toEqual(["#/projects/acme-api/settings"]);
+  // The project's own page: Overview, what it syncs to, and its settings with its environments on them.
+  expect(navModel(input()).projectPage?.sections.map((s) => s.href)).toEqual([
+    "#/projects/acme-api",
+    "#/projects/acme-api/integrations",
+    "#/projects/acme-api/settings",
+  ]);
   expect(where("secrets/acme-api/rotation")).toEqual(["Secret Management", "Lifecycle", "Rotation"]);
-  expect(where("projects/acme-api/settings")).toEqual([undefined, "Project settings", "Project settings"]);
+  expect(where("projects/acme-api/settings")).toEqual([undefined, "acme-api", "Settings"]);
+  expect(where("projects/acme-api")).toEqual([undefined, "acme-api", "Overview"]);
+  expect(where("projects/acme-api/integrations")).toEqual([undefined, "acme-api", "Integrations"]);
   expect(where("projects")).toEqual([undefined, "Projects", "Projects"]);
-  expect(where("secrets/acme-api/syncs")).toEqual(["Secret Management", "Lifecycle", "Syncs"]);
   expect(where("secrets/acme-api")).toEqual(["Secret Management", "Secrets", "Secrets"]);
   expect(where("secrets/acme-api/secrets/prod")).toEqual(["Secret Management", "Secrets", "Secrets"]);
 });
 
-test("not a project admin: no Project Settings, and Access lists only what they open", () => {
+test("not a project admin: no project page, and Access lists only what they open", () => {
   const dev = { projectAdmin: false };
   const pages = navModel(input(dev))
     .products.find((x) => x.id === "secrets")!
     .pages.map((p) => p.label);
   expect(pages).toEqual(["Secrets", "Lifecycle", "Secret sharing", "Access"]);
-  expect(navModel(input(dev)).projectSettings).toBeUndefined();
+  expect(navModel(input(dev)).projectPage).toBeUndefined();
   expect(tabs("secrets", "Access", dev)).toEqual([
     "#/secrets/acme-api/access",
     "#/secrets/acme-api/mcp",
@@ -134,10 +148,12 @@ test("every section belongs to exactly one page", () => {
   // With every optional page there (Requests is listed only in a build with its inbox).
   const n = navModel(input({ mcpRequests: true }));
   for (const p of [...n.products, ...n.planned])
-    // A project's environments are a part of its Project Settings page, not a tab of their own.
+    // A project's settings, with its environments, and its syncs are on the project's own page.
     check(
       p.id,
-      p.id === "secrets" ? [...p.pages, n.projectSettings!, { sections: [{ id: "environments" }] }] : p.pages,
+      p.id === "secrets"
+        ? [...p.pages, { sections: [{ id: "environments" }, { id: "settings" }, { id: "syncs" }] }]
+        : p.pages,
     );
   check("secrets-lobby", navModel(input({ project: undefined })).products.find((x) => x.id === "secrets")!.pages);
 });
@@ -164,8 +180,8 @@ test("picking a scope keeps the open page and tab, in the new scope", () => {
   for (const h of ["access/sessions", "access/grants", "access/activity", "home"])
     expect(go(h, "billing")).toBeUndefined();
   expect(go("access/sessions/s-1", "billing")).toBe("#/access/sessions");
-  // Administration pages stay where they are and reload for the new scope; only Project Settings, the one page
-  // addressed by project, opens the same page for the new project. All projects goes back to Projects.
+  // Administration pages stay where they are and reload for the new scope; only a project's own page,
+  // addressed by project, opens the same tab for the new project. All projects goes back to Projects.
   for (const h of ["members", "integrations", "projects", "billing", "settings"]) {
     expect(go(h, "billing")).toBeUndefined();
     expect(go(h, "all")).toBeUndefined();
@@ -174,6 +190,8 @@ test("picking a scope keeps the open page and tab, in the new scope", () => {
   expect(go("projects/billing/settings", "acme-api")).toBe("#/projects/acme-api/settings");
   expect(go("projects/acme-api/settings", "all")).toBe("#/projects");
   expect(go("projects/acme-api/settings", "billing", { admin: false })).toBe("#/projects");
+  expect(go("projects/acme-api", "billing")).toBe("#/projects/billing");
+  expect(go("projects/acme-api/integrations", "billing")).toBe("#/projects/billing/integrations");
   expect(go("projects/new", "billing")).toBeUndefined();
 });
 
@@ -208,13 +226,13 @@ test("the access map across every server is for owners and admins; everyone has 
 test("a project whose name has a space, a slash or a # gets links that open it", () => {
   const n = { project: "Web App/2 #a?" };
   const p = (t: string) => `#/secrets/Web%20App%2F2%20%23a%3F/${t}`;
-  expect(tabs("secrets", "Lifecycle", n)).toEqual([p("rotation"), p("syncs"), p("dynamic")]);
-  expect(navModel(input(n)).projectSettings?.sections[0]?.href).toBe("#/projects/Web%20App%2F2%20%23a%3F/settings");
+  expect(tabs("secrets", "Lifecycle", n)).toEqual([p("rotation"), p("dynamic")]);
+  expect(navModel(input(n)).projectPage?.sections[2]?.href).toBe("#/projects/Web%20App%2F2%20%23a%3F/settings");
   // The console's route holds the name decoded, so the open page is found from it.
-  const here = current(navModel(input(n)), ["secrets", "Web App/2 #a?", "syncs"]);
-  expect(here && [here.page.label, here.section.label]).toEqual(["Lifecycle", "Syncs"]);
+  const here = current(navModel(input(n)), ["secrets", "Web App/2 #a?", "dynamic"]);
+  expect(here && [here.page.label, here.section.label]).toEqual(["Lifecycle", "Dynamic secrets"]);
   const settings = current(navModel(input(n)), ["projects", "Web App/2 #a?", "settings"]);
-  expect(settings?.page.label).toBe("Project settings");
+  expect(settings && [settings.page.label, settings.section.label]).toEqual(["Web App/2 #a?", "Settings"]);
   expect(pageRedirect(navModel(input(n)), ["secrets", "Web App/2 #a?", "lifecycle"])).toBe(p("rotation"));
   // Picking it in the project switcher.
   const go = (hash: string[]) => scopeHref(hash, "Web App", { admin: true, tabs: ["secrets", "rotation"] });
@@ -242,6 +260,8 @@ test("Projects and Integrations are their own sidebar items under Notifications,
   const n = navModel(input());
   expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "projects", "integrations"]);
   expect(navModel(input(member)).top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  // A project's admin with no workspace permission gets the list too: it opens the project's page.
+  expect(navModel(input({ ...member, managesProjects: true })).top.map((t) => t.id)).toContain("projects");
   expect(n.workspace.pages.some((p) => p.id === "projects")).toBe(false);
   expect(n.workspace.pages.some((p) => p.id === "integrations")).toBe(false);
   expect(at("integrations")?.section.href).toBe("#/integrations");
@@ -337,4 +357,18 @@ test("a member with a role of their own sees the pages their permissions open, a
   const settings = pages("sign_in.rules", "holds.manage").find((p) => p.id === "settings");
   expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in", "#/settings/controls"]);
   expect(navModel(input({ ...member, can: (p) => p === "projects.all" })).top.map((t) => t.id)).toContain("projects");
+});
+
+test("a project's syncs, environments and settings open on its own page from their old addresses", () => {
+  expect(movedProjectPage(["secrets", "Web App", "syncs"])).toBe("#/projects/Web%20App/integrations");
+  expect(movedProjectPage(["secrets", "acme-api", "environments"])).toBe("#/projects/acme-api/settings");
+  expect(movedProjectPage(["secrets", "acme-api", "settings"])).toBe("#/projects/acme-api/settings");
+  expect(movedProjectPage(["projects", "acme-api", "environments"])).toBe("#/projects/acme-api/settings");
+  for (const r of [
+    ["projects", "acme-api"],
+    ["projects", "acme-api", "integrations"],
+    ["projects", "new"],
+    ["secrets"],
+  ])
+    expect(movedProjectPage(r)).toBeUndefined();
 });

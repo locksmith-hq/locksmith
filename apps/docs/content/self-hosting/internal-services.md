@@ -44,8 +44,8 @@ example `https://git.corp.example`). Nothing else changes for agents.
   through a binding someone saved.
 - A sync reaches a listed internal host only when a workspace owner or admin saved its connection's settings (the
   instance address). If someone else changes them, the sync is refused until an owner or admin saves them again:
-  **Save again** on the connection's row (Syncs page) does it. Upgrading from v0.1.0-beta.5 marks the connections that
-  owners and admins made, so their syncs keep working.
+  **Save again** on the connection's row (the project's Integrations tab) does it. Upgrading from v0.1.0-beta.5 marks
+  the connections that owners and admins made, so their syncs keep working.
 
 The gateway looks up a host name once per call, checks every address it gets back, and connects only to those
 addresses, so a second DNS answer cannot send the call somewhere else.

@@ -17,6 +17,7 @@ const ids = (i: Partial<MemberSetupInput>) => memberSetupOf({ ...base, ...i }).m
 
 beforeEach(() => {
   localStorage.clear();
+  location.hash = "";
   window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), media: q })) as typeof window.matchMedia;
 });
 

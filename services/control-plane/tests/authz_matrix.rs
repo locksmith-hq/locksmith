@@ -33,6 +33,7 @@ const BODIES: &[(&str, &str, &str)] = &[
     ("block_agent", "duration", r#""1h""#),
     ("block_member_agents", "duration", r#""1h""#),
     ("change_access_grant", "can_write", "true"),
+    ("create_secret", "name", r#""EXAMPLE""#),
     (
         "create_mcp_server",
         "url",

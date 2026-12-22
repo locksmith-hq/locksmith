@@ -930,8 +930,8 @@ pub async fn catch_up(
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
 ) {
-    fanout::run_org(db, org_id, mailer.is_some()).await;
-    if let Some(mailer) = mailer {
+    let live = fanout::run_org(db, org_id, mailer.is_some()).await;
+    if let (Some(mailer), true) = (mailer, live) {
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;
     }
 }

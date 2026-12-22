@@ -17,7 +17,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
     Page, PageParams, Paged, Patch, all, common_cols, created, deleted_or_404, one, utc,
-    validate_description, validate_name,
+    validate_description, validate_rename, validate_slug_name,
 };
 use crate::app::AppState;
 use crate::audit;
@@ -88,7 +88,7 @@ pub async fn create(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewProject>,
 ) -> Result<Response, ApiError> {
-    validate_name(&input.name)?;
+    validate_slug_name(&input.name)?;
     validate_description(&input.description)?;
     let access = state.access(org);
     let project = state
@@ -266,6 +266,9 @@ pub async fn patch(
                         .bind(project_id)
                         .fetch_optional(&mut *c)
                         .await?;
+                if let Some(old) = &before {
+                    validate_rename(old, name.as_deref(), validate_slug_name)?;
+                }
                 let renamed = matches!((&before, &name), (Some(old), Some(new)) if old != new);
                 let row = sql::query(concat!(
                     "UPDATE projects SET name = COALESCE($2, name), \

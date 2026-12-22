@@ -31,6 +31,9 @@ const WRONG: &str = "test-only-gateway-service-token-0123456780";
 // Underscores, like real API keys: a value made only of letters, digits, dots and hyphens is a
 // valid host name, which the `host` attribute accepts by design.
 const CANARY: &str = "CANARY_5e1d0c77_audit_do_not_store";
+/// The same, as a project's and as a secret's name may be written.
+const CANARY_SLUG: &str = "canary-5e1d0c77-audit-do-not-store";
+const CANARY_VAR: &str = "CANARY_5E1D0C77_AUDIT_DO_NOT_STORE";
 const EVENTS: &str = "/internal/v1/audit/events";
 
 struct Reply {
@@ -96,7 +99,7 @@ async fn dev(app: &Router, method: &str, uri: &str, org: Uuid, body: Option<Valu
 fn assert_problem(r: &Reply, status: StatusCode, slug: &str) {
     assert_eq!(r.status, status, "{}", r.raw);
     assert_eq!(r.body["type"], format!("urn:locksmith:problem:{slug}"));
-    for s in [TOKEN, WRONG, CANARY] {
+    for s in [TOKEN, WRONG, CANARY, CANARY_SLUG, CANARY_VAR] {
         assert!(!r.raw.contains(s), "problem echoes request data: {}", r.raw);
     }
 }
@@ -1121,7 +1124,7 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         "POST",
         "/v1/projects",
         org,
-        Some(json!({"name": CANARY})),
+        Some(json!({"name": CANARY_SLUG})),
     )
     .await);
     let e = id(&dev(
@@ -1137,7 +1140,7 @@ async fn admin_events_are_chained_and_hold_no_canary() {
         "POST",
         &format!("/v1/projects/{p}/environments/{e}/secrets"),
         org,
-        Some(json!({"name": CANARY, "description": CANARY})),
+        Some(json!({"name": CANARY_VAR, "description": CANARY})),
     )
     .await);
 
@@ -1290,7 +1293,9 @@ async fn admin_events_are_chained_and_hold_no_canary() {
     // Canary and enrollment secrets appear in no stored event, of any org.
     let text = f.ledger_text().await;
     assert_eq!(text.lines().count(), all_rows.len(), "{text}");
-    assert!(!text.contains(CANARY));
+    for canary in [CANARY, CANARY_SLUG, CANARY_VAR] {
+        assert!(!text.contains(canary));
+    }
     for s in &enrollment {
         assert!(!text.contains(s.as_str()));
     }

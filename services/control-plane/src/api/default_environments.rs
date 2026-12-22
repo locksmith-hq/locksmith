@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 
 use super::extract::ApiJson;
 use super::responses::{ReadErrors, WriteErrors};
-use super::validate_name;
+use super::validate_slug_name;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
@@ -146,7 +146,7 @@ pub async fn put(
         })
         .collect();
     for item in &items {
-        validate_name(&item.name)?;
+        validate_slug_name(&item.name)?;
     }
     let names: BTreeSet<&str> = items.iter().map(|i| i.name.as_str()).collect();
     if names.len() != items.len() {

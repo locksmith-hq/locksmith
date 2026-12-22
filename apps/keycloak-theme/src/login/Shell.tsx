@@ -3,7 +3,7 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
-import { Field, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
@@ -55,13 +55,17 @@ export function Shell({
   );
 }
 
+/** The password policy every install gets (`PASSWORD_POLICY` in infra/docker/keycloak-start.sh), said before it refuses. */
+export const PASSWORD_HINT = "At least 12 characters. Not your email address or a common password.";
+
 /** A labelled input whose `name` is the form field Keycloak reads. The id doubles as the stock theme's id. */
 export function TextField({
   label,
   error,
+  hint,
   id,
   ...input
-}: { label: string; error?: string; id: string } & ComponentProps<typeof Input>) {
+}: { label: string; error?: string; hint?: string; id: string } & ComponentProps<typeof Input>) {
   return (
     <Field data-invalid={error ? true : undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -69,9 +73,10 @@ export function TextField({
         id={id}
         name={id}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={[hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined}
         {...input}
       />
+      {hint && <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription>}
       {error && <FieldError id={`${id}-error`}>{plainMessage(error)}</FieldError>}
     </Field>
   );

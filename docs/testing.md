@@ -6,7 +6,6 @@ One row per component directory. `just test <name>` runs the row's test command,
 
 | Path | Kind | Test command | Needs `just up` | Covered by | Notes |
 |---|---|---|---|---|---|
-| `crates/a0-spikes` | Rust lib | `just test a0-spikes` | no (header and lint tests); rls tests yes | `just test-rust` (partial) | Spike tests; the `rls` binary needs Postgres and is excluded from `just test-rust` |
 | `crates/locksmith-mcp` | Rust bin | `just test locksmith-mcp` | no | `just test-rust` | MCP server; exercised end to end by `just connector-smoke` |
 | `crates/locksmithd` | Rust bin | `just test locksmithd` | no | `just test-rust` | Local daemon; Postgres-backed tests build their own state |
 | `crates/ls-agent-token` | Rust lib | `just test ls-agent-token` | no | `just test-rust` | Agent tokens: post-quantum (ML-DSA-44 + Ed25519) JWTs minted by the control plane, verified by the gateway; tests must not print token values |
@@ -20,7 +19,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-envelope` | Rust lib | `just test ls-envelope` | no | `just test-rust` | Envelope crypto |
 | `crates/ls-kms` | Rust lib | `just test ls-kms` | no | `just test-rust` | KMS key engine: AES-256-GCM, X-Wing, HMAC, ML-DSA and hybrid signatures; independent vectors in `tests/` |
 | `crates/ls-flags` | Rust lib | `just test ls-flags` | no | `just test-rust` | Release toggles: flag documents, evaluator and in-memory cache; no store needed |
-| `crates/ls-flows` | Rust lib + bin | `just test ls-flows` | no | `just test-rust` | Critical flows: registry, failure events, counter; guards the generated Grafana rules and console list (`cargo run -p ls-flows --bin flow-rules` regenerates) |
+| `crates/ls-flows` | Rust lib + bin | `just test ls-flows` | no | `just test-rust` | Critical flows: registry, failure events, counter; guards the generated Grafana rules (`cargo run -p ls-flows --bin flow-rules` regenerates) |
 | `crates/ls-http` | Rust lib | `just test ls-http` | no | `just test-rust` | Shared outbound TLS client policy |
 | `crates/ls-hooks` | Rust lib | `just test ls-hooks` | no | `just test-rust` |  |
 | `crates/ls-mcp-server` | Rust lib | `just test ls-mcp-server` | no | `just test-rust` | Shared Hub and Agent MCP tool registry, switch check and no-value schema test |
@@ -41,7 +40,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-vault` | Rust lib | `just test ls-vault` | no | `just test-rust` | Vault; secrets path |
 | `crates/smith-cli` | Rust bin | `just test smith-cli` | no | `just test-rust` | `smith` CLI; some db tests skip without Postgres |
 | `services/control-plane` | Rust service (axum) | `just test control-plane` | yes (Postgres integration tests) | `just test-e2e` (partial) | Package `ls-control-plane` |
-| `services/core` | Rust service (axum) | `just test core` | no | `just test-rust` | Package `ls-core-service`; skeleton with probes and service-token auth (b2 2.1), operations in group 3; compose service `core` and `just core-check` (b2 4.x) |
+| `services/core` | Rust service (axum) | `just test core` | no | `just test-rust` | Package `ls-core-service`; audit, token, enrollment-secret and data-key operations for the API; compose service `core` and `just core-check` (b2 4.x) |
 | `services/gateway` | Rust service (axum) | `just test gateway` | yes (`audit_pg`) | `just relay-smoke`, `just connector-smoke` | Package `ls-gateway` |
 | `services/server` | Rust service (axum) | `cargo test -p ls-server` | yes (`sealed_pg`) | none | Package `ls-server`; binary `locksmith-server` (API and core in one process) |
 | `apps/desktop` | Tauri app (npm + Rust) | `just test desktop` | no | `just apps-build` | Runs `just desktop-test` (fmt, clippy, cargo test) plus `npm test`; not in the root Cargo workspace |

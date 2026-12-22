@@ -16,7 +16,7 @@ you bring your own.
 You need Helm 3.8 or later (for OCI charts) and a cluster with a default storage class.
 
 ```sh
-helm install locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1.0 \
+helm install locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1.1 \
   --namespace locksmith --create-namespace \
   --set postgresql.auth.password=$(openssl rand -hex 24)
 ```
@@ -32,7 +32,7 @@ and pass `--set postgresql.auth.existingSecret=<name>` instead.
 See every value and its meaning with:
 
 ```sh
-helm show values oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1.0
+helm show values oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1.1
 ```
 
 The ones most installs change:

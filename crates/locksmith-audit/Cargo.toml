@@ -21,7 +21,7 @@ base64 = "0.23.0"
 serde_json = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
-# Not the sqlx facade (it pulls sqlx-sqlite; see crates/a0-spikes/Cargo.toml).
+# Not the sqlx facade (it pulls sqlx-sqlite; see crates/ls-pg-test/Cargo.toml).
 sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-tokio", "uuid"] }
 sqlx-postgres = { version = "0.9.0", default-features = false, features = ["uuid"] }
 # Atomic writes in the file sink: temp file in the target directory, fsync, rename (task 5.2).

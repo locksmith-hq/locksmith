@@ -2,7 +2,7 @@
 //!
 //! Two writers here, both on the gateway's internal API: the MCP `initialize` of an agent
 //! ([`record_mcp_client`]) and the session heartbeat ([`record_use`]). The console's Allow page
-//! (NestJS) writes the connect and registration columns. Each function takes the connection of a
+//! writes the connect and registration columns. Each function takes the connection of a
 //! `Database::with_org` closure, so the caller keeps its own transaction.
 //!
 //! Every text is client-supplied: [`clean`] strips control characters and caps it, and an

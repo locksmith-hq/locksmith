@@ -1,5 +1,4 @@
 /* Notification center and MCP pages. */
-.pf-top { margin-top: 16px; }
 .pf-block { margin-bottom: 16px; }
 .pf-gap { margin-top: 12px; }
 .pf-wrap { overflow-wrap: anywhere; }
@@ -44,10 +43,6 @@
 .pf-res[data-ok="true"] { color: var(--live-text); }
 .pf-res[data-ok="false"] { color: var(--destructive-text); }
 .pf-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); font-weight: 500; }
-.pf-form { display: grid; gap: 10px; max-width: 420px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); }
-.pf-form .field input { height: 36px; padding: 0 10px; border: 1px solid var(--input); border-radius: 9px; background: var(--card); font: 14px var(--font-sans); color: var(--foreground); }
-.pf-form p { margin: 0; font-size: 13px; }
-.pf-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .row .alert { flex-wrap: wrap; margin: 10px 0 0; }
 
 /* Rules matrix */
@@ -61,9 +56,6 @@
 .pf-matrix tr.area:hover { background: none; }
 
 /* MCP */
-.pf-compare th[scope="row"] { width: 170px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; white-space: normal; vertical-align: top; background: var(--card); position: static; }
-.pf-compare td { overflow-wrap: anywhere; vertical-align: top; }
-.pf-compare thead a { color: var(--foreground); }
 .pf-rule { margin-top: 16px; }
 .pf-rule h2 { display: flex; align-items: center; gap: 8px; }
 .pf-rule p { max-width: 80ch; }
@@ -74,12 +66,6 @@
 .pf-kind[data-k="credential"] { color: var(--destructive-text); }
 .pf-tools tr[data-risk="credential"] { background: var(--destructive-weak); }
 .pf-tools td:first-child code { white-space: nowrap; }
-.pf-client { max-width: 260px; margin: 12px 0 6px; }
-.pf-code { margin: 8px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); overflow-x: auto; white-space: pre; }
-.pf-code code { padding: 0; background: none; color: var(--foreground); }
-
-.pf-method { margin-top: 16px; }
-.pf-method h3 { margin: 0; font-size: 14px; font-weight: 600; }
 
 /* MCP: connect an AI tool (mcpConnect.tsx) */
 .mc-filter { margin: 4px 0 12px; }
@@ -92,25 +78,12 @@
 .mc-way h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
 .mc-docs { display: inline-flex; align-items: center; gap: 4px; margin-top: 16px; font-size: 13px; }
 .mc-docs svg { width: 14px; height: 14px; }
-.panel.mc-list ul { margin: 0 0 10px; padding: 0; list-style: none; }
-.mc-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 90px; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
-.mc-list li:last-child { border-bottom: 0; }
 .mc-who { min-width: 0; overflow-wrap: anywhere; }
 /* In the clients table the logo sits beside the name, centred on it. */
 [data-slot="table-cell"] .mc-who { display: flex; align-items: center; gap: 8px; }
-.mc-layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .mc-layer { height: 100%; }
-.mc-layer-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mc-layer h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .mc-layer p { margin: 6px 0; font-size: 13.5px; }
-/* Narrow: the name on one line, who and when together under it. */
-@media (max-width: 640px) {
-  .mc-list li { grid-template-columns: 24px minmax(0, 1fr) auto; row-gap: 2px; }
-  .mc-list li > :first-child { grid-row: span 2; align-self: start; }
-  .mc-list .mc-who { grid-column: 2 / -1; }
-  .mc-list li > span:nth-child(3) { grid-column: 2; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
-  .mc-list li > span:nth-child(4) { grid-column: 3; text-align: right; font-size: 13px; }
-}
 .mc-after { margin-top: 8px !important; }
 
 /* A notification's own page: what happened, then its facts on one row. */

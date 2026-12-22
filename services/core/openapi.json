@@ -285,7 +285,7 @@
       },
       "MintAgentTokenRequest": {
         "additionalProperties": false,
-        "description": "Mint for an agent the caller (the NestJS API) has already authenticated; the core makes no authorization decision.",
+        "description": "Mint for an agent the caller (the API) has already authenticated; the core makes no authorization decision.",
         "properties": {
           "agent_id": {
             "format": "uuid",
@@ -770,7 +770,7 @@
     }
   },
   "info": {
-    "description": "Internal only: reachable on the internal network by the NestJS API. Owner decision OC-9 G1. Bodies carry ids, ciphertext, tokens and verdicts; never plaintext vault secrets or key bytes.",
+    "description": "Internal only: reachable on the internal network by the API. Owner decision OC-9 G1. Bodies carry ids, ciphertext, tokens and verdicts; never plaintext vault secrets or key bytes.",
     "license": {
       "name": "see repository"
     },
@@ -781,7 +781,7 @@
   "paths": {
     "/v1/agent-tokens/jwks": {
       "get": {
-        "description": "The composite ML-DSA-44 + Ed25519 public key agent tokens are signed with. The NestJS API serves it at `/.well-known/jwks.json`. 503 when the signing key is not configured.",
+        "description": "The composite ML-DSA-44 + Ed25519 public key agent tokens are signed with. The API serves it at `/.well-known/jwks.json`. 503 when the signing key is not configured.",
         "operationId": "getAgentTokenJwks",
         "responses": {
           "200": {

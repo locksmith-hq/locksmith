@@ -1,7 +1,7 @@
 // Critical flows in the browser. Code that belongs to a declared flow runs inside `withFlow`, and an error it throws is
 // reported with the tag `critical_flow=<id>`, which the alert rules match on. The ids are the ones the observability
-// design declares (`console.secret_reveal`, the browser decrypt of a share link, is the browser's own); a later change
-// generates them from the Rust registry into TypeScript, until then they are plain strings.
+// design declares (`console.secret_reveal`, the browser decrypt of a share link, is the browser's own). They are plain
+// strings: copy them from the Rust registry (`crates/ls-flows`).
 
 const FLOW = Symbol.for("locksmith.critical_flow");
 

@@ -1,8 +1,7 @@
 //! Lint for A0-5: tenant context must be transaction-local.
 //!
-//! Moved here from `a0-spikes` (S1 design decision 5) so every crate and service shares one
-//! copy: `a0-spikes` re-exports it, and its repository-wide test plus the control-plane's
-//! `services/` test both run it.
+//! Two tests run it: the repository-wide one in `tests/repository.rs` and the control-plane's over
+//! `services/`.
 //!
 //! Flags, in non-test Rust code, a session-level SQL `SET` of an `app.*` setting (plain or
 //! `SESSION`; `SET LOCAL` is allowed) and any `set_config(...)` call whose last argument is the

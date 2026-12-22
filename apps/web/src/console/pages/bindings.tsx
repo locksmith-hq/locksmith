@@ -81,7 +81,6 @@ import {
 import { type Secret, label, useReqs, useSecrets } from "./gateway-data";
 import { CATALOG_LOGOS } from "./mcp-logo";
 import { SecretPicker } from "./secret-picker";
-import "./gateway.css";
 
 // MCP servers are connected on their own page (MCP servers), with rules per tool: the API refuses a new `mcp` binding.
 const ORDER: BindingKind[] = ["http", "git", "aws"];

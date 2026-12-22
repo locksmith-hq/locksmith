@@ -25,11 +25,6 @@ impl SecretKey32 {
     pub fn expose(&self) -> &[u8; 32] {
         &self.bytes
     }
-
-    /// True when the OS honoured the mlock request.
-    pub fn is_locked(&self) -> bool {
-        self.locked
-    }
 }
 
 impl Drop for SecretKey32 {

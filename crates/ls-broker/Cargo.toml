@@ -12,6 +12,5 @@ workspace = true
 ls-ipc = { path = "../ls-ipc" }
 ls-platform = { path = "../ls-platform" }
 getrandom = "0.4"
-ls-core = { path = "../ls-core" }
 ls-diag = { path = "../ls-diag" }
 inventory = "0.3"

@@ -887,26 +887,6 @@ export const projectMembers: Record<string, Record<string, ProjectRole>> = {
   billing: { "lea@acme.example": "Developer" },
 };
 
-// What each not-yet-built Secret Management page is for, shown on its placeholder.
-export const about: Record<string, string> = {
-  "secrets-lobby/overview":
-    "Health across all your projects: secrets not rotated in a long time, grants about to expire, and secrets nobody has used.",
-  "secrets/dynamic":
-    "Credentials created on demand and destroyed after use, such as a database user that lives ten minutes.",
-  "secrets/history": "Every change as a timeline. Roll back one secret or a whole environment to a point in time.",
-  "secrets/rotation": "Replace a value on a schedule, with reminders for secrets that must be rotated by hand.",
-  "secrets/syncs": "Push secrets to where your apps run: CI, cloud secret stores and hosting platforms.",
-  "secrets/machines": "CI jobs and workloads that are not AI agents: tokens and workload identity.",
-  "secrets/approvals": "Requests waiting for a yes: an agent asking to use a secret for a limited time.",
-  "scan/overview":
-    "Decoys planted, recent security alerts, which detections are on, and the health of the signed audit ledger.",
-  "scan/decoys":
-    "Fake secrets that look real. Anything that reads, shares, syncs or changes one is refused and raises an alert.",
-  "scan/detections":
-    "What raises a security alert: a decoy touched, an agent refused again and again, sign-in codes being guessed.",
-  "scan/webhooks": "Send security alerts to your own HTTPS endpoints, each signed with Ed25519 and ML-DSA-65.",
-};
-
 // Organization roles and what each may do. Built-in roles are fixed; custom ones can be edited.
 export const permissions: [area: string, key: string, label: string][] = [
   ["Organization", "org.users", "Invite, remove and change users"],
@@ -975,14 +955,6 @@ export interface Connection {
   since?: number;
 }
 export type ConnectionStatus = "active" | "reconnect" | "failing" | "paused";
-export const providers: Record<Kind, string[]> = {
-  Agents: ["Claude Code", "Cursor", "Codex", "Gemini CLI"],
-  "Source and CI": ["GitHub", "GitLab", "CircleCI"],
-  Cloud: ["AWS", "Google Cloud", "Vercel"],
-  Databases: ["Postgres", "MySQL"],
-  Identity: ["Google Workspace", "Okta", "Any OIDC provider"],
-  Notifications: ["Slack", "Email", "Webhook"],
-};
 export const connections: Connection[] = [
   {
     id: "c1",

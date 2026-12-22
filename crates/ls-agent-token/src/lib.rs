@@ -269,12 +269,6 @@ impl AgentTokenSigner {
         Self::from_seed(seed)
     }
 
-    /// Use `ttl` instead of [`DEFAULT_TTL`] (tests).
-    pub fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.ttl = ttl;
-        self
-    }
-
     /// The public key, for the JWKS.
     pub fn jwk(&self) -> &Jwk {
         &self.jwk

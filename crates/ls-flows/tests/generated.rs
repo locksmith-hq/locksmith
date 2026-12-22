@@ -24,14 +24,6 @@ fn grafana_rules_are_up_to_date() {
 }
 
 #[test]
-fn console_flow_list_is_up_to_date() {
-    assert_fresh(
-        ls_flows::typescript::TS_PATH,
-        &ls_flows::typescript::render(ls_flows::all()),
-    );
-}
-
-#[test]
 fn every_rule_has_flow_priority_and_runbook_labels() {
     let rules = committed(ls_flows::rules::RULES_PATH);
     for f in ls_flows::all() {

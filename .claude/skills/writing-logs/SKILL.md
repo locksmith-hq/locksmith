@@ -5,7 +5,7 @@ description: How Locksmith code logs and traces with `tracing`: levels, one cons
 
 # Writing logs
 
-The Rust services log and trace with `tracing`. `crates/ls-service/src/telemetry.rs` turns every event and span into OpenTelemetry and exports it over OTLP (Loki for logs, Tempo for traces, Prometheus or Mimir for metrics) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Locally, `just up` runs Grafana at http://localhost:3000 and the `grafana` MCP server can query it (`docs/dev-harness.md`).
+The Rust services log and trace with `tracing`. `crates/ls-service/src/telemetry/` turns every event and span into OpenTelemetry and exports it over OTLP (Loki for logs, Tempo for traces, Prometheus or Mimir for metrics) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Locally, `just up` runs Grafana at http://localhost:3000 and the `grafana` MCP server can query it (`docs/dev-harness.md`).
 
 Anything near a secret, a credential, a header or a request body: load `no-secrets-in-telemetry` too. A failure people must hear about: load `critical-flow-alerts`.
 

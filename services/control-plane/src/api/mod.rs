@@ -50,6 +50,7 @@ mod oauth;
 mod oauth_wag;
 mod orgs;
 mod password_reset;
+mod permissions;
 pub mod pki;
 pub(crate) mod policies;
 pub(crate) mod projects;
@@ -142,6 +143,7 @@ fn router_part_1() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(agent_sign_in::get, agent_sign_in::put))
         .routes(routes!(entitlements::get))
+        .routes(routes!(permissions::mine))
         .routes(routes!(flags::list))
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))

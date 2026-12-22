@@ -177,10 +177,10 @@ pub async fn check(
             }
         }
         if !wanted.is_empty() {
-            let (role, _) = crate::users::access_in(state.db(), conn.user_id, conn.org_id)
+            let access = crate::users::access_in(state, conn.user_id, conn.org_id)
                 .await
                 .map_err(IntoResponse::into_response)?;
-            let role = role.as_deref().and_then(OrgRole::parse).map(role_of);
+            let role = access.role.map(role_of);
             // Someone no longer in the workspace authorizes nothing: the call fails as theirs does.
             let limits = crate::hub_limits::for_org(state, conn.org_id)
                 .await
@@ -215,6 +215,43 @@ mod tests {
             levels: levels.iter().copied().collect::<BTreeMap<_, _>>(),
             places: places.to_vec(),
             expires_at: OffsetDateTime::now_utc(),
+        }
+    }
+
+    #[test]
+    fn an_app_may_use_only_the_permissions_of_its_levels() {
+        use crate::authz::Permission as P;
+        let cases: [(&[(Area, Level)], &[P]); 8] = [
+            (&[], &[]),
+            (&[(Area::AuditLog, Level::None)], &[]),
+            (&[(Area::Projects, Level::View)], &[P::ProjectsAll]),
+            (&[(Area::Secrets, Level::ChangeOnly)], &[P::ProjectsAll]),
+            (&[(Area::AuditLog, Level::View)], &[P::AuditView]),
+            (&[(Area::AgentAccess, Level::View)], &[P::AgentsView]),
+            (
+                &[(Area::AgentAccess, Level::Change)],
+                &[P::AgentsView, P::AgentsStop],
+            ),
+            (
+                &[
+                    (Area::Projects, Level::Change),
+                    (Area::Secrets, Level::Change),
+                    (Area::AgentAccess, Level::Change),
+                    (Area::AuditLog, Level::Change),
+                ],
+                &[P::ProjectsAll, P::AuditView, P::AgentsView, P::AgentsStop],
+            ),
+        ];
+        for (levels, allowed) in cases {
+            let permissions = conn(levels, &[]).permissions();
+            for p in P::ALL {
+                assert_eq!(
+                    permissions.contains(p),
+                    allowed.contains(&p),
+                    "{levels:?} {}",
+                    p.key()
+                );
+            }
         }
     }
 

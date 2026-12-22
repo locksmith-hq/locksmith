@@ -31,7 +31,6 @@ use crate::api::{PageParams, environments, projects, secrets, versions};
 use crate::app::AppState;
 use crate::audit as ledger;
 use crate::auth::OrgBinding;
-use crate::auth::OrgRole;
 use crate::db::sql::{self, Row};
 use crate::hub_connections::{self as connections, HubConnection, Place};
 use crate::mcp_endpoint::McpPrincipal;
@@ -258,16 +257,14 @@ pub async fn caller(
 }
 
 /// The person behind an authorized connection, in the connection's workspace, with their role there now: a person
-/// who left it, or whose role changed, gets what a console request of theirs would.
+/// who left it, or whose role changed, gets what a console request of theirs would. The levels they gave the app limit
+/// what it may do of that ([`HubConnection::permissions`]).
 async fn connection_caller(
     state: &AppState,
     conn: &HubConnection,
 ) -> Result<(ResolvedUser, OrgBinding), ApiError> {
-    let (role, _) = crate::users::access_in(state.db(), conn.user_id, conn.org_id).await?;
-    let role = role
-        .as_deref()
-        .and_then(OrgRole::parse)
-        .ok_or_else(ApiError::forbidden)?;
+    let access = crate::users::access_in(state, conn.user_id, conn.org_id).await?;
+    let role = access.role.ok_or_else(ApiError::forbidden)?;
     let user = ResolvedUser {
         user_id: conn.user_id,
         org_id: Some(conn.org_id),
@@ -284,6 +281,7 @@ async fn connection_caller(
             member: Some(conn.user_id),
             user: Some(conn.user_id),
             dev: false,
+            held: access.held.limited_to(conn.permissions()),
         },
     ))
 }

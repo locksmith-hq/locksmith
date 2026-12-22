@@ -22,6 +22,7 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::authz::roles::Held;
 use crate::db::sql;
 use crate::problem::ApiError;
 use crate::public_id::Kind;
@@ -84,6 +85,8 @@ pub struct OrgBinding {
     /// The development caller: a request with the dev header, honoured only when dev auth is on. It may do everything.
     /// Set only where that header is read, so a user missing by mistake is refused, never let through.
     pub dev: bool,
+    /// What the user holds beyond `role`, and the most their token allows ([`crate::authz::roles`]).
+    pub held: Held,
 }
 
 impl OrgBinding {
@@ -95,6 +98,7 @@ impl OrgBinding {
             member: None,
             user: None,
             dev: true,
+            held: Held::NONE,
         }
     }
 
@@ -284,7 +288,7 @@ pub(crate) async fn bind_human(
     };
     // The header is only a request: the membership row decides, read on every request so
     // a removed member is refused next time. A miss is `404` and never another org.
-    let (org_id, role, rules) = match (selected, install) {
+    let (org_id, access) = match (selected, install) {
         (Some(public), _) => {
             let chosen = users::org_by_public_id(state.db(), user.user_id, public)
                 .await?
@@ -294,21 +298,20 @@ pub(crate) async fn bind_human(
             }
             // Naming a workspace does not make it the default: only an explicit switch does (`PUT
             // /v1/me/workspace`), so an agent's calls that name none stay where they were.
-            let (role, rules) = users::access_in(state.db(), user.user_id, chosen).await?;
-            (chosen, role, rules)
+            (chosen, users::access_in(state, user.user_id, chosen).await?)
         }
-        (None, Some(workspace)) => {
-            let (role, rules) = users::access_in(state.db(), user.user_id, workspace).await?;
-            (workspace, role, rules)
-        }
+        (None, Some(workspace)) => (
+            workspace,
+            users::access_in(state, user.user_id, workspace).await?,
+        ),
         // No workspace named: the one the user last switched to, else any they are a member of (one kind of
         // workspace, decision WA-2). A user in none is told to create one.
         (None, None) => {
             let mut found = None;
             if let Some(last) = user.org_id {
-                let (role, rules) = users::access_in(state.db(), user.user_id, last).await?;
-                if role.is_some() {
-                    found = Some((last, role, rules));
+                let access = users::access_in(state, user.user_id, last).await?;
+                if access.role.is_some() {
+                    found = Some((last, access));
                 }
             }
             match found {
@@ -317,13 +320,12 @@ pub(crate) async fn bind_human(
                     let any = users::any_workspace(state.db(), user.user_id)
                         .await?
                         .ok_or_else(ApiError::no_workspace)?;
-                    let (role, rules) = users::access_in(state.db(), user.user_id, any).await?;
-                    (any, role, rules)
+                    (any, users::access_in(state, user.user_id, any).await?)
                 }
             }
         }
     };
-    let role = role.as_deref().and_then(OrgRole::parse);
+    let role = access.role;
     if role.is_none() && install.is_some() {
         // Signed up once but not (or no longer) a member of the install's workspace.
         return Err(ApiError::not_a_member_now());
@@ -331,7 +333,7 @@ pub(crate) async fn bind_human(
     if role.is_none() {
         return Err(ApiError::not_found());
     }
-    sign_in_gate(state, identity, user, org_id, rules).await?;
+    sign_in_gate(state, identity, user, org_id, access.rules).await?;
     tracing::Span::current().record("org.id", tracing::field::display(org_id));
     // This first check answers early and reads the role; each tenant transaction of
     // the request repeats it, so a removal in between cannot slip through.
@@ -342,6 +344,7 @@ pub(crate) async fn bind_human(
         member,
         user: Some(user.user_id),
         dev: false,
+        held: access.held,
     })
 }
 
@@ -614,6 +617,7 @@ mod tests {
             member: None,
             user: user.then(Uuid::now_v7),
             dev: false,
+            held: Held::NONE,
         };
         assert!(OrgBinding::dev(Uuid::now_v7()).manages_workspace());
         assert!(of(true, Some(OrgRole::Admin)).is_owner_or_admin());

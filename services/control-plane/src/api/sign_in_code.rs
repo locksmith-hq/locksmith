@@ -339,7 +339,9 @@ pub async fn get_rules(
     org: OrgBinding,
 ) -> Result<Json<SignInRulesView>, ApiError> {
     let user = org.user.ok_or_else(ApiError::unauthenticated)?;
-    let (_, rules) = crate::users::access_in(state.db(), user, org.org_id).await?;
+    let rules = crate::users::access_in(&state, user, org.org_id)
+        .await?
+        .rules;
     Ok(Json(SignInRulesView {
         rules: rules.into(),
         can_send: state.mailer().is_some(),
@@ -377,7 +379,7 @@ pub async fn set_rules(
             "You signed in this way, so you cannot turn it off. Sign in another way first.",
         ));
     }
-    let (_, before) = crate::users::access_in(state.db(), me, org.org_id).await?;
+    let before = crate::users::access_in(&state, me, org.org_id).await?.rules;
     // Admins may tighten the rules; only an owner loosens them. Dropping the workspace's code, or letting a sign-in
     // method back in, lowers every member's second step, owners' included, and would let an admin take over a
     // member with a reset link alone (no second person giving a pass).

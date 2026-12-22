@@ -19,8 +19,11 @@
 use std::sync::Arc;
 use uuid::Uuid;
 
+use crate::app::AppState;
 use crate::audit;
+use crate::auth::OrgRole;
 use crate::auth::human::HumanIdentity;
+use crate::authz::roles::Held;
 use crate::db::{Database, bind_account, bind_org, sql};
 use crate::problem::ApiError;
 use crate::project_access::{InviteAccess, OpenAccess, ProjectAccessSource};
@@ -212,45 +215,72 @@ impl Default for SignInRules {
     }
 }
 
-/// [`role_in`] and the workspace's [`SignInRules`], in one read. The rules of an org the user is
-/// not a member of are not visible (migration 0024), so they are the default there, as they are
-/// for a workspace whose only member is the user.
+/// What a user is in a workspace now, read on every request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkspaceAccess {
+    /// `None` when they are not a member.
+    pub role: Option<OrgRole>,
+    /// What a role in `member_roles` adds ([`crate::authz::roles`]).
+    pub held: Held,
+    pub rules: SignInRules,
+}
+
+/// The user's [`WorkspaceAccess`]. The rules of an org the user is not a member of are not visible (migration 0024), so
+/// they are the default there, as they are for a workspace whose only member is the user.
+///
+/// It fails when what their role gives cannot be read: a request never goes on with less than the whole answer.
 pub async fn access_in(
-    db: &Database,
+    state: &AppState,
     user_id: Uuid,
     org_id: Uuid,
-) -> Result<(Option<String>, SignInRules), ApiError> {
-    type Row = (String, bool, bool, bool, bool);
-    db.without_org(move |c| {
-        Box::pin(async move {
-            sql::query("SELECT set_config('app.login_user', $1, true)")
-                .bind(user_id.to_string())
-                .execute(&mut *c)
+) -> Result<WorkspaceAccess, ApiError> {
+    type Row = (String, bool, bool, bool, bool, bool);
+    let db = state.db();
+    let row: Option<Row> = db
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query("SELECT set_config('app.login_user', $1, true)")
+                    .bind(user_id.to_string())
+                    .execute(&mut *c)
+                    .await?;
+                let row = sql::query_as(
+                    "SELECT m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code, \
+                       m.role = 'member' AND EXISTS (SELECT 1 FROM member_roles r \
+                         WHERE r.org_id = m.org_id AND r.user_id = m.user_id) \
+                     FROM memberships m JOIN orgs o ON o.id = m.org_id \
+                     WHERE m.org_id = $1 AND m.user_id = $2 AND o.deleted_at IS NULL",
+                )
+                .bind(org_id)
+                .bind(user_id)
+                .fetch_optional(c)
                 .await?;
-            let row: Option<Row> = sql::query_as(
-                "SELECT m.role, o.allow_password, o.allow_google, o.allow_github, o.require_email_code \
-                 FROM memberships m JOIN orgs o ON o.id = m.org_id \
-                 WHERE m.org_id = $1 AND m.user_id = $2 AND o.deleted_at IS NULL",
-            )
-            .bind(org_id)
-            .bind(user_id)
-            .fetch_optional(c)
-            .await?;
-            Ok(match row {
-                None => (None, SignInRules::default()),
-                Some((role, allow_password, allow_google, allow_github, require_email_code)) => (
-                    Some(role),
-                    SignInRules {
-                        allow_password,
-                        allow_google,
-                        allow_github,
-                        require_email_code,
-                    },
-                ),
+                Ok::<_, ApiError>(row)
             })
         })
+        .await?;
+    let Some((role, allow_password, allow_google, allow_github, require_email_code, more)) = row
+    else {
+        return Ok(WorkspaceAccess::default());
+    };
+    let held = if more {
+        let roles = state.roles().clone();
+        db.with_org(org_id, move |c| {
+            Box::pin(async move { roles.held(c, org_id, user_id).await })
+        })
+        .await?
+    } else {
+        Held::NONE
+    };
+    Ok(WorkspaceAccess {
+        role: OrgRole::parse(&role),
+        held,
+        rules: SignInRules {
+            allow_password,
+            allow_google,
+            allow_github,
+            require_email_code,
+        },
     })
-    .await
 }
 
 /// The org whose public id is `public_id` (the `X-Locksmith-Org` header), when `user_id` is a member of it

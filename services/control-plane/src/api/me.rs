@@ -566,8 +566,8 @@ pub async fn set_default_workspace(
             return Err(ApiError::not_found());
         }
     }
-    let (role, _) = crate::users::access_in(db, session.user_id, org).await?;
-    if role.is_none() {
+    let access = crate::users::access_in(&state, session.user_id, org).await?;
+    if access.role.is_none() {
         return Err(ApiError::not_found());
     }
     db.with_account(session.user_id, move |c| {

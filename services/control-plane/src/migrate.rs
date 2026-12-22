@@ -692,6 +692,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "hub_refresh_replacement",
         include_str!("../migrations/0138_hub_refresh_replacement.sql"),
     ),
+    (
+        139,
+        "member_roles",
+        include_str!("../migrations/0139_member_roles.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

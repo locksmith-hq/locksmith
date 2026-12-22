@@ -11,10 +11,14 @@
 //! * A key is never renamed, reused or given a wider meaning: a role that holds it must not gain power by an update. A new
 //!   power gets a new key.
 //!
+//! A member may hold more than their built-in role through a role of another build, and a token may allow less than its user
+//! holds: [`roles`].
+//!
 //! What each route asks for is in [`routes`]. `authz.lock` lists the routes and the checks of every permission.
 //!
 //! These checks never gate unlock, export, or reading and writing secrets.
 
+pub mod roles;
 pub mod routes;
 
 use uuid::Uuid;
@@ -55,10 +59,12 @@ pub enum Permission {
     DecoysView,
     AuditView,
     ProjectsAll,
+    /// One that another build adds ([`roles::RoleSource::permissions`]).
+    Registered(&'static roles::Registered),
 }
 
 /// Who may hold a permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Holder {
     /// Owners and admins hold it, and it is safe to give to another user on its own.
     Grantable,
@@ -69,18 +75,20 @@ pub enum Holder {
 }
 
 /// The part of the workspace a permission is about, to group a list of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Area {
-    Workspace,
-    Users,
-    Agents,
-    Mcp,
-    Secrets,
-    Audit,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Area(pub &'static str);
+
+impl Area {
+    pub const WORKSPACE: Self = Self("workspace");
+    pub const USERS: Self = Self("users");
+    pub const AGENTS: Self = Self("agents");
+    pub const MCP: Self = Self("mcp");
+    pub const SECRETS: Self = Self("secrets");
+    pub const AUDIT: Self = Self("audit");
 }
 
 /// One permission as the list describes it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Spec {
     /// The name it is stored, sent and documented by. Never renamed or reused.
     pub key: &'static str,
@@ -94,7 +102,7 @@ pub struct Spec {
     pub holder: Holder,
 }
 
-const fn grantable(key: &'static str, area: Area, description: &'static str) -> Spec {
+pub const fn grantable(key: &'static str, area: Area, description: &'static str) -> Spec {
     Spec {
         key,
         area,
@@ -105,7 +113,7 @@ const fn grantable(key: &'static str, area: Area, description: &'static str) -> 
     }
 }
 
-const fn reserved(key: &'static str, area: Area, description: &'static str) -> Spec {
+pub const fn reserved(key: &'static str, area: Area, description: &'static str) -> Spec {
     Spec {
         sensitive: true,
         holder: Holder::Reserved,
@@ -113,7 +121,7 @@ const fn reserved(key: &'static str, area: Area, description: &'static str) -> S
     }
 }
 
-const fn owner_only(key: &'static str, area: Area, description: &'static str) -> Spec {
+pub const fn owner_only(key: &'static str, area: Area, description: &'static str) -> Spec {
     Spec {
         holder: Holder::OwnerOnly,
         ..reserved(key, area, description)
@@ -121,19 +129,20 @@ const fn owner_only(key: &'static str, area: Area, description: &'static str) ->
 }
 
 impl Spec {
-    const fn sensitive(self) -> Self {
+    pub const fn sensitive(self) -> Self {
         Self {
             sensitive: true,
             ..self
         }
     }
 
-    const fn with(self, includes: &'static [Permission]) -> Self {
+    pub const fn with(self, includes: &'static [Permission]) -> Self {
         Self { includes, ..self }
     }
 }
 
 impl Permission {
+    /// Every permission of this repository.
     pub const ALL: [Self; 30] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
@@ -168,144 +177,158 @@ impl Permission {
     ];
 
     pub const fn spec(self) -> Spec {
-        use Area::{Agents, Audit, Mcp, Secrets, Users, Workspace};
         match self {
+            Self::Registered(r) => r.spec(),
             Self::WorkspaceSettings => grantable(
                 "workspace.settings",
-                Workspace,
+                Area::WORKSPACE,
                 "rename the workspace and change its icon, default environments and key defaults",
             ),
             Self::WorkspaceDelete => {
-                owner_only("workspace.delete", Workspace, "delete the workspace")
+                owner_only("workspace.delete", Area::WORKSPACE, "delete the workspace")
             }
             Self::DiagnosticsExport => grantable(
                 "diagnostics.export",
-                Workspace,
+                Area::WORKSPACE,
                 "search and export the server's logs",
             ),
             Self::NotificationsManage => grantable(
                 "notifications.manage",
-                Workspace,
+                Area::WORKSPACE,
                 "change notification rules and channels",
             )
             .sensitive(),
             Self::HoldsManage => reserved(
                 "holds.manage",
-                Workspace,
+                Area::WORKSPACE,
                 "place and lift a hold on the workspace, and lift a pause or block someone else placed",
             ),
             Self::MembersView => grantable(
                 "members.view",
-                Users,
+                Area::USERS,
                 "open any user's page and see open invites",
             ),
-            Self::MembersInvite => grantable("members.invite", Users, "invite users as members")
-                .with(&[Self::MembersView]),
+            Self::MembersInvite => {
+                grantable("members.invite", Area::USERS, "invite users as members")
+                    .with(&[Self::MembersView])
+            }
             Self::MembersRemove => grantable(
                 "members.remove",
-                Users,
+                Area::USERS,
                 "remove a user, which deletes their agents",
             )
             .sensitive()
             .with(&[Self::MembersView]),
-            Self::MembersRoles => reserved("members.roles", Users, "change users' roles"),
+            Self::MembersRoles => reserved("members.roles", Area::USERS, "change users' roles"),
             Self::OwnersManage => owner_only(
                 "owners.manage",
-                Users,
+                Area::USERS,
                 "make, change, remove and recover owners",
             ),
             Self::SignInRecover => reserved(
                 "sign_in.recover",
-                Users,
+                Area::USERS,
                 "give a user a sign-in pass or a password reset link",
             ),
             Self::SignInRules => reserved(
                 "sign_in.rules",
-                Users,
+                Area::USERS,
                 "tighten how users sign in to the workspace",
             ),
             Self::SignInLoosen => owner_only(
                 "sign_in.loosen",
-                Users,
+                Area::USERS,
                 "turn off the sign-in code or let a sign-in method back in",
             ),
             Self::PoliciesManage => owner_only(
                 "policies.manage",
-                Workspace,
+                Area::WORKSPACE,
                 "turn the workspace's built-in policies on and off",
             ),
             Self::AgentsView => grantable(
                 "agents.view",
-                Agents,
+                Area::AGENTS,
                 "see every agent's sessions, addresses, grants, approvals and MCP access",
             ),
             Self::AgentsStop => grantable(
                 "agents.stop",
-                Agents,
+                Area::AGENTS,
                 "end sessions, block agents, pause all agents, and revoke grants and MCP clients",
             )
             .with(&[Self::AgentsView]),
             Self::AgentsManage => grantable(
                 "agents.manage",
-                Agents,
+                Area::AGENTS,
                 "enroll and remove agents, and set their limits and how long they stay signed in",
             )
             .sensitive()
             .with(&[Self::AgentsView]),
             Self::AgentsApprove => grantable(
                 "agents.approve",
-                Agents,
+                Area::AGENTS,
                 "approve or deny any agent's held call",
             )
             .sensitive()
             .with(&[Self::AgentsView]),
             Self::AgentsGrant => reserved(
                 "agents.grant",
-                Agents,
+                Area::AGENTS,
                 "give a grant to another user's agent",
             ),
-            Self::AgentsTrust => {
-                reserved("agents.trust", Agents, "trust an outside agent platform")
-            }
+            Self::AgentsTrust => reserved(
+                "agents.trust",
+                Area::AGENTS,
+                "trust an outside agent platform",
+            ),
             Self::McpRules => grantable(
                 "mcp.rules",
-                Mcp,
+                Area::MCP,
                 "set rules and review tools on every MCP server, and switch the built-in tools",
             )
             .sensitive(),
-            Self::McpServers => reserved("mcp.servers", Mcp, "add, remove and repoint MCP servers")
-                .with(&[Self::McpRules]),
+            Self::McpServers => reserved(
+                "mcp.servers",
+                Area::MCP,
+                "add, remove and repoint MCP servers",
+            )
+            .with(&[Self::McpRules]),
             Self::BindingsManage => reserved(
                 "bindings.manage",
-                Secrets,
+                Area::SECRETS,
                 "decide which host the gateway sends a secret to",
             ),
             Self::ConnectionsManage => reserved(
                 "connections.manage",
-                Secrets,
+                Area::SECRETS,
                 "connect another system to every project",
             ),
             Self::GithubAppManage => reserved(
                 "github_app.manage",
-                Secrets,
+                Area::SECRETS,
                 "set up the install's GitHub App",
             ),
             Self::CertificatesManage => grantable(
                 "certificates.manage",
-                Secrets,
+                Area::SECRETS,
                 "create certificate authorities, and issue and revoke certificates",
             )
             .sensitive(),
-            Self::SharesManage => {
-                grantable("shares.manage", Secrets, "see and revoke every share link")
+            Self::SharesManage => grantable(
+                "shares.manage",
+                Area::SECRETS,
+                "see and revoke every share link",
+            ),
+            Self::DecoysView => {
+                reserved("decoys.view", Area::SECRETS, "see which secrets are decoys")
             }
-            Self::DecoysView => reserved("decoys.view", Secrets, "see which secrets are decoys"),
-            Self::AuditView => {
-                grantable("audit.view", Audit, "read all activity and the audit log")
-            }
+            Self::AuditView => grantable(
+                "audit.view",
+                Area::AUDIT,
+                "read all activity and the audit log",
+            ),
             Self::ProjectsAll => reserved(
                 "projects.all",
-                Secrets,
+                Area::SECRETS,
                 "manage every project, production included",
             ),
         }
@@ -344,23 +367,33 @@ impl Permission {
 }
 
 impl OrgBinding {
-    /// Whether the caller holds `permission`: a signed-in user whose role holds it, or the development caller. A
-    /// binding that names no user and is not the development caller holds nothing.
+    /// Whether the caller holds `permission`: a signed-in user whose role holds it, through a token that allows it, or
+    /// the development caller. A binding that names no user and is not the development caller holds nothing.
     pub fn has(&self, permission: Permission) -> bool {
-        match (self.user, self.role) {
-            _ if self.dev => true,
-            (Some(_), Some(role)) => permission.granted_to(role),
-            _ => false,
-        }
+        self.dev
+            || (self.user.is_some()
+                && self.held.user_holds(self.role, permission)
+                && self.held.allows(permission))
     }
 
     /// `403` unless the caller [holds](Self::has) `permission`.
     pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
         if self.has(permission) {
-            Ok(())
-        } else {
-            Err(permission.refusal())
+            return Ok(());
         }
+        tracing::info!(
+            permission = permission.key(),
+            org_id = %self.org_id,
+            user_id = self.user.map(tracing::field::display),
+            "permission refused"
+        );
+        if self.user.is_some() && !self.held.allows(permission) {
+            return Err(ApiError::new(
+                Kind::Forbidden,
+                "This app is not authorized to do this.",
+            ));
+        }
+        Err(permission.refusal())
     }
 
     /// The signed-in user, who holds `permission`: `401` for the development caller, which names nobody to hold
@@ -376,6 +409,7 @@ impl OrgBinding {
 mod tests {
     use std::collections::BTreeSet;
 
+    use super::roles::{Held, PermissionSet};
     use super::*;
 
     fn org(user: bool, role: Option<OrgRole>) -> OrgBinding {
@@ -385,6 +419,7 @@ mod tests {
             member: None,
             user: user.then(Uuid::now_v7),
             dev: false,
+            held: Held::NONE,
         }
     }
 
@@ -441,6 +476,26 @@ mod tests {
             assert!(!org(false, Some(OrgRole::Owner)).has(p));
             assert!(OrgBinding::dev(Uuid::now_v7()).has(p));
             assert!(OrgBinding::dev(Uuid::now_v7()).require_user(p).is_err());
+        }
+    }
+
+    /// A call may do what the user holds and the token allows, never what only one of them says.
+    #[test]
+    fn a_token_only_narrows() {
+        for p in Permission::ALL {
+            let only = PermissionSet::of([p]);
+            for role in [OrgRole::Owner, OrgRole::Admin, OrgRole::Member] {
+                let mut org = org(true, Some(role));
+                org.held = Held::NONE.limited_to(only);
+                assert_eq!(org.has(p), p.granted_to(role), "{}", p.key());
+                org.held = Held::NONE.limited_to(PermissionSet::EMPTY);
+                assert!(!org.has(p), "{}", p.key());
+            }
+            let mut member = org(true, Some(OrgRole::Member));
+            member.held = Held::extra([p]);
+            assert_eq!(member.has(p), p.spec().holder == Holder::Grantable);
+            member.held = member.held.limited_to(PermissionSet::EMPTY);
+            assert!(!member.has(p));
         }
     }
 

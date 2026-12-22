@@ -702,6 +702,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "workspace_connections",
         include_str!("../migrations/0140_workspace_connections.sql"),
     ),
+    (
+        141,
+        "agent_approval_body",
+        include_str!("../migrations/0141_agent_approval_body.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -345,7 +345,7 @@ export interface paths {
         put?: never;
         /**
          * Ask what to do with a relay call that waits for a person (gateway only)
-         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.
          */
         post: operations["hold_relay_call"];
         delete?: never;
@@ -5036,8 +5036,26 @@ export interface components {
             /** @description The person who authorized the app; they, or an owner or admin, decide. */
             user_id: string;
         };
+        /** @description What the body of a held relay call says, as the gateway shows it. */
+        CallBody: {
+            /**
+             * Format: int64
+             * @description The whole body's size in bytes.
+             */
+            bytes: number;
+            /** @description Something was cut out of the text. */
+            redacted: boolean;
+            /**
+             * @description The body as text, with anything named or shaped like a credential cut out (`[REDACTED]`); absent when the body
+             *     is not text.
+             */
+            text?: string | null;
+            /** @description The text is only the start of the body. */
+            truncated: boolean;
+        };
         /** @description What the person deciding sees of a held relay call. */
         CallPreview: {
+            body?: components["schemas"]["CallBody"] | null;
             host: string;
             /** @description Upper case. */
             method: string;

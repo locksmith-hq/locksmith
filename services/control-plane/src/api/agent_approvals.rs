@@ -16,7 +16,9 @@
 //! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
 //! somebody else put on them. A user's agent asks its person, and owners and admins too when the limit is theirs; an
 //! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
-//! method, host and path, never a header or the body.
+//! method, host and path and what its body says, with anything named or shaped like a credential already cut out by the
+//! gateway, never a header. The body is kept only while the approval is open: once it is decided or expires the
+//! database drops it (migration 0141), and it never goes to the audit log, a notification or a log line.
 
 use axum::Json;
 use axum::extract::State;
@@ -49,6 +51,34 @@ pub const CALL_PASS_HOURS: i32 = 1;
 pub const MAX_RULE_PASS_HOURS: u8 = 24;
 /// Longest host or path kept in a preview.
 const MAX_PREVIEW_PART: usize = 512;
+/// Longest text of a body kept in a preview, in bytes.
+const MAX_BODY_TEXT: usize = 4096;
+
+/// What the body of a held relay call says, as the gateway shows it.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CallBody {
+    /// The body as text, with anything named or shaped like a credential cut out (`[REDACTED]`); absent when the body
+    /// is not text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 4096)]
+    pub text: Option<String>,
+    /// The whole body's size in bytes.
+    pub bytes: u64,
+    /// The text is only the start of the body.
+    pub truncated: bool,
+    /// Something was cut out of the text.
+    pub redacted: bool,
+}
+
+/// The size only: what a body says goes to the person deciding and nowhere else.
+impl std::fmt::Debug for CallBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallBody")
+            .field("bytes", &self.bytes)
+            .finish_non_exhaustive()
+    }
+}
 
 /// What the person deciding sees of a held relay call.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -62,6 +92,10 @@ pub struct CallPreview {
     /// The path only: no query.
     #[schema(max_length = 512)]
     pub path: String,
+    /// What the body says; absent when the call has none, once the approval is no longer open, and from a gateway
+    /// that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<CallBody>,
 }
 
 impl CallPreview {
@@ -77,12 +111,22 @@ impl CallPreview {
             && [&self.host, &self.path]
                 .iter()
                 .all(|s| !s.chars().any(char::is_control));
-        if ok {
-            Ok(())
-        } else {
-            Err(ApiError::validation(
+        if !ok {
+            return Err(ApiError::validation(
                 "`preview` is an upper-case method, a host and a path (no query), each at most 512 characters",
-            ))
+            ));
+        }
+        let text_ok = |t: &String| {
+            t.len() <= MAX_BODY_TEXT
+                && !t
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        };
+        match self.body.as_ref().and_then(|b| b.text.as_ref()) {
+            Some(t) if !text_ok(t) => Err(ApiError::validation(
+                "`preview.body.text` is text of at most 4096 bytes",
+            )),
+            _ => Ok(()),
         }
     }
 }
@@ -147,7 +191,7 @@ fn operation_ok(s: &str) -> bool {
     operation_id = "hold_relay_call",
     tag = "internal",
     summary = "Ask what to do with a relay call that waits for a person (gateway only)",
-    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
+    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
     ),
@@ -179,8 +223,16 @@ pub async fn held_relay(
         ));
     }
     let org_id = org.org_id;
-    let preview = serde_json::to_string(&input.preview)
-        .map_err(|_| ApiError::validation("invalid `preview`"))?;
+    let invalid = |_| ApiError::validation("invalid `preview`");
+    let mut preview = input.preview.clone();
+    // The body goes to its own column, which the database empties when the approval is decided.
+    let body = preview
+        .body
+        .take()
+        .map(|b| serde_json::to_string(&b))
+        .transpose()
+        .map_err(invalid)?;
+    let preview = serde_json::to_string(&preview).map_err(invalid)?;
     state
         .db()
         .with_org(org_id, move |c| {
@@ -253,11 +305,11 @@ pub async fn held_relay(
                 // key of another org (or none) inserts nothing.
                 let created: Option<(Uuid, String)> = sql::query_as(
                     "INSERT INTO agent_approvals (org_id, agent_id, session_id, requested_by, secret_id, \
-                       operation_id, payload_sha256, rule_sha256, preview, expires_at) \
+                       operation_id, payload_sha256, rule_sha256, preview, expires_at, request_body) \
                      SELECT $1, a.id, \
                        (SELECT s.id FROM agent_sessions s WHERE s.agent_id = a.id \
                           AND (s.token_jti = $3 OR s.earlier_jtis @> ARRAY[$3]) LIMIT 1), \
-                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9) \
+                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb \
                      FROM agents a JOIN secrets k ON k.org_id = a.org_id AND k.id = $4 \
                      WHERE a.id = $2 \
                      ON CONFLICT (org_id, agent_id, operation_id) WHERE state = 'open' DO NOTHING \
@@ -272,6 +324,7 @@ pub async fn held_relay(
                 .bind(&input.rule_sha256)
                 .bind(&preview)
                 .bind(OPEN_HOURS)
+                .bind(&body)
                 .fetch_optional(&mut *c)
                 .await?;
                 let id = match created {
@@ -542,7 +595,7 @@ pub(crate) async fn end_own_passes(
 macro_rules! cols {
     () => {
         concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
-     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.state, p.approve_scope, p.decided_by, p.decided_at, \
      p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
      FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
      LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
@@ -555,11 +608,15 @@ fn utc(t: OffsetDateTime) -> OffsetDateTime {
 
 fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
     let preview: String = r.try_get("preview")?;
-    let preview: CallPreview = serde_json::from_str(&preview).unwrap_or(CallPreview {
+    let mut preview: CallPreview = serde_json::from_str(&preview).unwrap_or(CallPreview {
         method: String::new(),
         host: String::new(),
         path: String::new(),
+        body: None,
     });
+    preview.body = r
+        .try_get::<Option<String>, _>("request_body")?
+        .and_then(|b| serde_json::from_str(&b).ok());
     let scope: Option<String> = r.try_get("approve_scope")?;
     let people = AgentPeople {
         person: r.try_get("owner_user_id")?,
@@ -861,12 +918,27 @@ mod tests {
             method: m.into(),
             host: h.into(),
             path: path.into(),
+            body: None,
         };
         assert!(p("DELETE", "api.github.com", "/repos/x").check().is_ok());
         assert!(p("delete", "api.github.com", "/repos/x").check().is_err());
         assert!(p("GET", "api.github.com", "/x?token=1").check().is_err());
         assert!(p("GET", "", "/").check().is_err());
         assert!(p("GET", "h", "relative").check().is_err());
+        let with = |text: &str| CallPreview {
+            body: Some(CallBody {
+                text: Some(text.into()),
+                bytes: 9,
+                truncated: false,
+                redacted: false,
+            }),
+            ..p("POST", "h", "/")
+        };
+        assert!(with("{\n\t\"a\": 1\n}").check().is_ok());
+        assert!(with("a\u{0}").check().is_err());
+        assert!(with(&"a".repeat(MAX_BODY_TEXT + 1)).check().is_err());
+        // What a body says is in no debug output.
+        assert!(!format!("{:?}", with("canary-body")).contains("canary"));
     }
 
     #[test]

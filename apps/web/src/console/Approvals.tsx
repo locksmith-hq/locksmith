@@ -201,6 +201,14 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
                 <dd className="wrap-anywhere">{chosen.preview.host}</dd>
                 <dt>Path</dt>
                 <dd className="wrap-anywhere">{chosen.preview.path}</dd>
+                {chosen.preview.body && (
+                  <>
+                    <dt>Body</dt>
+                    <dd className="min-w-0">
+                      <CallBody body={chosen.preview.body} />
+                    </dd>
+                  </>
+                )}
                 <dt>Key</dt>
                 <dd>{chosen.secret_name ?? "—"}</dd>
                 <dt>Asked</dt>
@@ -230,8 +238,9 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
                 )}
               </dl>
               <p className="m-0 px-4 text-[13px] text-muted-foreground">
-                Only the method, host and path are shown. The headers and body stay with the agent; an approval of this
-                call matches its exact body.
+                {chosen.state === "open"
+                  ? "Locksmith cuts credentials out of the body and never shows headers. The body is deleted once the call is decided. An approval of this call matches its exact body."
+                  : "The body was deleted when this was decided. Headers are never shown."}
               </p>
             </>
           )}
@@ -256,6 +265,33 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
 const agentMark = (a: AgentApproval) => (
   <AgentLogo name={a.agent_name} type={a.requested_by ? "person" : "agent_identity"} />
 );
+
+const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
+
+/** What a held call would send, as the gateway shows it: text with its credentials cut out, or only its size. */
+function CallBody({ body }: { body: NonNullable<AgentApproval["preview"]["body"]> }) {
+  const notes = [
+    size(body.bytes),
+    body.text == null && "not shown: it is not plain text, or holds files or XML",
+    body.truncated && body.text != null && "only the start is shown",
+    body.redacted && "credentials cut out",
+  ].filter(Boolean);
+  return (
+    <div className="grid gap-1.5">
+      {body.text != null && (
+        <pre
+          // A long body scrolls inside its box, by keyboard too.
+          tabIndex={0}
+          aria-label="Request body"
+          className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-[12.5px] whitespace-pre-wrap wrap-anywhere"
+        >
+          {body.text}
+        </pre>
+      )}
+      <p className="m-0 text-[12.5px] text-muted-foreground">{notes.join(", ")}</p>
+    </div>
+  );
+}
 
 function Decide({
   a,
@@ -296,6 +332,12 @@ function Decide({
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>
       <ModalBody className="grid gap-4">
+        {approve && a.preview.body && (
+          <div className="grid gap-1.5">
+            <p className="m-0 text-[13px] font-medium">What it sends</p>
+            <CallBody body={a.preview.body} />
+          </div>
+        )}
         {approve ? (
           <FieldSet>
             <FieldLegend variant="label">What to let through</FieldLegend>

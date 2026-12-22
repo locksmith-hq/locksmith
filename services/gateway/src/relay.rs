@@ -1107,6 +1107,10 @@ async fn run(
                             rule_sha256,
                             method: req.method.as_str(),
                             url: &req.url,
+                            content_type: req
+                                .headers
+                                .get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok()),
                             body: &req.body,
                         })
                         .await

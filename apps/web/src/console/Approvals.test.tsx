@@ -69,3 +69,19 @@ test("nothing waiting says so", async () => {
   render(<Approvals say={vi.fn()} load={async () => []} />);
   await waitFor(() => expect(screen.getByText("Nothing is waiting for a yes")).toBeTruthy());
 });
+
+test("whoever decides sees what the call sends, and what was left out of it", async () => {
+  const body = { text: '{"amount":4200,"token":"[redacted]"}', bytes: 9216, truncated: true, redacted: true };
+  const preview = { ...row().preview, body };
+  const { unmount } = render(<Approvals say={vi.fn()} load={async () => [row({ preview })]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(screen.getByLabelText("Request body").textContent).toBe(body.text);
+  expect(screen.getByText("9.0 KB, only the start is shown, credentials cut out")).toBeTruthy();
+  unmount();
+
+  const image = { text: null, bytes: 512, truncated: false, redacted: false };
+  render(<Approvals say={vi.fn()} load={async () => [row({ preview: { ...row().preview, body: image } })]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(screen.queryByLabelText("Request body")).toBeNull();
+  expect(screen.getByText("512 bytes, not shown: it is not plain text, or holds files or XML")).toBeTruthy();
+});

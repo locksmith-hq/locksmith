@@ -2442,10 +2442,55 @@
         ],
         "type": "object"
       },
+      "CallBody": {
+        "additionalProperties": false,
+        "description": "What the body of a held relay call says, as the gateway shows it.",
+        "properties": {
+          "bytes": {
+            "description": "The whole body's size in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "redacted": {
+            "description": "Something was cut out of the text.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The body as text, with anything named or shaped like a credential cut out (`[REDACTED]`); absent when the body\nis not text.",
+            "maxLength": 4096,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "description": "The text is only the start of the body.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bytes",
+          "truncated",
+          "redacted"
+        ],
+        "type": "object"
+      },
       "CallPreview": {
         "additionalProperties": false,
         "description": "What the person deciding sees of a held relay call.",
         "properties": {
+          "body": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CallBody",
+                "description": "What the body says; absent when the call has none, once the approval is no longer open, and from a gateway\nthat does not send it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "host": {
             "maxLength": 512,
             "type": "string"
@@ -15479,7 +15524,7 @@
     },
     "/internal/v1/gateway/relay-approvals": {
       "post": {
-        "description": "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only, never the call.",
+        "description": "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.",
         "operationId": "hold_relay_call",
         "parameters": [
           {

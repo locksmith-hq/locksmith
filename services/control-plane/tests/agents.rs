@@ -928,7 +928,9 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
             "/internal/v1/gateway/relay-approvals",
             json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
                    "payload_sha256": payload,
-                   "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds"}}),
+                   "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds",
+                               "body": {"text": "{\n  \"amount\": 4200\n}", "bytes": 15,
+                                        "truncated": false, "redacted": false}}}),
         )
         .await
     };
@@ -949,7 +951,7 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     assert!(first.starts_with("apv_") || first.len() == 36, "{first}");
     assert_eq!(hold(&one).await.body["approval_id"], first.as_str());
 
-    // People see it, with the method, host and path only.
+    // People see it, with what the body says.
     let list = call(
         &f.app,
         "GET",
@@ -962,6 +964,10 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     let items = list.body["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{}", list.raw);
     assert_eq!(items[0]["preview"]["path"], "/v1/refunds");
+    assert_eq!(
+        items[0]["preview"]["body"]["text"],
+        "{\n  \"amount\": 4200\n}"
+    );
     assert_eq!(items[0]["agent_name"], "careful");
 
     // Let that exact call through once.
@@ -978,6 +984,9 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         (r.body["state"].as_str(), r.body["approve_scope"].as_str()),
         (Some("approved"), Some("call"))
     );
+    // The body goes the moment it is decided; the method, host and path stay.
+    assert!(r.body["preview"].get("body").is_none(), "{}", r.raw);
+    assert_eq!(r.body["preview"]["path"], "/v1/refunds");
     // The same call with another key is another approval (review of V6).
     let other_key: Uuid = {
         let r = call(
@@ -994,6 +1003,26 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     let r = hold_with(&one, other_key).await;
     assert_eq!(outcome(&r), "waiting", "{}", r.raw);
     assert_ne!(r.body["approval_id"], first.as_str());
+    // Deleting the key takes its open approval along, and the kept copy has no body.
+    let secrets = f.a.secret_uri.rsplit_once('/').unwrap().0;
+    let gone = call(
+        &f.app,
+        "DELETE",
+        &format!("{secrets}/{other_key}"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert!(gone.status.is_success(), "{}", gone.raw);
+    let kept: Vec<String> = ls_control_plane::db::sql::query_scalar(
+        "SELECT row::text FROM deleted_rows WHERE table_name = 'agent_approvals'",
+    )
+    .fetch_all(&mut f.pg.admin().await)
+    .await
+    .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].contains("request_body"), "{}", kept[0]);
+    assert!(!kept[0].contains("4200"), "{}", kept[0]);
     let r = hold(&one).await;
     assert_eq!(
         (outcome(&r), r.body["approval_id"].as_str()),

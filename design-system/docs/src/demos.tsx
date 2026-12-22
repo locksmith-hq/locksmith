@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Bot,
+  Check,
   ChevronsUpDown,
   Copy,
   KeyRound,
@@ -103,6 +104,7 @@ import { ColorsPage, IconsPage } from "./foundations";
 import { ChartsDemo } from "./charts";
 import { KebabButton } from "@locksmith-hq/ui/kebab-button";
 import { Combination } from "@locksmith-hq/ui/combination";
+import { HeaderIcon } from "@locksmith-hq/ui/header-icon";
 import { HoldToConfirm } from "@locksmith-hq/ui/hold-to-confirm";
 import { SlideToUnlock } from "@locksmith-hq/ui/slide-to-unlock";
 import { LeaseTimer } from "@locksmith-hq/ui/lease-timer";
@@ -1146,6 +1148,23 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     "A number on the wheels of a combination lock. When it changes, each wheel rolls to its digit. For one-time codes, countdowns and live counts.",
     <CombinationDemo />,
   ],
+  "header-icon": [
+    "The icon beside a window's title: the icon its row has, a logo, or how something went. Dialog, Sheet and AlertDialog headers draw it from their icon prop.",
+    <Row>
+      <HeaderIcon>
+        <KeyRound />
+      </HeaderIcon>
+      <HeaderIcon tone="success">
+        <Check />
+      </HeaderIcon>
+      <HeaderIcon tone="danger">
+        <TriangleAlert />
+      </HeaderIcon>
+      <HeaderIcon tone="plain">
+        <AgentLogo logo="claude" />
+      </HeaderIcon>
+    </Row>,
+  ],
   "hold-to-confirm": [
     "For what cannot be undone. A click does nothing; hold it and the bolt travels across. Let go early and it springs back.",
     <HoldDemo />,
@@ -1749,16 +1768,16 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       {(frame, open) => (
         <Dialog defaultOpen={open} modal={!open}>
           <DialogTrigger asChild>
-            <Button variant="outline">Add a secret</Button>
+            <Button variant="outline">Edit STRIPE_SECRET_KEY</Button>
           </DialogTrigger>
           <DialogContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
-            <DialogHeader>
-              <DialogTitle>Add a secret</DialogTitle>
-              <DialogDescription>It is sealed as soon as you save.</DialogDescription>
+            <DialogHeader icon={<KeyRound />}>
+              <DialogTitle>Edit STRIPE_SECRET_KEY</DialogTitle>
+              <DialogDescription>A new value is sealed as soon as you save.</DialogDescription>
             </DialogHeader>
             <Field>
-              <FieldLabel htmlFor="d-key">Key</FieldLabel>
-              <Input id="d-key" className="font-mono" placeholder="STRIPE_SECRET_KEY" />
+              <FieldLabel htmlFor="d-key">Name</FieldLabel>
+              <Input id="d-key" className="font-mono" defaultValue="STRIPE_SECRET_KEY" />
             </Field>
             <DialogFooter>
               <DialogClose asChild>
@@ -1811,7 +1830,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
             <Button variant="outline">Open deploy-bot</Button>
           </SheetTrigger>
           <SheetContent container={frame} onOpenAutoFocus={open ? stay : undefined}>
-            <SheetHeader>
+            <SheetHeader icon={<AgentLogo logo="claude" />} iconTone="plain">
               <SheetTitle>deploy-bot</SheetTitle>
               <SheetDescription>Signed in 2 minutes ago from production.</SheetDescription>
             </SheetHeader>

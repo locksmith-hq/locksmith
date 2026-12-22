@@ -3,6 +3,7 @@
 import { cleanup, render } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, expect, test } from "vitest";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { TooltipProvider } from "@locksmith-hq/ui/tooltip";
 import { DEMOS } from "./demos";
 
@@ -27,4 +28,18 @@ test("page-tabs is a nav of links with the open one marked as the current page",
   const links = queryAllByRole("link");
   expect(links.map((a) => a.getAttribute("aria-current"))).toEqual([null, "page", null]);
   expect(links[1]?.getAttribute("data-state")).toBe("active");
+});
+
+// The icon is an extra: it is hidden from screen readers and the window keeps the name its title gives it.
+test("a header's icon does not change the dialog's name, and a dangerous confirmation warns by itself", () => {
+  const { getByRole, rerender } = render(
+    <ConfirmDialog open danger title="Delete payments?" onClose={() => {}} onConfirm={() => {}} />,
+  );
+  const icon = () => document.querySelector('[data-slot="header-icon"]');
+  expect(getByRole("alertdialog", { name: "Delete payments?" })).toBeTruthy();
+  expect(icon()?.getAttribute("data-tone")).toBe("danger");
+  expect(icon()?.getAttribute("aria-hidden")).toBe("true");
+  rerender(<ConfirmDialog open title="Pause deploy-bot?" onClose={() => {}} onConfirm={() => {}} />);
+  expect(getByRole("alertdialog", { name: "Pause deploy-bot?" })).toBeTruthy();
+  expect(icon()).toBeNull();
 });

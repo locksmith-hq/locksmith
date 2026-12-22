@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "../button";
+import { withHeaderIcon, type HeaderIconSlotProps } from "../header-icon";
 import { XIcon } from "lucide-react";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -76,8 +77,24 @@ function DialogContent({
   );
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2", className)} {...props} />;
+/** The dialog's title and description, with the icon of the thing it is about when `icon` is given. */
+function DialogHeader({
+  className,
+  icon,
+  iconTone,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & HeaderIconSlotProps) {
+  return (
+    <div
+      data-slot="dialog-header"
+      data-icon={icon ? "" : undefined}
+      className={cn("flex flex-col gap-2 data-icon:flex-row data-icon:items-start data-icon:gap-x-3", className)}
+      {...props}
+    >
+      {withHeaderIcon(children, { icon, iconTone })}
+    </div>
+  );
 }
 
 function DialogFooter({

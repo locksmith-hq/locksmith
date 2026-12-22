@@ -112,6 +112,7 @@ const GROUPS: [string, string[]][] = [
       "alert-dialog",
       "confirm-dialog",
       "sheet",
+      "header-icon",
       "popover",
       "dropdown-menu",
       "row-actions",

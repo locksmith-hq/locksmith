@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 
 import { Button } from "../button";
+import { withHeaderIcon, type HeaderIconSlotProps } from "../header-icon";
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -52,16 +53,26 @@ function AlertDialogContent({
   );
 }
 
-function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+/** The question and what will happen, with an icon beside them when `icon` is given. */
+function AlertDialogHeader({
+  className,
+  icon,
+  iconTone,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & HeaderIconSlotProps) {
   return (
     <div
       data-slot="alert-dialog-header"
+      data-icon={icon ? "" : undefined}
       className={cn(
-        "grid grid-rows-[auto_1fr] has-data-[slot=alert-dialog-media]:grid-rows-[auto_auto_1fr] sm:group-data-[size=default]/alert-dialog-content:has-data-[slot=alert-dialog-media]:grid-rows-[auto_1fr]",
+        "grid grid-rows-[auto_1fr] has-data-[slot=alert-dialog-media]:grid-rows-[auto_auto_1fr] sm:group-data-[size=default]/alert-dialog-content:has-data-[slot=alert-dialog-media]:grid-rows-[auto_1fr] data-icon:flex data-icon:gap-x-3",
         className,
       )}
       {...props}
-    />
+    >
+      {withHeaderIcon(children, { icon, iconTone })}
+    </div>
   );
 }
 

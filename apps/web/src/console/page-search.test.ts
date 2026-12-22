@@ -56,3 +56,10 @@ test("letters scattered through a word do not match", () => {
   expect(matchScore("Single sign-on · Administration / Settings / Single sign-on", "sign")).toBeGreaterThan(0);
   expect(matchScore("Grants · Agent Gateway", "agent grants")).toBeGreaterThan(0);
 });
+
+test("syncs lead to the Integrations tab of the project in scope, and to nothing with no project", () => {
+  expect(find("syncs")).toContainEqual(["Integrations", "#/projects/acme-api/integrations"]);
+  expect(find("syncs", { project: undefined }).map(([, href]) => href)).not.toContain(
+    "#/projects/acme-api/integrations",
+  );
+});

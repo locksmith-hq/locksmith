@@ -3526,6 +3526,7 @@ dependencies = [
 name = "ls-kms"
 version = "0.1.1"
 dependencies = [
+ "aws-lc-rs",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "hex",
@@ -3533,6 +3534,7 @@ dependencies = [
  "hpke",
  "ls-crypto",
  "ml-dsa",
+ "p256",
  "proptest",
  "serde",
  "serde_json",

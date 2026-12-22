@@ -3,7 +3,9 @@
 /// The kind of a KMS key. Fixed when the key is made; every version of a key has the same spec.
 ///
 /// Every spec's secret is one 32-byte seed, so a version is stored the same way whatever its
-/// spec: the seed, wrapped by the deployment's key-encryption key.
+/// spec: the seed, wrapped by the deployment's key-encryption key. An RSA key cannot be made
+/// from a seed; its private key is stored next to the seed, encrypted under it
+/// ([`KeySpec::has_sealed_private_key`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeySpec {
     /// AES-256-GCM. Encrypt, decrypt, data keys, rewrap.
@@ -22,6 +24,11 @@ pub enum KeySpec {
     Ed25519MlDsa65,
     /// Ed25519 alone. Classical: for systems that cannot check a post-quantum signature yet.
     Ed25519,
+    /// ECDSA on P-256 with SHA-256 (JOSE `ES256`). Classical: for systems that take only ECDSA.
+    EcdsaP256,
+    /// RSA 3072 with PKCS #1 v1.5 padding and SHA-256 (JOSE `RS256`). Classical: for systems
+    /// that take only RSA.
+    Rsa3072,
 }
 
 /// What a key is used for. A key does one of these, never two.
@@ -91,7 +98,7 @@ impl Operation {
 }
 
 impl KeySpec {
-    pub const ALL: [KeySpec; 7] = [
+    pub const ALL: [KeySpec; 9] = [
         KeySpec::Aes256Gcm,
         KeySpec::HmacSha256,
         KeySpec::XWing,
@@ -99,6 +106,8 @@ impl KeySpec {
         KeySpec::MlDsa87,
         KeySpec::Ed25519MlDsa65,
         KeySpec::Ed25519,
+        KeySpec::EcdsaP256,
+        KeySpec::Rsa3072,
     ];
 
     /// The stable name the API and the database use.
@@ -111,6 +120,8 @@ impl KeySpec {
             KeySpec::MlDsa87 => "ml-dsa-87",
             KeySpec::Ed25519MlDsa65 => "ed25519+ml-dsa-65",
             KeySpec::Ed25519 => "ed25519",
+            KeySpec::EcdsaP256 => "ecdsa-p256",
+            KeySpec::Rsa3072 => "rsa-3072",
         }
     }
 
@@ -128,6 +139,8 @@ impl KeySpec {
             KeySpec::MlDsa87 => 5,
             KeySpec::Ed25519MlDsa65 => 6,
             KeySpec::Ed25519 => 7,
+            KeySpec::EcdsaP256 => 8,
+            KeySpec::Rsa3072 => 9,
         }
     }
 
@@ -139,9 +152,12 @@ impl KeySpec {
         match self {
             KeySpec::Aes256Gcm | KeySpec::XWing => Usage::EncryptDecrypt,
             KeySpec::HmacSha256 => Usage::Mac,
-            KeySpec::MlDsa65 | KeySpec::MlDsa87 | KeySpec::Ed25519MlDsa65 | KeySpec::Ed25519 => {
-                Usage::SignVerify
-            }
+            KeySpec::MlDsa65
+            | KeySpec::MlDsa87
+            | KeySpec::Ed25519MlDsa65
+            | KeySpec::Ed25519
+            | KeySpec::EcdsaP256
+            | KeySpec::Rsa3072 => Usage::SignVerify,
         }
     }
 
@@ -150,8 +166,13 @@ impl KeySpec {
             KeySpec::Aes256Gcm | KeySpec::HmacSha256 => QuantumSafety::Symmetric256,
             KeySpec::XWing | KeySpec::Ed25519MlDsa65 => QuantumSafety::Hybrid,
             KeySpec::MlDsa65 | KeySpec::MlDsa87 => QuantumSafety::PostQuantum,
-            KeySpec::Ed25519 => QuantumSafety::Classical,
+            KeySpec::Ed25519 | KeySpec::EcdsaP256 | KeySpec::Rsa3072 => QuantumSafety::Classical,
         }
+    }
+
+    /// Whether a version keeps a private key of its own, encrypted under the version's seed.
+    pub fn has_sealed_private_key(self) -> bool {
+        matches!(self, KeySpec::Rsa3072)
     }
 
     /// The operations a key of this spec can do.
@@ -181,6 +202,8 @@ impl KeySpec {
             KeySpec::MlDsa87 => Some(crate::ML_DSA_87_PUBLIC_KEY_LEN),
             KeySpec::Ed25519MlDsa65 => Some(32 + crate::ML_DSA_65_PUBLIC_KEY_LEN),
             KeySpec::Ed25519 => Some(32),
+            KeySpec::EcdsaP256 => Some(crate::ECDSA_P256_PUBLIC_KEY_LEN),
+            KeySpec::Rsa3072 => Some(crate::RSA_3072_PUBLIC_KEY_LEN),
         }
     }
 
@@ -190,7 +213,8 @@ impl KeySpec {
             KeySpec::MlDsa65 => Some(crate::ML_DSA_65_SIGNATURE_LEN),
             KeySpec::MlDsa87 => Some(crate::ML_DSA_87_SIGNATURE_LEN),
             KeySpec::Ed25519MlDsa65 => Some(64 + crate::ML_DSA_65_SIGNATURE_LEN),
-            KeySpec::Ed25519 => Some(64),
+            KeySpec::Ed25519 | KeySpec::EcdsaP256 => Some(64),
+            KeySpec::Rsa3072 => Some(crate::RSA_3072_SIGNATURE_LEN),
             _ => None,
         }
     }
@@ -241,11 +265,14 @@ mod tests {
     }
 
     #[test]
-    fn only_ed25519_is_classical() {
+    fn only_the_compatibility_specs_are_classical() {
         let classical: Vec<_> = KeySpec::ALL
             .into_iter()
             .filter(|s| s.quantum_safety() == QuantumSafety::Classical)
             .collect();
-        assert_eq!(classical, vec![KeySpec::Ed25519]);
+        assert_eq!(
+            classical,
+            vec![KeySpec::Ed25519, KeySpec::EcdsaP256, KeySpec::Rsa3072]
+        );
     }
 }

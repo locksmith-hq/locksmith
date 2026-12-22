@@ -16,7 +16,8 @@
 //!   caller's context), so changing any header byte or the context fails authentication.
 //! - X-Wing ciphertext: `enc(1120) | ct | tag(16)`, HPKE base mode. `info` is the label and the
 //!   header, the AAD the caller's context.
-//! - Signature: the raw signature (for the hybrid spec, Ed25519's 64 bytes then ML-DSA-65's).
+//! - Signature: the raw signature (for the hybrid spec, Ed25519's 64 bytes then ML-DSA-65's; for
+//!   ECDSA `r | s`, 32 bytes each).
 //!   The signature covers the message only, so anyone can check it with the public key and a
 //!   standard library; the header only says which key version made it.
 //! - MAC: the 32-byte HMAC-SHA-256 tag over the message.

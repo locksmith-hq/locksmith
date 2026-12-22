@@ -11,18 +11,39 @@ fn seed(b: u8) -> SecretKey32 {
 fn ring(spec: KeySpec, n: u32, min: u32) -> KeyRing {
     let mut r = KeyRing::new(KEY, spec, n, min);
     for v in 1..=n {
-        r.insert(v, KeyMaterial::from_seed(spec, seed(v as u8)))
-            .unwrap();
+        r.insert(v, material(spec, v as u8)).unwrap();
     }
     r
 }
 
+/// The key of `spec` for seed byte `b`. RSA keys are random: one per `b` for the whole run, stored
+/// and opened again as the database and the gateway do.
+fn material(spec: KeySpec, b: u8) -> KeyMaterial {
+    if spec != KeySpec::Rsa3072 {
+        return KeyMaterial::from_seed(spec, seed(b)).unwrap();
+    }
+    type Stored = std::collections::HashMap<u8, ([u8; 32], Vec<u8>)>;
+    static KEYS: std::sync::Mutex<Option<Stored>> = std::sync::Mutex::new(None);
+    let mut keys = KEYS.lock().unwrap();
+    let (s, sealed) = keys
+        .get_or_insert_default()
+        .entry(b)
+        .or_insert_with(|| {
+            let k = KeyMaterial::generate(spec).unwrap();
+            (*k.seed().expose(), k.sealed_private_key().unwrap().to_vec())
+        })
+        .clone();
+    KeyMaterial::from_stored(spec, SecretKey32::from_bytes(s), Some(&sealed)).unwrap()
+}
+
 const ENCRYPTING: [KeySpec; 2] = [KeySpec::Aes256Gcm, KeySpec::XWing];
-const SIGNING: [KeySpec; 4] = [
+const SIGNING: [KeySpec; 6] = [
     KeySpec::MlDsa65,
     KeySpec::MlDsa87,
     KeySpec::Ed25519MlDsa65,
     KeySpec::Ed25519,
+    KeySpec::EcdsaP256,
+    KeySpec::Rsa3072,
 ];
 
 #[test]
@@ -113,7 +134,10 @@ fn a_version_not_held_is_unavailable() {
     let ct = full.encrypt(b"x", b"").unwrap();
     let mut partial = KeyRing::new(KEY, KeySpec::Aes256Gcm, 1, 1);
     partial
-        .insert(1, KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)))
+        .insert(
+            1,
+            KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)).unwrap(),
+        )
         .unwrap();
     assert!(matches!(
         partial.decrypt(&ct, b""),
@@ -125,8 +149,11 @@ fn a_version_not_held_is_unavailable() {
 fn another_keys_token_is_refused() {
     let a = ring(KeySpec::Aes256Gcm, 1, 1);
     let mut b = KeyRing::new([8; 16], KeySpec::Aes256Gcm, 1, 1);
-    b.insert(1, KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)))
-        .unwrap();
+    b.insert(
+        1,
+        KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)).unwrap(),
+    )
+    .unwrap();
     let ct = a.encrypt(b"x", b"").unwrap();
     assert!(matches!(b.decrypt(&ct, b""), Err(KmsError::WrongKey)));
     // Same id, other spec.
@@ -141,7 +168,8 @@ fn same_seed_other_key_id_cannot_open() {
     for spec in ENCRYPTING {
         let a = ring(spec, 1, 1);
         let mut b = KeyRing::new([8; 16], spec, 1, 1);
-        b.insert(1, KeyMaterial::from_seed(spec, seed(1))).unwrap();
+        b.insert(1, KeyMaterial::from_seed(spec, seed(1)).unwrap())
+            .unwrap();
         let mut ct = a.encrypt(b"x", b"").unwrap();
         ct[9..HEADER_LEN].copy_from_slice(&[8; 16]);
         assert!(
@@ -241,6 +269,40 @@ fn a_forged_signature_byte_fails() {
 }
 
 #[test]
+fn an_rsa_private_key_opens_only_with_its_seed() {
+    let k = KeyMaterial::generate(KeySpec::Rsa3072).unwrap();
+    let sealed = k.sealed_private_key().unwrap().to_vec();
+    let open = |s: [u8; 32], blob: Option<&[u8]>| {
+        KeyMaterial::from_stored(KeySpec::Rsa3072, SecretKey32::from_bytes(s), blob)
+    };
+    let own = *k.seed().expose();
+    let again = open(own, Some(&sealed)).unwrap();
+    assert_eq!(again.public_key(), k.public_key());
+    // The stored bytes are not the key: no DER of an RSA key in them.
+    assert!(!sealed.windows(4).any(|w| w == [0x02, 0x01, 0x00, 0x30]));
+    assert_eq!(
+        open([3; 32], Some(&sealed)).err(),
+        Some(KmsError::Integrity)
+    );
+    let mut bent = sealed.clone();
+    *bent.last_mut().unwrap() ^= 1;
+    assert_eq!(open(own, Some(&bent)).err(), Some(KmsError::Integrity));
+    assert_eq!(open(own, Some(&[1, 2])).err(), Some(KmsError::Integrity));
+    // A version without its private key, or with one it should not have, is refused.
+    assert_eq!(open(own, None).err(), Some(KmsError::Unsupported));
+    assert_eq!(
+        KeyMaterial::from_stored(KeySpec::Ed25519, seed(1), Some(&sealed)).err(),
+        Some(KmsError::Unsupported)
+    );
+    for spec in KeySpec::ALL {
+        assert_eq!(
+            material(spec, 1).sealed_private_key().is_some(),
+            spec.has_sealed_private_key()
+        );
+    }
+}
+
+#[test]
 fn hybrid_needs_both_halves() {
     let r = ring(KeySpec::Ed25519MlDsa65, 1, 1);
     let sig = r.sign(b"m").unwrap();
@@ -249,7 +311,10 @@ fn hybrid_needs_both_halves() {
     // the Ed25519 half fails, so the whole fails.
     let mut other = KeyRing::new(KEY, KeySpec::Ed25519, 1, 1);
     other
-        .insert(1, KeyMaterial::from_seed(KeySpec::Ed25519, seed(9)))
+        .insert(
+            1,
+            KeyMaterial::from_seed(KeySpec::Ed25519, seed(9)).unwrap(),
+        )
         .unwrap();
     let ed_only = other.sign(b"m").unwrap();
     let mut mixed = sig.clone();
@@ -353,11 +418,14 @@ fn unsupported_operations_are_refused() {
     // Material of another spec cannot join a ring.
     let mut r = KeyRing::new(KEY, KeySpec::Aes256Gcm, 1, 1);
     assert!(matches!(
-        r.insert(1, KeyMaterial::from_seed(KeySpec::XWing, seed(1))),
+        r.insert(1, KeyMaterial::from_seed(KeySpec::XWing, seed(1)).unwrap()),
         Err(KmsError::Unsupported)
     ));
     assert!(matches!(
-        r.insert(0, KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1))),
+        r.insert(
+            0,
+            KeyMaterial::from_seed(KeySpec::Aes256Gcm, seed(1)).unwrap()
+        ),
         Err(KmsError::Unsupported)
     ));
 }
@@ -452,7 +520,8 @@ fn a_ring_reads_tokens_under_its_earlier_id_and_writes_the_new_one() {
         let old = ring(spec, 1, 1);
         let ct_old = old.encrypt(b"x", b"ctx").unwrap();
         let mut r = KeyRing::new(new_id, spec, 1, 1).also_reading(KEY);
-        r.insert(1, KeyMaterial::from_seed(spec, seed(1))).unwrap();
+        r.insert(1, KeyMaterial::from_seed(spec, seed(1)).unwrap())
+            .unwrap();
         assert_eq!(r.decrypt(&ct_old, b"ctx").unwrap().plaintext.expose(), b"x");
         // New tokens name the new id only.
         let ct_new = r.encrypt(b"y", b"").unwrap();
@@ -461,7 +530,7 @@ fn a_ring_reads_tokens_under_its_earlier_id_and_writes_the_new_one() {
         // A ring that does not also read the old id refuses the old token.
         let mut strict = KeyRing::new(new_id, spec, 1, 1);
         strict
-            .insert(1, KeyMaterial::from_seed(spec, seed(1)))
+            .insert(1, KeyMaterial::from_seed(spec, seed(1)).unwrap())
             .unwrap();
         assert!(matches!(
             strict.decrypt(&ct_old, b"ctx"),

@@ -80,6 +80,7 @@ async fn wrapped(version: u32) -> KmsVersion {
         version,
         wrap_key_id: w.key_id().to_string(),
         wrapped_key: B64.encode(w.as_bytes()),
+        sealed_private_key: None,
     }
 }
 
@@ -107,7 +108,7 @@ fn local_ring(spec: KeySpec, primary: u32, min: u32) -> KeyRing {
     for v in min..=primary {
         ring.insert(
             v,
-            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed(v))),
+            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed(v))).unwrap(),
         )
         .unwrap();
     }
@@ -407,6 +408,7 @@ async fn post_quantum_signatures_verify_everywhere() {
         KeySpec::MlDsa87,
         KeySpec::Ed25519MlDsa65,
         KeySpec::Ed25519,
+        KeySpec::EcdsaP256,
     ] {
         let h = Harness::start(Some(material(spec, 1, 1, spec.operations()).await));
         let (status, sig, _) = h
@@ -791,7 +793,7 @@ async fn ciphertexts_made_under_the_uuid_still_open() {
     before
         .insert(
             1,
-            KeyMaterial::from_seed(KeySpec::Aes256Gcm, SecretKey32::from_bytes(seed(1))),
+            KeyMaterial::from_seed(KeySpec::Aes256Gcm, SecretKey32::from_bytes(seed(1))).unwrap(),
         )
         .unwrap();
     let old = before.encrypt(b"made before", b"ctx").unwrap();

@@ -8,12 +8,20 @@
 //! - Ed25519: the RFC 8032 secret key.
 //! - Ed25519 + ML-DSA-65: the Ed25519 secret key is the seed; the ML-DSA-65 seed is
 //!   HKDF-SHA256(seed, [`HYBRID_ML_DSA_INFO`]). One secret, two keys.
+//! - ECDSA P-256: the scalar is HKDF-SHA256(seed, [`ECDSA_P256_INFO`] and a counter), the first
+//!   counter that gives a valid scalar (the first one, but for a chance of 2^-32).
+//! - RSA 3072: RSA keys are not made from a seed. The private key is made at random and kept as
+//!   `nonce | ct | tag`, AES-256-GCM under HKDF-SHA256(seed, [`RSA_3072_INFO`]), next to the
+//!   wrapped seed ([`KeyMaterial::sealed_private_key`]). Whoever cannot unwrap the seed cannot
+//!   open it.
 //!
 //! [`KeyMaterial`] has no `Debug`, `Display`, `Clone` or serde; the expanded keys are dropped
 //! (and zeroized by their crates) with it.
 
 use crate::spec::KeySpec;
 use crate::{KmsError, hpke_rng::FixedRng};
+use aws_lc_rs::encoding::{AsDer as _, Pkcs8V1Der, PublicKeyX509Der};
+use aws_lc_rs::signature::{self as lc, KeyPair as _};
 use ed25519_dalek::Signer as _;
 use hpke::aead::{AeadTag, AesGcm256};
 use hpke::inout::InOutBuf;
@@ -27,6 +35,16 @@ use zeroize::Zeroizing;
 /// HKDF info that turns a hybrid key's seed into its ML-DSA-65 seed.
 pub const HYBRID_ML_DSA_INFO: &str = "locksmith.kms.ed25519+ml-dsa-65.v1";
 
+/// HKDF info (then `.` and the counter) that turns an `ecdsa-p256` key's seed into its scalar.
+pub const ECDSA_P256_INFO: &str = "locksmith.kms.ecdsa-p256.v1";
+/// HKDF info of the key an `rsa-3072` private key is encrypted under.
+pub const RSA_3072_INFO: &str = "locksmith.kms.rsa-3072.v1";
+
+/// A DER SubjectPublicKeyInfo with an uncompressed P-256 point: what every library reads.
+pub const ECDSA_P256_PUBLIC_KEY_LEN: usize = 91;
+/// A DER SubjectPublicKeyInfo of a 3072-bit modulus with the exponent 65537.
+pub const RSA_3072_PUBLIC_KEY_LEN: usize = 422;
+pub const RSA_3072_SIGNATURE_LEN: usize = 384;
 pub const XWING_PUBLIC_KEY_LEN: usize = 1216;
 pub const XWING_ENC_LEN: usize = 1120;
 pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
@@ -36,6 +54,12 @@ pub const ML_DSA_87_SIGNATURE_LEN: usize = 4627;
 pub const AES_NONCE_LEN: usize = 12;
 pub const TAG_LEN: usize = 16;
 pub const MAC_LEN: usize = 32;
+
+/// The DER of a P-256 SubjectPublicKeyInfo up to its 65-byte uncompressed point (RFC 5480).
+const P256_SPKI_PREFIX: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
 
 enum Expanded {
     Symmetric,
@@ -47,24 +71,60 @@ enum Expanded {
         Box<ml_dsa::SigningKey<MlDsa65>>,
     ),
     Ed25519(Box<ed25519_dalek::SigningKey>),
+    Ecdsa(Box<p256::ecdsa::SigningKey>),
+    Rsa(Box<lc::RsaKeyPair>),
 }
 
 /// One key version's secret. No `Debug`, `Display`, `Clone` or serde.
 pub struct KeyMaterial {
     spec: KeySpec,
     seed: SecretKey32,
+    /// The private key of a spec that is not made from its seed, encrypted under it.
+    sealed: Option<Vec<u8>>,
     expanded: Expanded,
 }
 
 impl KeyMaterial {
-    /// A fresh key of `spec` from OS randomness.
+    /// A fresh key of `spec` from OS randomness. An RSA key takes a few hundred milliseconds of
+    /// CPU: make it off an async runtime's threads.
     pub fn generate(spec: KeySpec) -> Result<Self, KmsError> {
         let seed = SecretKey32::random().map_err(|_| KmsError::Rng)?;
-        Ok(Self::from_seed(spec, seed))
+        if spec != KeySpec::Rsa3072 {
+            return Self::from_seed(spec, seed);
+        }
+        let pair = lc::RsaKeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa3072)
+            .map_err(|_| KmsError::Rng)?;
+        let der: Pkcs8V1Der<'_> = pair.as_der().map_err(|_| KmsError::Rng)?;
+        let key = ls_crypto::kdf::hkdf(seed.expose(), RSA_3072_INFO);
+        let ct =
+            ls_crypto::aead::seal(&key, der.as_ref(), &rsa_aad()).map_err(|_| KmsError::Rng)?;
+        let mut sealed = Vec::with_capacity(AES_NONCE_LEN + ct.ct.len());
+        sealed.extend_from_slice(&ct.nonce);
+        sealed.extend_from_slice(&ct.ct);
+        Ok(Self {
+            spec,
+            seed,
+            sealed: Some(sealed),
+            expanded: Expanded::Rsa(Box::new(pair)),
+        })
     }
 
-    /// The key of `spec` whose secret is `seed` (for example after the KMS unwraps it).
-    pub fn from_seed(spec: KeySpec, seed: SecretKey32) -> Self {
+    /// The key of `spec` whose secret is `seed` alone; refuses a spec that also needs its sealed
+    /// private key.
+    pub fn from_seed(spec: KeySpec, seed: SecretKey32) -> Result<Self, KmsError> {
+        Self::from_stored(spec, seed, None)
+    }
+
+    /// A stored version: its unwrapped `seed` and, for the specs that have one, its
+    /// [`KeyMaterial::sealed_private_key`].
+    pub fn from_stored(
+        spec: KeySpec,
+        seed: SecretKey32,
+        sealed: Option<&[u8]>,
+    ) -> Result<Self, KmsError> {
+        if sealed.is_some() != spec.has_sealed_private_key() {
+            return Err(KmsError::Unsupported);
+        }
         let s = seed.expose();
         let expanded = match spec {
             KeySpec::Aes256Gcm | KeySpec::HmacSha256 => Expanded::Symmetric,
@@ -90,12 +150,15 @@ impl KeyMaterial {
             KeySpec::Ed25519 => {
                 Expanded::Ed25519(Box::new(ed25519_dalek::SigningKey::from_bytes(s)))
             }
+            KeySpec::EcdsaP256 => Expanded::Ecdsa(Box::new(ecdsa_key(s)?)),
+            KeySpec::Rsa3072 => Expanded::Rsa(Box::new(open_rsa(s, sealed.unwrap_or_default())?)),
         };
-        Self {
+        Ok(Self {
             spec,
             seed,
+            sealed: sealed.map(<[u8]>::to_vec),
             expanded,
-        }
+        })
     }
 
     pub fn spec(&self) -> KeySpec {
@@ -105,6 +168,12 @@ impl KeyMaterial {
     /// The 32-byte seed, to wrap with the KMS. Keep the borrow short.
     pub fn seed(&self) -> &SecretKey32 {
         &self.seed
+    }
+
+    /// What to store beside the wrapped seed for a spec whose private key is not made from it
+    /// (`rsa-3072`): the private key, encrypted under the seed. `None` for every other spec.
+    pub fn sealed_private_key(&self) -> Option<&[u8]> {
+        self.sealed.as_deref()
     }
 
     /// The public key of an asymmetric spec; `None` for AES and HMAC.
@@ -121,6 +190,15 @@ impl KeyMaterial {
                 Some(pk)
             }
             Expanded::Ed25519(ed) => Some(ed.verifying_key().to_bytes().to_vec()),
+            Expanded::Ecdsa(k) => {
+                let mut pk = P256_SPKI_PREFIX.to_vec();
+                pk.extend_from_slice(k.verifying_key().to_sec1_point(false).as_bytes());
+                Some(pk)
+            }
+            Expanded::Rsa(k) => {
+                let der: Result<PublicKeyX509Der<'_>, _> = k.public_key().as_der();
+                der.ok().map(|d| d.as_ref().to_vec())
+            }
         }
     }
 
@@ -150,6 +228,23 @@ impl KeyMaterial {
                 Ok(sig)
             }
             Expanded::Ed25519(ed) => Ok(ed.sign(msg).to_bytes().to_vec()),
+            // `r | s`, 32 bytes each (IEEE P1363, as JOSE writes ES256), RFC 6979 nonces.
+            Expanded::Ecdsa(k) => {
+                let sig: p256::ecdsa::Signature =
+                    k.try_sign(msg).map_err(|_| KmsError::Unsupported)?;
+                Ok(sig.to_bytes().to_vec())
+            }
+            Expanded::Rsa(k) => {
+                let mut sig = vec![0u8; k.public_modulus_len()];
+                k.sign(
+                    &lc::RSA_PKCS1_SHA256,
+                    &aws_lc_rs::rand::SystemRandom::new(),
+                    msg,
+                    &mut sig,
+                )
+                .map_err(|_| KmsError::Unsupported)?;
+                Ok(sig)
+            }
             Expanded::Symmetric | Expanded::XWing(_) => Err(KmsError::Unsupported),
         }
     }
@@ -247,6 +342,42 @@ impl KeyMaterial {
     }
 }
 
+/// The P-256 key of an `ecdsa-p256` seed.
+fn ecdsa_key(seed: &[u8; 32]) -> Result<p256::ecdsa::SigningKey, KmsError> {
+    (0u8..16)
+        .find_map(|n| {
+            let scalar = ls_crypto::kdf::hkdf(seed, &format!("{ECDSA_P256_INFO}.{n}"));
+            p256::ecdsa::SigningKey::from_slice(scalar.expose()).ok()
+        })
+        .ok_or(KmsError::Unsupported)
+}
+
+fn rsa_aad() -> ls_crypto::aead::Aad {
+    ls_crypto::aead::Aad::new().field(RSA_3072_INFO.as_bytes())
+}
+
+/// The RSA key pair in `sealed`, opened with the version's seed.
+fn open_rsa(seed: &[u8; 32], sealed: &[u8]) -> Result<lc::RsaKeyPair, KmsError> {
+    let Some((nonce, ct)) = sealed.split_first_chunk::<AES_NONCE_LEN>() else {
+        return Err(KmsError::Integrity);
+    };
+    let key = ls_crypto::kdf::hkdf(seed, RSA_3072_INFO);
+    let der = ls_crypto::aead::open(
+        &key,
+        &ls_crypto::aead::Sealed {
+            nonce: *nonce,
+            ct: ct.to_vec(),
+        },
+        &rsa_aad(),
+    )
+    .map_err(|_| KmsError::Integrity)?;
+    let pair = lc::RsaKeyPair::from_pkcs8(der.expose()).map_err(|_| KmsError::Integrity)?;
+    if pair.public_modulus_len() != RSA_3072_SIGNATURE_LEN {
+        return Err(KmsError::Integrity);
+    }
+    Ok(pair)
+}
+
 /// X-Wing: seal `plaintext` to `public_key` (1216 bytes). Needs only the public key, so a client
 /// can encrypt without the KMS. Returns `enc | ct | tag`.
 pub(crate) fn xwing_seal(
@@ -320,6 +451,10 @@ pub fn verify_with_public_key(
                 .unwrap_or(false)
         }
         KeySpec::Ed25519 => ed25519_verify(public_key, msg, signature)?,
+        KeySpec::EcdsaP256 => ecdsa_verify(public_key, msg, signature)?,
+        KeySpec::Rsa3072 => lc::UnparsedPublicKey::new(&lc::RSA_PKCS1_2048_8192_SHA256, public_key)
+            .verify(msg, signature)
+            .is_ok(),
         KeySpec::Ed25519MlDsa65 => {
             let (ed_pk, ml_pk) = public_key.split_at(32);
             let (ed_sig, ml_sig) = signature.split_at(64);
@@ -339,6 +474,18 @@ fn ml_dsa_65_verify(public_key: &[u8], msg: &[u8], signature: &[u8]) -> bool {
     ml_dsa::Signature::<MlDsa65>::try_from(signature)
         .map(|s| vk.verify(msg, &s).is_ok())
         .unwrap_or(false)
+}
+
+fn ecdsa_verify(public_key: &[u8], msg: &[u8], signature: &[u8]) -> Result<bool, KmsError> {
+    let point = public_key
+        .strip_prefix(&P256_SPKI_PREFIX)
+        .ok_or(KmsError::BadPublicKey)?;
+    let vk =
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(point).map_err(|_| KmsError::BadPublicKey)?;
+    let Ok(sig) = p256::ecdsa::Signature::from_slice(signature) else {
+        return Ok(false);
+    };
+    Ok(vk.verify(msg, &sig).is_ok())
 }
 
 fn ed25519_verify(public_key: &[u8], msg: &[u8], signature: &[u8]) -> Result<bool, KmsError> {

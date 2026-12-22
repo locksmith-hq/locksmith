@@ -27,7 +27,7 @@ use super::{PageParams, Paged, all, one, resolve, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::{HumanSession, OrgBinding, OrgRole};
 use crate::authz::Permission;
 use crate::authz::roles::{Held, Roles};
 use crate::db::bind_org;
@@ -37,6 +37,7 @@ use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
 use crate::public_id::Kind as PublicKind;
+use crate::second_step;
 
 /// The longest address an invite takes (RFC 5321 path limit).
 const MAX_EMAIL_CHARS: usize = 254;
@@ -304,6 +305,15 @@ pub fn may_manage(actor: Option<OrgRole>, target: OrgRole, next: Option<OrgRole>
     }
 }
 
+/// Whether going from `from` to `to` gives someone more.
+fn raises(from: OrgRole, to: OrgRole) -> bool {
+    match to {
+        OrgRole::Owner => from != OrgRole::Owner,
+        OrgRole::Admin => from == OrgRole::Member,
+        OrgRole::Member => false,
+    }
+}
+
 /// Who someone is in a workspace: their built-in role, and what their extra role adds.
 #[derive(Debug, Clone, Copy)]
 pub struct Standing {
@@ -568,6 +578,7 @@ pub async fn read(
     operation_id = "set_member_role",
     tag = "members",
     summary = "Change a member's role",
+    description = "Making someone an admin or owner asks for an email code entered in this sign-in in the last 10 minutes (`403` step-up-required: send one with `POST /v1/me/sign-in-code/step-up`, verify it and try again). An install that cannot send email does not ask.",
     params(("user_id" = String, Path, description = "The member's user public id")),
     request_body = PatchMember,
     responses(
@@ -579,6 +590,7 @@ pub async fn read(
 pub async fn set_role(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiPath(target): ApiPath<String>,
     ApiJson(input): ApiJson<PatchMember>,
 ) -> Result<Json<Member>, ApiError> {
@@ -587,6 +599,12 @@ pub async fn set_role(
     let org_id = org.org_id;
     let next = input.role;
     let roles = state.roles().clone();
+    // Read before the transaction, and answered only to who may make the change and only when it raises the role.
+    let confirmed = if next == OrgRole::Member {
+        Ok(())
+    } else {
+        second_step::require_step_up(&state, &session).await
+    };
     let member = state
         .db()
         .with_org(org, move |c| {
@@ -598,6 +616,9 @@ pub async fn set_role(
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?.role;
                 if !may_manage(l.mine.map(|m| m.role), theirs, Some(next)) {
                     return Err(ApiError::forbidden());
+                }
+                if raises(theirs, next) {
+                    confirmed?;
                 }
                 if theirs != next {
                     if theirs == OrgRole::Owner && l.owners <= 1 {
@@ -708,6 +729,7 @@ const MAX_INVITES_PER_DAY: i64 = 100;
     operation_id = "create_invite",
     tag = "members",
     summary = "Invite a person to the bound org",
+    description = "Inviting an admin or owner asks for an email code entered in this sign-in in the last 10 minutes, as making a member one does (`403` step-up-required).",
     request_body = NewInvite,
     responses(
         (status = 201, description = "Created. The only response that carries the invite token.", body = InviteCreated),
@@ -718,6 +740,7 @@ const MAX_INVITES_PER_DAY: i64 = 100;
 pub async fn invite(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiJson(input): ApiJson<NewInvite>,
 ) -> Result<Response, ApiError> {
     let email = input.email.trim().to_lowercase();
@@ -730,6 +753,9 @@ pub async fn invite(
         OrgRole::Owner => org.require(Permission::OwnersManage)?,
         OrgRole::Admin => org.require(Permission::MembersRoles)?,
         OrgRole::Member => {}
+    }
+    if input.role != OrgRole::Member {
+        second_step::require_step_up(&state, &session).await?;
     }
     let (token, token_hash) =
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;

@@ -135,6 +135,22 @@ impl Install {
             .await
             .expect(StatusCode::OK);
         let workspace = w.internal_id(done.body["org_id"].as_str().unwrap()).await;
+        if mail {
+            // Inviting an admin takes a fresh code, which Ada reads in her email.
+            w.as_("ada")
+                .post("/v1/me/sign-in-code/step-up", json!({}))
+                .await
+                .expect(StatusCode::OK);
+            let text = outbox.sent().last().unwrap().text.clone();
+            let code = text
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|part| part.len() == 6)
+                .unwrap();
+            w.as_("ada")
+                .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
+                .await
+                .expect(StatusCode::OK);
+        }
         for (who, role) in [("ben", "admin"), ("mia", "member")] {
             w.as_("ada")
                 .org(workspace)

@@ -167,19 +167,22 @@ async fn an_admins_limit_that_asks_nothing_leaves_the_users_own_to_them() {
 
 #[tokio::test]
 async fn an_admins_new_limit_ends_what_the_user_let_through() {
-    let (w, x, bot, grant) = start().await;
-    let agents = format!("/v1/agents/{bot}/limits");
-    put(&w, "carol", x.id, &agents, asks()).await;
-    let (_, held) = hold(&w, x.id, bot, x.secrets[0], '1').await;
-    let rule = json!({ "scope": "rule", "hours": 24 });
-    let ok = approves(&w, "carol", x.id, &held, rule).await;
-    assert_eq!(ok, StatusCode::OK);
-    assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "pass");
-    // Her own change ends nothing; the admin's does.
-    put(&w, "carol", x.id, &agents, asks()).await;
-    assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "pass");
-    put(&w, "adam", x.id, &grant, asks()).await;
-    assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "waiting");
+    for on_the_grant in [false, true] {
+        let (w, x, bot, grant) = start().await;
+        let agents = format!("/v1/agents/{bot}/limits");
+        put(&w, "carol", x.id, &agents, asks()).await;
+        let (_, held) = hold(&w, x.id, bot, x.secrets[0], '1').await;
+        let rule = json!({ "scope": "rule", "hours": 24 });
+        let ok = approves(&w, "carol", x.id, &held, rule).await;
+        assert_eq!(ok, StatusCode::OK);
+        assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "pass");
+        // Her own change ends nothing; the admin's does.
+        put(&w, "carol", x.id, &agents, asks()).await;
+        assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "pass");
+        let path = if on_the_grant { &grant } else { &agents };
+        put(&w, "adam", x.id, path, asks()).await;
+        assert_eq!(hold(&w, x.id, bot, x.secrets[0], '2').await.0, "waiting");
+    }
 }
 
 #[tokio::test]

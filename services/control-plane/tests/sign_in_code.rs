@@ -1228,6 +1228,84 @@ async fn without_email_a_step_up_is_not_asked() {
         .expect(StatusCode::NO_CONTENT);
 }
 
+/// Making someone an admin or owner, by a role change or an invite, takes a code from the last 10 minutes; anything
+/// that gives no more does not, and who may not do it is told that, not asked for a code.
+#[tokio::test]
+async fn giving_the_admin_or_owner_role_takes_a_fresh_code() {
+    let (w, outbox) = world().await;
+    let (_, org) = team(&w).await;
+    let bob = w.person("bob").await.id;
+    let bob_path = format!("/v1/orgs/current/members/{}", w.user_public(bob).await);
+    let invites = "/v1/orgs/current/invites";
+    let alice = |n: u32| w.as_with("alice", sid(n)).org(org);
+    let asked = |r: common::people::Reply| {
+        let r = r.expect(StatusCode::FORBIDDEN);
+        assert_eq!(
+            r.body["type"],
+            json!("urn:locksmith:problem:step-up-required"),
+            "{}",
+            r.body
+        );
+    };
+    for role in ["admin", "owner"] {
+        asked(alice(1).patch(&bob_path, json!({ "role": role })).await);
+        asked(
+            alice(1)
+                .post(invites, json!({ "email": "z@example.com", "role": role }))
+                .await,
+        );
+    }
+    assert_eq!(w.role_of(org, bob).await.as_deref(), Some("member"));
+    // Bob may not at all, so he is not asked.
+    let r = w
+        .as_with("bob", sid(9))
+        .org(org)
+        .patch(&bob_path, json!({ "role": "admin" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(r.body["type"], json!("urn:locksmith:problem:forbidden"));
+    // Nothing more is given: no code.
+    alice(1)
+        .patch(&bob_path, json!({ "role": "member" }))
+        .await
+        .expect(StatusCode::OK);
+    alice(1)
+        .post(
+            invites,
+            json!({ "email": "m@example.com", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+
+    prove(&w, &outbox, "alice", 1).await;
+    // Another sign-in of hers has not entered it.
+    asked(alice(2).patch(&bob_path, json!({ "role": "admin" })).await);
+    alice(1)
+        .post(
+            invites,
+            json!({ "email": "z@example.com", "role": "admin" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    alice(1)
+        .patch(&bob_path, json!({ "role": "owner" }))
+        .await
+        .expect(StatusCode::OK);
+    // Taking a role down asks nothing, however long ago the code was.
+    let mut c = w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE proven_sign_ins SET proven_at = proven_at - interval '11 minutes'",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    alice(1)
+        .patch(&bob_path, json!({ "role": "admin" }))
+        .await
+        .expect(StatusCode::OK);
+    asked(alice(1).patch(&bob_path, json!({ "role": "owner" })).await);
+}
+
 /// A mailer the provider always refuses.
 struct Refusing;
 

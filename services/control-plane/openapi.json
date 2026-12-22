@@ -32000,6 +32000,7 @@
         ]
       },
       "post": {
+        "description": "Inviting an admin or owner asks for an email code entered in this sign-in in the last 10 minutes, as making a member one does (`403` step-up-required).",
         "operationId": "create_invite",
         "requestBody": {
           "content": {
@@ -32473,6 +32474,7 @@
         ]
       },
       "patch": {
+        "description": "Making someone an admin or owner asks for an email code entered in this sign-in in the last 10 minutes (`403` step-up-required: send one with `POST /v1/me/sign-in-code/step-up`, verify it and try again). An install that cannot send email does not ask.",
         "operationId": "set_member_role",
         "parameters": [
           {

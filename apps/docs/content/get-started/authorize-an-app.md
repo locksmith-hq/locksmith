@@ -51,6 +51,10 @@ can.
 Every call the app makes is in the audit log, under your name, as `mcp.call`. Authorizing, changing and removing an
 app are recorded as `mcp.connection_authorized`, `mcp.connection_changed` and `mcp.connection_removed`.
 
+An app keeps a refresh token, and each use replaces it. If a replaced token is used again more than a minute later, a copy
+may be in someone else's hands: Locksmith signs that app out where the token came from, records
+`mcp.connection_token_reused`, and the app asks you to authorize it again.
+
 ## Workspace limits (Team)
 
 On the Team and Enterprise plans, an owner or admin can set the most any app may be authorized to do in the

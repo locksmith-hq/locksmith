@@ -852,7 +852,8 @@ pub async fn token(
                 .get("refresh_token")
                 .map(|t| t.expose_secret().to_owned())
                 .unwrap_or_default();
-            Some(super::hub_oauth::refresh(&state, &token).await)
+            let client = f.get("client_id").map(|c| c.expose_secret().to_owned());
+            Some(super::hub_oauth::refresh(&state, &token, client).await)
         }
         _ => None,
     };

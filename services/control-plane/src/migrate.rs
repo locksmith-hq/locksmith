@@ -687,6 +687,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "lease_cleanup_alerts",
         include_str!("../migrations/0137_lease_cleanup_alerts.sql"),
     ),
+    (
+        138,
+        "hub_refresh_replacement",
+        include_str!("../migrations/0138_hub_refresh_replacement.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

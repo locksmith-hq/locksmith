@@ -38,6 +38,7 @@
   "field": "Field, from shadcn/ui.",
   "file-upload": "the FileUpload component.",
   "filter-bar": "the FilterBar component.",
+  "header-icon": "HeaderIcon, the icon beside a dialog's, side panel's or confirmation's title. Give the header its `icon` prop.",
   "hold-to-confirm": "HoldToConfirm, a button that must be held until its bolt is thrown.",
   "input": "Input, from shadcn/ui.",
   "input-group": "InputGroup, from shadcn/ui.",

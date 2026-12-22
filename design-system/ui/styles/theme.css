@@ -201,6 +201,10 @@
 [data-slot="alert-dialog-title"], [data-slot="sheet-title"] { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
 [data-slot="alert-dialog-description"], [data-slot="sheet-description"] { font-size: var(--font-size-md); color: var(--muted-foreground); }
 [data-slot="alert-dialog-footer"] { display: flex; flex-direction: row; justify-content: flex-end; gap: 8px; margin: 8px -20px -20px; padding: 12px 20px; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px; background: var(--secondary); }
+/* The icon beside a dialog's, side panel's or confirmation's title: a list row's tile. Logos bring their own. */
+[data-slot="header-icon"]:not([data-tone="plain"]) { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); color: var(--muted-foreground); }
+[data-slot="header-icon"][data-tone="success"] { border-color: var(--live-border); background: var(--live-weak); color: var(--live-text); }
+[data-slot="header-icon"][data-tone="danger"] { border-color: var(--destructive-border); background: var(--destructive-weak); color: var(--destructive-text); }
 [data-slot="sheet-content"] { border-color: var(--input); background: var(--card); box-shadow: var(--shadow-md); }
 
 /* Select, native select and input group: the same recessed well as Input. */

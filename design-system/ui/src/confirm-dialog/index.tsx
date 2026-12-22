@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +36,7 @@ export interface ConfirmDialogProps {
    * @default "Confirm"
    */
   confirmLabel?: string;
-  /** Makes the confirm button red, for actions that cannot be undone. */
+  /** Makes the confirm button red and shows a red warning icon beside the question, for actions that cannot be undone. */
   danger?: boolean;
   /** A phrase the person must type before the confirm button works, such as the name of the thing being deleted. */
   confirmText?: string;
@@ -79,7 +80,7 @@ export function ConfirmDialog(p: ConfirmDialogProps) {
           document.getElementById(id)?.focus();
         }}
       >
-        <AlertDialogHeader>
+        <AlertDialogHeader icon={p.danger ? <TriangleAlert /> : undefined} iconTone="danger">
           <AlertDialogTitle>{p.title}</AlertDialogTitle>
           {p.children ? <AlertDialogDescription>{p.children}</AlertDialogDescription> : null}
         </AlertDialogHeader>

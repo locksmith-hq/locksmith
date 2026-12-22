@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Dialog as SheetPrimitive } from "radix-ui";
 
 import { Button } from "../button";
+import { withHeaderIcon, type HeaderIconSlotProps } from "../header-icon";
 import { XIcon } from "lucide-react";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -73,14 +74,26 @@ function SheetContent({
   );
 }
 
-/** The panel's top. It stays put while `SheetBody` scrolls, and keeps clear of the close button. */
-function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
+/** The panel's top. It stays put while `SheetBody` scrolls, and keeps clear of the close button. `icon` is the icon of the thing shown. */
+function SheetHeader({
+  className,
+  icon,
+  iconTone,
+  children,
+  ...props
+}: React.ComponentProps<"div"> & HeaderIconSlotProps) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex min-w-0 shrink-0 flex-col gap-0.5 p-4 pr-12", className)}
+      data-icon={icon ? "" : undefined}
+      className={cn(
+        "flex min-w-0 shrink-0 flex-col gap-0.5 p-4 pr-12 data-icon:flex-row data-icon:items-start data-icon:gap-x-3",
+        className,
+      )}
       {...props}
-    />
+    >
+      {withHeaderIcon(children, { icon, iconTone })}
+    </div>
   );
 }
 

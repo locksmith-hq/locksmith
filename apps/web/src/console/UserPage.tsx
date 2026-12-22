@@ -27,6 +27,8 @@ import type { Agent, Member, ProjectRole, Session, UserProject } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, ago } from "./kit";
 import { emailOfUser, isLive, remote, userIdOf } from "./live";
+import { roleName, useMemberRoles } from "./memberRoles";
+import { can } from "./permissions";
 import { offersUpgrade, planFor, useLocked } from "./plans";
 import { selfHosted } from "./runtimeSettings";
 import { personOf } from "./Sessions";
@@ -409,6 +411,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
   const live = isLive();
   const userId = u?.id;
   const [detail, setDetail] = useState<Detail>(live && userId ? undefined : null);
+  const added = useMemberRoles(can("members.roles"));
   useEffect(() => {
     if (!live || !userId) return;
     let on = true;
@@ -458,7 +461,7 @@ export function UserPage({ email, pm, agents, sessions, canManage, viewerEmail }
         </span>
       ),
     },
-    { label: "Workspace role", value: owner ? "Owner" : u.role },
+    { label: "Workspace role", value: owner ? "Owner" : roleName(u.role, added.held.get(u.email)) },
     { label: "Status", value: status },
   );
   if (u.joined) facts.push({ label: "Joined", value: date(u.joined) });

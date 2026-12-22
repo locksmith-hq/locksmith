@@ -243,6 +243,14 @@ pub mod kind {
     pub const GROUP_CREATED: Code = Code::new("group.created");
     pub const GROUP_CHANGED: Code = Code::new("group.changed");
     pub const GROUP_DELETED: Code = Code::new("group.deleted");
+    /// An owner or admin created, changed or deleted a custom role (a paid build has them). Targets the org and
+    /// records `role_id` and the permissions; never the role's name.
+    pub const ROLE_CREATED: Code = Code::new("role.created");
+    pub const ROLE_CHANGED: Code = Code::new("role.changed");
+    pub const ROLE_DELETED: Code = Code::new("role.deleted");
+    /// A member got a custom role, another one, or lost it: `member_id`, `role_id` and `change` (`given`, `changed`
+    /// or `removed`).
+    pub const MEMBER_CUSTOM_ROLE_CHANGED: Code = Code::new("member.custom_role_changed");
     /// A member was added to or removed from a group: `group_id` and `member_id`.
     pub const GROUP_MEMBER_ADDED: Code = Code::new("group.member_added");
     pub const GROUP_MEMBER_REMOVED: Code = Code::new("group.member_removed");
@@ -552,6 +560,10 @@ pub mod kind {
         GROUP_CREATED,
         GROUP_CHANGED,
         GROUP_DELETED,
+        ROLE_CREATED,
+        ROLE_CHANGED,
+        ROLE_DELETED,
+        MEMBER_CUSTOM_ROLE_CHANGED,
         GROUP_MEMBER_ADDED,
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
@@ -740,6 +752,8 @@ pub mod attr {
     pub const MEMBER_ID: Code = Code::new("member_id");
     /// The id of an invite (never its token).
     pub const INVITE_ID: Code = Code::new("invite_id");
+    /// A custom role of the org.
+    pub const ROLE_ID: Code = Code::new("role_id");
     /// A member role (`owner`, `admin`, `member`).
     pub const ROLE: Code = Code::new("role");
     /// The id of an agent session (T8), never its token or `jti`.
@@ -794,7 +808,8 @@ pub mod attr {
     pub const UPDATED: Code = Code::new("updated");
     pub const DELETED: Code = Code::new("deleted");
     pub const FAILED: Code = Code::new("failed");
-    /// What a sync did to one entry on the other system: `created` or `updated`.
+    /// What a sync did to one entry on the other system: `created` or `updated`. For a member's custom role: `given`,
+    /// `changed` or `removed`.
     pub const CHANGE: Code = Code::new("change");
     /// Which network a relayed call went to: `internal` for one of a self-hosted install's
     /// internal hosts (absent: the public internet, or a host the binding itself allows).
@@ -894,6 +909,7 @@ pub mod attr {
         CLAIMS,
         MEMBER_ID,
         INVITE_ID,
+        ROLE_ID,
         ROLE,
         SESSION_ID,
         SESSIONS_REVOKED,

@@ -1779,7 +1779,7 @@ export function write<T>(
 }
 
 /** What a failed change tells the user. A plan's limit says so, and where to go past it. */
-function failure(e: unknown): string {
+export function failure(e: unknown): string {
   const problem = (e as { problem?: { type?: string } } | null)?.problem;
   const message = e instanceof Error ? e.message : String(e);
   if (problem?.type === PLAN_LIMIT) {

@@ -4822,6 +4822,10 @@
           "project.restored",
           "integration.sync_failing",
           "lease.cleanup_failed",
+          "role.created",
+          "role.changed",
+          "role.deleted",
+          "member.custom_role_changed",
           "notification.test"
         ],
         "type": "string"

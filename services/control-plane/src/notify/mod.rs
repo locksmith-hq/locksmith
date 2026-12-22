@@ -120,13 +120,26 @@ pub enum Kind {
     /// admins are told. The payload names the secret (`secret_name`) and why (`reason`, a static code).
     #[serde(rename = "lease.cleanup_failed")]
     LeaseCleanupFailed,
+    /// A custom role was created, changed or deleted (the ledger's `role.*`, which a paid build writes). Every owner is
+    /// told, whatever the rules say ([`Kind::always_told`]).
+    #[serde(rename = "role.created")]
+    RoleCreated,
+    #[serde(rename = "role.changed")]
+    RoleChanged,
+    #[serde(rename = "role.deleted")]
+    RoleDeleted,
+    /// A member got a custom role, another one, or lost it (the ledger's `member.custom_role_changed`). Every owner is
+    /// told, whatever the rules say. The payload names the member (`object_name`) and what happened (`reason`:
+    /// `given`, `changed` or `removed`).
+    #[serde(rename = "member.custom_role_changed")]
+    MemberCustomRoleChanged,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 31] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -153,6 +166,10 @@ impl Kind {
         Self::ProjectRestored,
         Self::SyncFailing,
         Self::LeaseCleanupFailed,
+        Self::RoleCreated,
+        Self::RoleChanged,
+        Self::RoleDeleted,
+        Self::MemberCustomRoleChanged,
         Self::Test,
     ];
 
@@ -184,12 +201,29 @@ impl Kind {
             Self::ProjectRestored => "project.restored",
             Self::SyncFailing => "integration.sync_failing",
             Self::LeaseCleanupFailed => "lease.cleanup_failed",
+            Self::RoleCreated => "role.created",
+            Self::RoleChanged => "role.changed",
+            Self::RoleDeleted => "role.deleted",
+            Self::MemberCustomRoleChanged => "member.custom_role_changed",
             Self::Test => "notification.test",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// Kinds that say who may do what in the workspace. Every owner is told of them in the inbox and by email, the one
+    /// who acted included, and no rule turns that off: someone who can change the rules must not be able to hide a
+    /// change of access.
+    pub fn always_told(self) -> bool {
+        matches!(
+            self,
+            Self::RoleCreated
+                | Self::RoleChanged
+                | Self::RoleDeleted
+                | Self::MemberCustomRoleChanged
+        )
     }
 
     /// Where the console shows this kind (a route without the `#`).
@@ -206,7 +240,11 @@ impl Kind {
             Self::BindingPinned => "/access/bindings",
             Self::HoneyTriggered => "/app/scan/decoys",
             Self::SecurityAlert => "/app/scan/detections",
-            Self::SignInPassGiven => "/members",
+            Self::SignInPassGiven
+            | Self::RoleCreated
+            | Self::RoleChanged
+            | Self::RoleDeleted
+            | Self::MemberCustomRoleChanged => "/members",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
@@ -610,6 +648,48 @@ pub fn describe(p: &Payload) -> Described {
                 ),
                 Level::Action,
                 "Secret Management",
+            )
+        }
+        Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => {
+            let (what, then) = match p.kind {
+                Kind::RoleCreated => (
+                    "created",
+                    "Nobody has it until an owner or admin gives it to a user.",
+                ),
+                Kind::RoleChanged => (
+                    "changed",
+                    "What its users may do changed with it, from their next request.",
+                ),
+                _ => ("deleted", "Users who had it are plain members now."),
+            };
+            words(
+                format!("A custom role was {what}"),
+                format!("{who} {what} a custom role. {then} Activity has the details."),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::MemberCustomRoleChanged => {
+            let member = p.object_name.as_deref().unwrap_or("a user");
+            let (title, body) = match p.reason.as_deref() {
+                Some("given") => (
+                    format!("{member} got a custom role"),
+                    format!("{who} gave {member} a custom role."),
+                ),
+                Some("removed") => (
+                    format!("{member} no longer has a custom role"),
+                    format!("{who} took the custom role of {member} away."),
+                ),
+                _ => (
+                    format!("The custom role of {member} changed"),
+                    format!("{who} changed the custom role of {member}."),
+                ),
+            };
+            words(
+                title,
+                format!("{body} Activity has the details."),
+                Level::Action,
+                "Security",
             )
         }
         Kind::ProjectRestored => {

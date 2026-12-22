@@ -96,6 +96,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import {
+  failure,
   isLive,
   pollingAllowed,
   projectNameOf,
@@ -110,8 +111,9 @@ import {
   write,
 } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
+import { changeRole, roleName, useMemberRoles } from "./memberRoles";
 import { can, type PermissionKey } from "./permissions";
-import { paid, type AccessPick } from "./paid";
+import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
@@ -2007,7 +2009,7 @@ function Integrations({ say }: { say: (note: string) => void }) {
   );
 }
 
-function Members({
+export function Members({
   acl,
   tab,
   onCount,
@@ -2028,6 +2030,7 @@ function Members({
   const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
+  const RolesPage = paid.pages["members/roles"];
   // Every plan lists each user's groups (the API reads them on Free too, often none). Giving groups and project roles
   // at invite is the Team plan's, and needs a build that applies them: only then does Invite users offer them.
   const groupsOf = (u: (typeof users)[number]) => u.groups ?? (u.team ? [u.team] : []);
@@ -2055,6 +2058,9 @@ function Members({
   const owner = acl.can("owners.manage");
   const grantsRoles = acl.can("members.roles");
   const grantable = roles.filter((r) => (r.name === "Owner" ? owner : r.name === "Member" || grantsRoles));
+  // Roles a paid build adds. Whoever holds one keeps it on any plan; giving one takes the plan's feature.
+  const added = useMemberRoles(at === "users" && grantsRoles);
+  const noCustomRoles = useLocked("customRoles");
   const within = (u: (typeof users)[number]) =>
     u.i !== 0 && (owner || (acl.isAdmin ? u.role !== "Owner" : u.role === "Member"));
   const may = (u: (typeof users)[number]) => ({
@@ -2064,6 +2070,12 @@ function Members({
     invite: !!u.invited && acl.can("members.invite") && within(u) && (grantsRoles || !u.groups?.length),
     remove: !u.invited && acl.can("members.remove") && within(u),
   });
+  // The added roles a user's menu offers: all of them, or only the one they hold when the plan gives no more.
+  const rolesFor = (u: (typeof users)[number]): (RoleChoice | HeldRole)[] => {
+    const held = added.held.get(u.email);
+    const offered = noCustomRoles || u.invited ? [] : added.roles.filter((r) => r.id !== held?.id);
+    return held ? [held, ...offered] : offered;
+  };
   const joined = users.length; // users and open invites, as the list shows them
   const givesAccess = !noGroups && grantsRoles && (!seed.live.on || !!paid.inviteGroups);
   const [inviteGroups, setInviteGroups] = useState<{ id: string; name: string }[]>([]);
@@ -2161,7 +2173,7 @@ function Members({
             label: (
               <>
                 Roles
-                <GateBadge feature="groups" />
+                {!RolesPage && <GateBadge feature="groups" />}
               </>
             ),
           },
@@ -2259,23 +2271,34 @@ function Members({
                     <TableCell>
                       {/* No endpoint changes a pending invite's role: connected, it is shown, not offered. */}
                       {!may(u).role || (u.invited && isLive()) ? (
-                        u.role
+                        roleName(u.role, added.held.get(u.email))
                       ) : (
                         <Dropdown
                           aria-label={`Role of ${u.name}`}
                           // One width for every row, so the role column reads as a column whichever role is picked.
-                          className="w-28"
-                          value={u.role}
-                          onChange={(e) =>
-                            write(
-                              (r) => r.setRole(u.email, e),
-                              () => setUsers((us) => us.map((x) => (x === u ? { ...x, role: e } : x))),
-                              warn,
-                            )
-                          }
+                          className={added.roles.length ? "w-40" : "w-28"}
+                          value={(u.role === "Member" && added.held.get(u.email)?.id) || u.role}
+                          onChange={(e) => {
+                            const custom = rolesFor(u).find((r) => r.id === e);
+                            changeRole(
+                              u.email,
+                              { role: u.role, held: added.held.get(u.email) },
+                              custom ? { added: custom } : { builtIn: e },
+                              (role, held) => {
+                                setUsers((us) => us.map((x) => (x.email === u.email ? { ...x, role } : x)));
+                                added.set(u.email, held);
+                              },
+                            ).catch((e: unknown) => warn(failure(e)));
+                          }}
                         >
                           {grantable.map((r) => (
                             <Option key={r.name}>{r.name}</Option>
+                          ))}
+                          {rolesFor(u).map((r) => (
+                            <Option key={r.id} value={r.id}>
+                              {r.name}
+                              {"ended" in r && r.ended ? " (ended)" : ""}
+                            </Option>
                           ))}
                         </Dropdown>
                       )}
@@ -2412,8 +2435,11 @@ function Members({
         </>
       )}
 
-      {at !== "users" && (noGroups || !Groups) && <Locked feature="groups" />}
-      {at !== "users" && !noGroups && Groups && <Groups at={at} users={users} />}
+      {at === "roles" && RolesPage ? (
+        <RolesPage users={users} />
+      ) : (
+        at !== "users" && (noGroups || !Groups ? <Locked feature="groups" /> : <Groups at={at} users={users} />)
+      )}
     </section>
   );
 }

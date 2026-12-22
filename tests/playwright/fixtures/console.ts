@@ -3,7 +3,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { createUser } from "./keycloak";
 import { mailedLink } from "./mail";
 import { USERS, type User } from "./users";
-import { DEV } from "../stacks";
+import { TARGET } from "../stacks/target";
 
 /** Names what a run creates, so the suite can run again on the same database. */
 export const stamp = Date.now().toString(36);
@@ -33,7 +33,7 @@ export async function keycloakSignIn(page: Page, who: Who): Promise<number> {
   await page.locator("#username").fill(email);
   await page.locator("#password").fill(password);
   await page.locator("#kc-login").click();
-  await page.waitForURL((u) => u.origin === new URL(DEV.console).origin || u.search.includes("VERIFY_EMAIL"));
+  await page.waitForURL((u) => u.origin === new URL(TARGET.console).origin || u.search.includes("VERIFY_EMAIL"));
   if (page.url().includes("VERIFY_EMAIL")) await page.goto(await mailedLink(email, after));
   return after;
 }

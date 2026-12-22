@@ -1,8 +1,21 @@
 // A workspace of its own for each test, filled through the API rather than the console, so a test starts from the
 // state it needs and spends its lines on what it checks. The dev stack's API accepts the dev-only
 // `X-Locksmith-Dev-Org` header (LOCKSMITH_DEV_AUTH=1 in scripts/e2e-dev.sh) from a caller that sends no bearer token.
-import { expect, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { stamp } from "./console";
+
+/** Sends the API a call in the workspace `org`. How it proves who calls is its own affair (`asDeveloper`, `asOwner`). */
+export type Caller = {
+  send(org: string | undefined, method: string, path: string, data?: unknown): Promise<APIResponse>;
+  /** Where to note what was made (its path), for a run that cleans up after itself. */
+  made?: string[];
+};
+
+/** With the dev-only header: any workspace, no user. */
+const asDeveloper = (api: APIRequestContext): Caller => ({
+  send: (org, method, path, data) =>
+    api.fetch(path, { method, data, headers: org ? { "x-locksmith-dev-org": org } : {} }),
+});
 
 export type Secret = { id: string; name: string };
 export type Agent = {
@@ -22,25 +35,31 @@ const uniq = (label: string) => `${label}-${stamp}-${process.env.TEST_PARALLEL_I
 
 export class Workspace {
   private constructor(
-    private readonly api: APIRequestContext,
+    private readonly api: Caller,
     readonly org: string,
     private readonly secretsPath: string,
   ) {}
 
-  /** A new workspace with one project and one environment; with `existing`, a project in that workspace instead,
-   * using the production environment a new project starts with, which is the one the console opens. */
-  static async create(api: APIRequestContext, existing?: string): Promise<Workspace> {
-    const org = existing ? { id: existing } : await created(api, "/v1/orgs", undefined, { name: uniq("org") });
-    const project = await created(api, "/v1/projects", org.id, { name: "app" });
-    const environments = `/v1/projects/${project.id}/environments`;
-    const env =
-      (existing && (await named(api, environments, org.id, "production"))) ||
-      (await created(api, environments, org.id, { name: "prod" }));
-    return new Workspace(api, org.id, `/v1/projects/${project.id}/environments/${env.id}/secrets`);
+  /** A new workspace with one project and one environment. */
+  static async create(request: APIRequestContext): Promise<Workspace> {
+    const api = asDeveloper(request);
+    const org = await created(api, "/v1/orgs", undefined, { name: uniq("org") });
+    return Workspace.ensure(api, org.id, "app", "prod");
+  }
+
+  /** An environment of a workspace, by its project's name and its own; makes what is not there yet. */
+  static async ensure(api: Caller, org: string, project: string, environment: string): Promise<Workspace> {
+    const p =
+      (await named(api, "/v1/projects", org, project)) ?? (await created(api, "/v1/projects", org, { name: project }));
+    const environments = `/v1/projects/${p.id}/environments`;
+    const e =
+      (await named(api, environments, org, environment)) ??
+      (await created(api, environments, org, { name: environment }));
+    return new Workspace(api, org, `${environments}/${e.id}/secrets`);
   }
 
   /** An environment that is already there, by its project's name and its own. */
-  static async at(api: APIRequestContext, org: string, project: string, environment: string): Promise<Workspace> {
+  static async at(api: Caller, org: string, project: string, environment: string): Promise<Workspace> {
     const p = await named(api, "/v1/projects", org, project);
     if (!p) throw new Error(`no project ${project}`);
     const e = await named(api, `/v1/projects/${p.id}/environments`, org, environment);
@@ -50,7 +69,7 @@ export class Workspace {
 
   /** A call in this workspace; returns the response for the test to check. */
   call(method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: unknown) {
-    return this.api.fetch(path, { method, data, headers: { "x-locksmith-dev-org": this.org } });
+    return this.api.send(this.org, method, path, data);
   }
 
   /** A secret with a (new) version. The value is the caller's; never print it. */
@@ -82,7 +101,7 @@ export class Workspace {
     const grants: Record<string, string> = {};
     for (const s of secrets)
       grants[s.name] = (await created(this.api, `/v1/agents/${a.agent.id}/grants`, this.org, { secret_id: s.id })).id;
-    const t = await this.api.post("/v1/agent-tokens", { data: { enrollment_secret: a.enrollment_secret } });
+    const t = await this.api.send(undefined, "POST", "/v1/agent-tokens", { enrollment_secret: a.enrollment_secret });
     expect(t.status(), "agent token").toBe(200);
     const token: string = (await t.json()).access_token;
     const { sub } = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as { sub: string };
@@ -134,15 +153,18 @@ export class Workspace {
   }
 }
 
-async function created(api: APIRequestContext, path: string, org: string | undefined, data: unknown) {
-  const r = await api.post(path, { data, headers: org ? { "x-locksmith-dev-org": org } : {} });
+async function created(api: Caller, path: string, org: string | undefined, data: unknown) {
+  const r = await api.send(org, "POST", path, data);
   expect(r.status(), `POST ${path}: ${r.status() === 201 ? "" : await r.text()}`).toBe(201);
-  return (await r.json()) as { id: string } & Record<string, unknown>;
+  const body = (await r.json()) as { id: string; agent?: { id: string } } & Record<string, unknown>;
+  // Versions, grants and empty environments go with what holds them.
+  if (/^\/v1\/[\w-]+$|\/secrets$/.test(path)) api.made?.push(`${path}/${body.agent?.id ?? body.id}`);
+  return body;
 }
 
 /** The item called `name` in a list the API returns, if there is one. */
-async function named(api: APIRequestContext, path: string, org: string, name: string) {
-  const r = await api.get(`${path}?limit=100`, { headers: { "x-locksmith-dev-org": org } });
+async function named(api: Caller, path: string, org: string, name: string) {
+  const r = await api.send(org, "GET", `${path}?limit=100`);
   expect(r.status(), `GET ${path}: ${r.ok() ? "" : await r.text()}`).toBe(200);
   const { items } = (await r.json()) as { items: { id: string; name: string }[] };
   return items.find((i) => i.name === name);

@@ -10,9 +10,12 @@ import type { Outcome } from "../../fixtures/agent-client";
 import type { Workspace } from "../../fixtures/workspace";
 import type { Kit } from "./explore";
 
-/** `about` says what the setup is good for and names its options: it is what `--explore` lists. */
-const setup = <F extends (kit: Kit, options?: never) => Promise<unknown>>(about: string, build: F) =>
-  Object.assign(build, { about });
+/**
+ * `about` says what the setup is good for and names its options: it is what `--explore` lists. Every setup builds on
+ * every target (stacks/target.ts); one that needs the fakes of this machine says so with `needs`.
+ */
+const setup = <F extends (kit: Kit, options?: never) => Promise<unknown>>(about: string, build: F, needs?: "mocks") =>
+  Object.assign(build, { about, needs });
 
 let n = 0;
 const uniq = (label: string) => `${label}-${Date.now().toString(36)}-${++n}`;
@@ -23,14 +26,14 @@ const made = (o: Outcome) => {
 };
 
 const project = setup(
-  "A new project made through the hub MCP. Options: environments (names, default qa). Gives name, envs[name] to fill.",
+  "A new project, made through the hub MCP where there is one. Options: environments (names, default qa). Gives name, envs[name] to fill.",
   async <E extends string = "qa">(kit: Kit, { environments = ["qa" as E] }: { environments?: E[] } = {}) => {
     const name = uniq("setup");
-    const { project_id } = made(await kit.hub.call("create_project", { name }));
+    const project_id = kit.hub && made(await kit.hub.call("create_project", { name })).project_id;
     const envs = {} as Record<E, Workspace>;
     for (const e of environments) {
-      made(await kit.hub.call("create_environment", { project_id, name: e }));
-      envs[e] = await kit.at(name, e);
+      if (kit.hub) made(await kit.hub.call("create_environment", { project_id, name: e }));
+      envs[e] = await kit.ensure(name, e);
     }
     return { name, envs };
   },
@@ -43,7 +46,7 @@ const agentsOnKey = setup(
     const made = await envs.qa.agentsOnKey(kit.upstream.origin, key, kit.value(), agents);
     // The gateway reads new bindings every few seconds: hand the setup over once the key works.
     await expect
-      .poll(async () => (await kit.relay(made.agents[0]!, key, `${kit.upstream.origin}/ready`)).status, {
+      .poll(async () => (await kit.relay(made.agents[0]!, key, `${kit.upstream.origin}/`)).status, {
         timeout: 30_000,
         message: `the gateway relays with ${key}`,
       })
@@ -68,6 +71,7 @@ const connectedServer = setup(
     }
     return { ...base, agent: agent!, server };
   },
+  "mocks",
 );
 
 const sameKeyTwoEnvironments = setup(

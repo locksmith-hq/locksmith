@@ -1,7 +1,7 @@
 ---
 name: run-e2e
 description: Runs Locksmith's end-to-end tests and product review with ready-made commands, presets, page walks, an explore mode that builds new setups with Locksmith's MCP tools, and a report template, spending few tokens. Load when asked to run or re-run e2e tests, check main features in a sandbox, look for UI or backend issues across the product, try a new setup or a "what if", or score the design from 0 to 10. To write a test, use e2e-playwright instead.
-argument-hint: "[quick | full | review | explore <what to try> | <feature>]"
+argument-hint: "[quick | full | review | explore <what to try> | <feature>] [on cloud | onprem | dev]"
 ---
 
 # Run the end-to-end tests
@@ -25,6 +25,32 @@ Pick one from the request (warm: quick 2 min, review 2 min, full 5 min, a look 6
 | explore | `--explore '<code>'` | A setup you make up, tried as an owner, an agent and a user; no code: lists the MCP tools |
 
 `selfhost`, `upgrade` and `docs` are other stacks: see `tests/playwright/README.md`.
+
+### Which install
+
+The same presets, saved setups and `--explore` code run on three installs. Put `--on <install>` first
+(`bash scripts/e2e-dev.sh --on onprem --review`); without it, it is `cloud`.
+
+| `--on` | What it is | Pick it when the request says |
+| --- | --- | --- |
+| `cloud` | The local stack, run as Locksmith Cloud: many workspaces, a shared gateway | nothing, "locally", "cloud" |
+| `onprem` | The self-hosted bundle on this machine, as a customer installs it | "on-premise", "self-hosted", "install" |
+| `dev` | The deployed dev environment. It is a cloud install, so judge it as one | "dev", "the dev env", "deployed" |
+
+- `cloud` and `onprem` use the same ports: `--down` one (`--on onprem --down`) before you `--up` the other.
+  `E2E_ONPREM_VERSION=0.1.1` tests a release in place of this checkout. `--down` throws the install away with its data.
+- `dev` needs `E2E_DEV_URL`, `E2E_DEV_GATEWAY_URL`, and `E2E_DEV_EMAIL` and `E2E_DEV_PASSWORD` of a test account made for
+  this (email and password, no second factor). The private repository's
+  `scripts/e2e-deployed.sh --quick` (or another preset) fills in the addresses. Never ask
+  for the password in chat, and never use a person's own account: a run adds to a project called `app`. Production is
+  refused.
+- `onprem` and `dev` have one owner and one workspace. There `--quick` builds every saved setup, `--review` and `--full`
+  are the walk and the checks without those tagged `@new-user`, and a run deletes what it made, so build and try a
+  setup in one `--explore`.
+- Neither serves the hub MCP (`hub` is undefined): make projects with `await ensure("project", "environment")`. On `dev`
+  the gateway can't reach this machine, so `upstream` is only an address that answers 200, `mcpUpstream` is not there,
+  and what arrived can't be checked.
+- When both kinds matter, run the preset on `cloud` and on `onprem`, and report only where they differ.
 
 ## Steps
 
@@ -85,6 +111,7 @@ On top of the names of a look:
 | Name | Is |
 | --- | --- |
 | `setups.<name>({ … })` | The saved setups |
+| `await ensure("project", "environment")` | The same as `at`, made first when it is not there |
 | `hub` | The API's MCP server, authorized for every environment: `hub.catalog()`, `hub.call("create_project", { name })` |
 | `await at("project", "environment")` | That environment, to fill: `secret(name, value())`, `httpBinding(secret, origin)`, `agent(...secrets)`, `mcpServer(url, secret)`, `toolRisk(id, tool, risk)`, `call(method, path, body)` for any API route |
 | `as(agent)`, `as(agent, server.slug)` | The agent's MCP client: on the gateway's own tools, or on a connected server (Smith MCP) |
@@ -108,7 +135,7 @@ bash scripts/e2e-dev.sh --explore '
 A new binding, grant, server or secret version reaches the gateway within about 15 seconds: wait with `expect.poll`
 before calling a refusal a finding. A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
 own lists. Projects stay for the next run, so give each a new name, or start clean
-with `E2E_LOOK_AS=<name>`. Explore only the local stack, never a deployed one.
+with `E2E_LOOK_AS=<name>`.
 
 ### Save a setup for later sessions
 
@@ -122,11 +149,14 @@ first, then take the first of these that works:
 4. **Add:** nothing fits. Write a new setup of the parts above, with an `about` line that says what it is for and names
    its options.
 
+A setup must build on every install. Take what differs from the kit or `stacks/target.ts`, never copy a setup for one
+install, and give it `"mocks"` as its last argument only if it can't do without the fake outside services.
+
 Never copy steps from another setup or fixture: a step two of them need moves to `fixtures/workspace.ts`. Keep no secret
 values, tokens or ids in a setup. A problem the setup found becomes a check in `flows.spec.ts` that starts from it (the
 `kit` fixture of `explore.ts`: `const s = await setups.connectedServer(kit)`).
 
-Then run `bash scripts/e2e-dev.sh --review -g "saved setup"`, which builds every saved setup, and open a pull request:
+Then run `bash scripts/e2e-dev.sh --review -g "saved setup"`, which builds every saved setup (add `--on onprem` for the other kind of install), and open a pull request:
 the sandbox is thrown away, so a setup is saved only once it is merged. Say in the report what you saved.
 
 ## Judge the design
@@ -161,7 +191,7 @@ A document, not chat text. In this order, each part only when it has content:
 3. **Scores by area**: Area, Works, Easy, Clear, Looks, Overall, Where it can be better.
 4. **Scores across the whole product**: Aspect, Score, Why, Where it can be better.
 5. **Other issues found**: Medium as a table (Issue, UI or API or CLI, What happens), Low as short bullets.
-6. **What was tested**: commit, suites and totals, and what was not tested.
+6. **What was tested**: which install, commit, suites and totals, and what was not tested.
 
 Put a screenshot beside a finding that is easier to see than to read. This repository is public: keep scores and
 unfixed security findings out of it, and out of pull requests.

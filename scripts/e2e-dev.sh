@@ -12,6 +12,8 @@
 #        scripts/e2e-dev.sh --up | --down          (`just e2e up`, `just e2e down`: keep the stack running between runs)
 #        scripts/e2e-dev.sh --quick | --full | --review [playwright args...]   (`just e2e quick`, ...: the presets of the
 #        run-e2e skill, with a short summary: the fast tier; every suite and the review walk; the walk alone)
+#        scripts/e2e-dev.sh --on onprem|dev <any of the above>   (`just e2e on onprem explore`: the presets of the run-e2e
+#        skill on a self-hosted install of this checkout, or on the deployed dev environment; scripts/e2e-elsewhere.sh)
 #        scripts/e2e-dev.sh --look '<code>'        (`just e2e look`: a few lines of Playwright, see ui/review/look.spec.ts)
 #        scripts/e2e-dev.sh --explore ['<code>']   (`just e2e explore`: the same, with Locksmith's MCP servers, agents and
 #        fake outside services to build and try a new setup; without code, the tools of the MCP servers)
@@ -19,6 +21,10 @@
 # After one --prepare (or one run) online, a run needs no network: each compose image is rebuilt only when its own
 # inputs change (a hash of them is the image's dev.locksmith.inputs label), and every download is cached.
 set -euo pipefail
+if [ "${1:-}" = --on ]; then
+  export E2E_ON="${2:?--on needs cloud, onprem or dev}"
+  shift 2
+fi
 mode=run
 case "${1:-}" in
   --prepare | --up | --down) mode="${1#--}"; shift ;;
@@ -44,6 +50,15 @@ playwright() {
   cd tests/playwright
   E2E_STACK=dev npx playwright test "$@"
 }
+case "${E2E_ON:=cloud}" in
+  cloud) ;;
+  onprem | dev)
+    # shellcheck source=scripts/e2e-elsewhere.sh
+    . "$root/scripts/e2e-elsewhere.sh"
+    exit
+    ;;
+  *) echo "e2e-dev: --on $E2E_ON: expected cloud, onprem or dev" >&2; exit 2 ;;
+esac
 stop_kept() {
   [ -f "$kept" ] || return 0
   local p
@@ -71,6 +86,10 @@ if [ -f "$kept" ] && curl -sf -o /dev/null http://127.0.0.1:8080/readyz && curl 
   exit
 fi
 stop_kept
+if [ -f "$logs/onprem/setup-link" ] && curl -s -o /dev/null http://127.0.0.1:8080/; then
+  echo "e2e-dev: the self-hosted install has the ports; throw it away first: scripts/e2e-dev.sh --on onprem --down" >&2
+  exit 1
+fi
 if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
   # shellcheck source=scripts/e2e-cloud.sh
   . "$root/scripts/e2e-cloud.sh"

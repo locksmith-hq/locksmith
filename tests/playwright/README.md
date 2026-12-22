@@ -80,6 +80,18 @@ just e2e docs                    # the docs site, built and served locally
 to use which. Without `just` (a cloud sandbox), call `bash scripts/e2e-dev.sh --quick` and so on. In a Claude Code cloud
 session `scripts/e2e-cloud.sh` starts Docker and builds the two images from binaries built on the host.
 
+The `review` project (so the presets, the saved setups and `explore`) runs on three installs, chosen with `--on`
+(`just e2e on onprem review`). A check is written once and takes what differs from `stacks/target.ts`:
+
+| `--on` | Install | Counts as |
+| --- | --- | --- |
+| `cloud` (default) | The local dev stack above | cloud |
+| `onprem` | The self-hosted bundle on this machine, from this checkout or a release (`E2E_ONPREM_VERSION`) | on-premise |
+| `dev` | The deployed dev environment (`E2E_DEV_URL`, `E2E_DEV_GATEWAY_URL`, `E2E_DEV_EMAIL`, `E2E_DEV_PASSWORD`) | cloud |
+
+The last two have one owner and one workspace, so tests run one at a time, those tagged `@new-user` are left out, and a
+run deletes what it made through the API. The suites (`web`, `gateway`...) run on the local stack only.
+
 With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test
 --project=api`. `npm run e2e:list -w @locksmith/e2e-playwright` lists every test of the dev stack without running it.
 

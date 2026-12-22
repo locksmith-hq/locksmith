@@ -3,6 +3,7 @@
 // stack, and only its projects run. See README.md for where a new test goes.
 import { defineConfig, devices, type PlaywrightTestConfig, type Project } from "@playwright/test";
 import { currentStack, DEV, DOCS, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
+import { TARGET } from "./stacks/target";
 
 type E2EProject = Project & { name: string; stack: Stack };
 
@@ -61,7 +62,8 @@ const projects: E2EProject[] = [
           testMatch:
             process.env.E2E_LOOK || process.env.E2E_EXPLORE ? "look.spec.ts" : /(pages|flows|setups)\.spec\.ts/,
           timeout: 120_000,
-          use: { ...devices["Desktop Chrome"], baseURL: DEV.console, trace: "off" as const },
+          ...(TARGET.shared ? { grepInvert: /@new-user/ } : {}),
+          use: { ...devices["Desktop Chrome"], baseURL: TARGET.console, trace: "off" as const },
         },
       ]
     : []),
@@ -119,10 +121,15 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
 };
 
 const stack = currentStack();
+// The review can also run on an install that is up elsewhere (E2E_ON, stacks/target.ts): nothing else does, nothing is
+// started for it, and its one workspace takes one test at a time.
+const elsewhere = TARGET.name !== "cloud";
 
 export default defineConfig({
-  ...perStack[stack],
-  projects: projects.filter((p) => p.stack === stack).map(({ stack: _, ...p }) => p),
+  ...(elsewhere ? { workers: 1, expect: { timeout: 15_000 } } : perStack[stack]),
+  projects: projects
+    .filter((p) => p.stack === stack && (!elsewhere || p.name === "review"))
+    .map(({ stack: _, ...p }) => p),
   retries: 0,
   forbidOnly: Boolean(process.env.CI),
   outputDir: `test-results/${stack}`,

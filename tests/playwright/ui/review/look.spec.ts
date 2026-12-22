@@ -5,10 +5,10 @@
 // (explore.ts). Without code it prints every tool of the MCP servers.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Browser } from "@playwright/test";
-import { open, reload, signIn } from "../../fixtures/console";
-import { DEV } from "../../stacks";
-import { consoleAuthorization, explorer, type Kit } from "./explore";
-import { expect, fill, owner, SCREENS, test } from "./review";
+import { open, reload } from "../../fixtures/console";
+import { TARGET } from "../../stacks/target";
+import { explorer, type Kit } from "./explore";
+import { expect, fill, owner, SCREENS, test, type Owner } from "./review";
 import { setups } from "./setups";
 
 const dir = new URL("../../../../target/e2e-dev/look/", import.meta.url).pathname;
@@ -20,8 +20,8 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
 /** Run when `--explore` gets no code: the saved setups and the tools to choose from. */
 const CATALOG = `
 say("saved setups:"); for (const [name, s] of Object.entries(setups)) say("setups." + name + "({ … }): " + s.about);
-say("hub (projects, environments, secret names):"); say(await hub.catalog());
-const w = await at("app", "production");
+say("hub (projects, environments, secret names):"); say(hub ? await hub.catalog() : "not served here: use at, ensure and w.call");
+const w = await ensure("app", "production");
 say("agent (the gateway's own tools):"); say(await as(await w.agent()).catalog());`;
 
 /** The saved setups, each given the kit already: `await setups.project({ … })`. */
@@ -35,12 +35,12 @@ const ready = (kit: Kit) =>
     ]),
   );
 
-type Extra = (authorization: string, org: string) => Promise<{ kit: Kit; close: () => Promise<void> }>;
+type Extra = (me: Owner) => Promise<{ kit: Kit; close: () => Promise<void> }>;
 
 if (process.env.E2E_EXPLORE)
   test("explore", async ({ browser, gateways, upstream, mcpUpstream }) => {
-    await run(browser, process.env.E2E_LOOK || CATALOG, (authorization, org) =>
-      explorer(authorization, browser, org, { gateway: gateways.a, upstream, mcpUpstream }),
+    await run(browser, process.env.E2E_LOOK || CATALOG, (me) =>
+      explorer(me, { gateway: gateways.a, upstream, mcpUpstream }),
     );
   });
 else test("look", async ({ browser }) => run(browser, process.env.E2E_LOOK ?? ""));
@@ -49,23 +49,20 @@ async function run(browser: Browser, code: string, extra?: Extra) {
   mkdirSync(dir, { recursive: true });
   const context = await browser.newContext({
     ...SCREENS[process.env.E2E_LOOK_SCREEN ?? "light"],
-    baseURL: DEV.console,
+    baseURL: TARGET.console,
   });
   const page = await context.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
-  const authorization = consoleAuthorization(page);
   const saved = `${dir}${as}.json`;
-  let user: Awaited<ReturnType<typeof owner>>;
-  if (existsSync(saved)) {
-    user = JSON.parse(readFileSync(saved, "utf8"));
-    await signIn(page, user);
-  } else {
-    user = await owner(page);
-    await fill(browser, user.org);
+  // A shared target has one owner, and each run there starts from the same state: it deletes what it made.
+  const known = !TARGET.shared && existsSync(saved);
+  const me = await owner(page, known ? JSON.parse(readFileSync(saved, "utf8")) : undefined);
+  if (!known) {
+    await fill(me);
     await reload(page);
-    writeFileSync(saved, JSON.stringify(user));
+    if (!TARGET.shared) writeFileSync(saved, JSON.stringify(me.user));
   }
-  const more = await extra?.(authorization(), user.org);
+  const more = await extra?.(me);
   const { viewport } = SCREENS[process.env.E2E_LOOK_SCREEN ?? "light"] ?? {};
   if (viewport) await page.setViewportSize(viewport);
 
@@ -126,6 +123,7 @@ async function run(browser: Browser, code: string, extra?: Extra) {
   } finally {
     for (const line of said) say(line);
     await more?.close();
+    await me.tidy();
     await context.close();
   }
 }

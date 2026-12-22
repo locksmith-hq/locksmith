@@ -18,7 +18,7 @@ import { CheckNow, HealthBadge } from "../ConnectionHealth";
 import { ShareConnection } from "../ShareConnection";
 import { projects } from "../data";
 import { part } from "../page-key";
-import { can } from "../permissions";
+import { can, managesProject } from "../permissions";
 import { projectNameOf, send } from "../live";
 import { AddConnection } from "../AddConnection";
 import { SyncModal } from "./syncs";
@@ -85,7 +85,7 @@ export function LiveIntegrations() {
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [managed, setManaged] = useState<string[]>([]);
-  // Set when the API refused a project's connections (403): the viewer is not that project's admin.
+  // Set when the viewer is not the admin of some project, so its connections are not shown to them.
   const [refused, setRefused] = useState(false);
   const [failed, setFailed] = useState("");
   const [adding, setAdding] = useState(false);
@@ -103,7 +103,10 @@ export function LiveIntegrations() {
       return { managed: projects.map((p) => p.id), rows: rowsOf([{ items }]) };
     };
     const each = async () => {
-      const lists = await Promise.all(projects.map(one));
+      // The API refuses the connections of a project the viewer does not manage, so those are not asked for.
+      const mayRead = projects.filter((p) => managesProject(p.id));
+      if (mayRead.length < projects.length) setRefused(true);
+      const lists = await Promise.all(mayRead.map(one));
       const mine = lists.filter((l): l is { project: string; items: Connection[] } => l !== null);
       return { managed: mine.map((l) => l.project), rows: rowsOf(mine) };
     };

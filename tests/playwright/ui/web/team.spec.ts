@@ -22,14 +22,17 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   // real workspace there is not limited to one: a second workspace needs no upgrade.
   await newWorkspace(page, name);
 
-  await open(page, "#/members");
-  await page.getByRole("button", { name: "Invite users" }).click();
-  await addAddress(page.getByRole("dialog", { name: "Invite users" }), USERS.bob.email);
-  await page.getByRole("button", { name: "Send invite" }).click();
-  const link = (
-    await page.getByRole("dialog", { name: "Invites sent" }).locator("code", { hasText: "#/invite/" }).innerText()
-  ).trim();
-  expect(link).toMatch(/^http:\/\/localhost:5173\/#\/invite\/[\w-]+$/);
+  const inviteBob = async () => {
+    await open(page, "#/members");
+    await page.getByRole("button", { name: "Invite users" }).click();
+    await addAddress(page.getByRole("dialog", { name: "Invite users" }), USERS.bob.email);
+    await page.getByRole("button", { name: "Send invite" }).click();
+    const sent = page.getByRole("dialog", { name: "Invites sent" });
+    const link = (await sent.locator("code", { hasText: "#/invite/" }).innerText()).trim();
+    expect(link).toMatch(/^http:\/\/localhost:5173\/#\/invite\/[\w-]+$/);
+    return link;
+  };
+  const link = await inviteBob();
 
   // Bob opens the link in his own browser and signs in: he joins and lands in the organization.
   const bob = await browser.newContext();
@@ -41,7 +44,6 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await open(bobPage, "#/settings");
   await expect(bobPage.locator("main")).toContainText("Workspace name");
   await expect(bobPage.getByRole("button", { name: /^Delete / })).toHaveCount(0);
-  await bob.close();
 
   // Alice sees Bob as a member now.
   await reload(page);
@@ -56,6 +58,15 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   expect((await removed).status()).toBe(204);
   await expect(bobRow).toHaveCount(0);
+
+  // Bob is signed in when he opens a second invite: it asks him first instead of joining at once.
+  const again = await inviteBob();
+  await bobPage.goto("about:blank");
+  await bobPage.goto(again);
+  await expect(bobPage.getByRole("button", { name: `Join ${name}` })).toBeVisible();
+  await expect(bobPage.getByRole("button", { name: "Not now" })).toBeVisible();
+  await bob.close();
+  await reload(page);
 
   await open(page, "#/settings");
   await page.getByLabel("Name", { exact: true }).fill(renamed);

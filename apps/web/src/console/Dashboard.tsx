@@ -378,27 +378,49 @@ function BannerStack({ banners }: { banners: Banner[] }) {
   );
 }
 
-function useRecentRefusals(now: number) {
-  const [got, setGot] = useState<{ events: Pick<Event, "at" | "outcome">[]; capped: boolean }>({
-    events: isLive() ? [] : seed.events,
-    capped: false,
-  });
+type Recent = {
+  events: Pick<Event, "at" | "outcome">[];
+  capped: boolean;
+  /** "unknown" when the ledger could not be read: the tiles say so instead of a 0. */
+  read: "loading" | "yes" | "unknown";
+};
+
+function useRecentRefusals(now: number, own: string[] | undefined): Recent {
+  const [got, setGot] = useState<Recent>(
+    isLive() ? { events: [], capped: false, read: "loading" } : { events: seed.events, capped: false, read: "yes" },
+  );
+  const agents = own?.join(",");
   useEffect(() => {
     if (!isLive()) return;
+    if (agents === "") return setGot({ events: [], capped: false, read: "yes" });
+    let on = true;
     const from = new Date((now - 7 * DAY) * 1000).toISOString();
-    remote.auditPage({ category: ["gateway"], result: ["failed"], from }, null).then(
-      (page) => setGot({ events: page.events, capped: page.next !== null }),
-      () => {}, // the tiles show 0 and the Activity page has the ledger
+    const actor = agents?.split(",");
+    remote.auditPage({ category: ["gateway"], result: ["failed"], from, ...(actor && { actor }) }, null).then(
+      (page) => on && setGot({ events: page.events, capped: page.next !== null, read: "yes" }),
+      () => on && setGot({ events: [], capped: false, read: "unknown" }),
     );
-  }, [now]);
+    return () => {
+      on = false;
+    };
+  }, [now, agents]);
   return got;
 }
 
-export type DashboardProps = Omit<DashboardInput, "events" | "capped">;
+export type DashboardProps = Omit<DashboardInput, "events" | "capped"> & {
+  /** The names of the viewer's own agents when the page is about those alone (a member's Home); all agents without it. */
+  ownAgents?: string[] | undefined;
+};
 
-export function Dashboard(props: DashboardProps) {
-  const recent = useRecentRefusals(props.now);
+export function Dashboard({ ownAgents, ...props }: DashboardProps) {
+  const { read, ...recent } = useRecentRefusals(props.now, ownAgents && remote.agentRefs(ownAgents));
   const d = dashboardOf({ ...props, ...recent });
+  const weekly = (count: string, note: string) =>
+    read === "yes"
+      ? { value: count, note }
+      : read === "loading"
+        ? { value: "…", note, "aria-busy": true }
+        : { value: "–", note: "could not be read; reload to try again" };
   const charts = d.charts;
   return (
     <div className="dash">
@@ -420,12 +442,14 @@ export function Dashboard(props: DashboardProps) {
           note={d.expiringSoon ? `${d.expiringSoon} expire within a day` : "none expire within a day"}
         />
         <Stat label="Idle secrets" value={d.idle} tone={d.idle ? "warning" : undefined} note="not used in 30 days" />
-        <Stat label="Blocked key uses" value={d.refused} note="refused by the gateway this week" />
+        <Stat
+          label="Blocked key uses"
+          {...weekly(d.refused, ownAgents ? "by your agents this week" : "refused by the gateway this week")}
+        />
         <Stat
           label="Redaction failures"
-          value={d.withheld}
           tone={d.withheld !== "0" ? "danger" : undefined}
-          note="answers withheld this week"
+          {...weekly(d.withheld, ownAgents ? "answers to your agents this week" : "answers withheld this week")}
         />
       </div>
       {/* Paired by height: the two session views, then the two taller charts, then the two short ranked lists. */}

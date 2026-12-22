@@ -84,20 +84,6 @@ fn no_grant_for_id() -> CallToolResult {
     )
 }
 
-/// The refusal for a URL whose host is not the one the key is bound to, saying how to bind it.
-fn not_bound_here(origin: &str) -> CallToolResult {
-    tool_error_message(
-        "denied",
-        403,
-        &format!(
-            "This key can be sent only to {origin}, the host it is bound to. To use it with another host, such as a self-hosted GitLab, a workspace \
-             owner or admin binds the key to that host on the Bindings page of the Locksmith \
-             console. On a self-hosted install, an internal host must also be listed in \
-             LOCKSMITH_INTERNAL_HOSTS. Do not retry with another URL."
-        ),
-    )
-}
-
 /// The agent's grant for the key named `id`: its public id (`sec_...`, what `list_my_keys`
 /// returns and the console shows) or its uuid. `None` when no grant names it.
 fn grant_named<'a>(grants: &'a [Grant], id: &str) -> Option<&'a Grant> {
@@ -267,14 +253,6 @@ async fn relay_http_request(
             }
         }
     }
-    // The origin the key is bound to here (saved or pinned by a first use), for a refusal of
-    // another host. A key with no binding is refused for other reasons: no binding text then.
-    let bound_origin = args
-        .get("secret_id")
-        .and_then(Value::as_str)
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .and_then(|id| relay.binding_for(id))
-        .map(|b| b.origin);
     let body = serde_json::to_vec(&Value::Object(args))
         .map_err(|_| McpError::invalid_params("invalid arguments", None))?;
     let limit = relay.options().max_response_body.saturating_mul(2) + 64 * 1024;
@@ -296,16 +274,19 @@ async fn relay_http_request(
     }
     // A refusal carries a fixed slug and a request id, never upstream text.
     let code = slug(parsed.get("error")).unwrap_or("relay_failed");
-    // A host the key is not bound to: say which host it is bound to and how to bind another.
-    if code == "denied"
-        && status == StatusCode::FORBIDDEN
-        && let Some(origin) = bound_origin
-    {
-        return Ok(not_bound_here(&origin));
-    }
     Ok(match slug(parsed.get("reason")) {
         Some(reason) => tool_error_reason(code, reason, status.as_u16()),
-        None => tool_error(code, status.as_u16()),
+        // The relay's own sentence: fixed text and at most the bound origin.
+        None => {
+            let mut error = json!({"code": code, "status": status.as_u16()});
+            if let Some(m) = parsed.get("message").filter(|m| m.is_string()) {
+                error["message"] = m.clone();
+            }
+            if let Some(id) = parsed.get("approval_id").filter(|i| i.is_string()) {
+                error["approval_id"] = id.clone();
+            }
+            ls_mcp_server::error_result(json!({ "error": error }))
+        }
     })
 }
 

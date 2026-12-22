@@ -172,6 +172,7 @@ export type KmsKeyUpdate = components["schemas"]["KmsKeyUpdate"];
 export type KmsDefaults = components["schemas"]["KmsDefaults"];
 export type KmsDefaultsUpdate = components["schemas"]["KmsDefaultsUpdate"];
 export type KmsKeyVersion = components["schemas"]["KmsKeyVersion"];
+export type KmsPublicKey = components["schemas"]["KmsPublicKey"];
 /** An agent's right to run some of a key's operations. */
 export type KmsGrant = components["schemas"]["KmsGrant"];
 export type NewKmsGrant = components["schemas"]["NewKmsGrant"];
@@ -593,6 +594,8 @@ export interface Client {
   /** Takes a pending deletion back; the key comes back disabled. */
   cancelKmsKeyDeletion(keyId: string): Promise<KmsKey>;
   listKmsKeyVersions(keyId: string): Promise<KmsKeyVersion[]>;
+  /** The public key of an asymmetric key: its current version, or the one asked for. */
+  getKmsPublicKey(keyId: string, version?: number): Promise<KmsPublicKey>;
   listKmsGrants(keyId: string): Promise<KmsGrant[]>;
   createKmsGrant(keyId: string, body: NewKmsGrant): Promise<KmsGrant>;
   updateKmsGrant(keyId: string, grantId: string, body: KmsGrantUpdate): Promise<KmsGrant>;
@@ -1271,6 +1274,12 @@ export function createClient(
       run(
         c.DELETE("/v1/kms/keys/{key_id}/deletion", {
           params: { path: { key_id } },
+        }),
+      ),
+    getKmsPublicKey: (key_id, version) =>
+      run(
+        c.GET("/v1/kms/keys/{key_id}/public-key", {
+          params: { path: { key_id }, query: version === undefined ? {} : { version } },
         }),
       ),
     listKmsKeyVersions: async (key_id) =>

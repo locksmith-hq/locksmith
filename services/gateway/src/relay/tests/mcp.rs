@@ -353,7 +353,8 @@ async fn mcp_relay_to_another_host_says_how_to_bind_it() {
     assert_eq!(msg["result"]["isError"], true, "{msg}");
     let err = structured(&msg)["error"].clone();
     assert_eq!(err["code"], "denied", "{msg}");
-    assert!(err["message"].is_null(), "{msg}");
+    let text = err["message"].as_str().unwrap();
+    assert!(!text.contains("bound to"), "{text}");
     assert_eq!(h.kms_calls().await, 0);
 }
 

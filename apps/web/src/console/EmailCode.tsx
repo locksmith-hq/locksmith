@@ -11,6 +11,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ROLE_NAMES, type InviteInfo } from "./SignIn";
 
 export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
 /** A change that wants a code entered in the last few minutes (restoring a project, say), even on a proven sign-in. */
@@ -341,6 +342,54 @@ export function NotAllowedPage({
             Open another workspace
           </Button>
         )}
+      </div>
+    </CardPage>
+  );
+}
+
+/**
+ * An invite link opened by someone who is signed in already: nothing on the way here said what the link does, so it asks
+ * before they join a workspace whose owners will see their name and email.
+ */
+export function InviteConfirmPage({
+  invite,
+  email,
+  join,
+  notNow,
+  signOut,
+}: {
+  invite: InviteInfo;
+  /** The address signed in with. */
+  email?: string | undefined;
+  join: () => void;
+  notNow: () => void;
+  signOut: () => void;
+}) {
+  const workspace = invite.workspace ?? "this workspace";
+  const role = ROLE_NAMES[invite.role ?? ""];
+  const other = email !== undefined && email.toLowerCase() !== invite.email.toLowerCase();
+  return (
+    <CardPage
+      title={`Join ${workspace}?`}
+      lede={
+        other
+          ? `The invite is for ${invite.email}, and you are signed in as ${email}.`
+          : `You are signed in as ${email ?? invite.email}. You will join${role ? ` as ${role}` : ""}, and its owners and admins will see your name and email.`
+      }
+    >
+      <div className="flex w-full flex-col gap-2.5">
+        {other ? (
+          <Button size="lg" className="w-full" onClick={signOut}>
+            Sign out and use another account
+          </Button>
+        ) : (
+          <Button size="lg" className="w-full" onClick={join}>
+            Join {workspace}
+          </Button>
+        )}
+        <Button size="lg" variant="outline" className="w-full" onClick={notNow}>
+          Not now
+        </Button>
       </div>
     </CardPage>
   );

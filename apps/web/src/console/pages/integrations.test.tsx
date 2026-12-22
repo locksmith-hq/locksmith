@@ -18,8 +18,15 @@ const connection = (id: string, name: string, config: Record<string, string>) =>
   updated_at: "2026-12-10T08:00:00Z",
 });
 
-const access = vi.hoisted(() => ({ admin: false, projects: ["acme-api", "billing", "acme-web"] }));
-vi.mock("../permissions", () => ({ can: () => access.admin }));
+const access = vi.hoisted(() => ({
+  admin: false,
+  projects: ["acme-api", "billing", "acme-web"],
+  managed: ["acme-api", "billing", "acme-web"],
+}));
+vi.mock("../permissions", () => ({
+  can: () => access.admin,
+  managesProject: (p: string) => access.admin || access.managed.includes(p),
+}));
 vi.mock("../data", async (importOriginal) => {
   const real = await importOriginal<typeof import("../data")>();
   return {
@@ -67,6 +74,7 @@ const { LiveIntegrations } = await import("./integrations");
 beforeEach(() => {
   access.admin = false;
   access.projects = ["acme-api", "billing", "acme-web"];
+  access.managed = [...access.projects];
 });
 
 test("every managed project's connections are listed with their address and a link to its syncs", async () => {
@@ -125,12 +133,13 @@ test("a connection for every project reads All projects, and an admin opens one 
 });
 
 test("a viewer who manages no project is told who sees connections, not that there are none", async () => {
-  fake.listConnections.mockImplementation(async () => {
-    throw Object.assign(new Error("Forbidden"), { status: 403 });
-  });
+  access.managed = [];
+  fake.listConnections.mockClear();
   render(<LiveIntegrations />);
   expect(await screen.findByText("Only a project's admins see its connections")).toBeTruthy();
   expect(screen.queryByText(/No connections yet/)).toBeNull();
+  // And the API is not asked for what it would refuse.
+  expect(fake.listConnections).not.toHaveBeenCalled();
 });
 
 test("a failure that is not a refusal does not claim the viewer lacks access", async () => {

@@ -400,6 +400,10 @@ struct ErrorBody {
     /// For `approval_required` and `approval_denied`: the approval a person decides (`apv_...`).
     #[serde(skip_serializing_if = "Option::is_none")]
     approval_id: Option<String>,
+    /// What the refusal means and what to do next, for a person or an agent. Fixed text, plus the origin the key is
+    /// bound to for a call to another host; never upstream text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
     request_id: String,
 }
 
@@ -423,7 +427,23 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
 
 #[track_caller]
 pub(crate) fn error(status: StatusCode, slug: &'static str, request_id: &str) -> Response {
-    error_with(status, slug, None, request_id)
+    error_with(
+        status,
+        slug,
+        None,
+        ls_mcp_server::explain::sentence(slug),
+        request_id,
+    )
+}
+
+/// [`error`] without a sentence, where the slug's own would be about something else.
+#[track_caller]
+pub(crate) fn error_slug_only(
+    status: StatusCode,
+    slug: &'static str,
+    request_id: &str,
+) -> Response {
+    error_with(status, slug, None, None, request_id)
 }
 
 #[track_caller]
@@ -431,6 +451,7 @@ fn error_with(
     status: StatusCode,
     slug: &'static str,
     reason: Option<&'static str>,
+    sentence: Option<String>,
     request_id: &str,
 ) -> Response {
     let mut r = (
@@ -439,6 +460,7 @@ fn error_with(
             error: slug,
             reason,
             approval_id: None,
+            message: sentence,
             request_id: request_id.to_owned(),
         }),
     )
@@ -530,6 +552,8 @@ struct Failure {
     upstream_status: Option<u16>,
     /// The approval a held call waits on or was denied by (`apv_...`), for the agent to tell its person.
     approval_id: Option<String>,
+    /// Said in place of the slug's own sentence.
+    message: Option<String>,
 }
 
 impl Failure {
@@ -540,6 +564,7 @@ impl Failure {
             slug,
             upstream_status: None,
             approval_id: None,
+            message: None,
         }
     }
 
@@ -558,6 +583,11 @@ impl Failure {
         self
     }
 
+    fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
     fn redaction(upstream_status: u16) -> Self {
         Self {
             upstream_status: Some(upstream_status),
@@ -568,6 +598,16 @@ impl Failure {
             )
         }
     }
+}
+
+/// The words of a refusal of a host the key is not bound to, saying how to bind it.
+pub(crate) fn not_bound_here(origin: &str) -> String {
+    format!(
+        "This key can be sent only to {origin}, the host it is bound to. To use it with another host, such as a self-hosted GitLab, a workspace \
+         owner or admin binds the key to that host on the Bindings page of the Locksmith \
+         console. On a self-hosted install, an internal host must also be listed in \
+         LOCKSMITH_INTERNAL_HOSTS. Do not retry with another URL."
+    )
 }
 
 fn denied() -> Failure {
@@ -816,6 +856,7 @@ async fn handle_scoped(
                 StatusCode::BAD_REQUEST,
                 "bad_request",
                 Some(reason),
+                ls_mcp_server::explain::sentence("bad_request"),
                 &request_id,
             );
         }
@@ -946,25 +987,32 @@ async fn handle_scoped(
                 } else {
                     tracing::warn!(reason = f.slug, "relay failed");
                 }
-                match f.approval_id {
-                    Some(id) => {
-                        let mut r = (
-                            f.status,
-                            Json(ErrorBody {
-                                error: f.slug,
-                                reason: None,
-                                approval_id: Some(id),
-                                request_id: request_id.clone(),
-                            }),
-                        )
-                            .into_response();
-                        if let Ok(v) = HeaderValue::from_str(&request_id) {
-                            r.headers_mut().insert("x-request-id", v);
-                        }
-                        r
-                    }
-                    None => error(f.status, f.slug, &request_id),
+                if f.approval_id.is_none() && f.message.is_none() {
+                    return error(f.status, f.slug, &request_id);
                 }
+                let mut r = (
+                    f.status,
+                    Json(ErrorBody {
+                        error: f.slug,
+                        reason: None,
+                        approval_id: f.approval_id,
+                        message: f
+                            .message
+                            .or_else(|| ls_mcp_server::explain::sentence(f.slug)),
+                        request_id: request_id.clone(),
+                    }),
+                )
+                    .into_response();
+                ls_service::telemetry::Refusal {
+                    error_type: f.slug,
+                    message: None,
+                    at: None,
+                }
+                .note(&mut r);
+                if let Ok(v) = HeaderValue::from_str(&request_id) {
+                    r.headers_mut().insert("x-request-id", v);
+                }
+                r
             }
         }
     }
@@ -1173,7 +1221,15 @@ async fn run(
                     crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
                     _ => StatusCode::FORBIDDEN,
                 };
-                return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+                let failure = Failure::new(Outcome::Denied, status, refused.as_str());
+                // Held, and nobody was asked: do not say that someone was.
+                return Err(match refused {
+                    crate::grants::LimitRefusal::ApprovalRequired { .. } => failure.with_message(
+                        ls_mcp_server::explain::sentence("approval_unavailable")
+                            .unwrap_or_default(),
+                    ),
+                    _ => failure,
+                });
             }
         }
     }
@@ -1191,7 +1247,7 @@ async fn run(
     let target = egress::check_with(&binding, &req.url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|e| match e {
-            EgressError::HostNotAllowed => denied(),
+            EgressError::HostNotAllowed => denied().with_message(not_bound_here(&binding.origin)),
             EgressError::AddressNotAllowed => Failure::new(
                 Outcome::DeniedAddress,
                 StatusCode::FORBIDDEN,

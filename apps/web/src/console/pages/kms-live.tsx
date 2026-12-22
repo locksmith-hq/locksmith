@@ -8,6 +8,7 @@
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { Button } from "@locksmith-hq/ui/button";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -36,15 +37,17 @@ import {
   plural,
   type PageProps,
 } from "../kit";
-import { agentNames, refName, send } from "../live";
+import { agentNames, projectNameOf, refName, send } from "../live";
 import { projects } from "../data";
-import { can } from "../permissions";
+import { can, managesProject } from "../permissions";
 import { useScope } from "../scope";
 import {
   DEFAULT_SPEC,
   OLD_VERSION,
+  ROTATED,
   SPECS,
   USAGE_LABEL,
+  VERSION_WORDS,
   kmsLogFrom,
   lastUsedByKey,
   opLabel,
@@ -83,6 +86,29 @@ import {
 } from "./kms-view";
 import "../settings.css";
 import "./kms.css";
+
+/** A signing or sealing key's public half: its first characters, and a button that copies all of it (base64). */
+function PublicKey({ keyId, version }: { keyId: string; version: number }) {
+  const [key, setKey] = useState<string | null>("");
+  useEffect(() => {
+    let on = true;
+    send((r) => r.kmsPublicKey(keyId, version)).then(
+      (k) => on && setKey(k?.public_key ?? null),
+      () => on && setKey(null),
+    );
+    return () => {
+      on = false;
+    };
+  }, [keyId, version]);
+  if (key === null) return <span className="text-muted-foreground">Could not be read</span>;
+  if (key === "") return <span aria-busy="true">…</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="mono">{key.length > 20 ? `${key.slice(0, 16)}…` : key}</span>
+      <CopyButton value={key} label={`the public key of version ${version}`} />
+    </span>
+  );
+}
 
 type LiveKey = KmsKey & { project: string };
 type LiveGrant = KmsGrant & { agent: string };
@@ -336,7 +362,8 @@ export function LiveKeys({ say, sub }: PageProps) {
       </Refused>
     );
 
-  const projectNames = scope ? [scope] : projects.map((p) => p.id);
+  // Only who manages a project makes keys in it, so the others are not offered.
+  const projectNames = (scope ? [scope] : projects.map((p) => p.id)).filter(managesProject);
   const picked = specInfo(spec);
   const create = (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
@@ -394,10 +421,12 @@ export function LiveKeys({ say, sub }: PageProps) {
   return (
     <section className="kms-page">
       <Head title="Keys">
-        <Button type="button" disabled={projectNames.length === 0} onClick={() => setAdding(true)}>
-          <Icon name="plus" />
-          Create key
-        </Button>
+        {(projectNames.length > 0 || projects.length === 0) && (
+          <Button type="button" disabled={projectNames.length === 0} onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            Create key
+          </Button>
+        )}
       </Head>
       <p className="kms-note">
         <Icon name="lock" />
@@ -610,8 +639,11 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
 
   const info = specInfo(k.spec);
   const usage = (k.usage as Usage) in OLD_VERSION ? (k.usage as Usage) : info.usage;
+  const words = VERSION_WORDS[usage];
   const ops = orderOps(k.operations);
   const pending = k.state === "pending_deletion";
+  // Everyone who opens the project reads its keys; only who manages it may change one.
+  const manages = managesProject(projectNameOf(k.project_id) ?? "");
   const primary = versions.find((x) => x.version === k.primary_version);
   const sorted = [...versions].sort((x, y) => y.version - x.version);
   const rotations = rotationsWith(k.rotation_days);
@@ -694,20 +726,22 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
       <div>
         <Crumbs trail={[["Keys", KEYS], [k.name]]} />
         <Head title={k.name}>
-          <Button
-            type="button"
-            disabled={k.state !== "enabled" || !!busy}
-            onClick={() =>
-              change(
-                "rotate",
-                (r) => r.rotateKmsKey(k.id),
-                (x) => `Rotated ${x.name} to version ${x.primary_version}`,
-              )
-            }
-          >
-            <Icon name="rotate" />
-            Rotate now
-          </Button>
+          {manages && (
+            <Button
+              type="button"
+              disabled={k.state !== "enabled" || !!busy}
+              onClick={() =>
+                change(
+                  "rotate",
+                  (r) => r.rotateKmsKey(k.id),
+                  (x) => `Rotated ${x.name} to version ${x.primary_version}`,
+                )
+              }
+            >
+              <Icon name="rotate" />
+              Rotate now
+            </Button>
+          )}
         </Head>
         <Failed message={failed} />
         {pending && (
@@ -715,9 +749,11 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
             <AlertDescription>
               This key is gone {k.deletion_at ? inTime(secs(k.deletion_at)) : "soon"}. Data it protects cannot be read
               after that.{" "}
-              <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
-                Cancel deletion
-              </Button>
+              {manages && (
+                <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
+                  Cancel deletion
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -749,6 +785,9 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     },
                     { label: "Key id", value: <span className="mono">{k.id}</span> },
                     { label: "Current version", value: <span className="mono">v{k.primary_version}</span> },
+                    ...(primary?.has_public_key
+                      ? [{ label: "Public key", value: <PublicKey keyId={k.id} version={primary.version} /> }]
+                      : []),
                     { label: "Last used", value: uses.lastUsed(k.id) },
                     ...(grantsDenied ? [] : [{ label: "Agents", value: users ? plural(users, "agent") : "None yet" }]),
                   ]}
@@ -771,7 +810,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                         <Sel
                           label="Rotation schedule"
                           value={String(k.rotation_days ?? 0)}
-                          disabled={pending || !!busy}
+                          disabled={!manages || pending || !!busy}
                           onChange={(x) =>
                             change(
                               "rotation",
@@ -790,57 +829,57 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <p className="kms-sub m-0">
-                  Rotating adds a new version. Older versions still open what they protected.
-                </p>
+                <p className="kms-sub m-0">Rotating adds a new version. {ROTATED[usage]}</p>
               </Card>
-              <HazardPanel title="Turn off or delete">
-                <SettingRow
-                  title="Enabled"
-                  about={
-                    pending
-                      ? "A key scheduled for deletion stays off. Cancel the deletion first."
-                      : "When off, every operation on this key is refused. Nothing is lost."
-                  }
-                >
-                  <Switch
-                    label={`Enable ${k.name}`}
-                    checked={k.state === "enabled"}
-                    disabled={pending || !!busy}
-                    onChange={(on) =>
-                      change(
-                        "enabled",
-                        (r) => r.updateKmsKey(k.id, { enabled: on }),
-                        (x) => `${on ? "Enabled" : "Disabled"} ${x.name}`,
-                      )
+              {manages && (
+                <HazardPanel title="Turn off or delete">
+                  <SettingRow
+                    title="Enabled"
+                    about={
+                      pending
+                        ? "A key scheduled for deletion stays off. Cancel the deletion first."
+                        : "When off, every operation on this key is refused. Nothing is lost."
                     }
-                  />
-                </SettingRow>
-                <SettingRow
-                  title="Deletion"
-                  about={
-                    pending
-                      ? `Scheduled ${k.deletion_at ? inTime(secs(k.deletion_at)) : ""}. You can still cancel.`
-                      : "The key is disabled while it waits, and you can cancel until then."
-                  }
-                >
-                  {pending ? (
-                    <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
-                      Cancel deletion
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-(--destructive-text)"
-                      type="button"
-                      onClick={() => setAsking("delete")}
-                    >
-                      Schedule deletion
-                    </Button>
-                  )}
-                </SettingRow>
-              </HazardPanel>
+                  >
+                    <Switch
+                      label={`Enable ${k.name}`}
+                      checked={k.state === "enabled"}
+                      disabled={pending || !!busy}
+                      onChange={(on) =>
+                        change(
+                          "enabled",
+                          (r) => r.updateKmsKey(k.id, { enabled: on }),
+                          (x) => `${on ? "Enabled" : "Disabled"} ${x.name}`,
+                        )
+                      }
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title="Deletion"
+                    about={
+                      pending
+                        ? `Scheduled ${k.deletion_at ? inTime(secs(k.deletion_at)) : ""}. You can still cancel.`
+                        : "The key is disabled while it waits, and you can cancel until then."
+                    }
+                  >
+                    {pending ? (
+                      <Button variant="outline" size="sm" type="button" disabled={!!busy} onClick={cancel}>
+                        Cancel deletion
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-(--destructive-text)"
+                        type="button"
+                        onClick={() => setAsking("delete")}
+                      >
+                        Schedule deletion
+                      </Button>
+                    )}
+                  </SettingRow>
+                </HazardPanel>
+              )}
               <ConfirmDialog
                 danger
                 open={asking === "delete"}
@@ -875,10 +914,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
         <TabsContent value="versions">
           <Card variant="panel" className="panel block">
             <h2>Versions</h2>
-            <p className="text-muted-foreground">
-              New data always uses the current version. Older versions are kept only to{" "}
-              {usage === "encrypt_decrypt" ? "decrypt" : "check"} what they already protected, until you retire them.
-            </p>
+            <p className="text-muted-foreground">{words.intro}, until you retire them.</p>
             <Timeline>
               {sorted.map((x) => {
                 const current = x.version === k.primary_version;
@@ -889,14 +925,19 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                     when={`created ${ago(secs(x.created_at))}`}
                     {...(current ? { tone: "live" as const } : {})}
                   >
+                    {x.has_public_key && !current && (
+                      <span className="block">
+                        <PublicKey keyId={k.id} version={x.version} />
+                      </span>
+                    )}
                     {current ? (
-                      "Current: new data uses this version."
+                      words.current
                     ) : x.retired ? (
-                      "Retired: data it protected can no longer be read."
+                      words.retired
                     ) : (
                       <span className="kms-acts">
                         {OLD_VERSION[usage]}
-                        {!pending && (
+                        {manages && !pending && (
                           <Button variant="ghost" size="sm" type="button" onClick={() => setAsking(x.version)}>
                             Retire{x.version > k.min_version ? " this and older" : ""}
                           </Button>
@@ -923,8 +964,8 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
                 title={`Retire v${retiring}${older ? " and older" : ""}?`}
                 confirmLabel="Retire"
               >
-                Data made with v{retiring}
-                {older ? " or older" : ""} can never be read again.
+                {usage === "sign_verify" ? "Signatures" : usage === "mac" ? "Codes" : "Data"} made with v{retiring}
+                {older ? " or older" : ""} {words.retire}
               </ConfirmDialog>
             )}
           </Card>
@@ -1416,7 +1457,7 @@ export function LiveSettings({ say }: PageProps) {
         <h2 id="kms-keys">New keys</h2>
         <SettingRow
           title="Default rotation"
-          about="The rotation a new key starts with. You can change it on each key. Rotating adds a new version; older versions still open data they protected."
+          about="The rotation a new key starts with. You can change it on each key. Rotating adds a new version; older versions still open or verify what they made."
         >
           {s ? (
             <Sel

@@ -391,6 +391,23 @@ pub fn db_error_type(e: &sql::Error) -> Cow<'static, str> {
     })
 }
 
+/// What a unique rule refused, in the words the console uses for the thing.
+fn taken(table: Option<&str>, constraint: Option<&str>) -> &'static str {
+    match (table, constraint) {
+        (Some("gateway_binding_defs"), Some("gateway_binding_defs_secret")) => {
+            "this secret already has a binding of that kind"
+        }
+        (Some("gateway_binding_defs"), _) => {
+            "a binding with that name already exists in this workspace"
+        }
+        (Some("projects"), _) => "a project with that name already exists in this workspace",
+        (Some("environments"), _) => "an environment with that name already exists in this project",
+        (Some("secrets"), _) => "a secret with that name already exists in this environment",
+        (Some("agents"), _) => "an agent with that name already exists in this workspace",
+        _ => "that name is already in use",
+    }
+}
+
 impl From<sql::Error> for ApiError {
     #[track_caller]
     fn from(e: sql::Error) -> Self {
@@ -403,10 +420,7 @@ impl From<sql::Error> for ApiError {
         if let Some(db) = e.as_database_error() {
             match db.kind() {
                 ErrorKind::UniqueViolation => {
-                    return Self::new(
-                        Kind::Conflict,
-                        "a resource with that name already exists in this parent",
-                    );
+                    return Self::new(Kind::Conflict, taken(db.table(), db.constraint()));
                 }
                 // Parents are RESTRICT-deleted (design decision 15): a parent with children
                 // cannot be removed. Inserts check their parent first, so this is the delete.

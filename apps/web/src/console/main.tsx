@@ -28,7 +28,15 @@ import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
 import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
-import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
+import {
+  codeApi,
+  EmailCodePage,
+  InviteConfirmPage,
+  InviteRefusedPage,
+  METHOD_NOT_ALLOWED,
+  problemType,
+  SECOND_STEP,
+} from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
@@ -146,7 +154,10 @@ async function open(): Promise<boolean> {
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   const invited = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
+  // The sign-in page says what the invite is for, so whoever signs in from it has agreed to join.
+  const INVITE_SHOWN = "ls.invite-shown";
   const signIn = (notice?: string) => {
+    if (inviteToken) sessionStorage.setItem(INVITE_SHOWN, inviteToken);
     root.render(<SignIn auth={auth} notice={notice} />);
     void invited.then((invite) => invite && root.render(<SignIn auth={auth} notice={notice} invite={invite} />));
   };
@@ -186,10 +197,30 @@ async function open(): Promise<boolean> {
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
+    const told = sessionStorage.getItem(INVITE_SHOWN) === invite;
+    sessionStorage.removeItem(INVITE_SHOWN);
+    // Signed in before the link was opened: ask first. A link the API no longer knows gets its refusal below.
+    // (Back from the issuer, the link was not in the address yet when this page loaded, so it is read now.)
+    const open = told ? undefined : ((await invited) ?? (await previewInvite(base, invite)));
+    const join =
+      !open ||
+      (await new Promise<boolean>((answer) => {
+        const who = auth.getState();
+        root.render(
+          <InviteConfirmPage
+            invite={open}
+            email={who.status === "signed-in" ? who.user.email : undefined}
+            join={() => answer(true)}
+            notNow={() => answer(false)}
+            signOut={() => void auth.signOut()}
+          />,
+        );
+      }));
+    root.render(<Loader fill label="Signing in" />);
     // A new member starts on Home, not on User Management (self-host trial 8).
     history.replaceState(null, "", `${location.pathname}#/home`);
     try {
-      rememberOrg((await account.acceptInvite(invite)).org_id); // open the organization just joined
+      if (join) rememberOrg((await account.acceptInvite(invite)).org_id); // open the organization just joined
     } catch (e) {
       // The API answers every refused invite the same way (404, or not-invited for a user it has not met). Anything
       // else (network, expired session, server error) is not about the account, so it keeps the general message.

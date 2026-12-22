@@ -41,8 +41,10 @@ import { LiveActivity, LiveClients, LiveKeys, LiveSettings } from "./kms-live";
 import {
   DEFAULT_SPEC,
   OLD_VERSION,
+  ROTATED,
   SPECS,
   USAGE_LABEL,
+  VERSION_WORDS,
   opLabel,
   orderOps,
   specInfo,
@@ -745,9 +747,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                     },
                   ]}
                 />
-                <p className="kms-sub m-0">
-                  Rotating adds a new version. Older versions still open data they protected.
-                </p>
+                <p className="kms-sub m-0">Rotating adds a new version. {ROTATED[info.usage]}</p>
               </Card>
               <HazardPanel title="Turn off or delete">
                 <SettingRow
@@ -807,10 +807,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
         <TabsContent value="versions">
           <Card variant="panel" className="panel block">
             <h2>Versions</h2>
-            <p className="text-muted-foreground">
-              New data always uses the current version. Older versions are kept only to{" "}
-              {info.usage === "encrypt_decrypt" ? "decrypt" : "check"} what they already protected.
-            </p>
+            <p className="text-muted-foreground">{VERSION_WORDS[info.usage].intro}.</p>
             <Timeline>
               {k.versions.map((x, i) => (
                 <TimelineItem
@@ -819,7 +816,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
                   when={`created ${ago(x.created)}`}
                   {...(i === 0 ? { tone: "live" as const } : {})}
                 >
-                  {i === 0 ? "Current: new data uses this version." : OLD_VERSION[info.usage]}
+                  {i === 0 ? VERSION_WORDS[info.usage].current : OLD_VERSION[info.usage]}
                 </TimelineItem>
               ))}
             </Timeline>
@@ -1191,7 +1188,7 @@ function Settings({ say }: PageProps) {
         <h2 id="kms-keys">New keys</h2>
         <SettingRow
           title="Default rotation"
-          about="The rotation a new key starts with. Rotating adds a new version; older versions still open data they protected."
+          about="The rotation a new key starts with. Rotating adds a new version; older versions still open or verify what they made."
         >
           <Sel
             label="Default rotation"

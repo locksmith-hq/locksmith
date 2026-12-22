@@ -86,6 +86,23 @@ pub trait TokenStore {
 pub struct KeyringTokenStore;
 
 fn ks_err(e: keyring::Error) -> Fail {
+    // No keystore to talk to (a server, a container): say what to do, not what the platform's library said.
+    if matches!(
+        e,
+        keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
+    ) {
+        let fix = if cfg!(target_os = "linux") {
+            "Install and unlock one (such as gnome-keyring), or"
+        } else {
+            "Unlock it, or"
+        };
+        return Fail(
+            ExitCode::Failure,
+            format!(
+                "smith keeps a user sign-in in this computer's keystore, and there is none it can use here. {fix} sign in as an agent instead: `smith login --agent`."
+            ),
+        );
+    }
     // keyring errors describe the platform failure, never the stored value.
     Fail(
         ExitCode::Failure,

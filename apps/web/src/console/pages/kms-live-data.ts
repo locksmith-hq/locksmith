@@ -54,6 +54,38 @@ export const OLD_VERSION: Record<Usage, string> = {
   sign_verify: "Verify only",
 };
 
+/** What the versions before the current one still do, once a key is rotated. */
+export const ROTATED: Record<Usage, string> = {
+  encrypt_decrypt: "Older versions still open what they protected.",
+  mac: "Older versions still check the codes they made.",
+  sign_verify: "Signatures made with older versions can still be verified.",
+};
+
+/** The Versions tab, by what the key does: what new and older versions are for, and what retiring one means. */
+export const VERSION_WORDS: Record<Usage, { intro: string; current: string; retired: string; retire: string }> = {
+  encrypt_decrypt: {
+    intro:
+      "New data always uses the current version. Older versions are kept only to decrypt what they already protected",
+    current: "Current: new data uses this version.",
+    retired: "Retired: data it protected can no longer be read.",
+    retire: "can never be read again.",
+  },
+  mac: {
+    intro:
+      "New codes always use the current version. Older versions are kept only to check the codes they already made",
+    current: "Current: new codes use this version.",
+    retired: "Retired: codes it made can no longer be checked.",
+    retire: "can never be checked again.",
+  },
+  sign_verify: {
+    intro:
+      "New signatures always use the current version. Older versions are kept only to verify the signatures they already made",
+    current: "Current: new signatures use this version.",
+    retired: "Retired: Locksmith no longer verifies signatures it made.",
+    retire: "will no longer verify in Locksmith.",
+  },
+};
+
 export type Spec =
   | "aes-256-gcm"
   | "hmac-sha-256"

@@ -460,7 +460,7 @@ pub fn describe(p: &Payload) -> Described {
                 "{} No secret left Locksmith.",
                 refusal(p.reason.as_deref())
             ),
-            Level::Action,
+            relay_denied_level(p.reason.as_deref()),
             GATEWAY,
         ),
         Kind::BindingPinned => words(
@@ -479,7 +479,7 @@ pub fn describe(p: &Payload) -> Described {
         Kind::GitDenied => words(
             format!("A git request from {} was blocked", acting_agent("an agent")),
             "The gateway refused it, so no credential left Locksmith. Check the agent's grants if it should have worked.".into(),
-            Level::Action,
+            Level::Info,
             GATEWAY,
         ),
         Kind::SignInPassGiven => words(
@@ -905,6 +905,15 @@ pub fn describe(p: &Payload) -> Described {
 }
 
 /// Why the gateway refused a request, in words, from the ledger's outcome code.
+/// How much a refused call needs someone. A key on its way to a host it is not for, or to an internal address, is worth a
+/// look; any other refusal (no grant, a limit, a pause) is the gateway doing its job.
+fn relay_denied_level(reason: Option<&str>) -> Level {
+    match reason {
+        Some("denied" | "denied_address") => Level::Action,
+        _ => Level::Info,
+    }
+}
+
 fn refusal(reason: Option<&str>) -> &'static str {
     match reason {
         Some("no_grant") => "The agent has no grant for this secret.",
@@ -1125,6 +1134,9 @@ mod tests {
             "deploy-bot was blocked from sending production / STRIPE_KEY to 10.0.0.5"
         );
         assert!(d.body.contains("internal address"), "{}", d.body);
+        assert_eq!(d.level, Level::Action);
+        blocked.reason = Some("no_grant".into());
+        assert_eq!(describe(&blocked).level, Level::Info);
 
         let mut pinned = payload(Kind::BindingPinned);
         pinned.actor.as_mut().unwrap().kind = ActorType::Agent;

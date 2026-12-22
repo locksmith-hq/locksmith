@@ -33,9 +33,49 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Use the relay with your own agent token instead, or ask the human.",
     ),
     (
+        "approval_unavailable",
+        "This call needs a person's approval, and nobody can be asked for it right now, so it was not run.",
+        "Do not retry or look for a workaround; tell the human that this agent has no approver.",
+    ),
+    (
+        "approval_denied",
+        "A person looked at this call and denied it, so it was not run.",
+        "Do not retry or look for a workaround; ask the human what to do instead.",
+    ),
+    (
+        "approvals_busy",
+        "This call needs a person's approval, and this agent already has too many calls waiting for one.",
+        "Tell the human that approvals are waiting in the Locksmith console, and send the call again once some are decided.",
+    ),
+    (
         "approval_required",
-        "That tool call needs an approval and no approver is available, so it was denied.",
-        "Do not retry or look for a workaround; ask the human whether the call should be allowed.",
+        "This call needs a person's approval first, so it was not run.",
+        "Tell the human that it waits for approval in the Locksmith console. Once they approve it, send exactly the same call again. Do not change it or look for a workaround.",
+    ),
+    (
+        "limit_denied",
+        "The limits set for this agent do not allow that method, host or path.",
+        "Do not retry; ask the human to change the agent's limits if the call is needed.",
+    ),
+    (
+        "rate_limited",
+        "This agent has used up the number of calls its limits allow for now.",
+        "Wait a while and send the call again.",
+    ),
+    (
+        "agents_paused",
+        "An admin paused all agents in this workspace.",
+        "Stop and tell the human. Calls work again when an admin resumes agents; no need to sign in again.",
+    ),
+    (
+        "binding_required",
+        "This key is in production and has no binding, so there is nowhere it may be sent yet.",
+        "Do not retry. Ask a workspace owner or admin to bind the key to its host on the Bindings page of the Locksmith console.",
+    ),
+    (
+        "binding_unavailable",
+        "The key could not be bound to that host right now, so nothing was sent.",
+        "Retry later. If it keeps happening, tell the human.",
     ),
     (
         "denied_address",
@@ -226,6 +266,14 @@ pub fn lookup(reason: &str) -> Explanation {
     )
 }
 
+/// What the exact `code` means and the next step, in one text for a person or an agent. `None` for a code with no row.
+pub fn sentence(code: &str) -> Option<String> {
+    TABLE
+        .iter()
+        .find(|(c, _, _)| *c == code)
+        .map(|(_, explanation, next_step)| format!("{explanation} {next_step}"))
+}
+
 /// The tool result body (`rule`, `explanation`, `next_step`).
 pub fn to_json(e: &Explanation) -> Value {
     json!({"rule": e.rule, "explanation": e.explanation, "next_step": e.next_step})
@@ -280,10 +328,28 @@ mod tests {
             "workspace_held",
             "short_lived_unavailable",
             "approval_required",
+            "approval_denied",
+            "approvals_busy",
+            "approval_unavailable",
+            "limit_denied",
+            "rate_limited",
+            "agents_paused",
+            "binding_required",
+            "binding_unavailable",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }
         assert!(codes().count() >= 20);
+    }
+
+    #[test]
+    fn a_call_waiting_for_approval_is_to_be_sent_again() {
+        let e = lookup("approval_required");
+        assert!(e.next_step.contains("send exactly the same call again"));
+        assert!(!e.explanation.contains("no approver"));
+        assert!(!lookup("approval_denied").next_step.contains("again"));
+        assert!(sentence("approval_required").is_some_and(|s| s.starts_with(e.explanation)));
+        assert_eq!(sentence("nothing_like_that"), None);
     }
 
     #[test]

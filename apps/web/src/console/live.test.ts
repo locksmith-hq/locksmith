@@ -10,6 +10,7 @@ import {
   chooseOrg,
   openableOrgs,
   hasOlderEvents,
+  learnNew,
   load,
   pollingAllowed,
   POLL_IDLE_MS,
@@ -987,6 +988,68 @@ test("a member opens the projects their project roles give them, with that role"
   const team = { id: "o2", name: "Team", role: "member" };
   await load(api, "current", { name: "Bob", email: "bob@real.example" }, { orgs: [team], chosen: team });
   expect(seed.projectMembers).toEqual({ billing: { "bob@real.example": "Viewer" } });
+});
+
+test("what a connected app makes shows without a reload, and nothing is listed when nothing is new", async () => {
+  const project = (id: string, name: string) => ({ id, name, description: "", ...stamp });
+  let made = false;
+  const event = (seq: number, kind: string, target: string, attrs: object) => ({
+    seq,
+    id: `e${seq}`,
+    digest: "0123456789",
+    at,
+    kind,
+    actor: "user:u1",
+    target,
+    outcome: "ok",
+    attrs,
+  });
+  const place = { project_id: { id: "p2" }, environment_id: { id: "e2" } };
+  const listProjects = vi.fn(async () =>
+    made ? [project("p1", "shop"), project("p2", "made-by-app")] : [project("p1", "shop")],
+  );
+  const api = {
+    getOrg: async () => ({ id: "o3", name: "Team", region: "eu", ...stamp }),
+    listProjects,
+    listEnvironments: async (p: string) => (p === "p2" ? [{ id: "e2", name: "qa", production: false, ...stamp }] : []),
+    listSecrets: async () => [{ id: "sec_new", name: "PAY_KEY", current_version: 1, tags: [], ...stamp }],
+    listAgents: async () => [],
+    listAgentProfiles: async () => ({ items: [] }),
+    listAuditEvents: async () => ({
+      items: made
+        ? [
+            event(9, "secret.created", "secret:sec_new", place),
+            event(8, "environment.created", "environment:e2", place),
+            event(7, "project.created", "project:p2", { project_id: { id: "p2" } }),
+          ]
+        : [event(1, "org.created", "org:o3", {})],
+    }),
+    listMcpTools: async () => [],
+    listMcpClients: async () => [],
+    listMembers: async () => [{ user_id: "u1", email: "ada@real.example", role: "owner", created_at: at }],
+    listInvites: async () => [],
+    listWorkloadIdentities: async () => [],
+    listDefaultEnvironments: async () => [],
+    listAgentSessions: async () => [],
+    getAgentPause: async () => false,
+    getOrgIcon: async () => null,
+    projectRoles: async () => ({ everywhere: "admin", projects: [] }),
+    listBindings: async () => [],
+  } as unknown as Client;
+  const team = { id: "o3", name: "Team", role: "owner" };
+  await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs: [team], chosen: team });
+  listProjects.mockClear();
+  expect(await learnNew()).toBeNull();
+  expect(listProjects).not.toHaveBeenCalled();
+  made = true;
+  await learnNew();
+  expect(seed.projects.map((p) => [p.id, p.envs])).toContainEqual(["made-by-app", ["qa"]]);
+  const { useSecrets } = await import("./pages/gateway-data");
+  expect(useSecrets.get().map((s) => `${s.project}/${s.env}/${s.name}`)).toContain("made-by-app/qa/PAY_KEY");
+  // Read once: the next look finds nothing newer.
+  listProjects.mockClear();
+  expect(await learnNew()).toBeNull();
+  expect(listProjects).not.toHaveBeenCalled();
 });
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {

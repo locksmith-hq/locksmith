@@ -71,7 +71,8 @@ async function run(browser: Browser, code: string, extra?: Extra) {
   page.on("response", (r) => {
     if (r.status() >= 400) said.add(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`);
   });
-  const say = (x: unknown) => console.log(typeof x === "string" ? x : JSON.stringify(x));
+  const say = (...all: unknown[]) =>
+    console.log(all.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" "));
   const settled = () => expect(page.locator('main [aria-label="Loading"]')).toHaveCount(0);
   const go = async (hash: string) => {
     await open(page, hash);

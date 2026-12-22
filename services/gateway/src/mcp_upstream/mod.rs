@@ -96,7 +96,7 @@ pub const PATH: &str = "/mcp/upstream/{name}";
 
 /// The one answer for an unknown upstream and for one the agent holds no grant for.
 fn not_found(request_id: &str) -> Response {
-    error(StatusCode::NOT_FOUND, "not_found", request_id)
+    crate::relay::error_slug_only(StatusCode::NOT_FOUND, "not_found", request_id)
 }
 
 /// One configured upstream: its gate, whether its server's rules decide, and its MCP service.

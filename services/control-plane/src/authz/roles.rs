@@ -176,8 +176,8 @@ impl Default for Roles {
 
 impl Roles {
     /// # Panics
-    /// When two permissions share a key or a slot, which stops the server from starting: a role holding one would hold
-    /// the other.
+    /// When two permissions share a key or a slot, or one a role may hold includes one it may not. That stops the
+    /// server from starting: a role holding the first would hold the other.
     pub fn new(source: Arc<dyn RoleSource>) -> Self {
         let roles = Self { source };
         let (mut keys, mut bits) = (BTreeSet::new(), 0);
@@ -185,6 +185,18 @@ impl Roles {
             assert!(keys.insert(p.key()), "two permissions named {}", p.key());
             assert!(bits & p.bit() == 0, "{} shares its slot", p.key());
             bits |= p.bit();
+            if p.spec().holder == Holder::Grantable {
+                let mut included = p.spec().includes.to_vec();
+                while let Some(i) = included.pop() {
+                    assert!(
+                        i.spec().holder == Holder::Grantable,
+                        "{} includes {}, which no role may hold",
+                        p.key(),
+                        i.key()
+                    );
+                    included.extend(i.spec().includes);
+                }
+            }
         }
         roles
     }
@@ -289,6 +301,21 @@ mod tests {
             Permission::Registered(&AGAIN),
         ];
         Roles::new(Arc::new(Source(TWICE)));
+    }
+
+    #[test]
+    #[should_panic(expected = "things.outer includes projects.all, which no role may hold")]
+    fn a_reserved_permission_behind_a_grantable_one_stops_the_server() {
+        static INNER: Registered = Registered::new(
+            6,
+            grantable("things.inner", Area("things"), "x").with(&[Permission::ProjectsAll]),
+        );
+        static OUTER: Registered = Registered::new(
+            7,
+            grantable("things.outer", Area("things"), "x").with(&[Permission::Registered(&INNER)]),
+        );
+        const ADDS: &[Permission] = &[Permission::Registered(&OUTER)];
+        Roles::new(Arc::new(Source(ADDS)));
     }
 
     #[test]

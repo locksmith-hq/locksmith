@@ -16,6 +16,7 @@ fi
 inputs_hash() {
   git ls-files -z -c -o --exclude-standard -- "$@" | xargs -0 sha256sum 2>/dev/null | sha256sum | cut -c1-16
 }
+[ ${#images[@]} -gt 0 ] || return 0 # a script that only wants the hash
 export CORE_INPUTS_HASH KEYCLOAK_INPUTS_HASH
 CORE_INPUTS_HASH="$(inputs_hash Cargo.toml Cargo.lock rust-toolchain.toml crates services tests/e2e docs/schemas)"
 KEYCLOAK_INPUTS_HASH="$(inputs_hash infra/compose/keycloak package-lock.json ':(glob)**/package.json' apps/keycloak-theme design-system)"

@@ -1,6 +1,7 @@
 // Upstream services the gateway relays to, run inside the test worker so a test can see exactly what reached them.
 // Bindings take https origins only and the gateway checks certificates, so the mocks serve TLS from the local CA of
-// stacks/mock-tls.sh, on 127.0.0.1 (a gateway the fixtures start may reach it: LOCKSMITH_GATEWAY_INTERNAL_HOSTS).
+// stacks/mock-tls.sh, on 127.0.0.1 (a gateway the fixtures start may reach it: LOCKSMITH_GATEWAY_INTERNAL_HOSTS), or
+// where the target's gateway finds them (stacks/target.ts).
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -8,12 +9,15 @@ import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { MOCK_TLS } from "../stacks";
+import { TARGET } from "../stacks/target";
+
+const { bind, host } = TARGET.mocks ?? { bind: "127.0.0.1", host: "127.0.0.1" };
 
 /** One request the upstream received: header names only, so no test can print what the gateway injected. */
 type Received = { method: string; path: string; headerNames: string[] };
 
 export type Upstream = {
-  /** `https://127.0.0.1:<port>`, the origin a binding names. */
+  /** `https://<host>:<port>`, the origin a binding names. */
   origin: string;
   /** Requests received on `path` (with its query) since the worker started. */
   received: (path: string) => Received[];
@@ -48,11 +52,11 @@ export async function startEcho(): Promise<{ upstream: Upstream; close: () => Pr
       });
     },
   );
-  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  await new Promise<void>((ok) => server.listen(0, bind, ok));
   const { port } = server.address() as AddressInfo;
   return {
     upstream: {
-      origin: `https://127.0.0.1:${port}`,
+      origin: `https://${host}:${port}`,
       received: (path) =>
         log
           .filter((r) => r.path === path)
@@ -68,7 +72,7 @@ export async function startEcho(): Promise<{ upstream: Upstream; close: () => Pr
 
 /** A fake MCP server: what a third-party MCP server would be, with tools of each risk. */
 export type McpUpstream = {
-  /** `https://127.0.0.1:<port>/mcp`, the address a workspace connects. */
+  /** `https://<host>:<port>/mcp`, the address a workspace connects. */
   url: string;
   /** Tool calls received, by tool name (arguments are not kept). */
   calls: (tool: string) => number;
@@ -116,14 +120,36 @@ export async function startMcp(): Promise<{ mcp: McpUpstream; close: () => Promi
       });
     },
   );
-  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  await new Promise<void>((ok) => server.listen(0, bind, ok));
   const { port } = server.address() as AddressInfo;
   return {
     mcp: {
-      url: `https://127.0.0.1:${port}/mcp`,
+      url: `https://${host}:${port}/mcp`,
       calls: (tool) => calls.filter((c) => c.tool === tool).length,
       lastCallAuthorized: (tool, value) => calls.filter((c) => c.tool === tool).at(-1)?.authorization === value,
     },
     close: () => new Promise((ok) => server.close(() => ok())),
   };
+}
+
+/**
+ * What stands in for the fakes where the install's gateway can't reach this machine (a deployed one). Keys go to the
+ * install's own console page, which answers 200 and gives them to nobody else; what arrived can't be seen there.
+ */
+export const unseen = {
+  upstream: (origin: string): Upstream => ({
+    origin,
+    received: () => refuse("what reached the outside service"),
+    carried: () => refuse("what reached the outside service"),
+  }),
+  mcpUpstream: {
+    get url() {
+      return refuse("a fake MCP server");
+    },
+    calls: () => refuse("a fake MCP server"),
+    lastCallAuthorized: () => refuse("a fake MCP server"),
+  } satisfies McpUpstream,
+};
+function refuse(what: string): never {
+  throw new Error(`${what} is not available on ${TARGET.name}: its gateway can't reach this machine`);
 }

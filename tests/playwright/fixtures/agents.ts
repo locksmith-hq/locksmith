@@ -8,14 +8,15 @@
 //
 // Per worker (started once, stopped when the worker ends): `upstream`, an HTTPS echo service that records what reached
 // it; `mcpUpstream`, a fake third-party MCP server (the SDK's server); and `gateways`, two shared-mode gateways (A and
-// B) of one deployment on the stack's Valkey.
+// B) of one deployment on the stack's Valkey. On an install with a gateway of its own, both are that one.
 // Per test: `workspace`, a new workspace through the API; `bound`, that workspace with a secret bound to `upstream`
 // and an agent granted it; `startGateway`, more gateways (another deployment, a restart), stopped after the test.
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { AgentClient } from "./agent-client";
 import { test as apiTest } from "./api";
 import { newStoreKey, startGateway, type Gateway, type GatewayOptions } from "./gateways";
-import { startEcho, startMcp, type McpUpstream, type Upstream } from "./mocks";
+import { startEcho, startMcp, unseen, type McpUpstream, type Upstream } from "./mocks";
+import { TARGET } from "../stacks/target";
 import { Workspace, type Agent, type Secret } from "./workspace";
 
 export type Deployment = { storeKey: string; a: Gateway; b: Gateway };
@@ -45,6 +46,7 @@ export const test = apiTest.extend<
   upstream: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern.
     async ({}, use) => {
+      if (!TARGET.mocks) return use(unseen.upstream(TARGET.console));
       const { upstream, close } = await startEcho();
       await use(upstream);
       await close();
@@ -54,6 +56,7 @@ export const test = apiTest.extend<
   mcpUpstream: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern.
     async ({}, use) => {
+      if (!TARGET.mocks) return use(unseen.mcpUpstream);
       const { mcp, close } = await startMcp();
       await use(mcp);
       await close();
@@ -64,6 +67,10 @@ export const test = apiTest.extend<
     // oxlint-disable-next-line no-empty-pattern -- Playwright reads the fixtures a fixture needs from this pattern.
     async ({}, use) => {
       const storeKey = newStoreKey();
+      if (TARGET.gateway) {
+        const own = { url: TARGET.gateway, stop: async () => {} };
+        return use({ storeKey, a: own, b: own });
+      }
       const [a, b] = await Promise.all([startGateway({ storeKey }), startGateway({ storeKey })]);
       await use({ storeKey, a, b });
       await Promise.all([a.stop(), b.stop()]);

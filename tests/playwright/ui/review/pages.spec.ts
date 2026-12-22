@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import axe from "axe-core";
 import { reload } from "../../fixtures/console";
+import { TARGET } from "../../stacks/target";
 import { expect, fill, owner, SCREENS, test } from "./review";
 
 /** A page that is ready later than this after a click feels slow. The local stack answers in well under 0.1 s. */
@@ -74,12 +75,16 @@ for (const [screen, options] of Object.entries(SCREENS)) {
     // Signing in and finding the links need the sidebar, which a phone hides: both happen on a wide window.
     const { viewport } = options;
     await page.setViewportSize(WIDE);
-    const { org } = await owner(page);
-    await fill(browser, org);
+    const me = await owner(page);
+    await fill(me);
     await reload(page);
     // The setup card would cover the corner of every screenshot.
-    await page.getByRole("checkbox", { name: "Don't show again" }).click();
-    await page.getByRole("button", { name: "Close Locksmith Setup for good" }).click();
+    const hide = page.getByRole("checkbox", { name: "Don't show again" });
+    if (!TARGET.shared) await expect(hide).toBeVisible();
+    if (await hide.isVisible()) {
+      await hide.click();
+      await page.getByRole("button", { name: "Close Locksmith Setup for good" }).click();
+    }
 
     const errors = new Set<string>();
     page.on("pageerror", (e) => errors.add(String(e).slice(0, 160)));
@@ -120,6 +125,7 @@ for (const [screen, options] of Object.entries(SCREENS)) {
       for (const f of found) rules.set(f, [...(rules.get(f) ?? []), hash]);
     }
     await sheets(page, screen, shots);
+    await me.tidy();
     await context.close();
 
     // One line per rule and per error, however many pages share it.

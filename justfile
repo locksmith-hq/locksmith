@@ -325,18 +325,21 @@ auth-e2e:
 # (`--project=web|mobile|api|gateway`), a tag when it runs (`--grep-invert @slow`). Examples: `just e2e`,
 # `just e2e dev --project=gateway`, `just e2e -g "machines"`, `just e2e selfhost [version]`, `just e2e upgrade <from>`.
 # `just e2e up` keeps the dev stack running between runs (`just e2e down` stops it). `just e2e quick|full|review`
-# are presets with a short summary (.claude/skills/run-e2e).
+# are presets with a short summary (.claude/skills/run-e2e); `just e2e on onprem review` runs one on a self-hosted
+# install of this checkout, `just e2e on dev review` on the deployed dev environment.
 # Playwright end-to-end tests (tests/playwright): just e2e [stack] [playwright args]
 e2e *args:
     #!/usr/bin/env bash
     set -euo pipefail
     stack=dev
     case "${1:-}" in dev|selfhost|upgrade|docs) stack=$1; shift ;; esac
+    on=()
+    if [ "$stack:${1:-}" = dev:on ]; then on=(--on "${2:?cloud, onprem or dev}"); shift 2; set -- "${@:-quick}"; fi
     case "$stack:${1:-}" in
-      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look | dev:explore) preset=$1; shift; exec bash scripts/e2e-dev.sh "--$preset" "$@" ;;
+      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look | dev:explore) preset=$1; shift; exec bash scripts/e2e-dev.sh ${on[@]+"${on[@]}"} "--$preset" "$@" ;;
     esac
     case "$stack" in
-      dev) exec bash scripts/e2e-dev.sh "$@" ;;
+      dev) exec bash scripts/e2e-dev.sh ${on[@]+"${on[@]}"} "$@" ;;
       selfhost) exec bash scripts/bundle-smoke.sh --e2e "${1:-smoke}" ;;
       upgrade) exec bash scripts/upgrade-smoke.sh --from "${1:?release to upgrade from}" --to "${2:-smoke}" ;;
       docs) cd tests/playwright && E2E_STACK=docs exec npx playwright test --project=docs "$@" ;;

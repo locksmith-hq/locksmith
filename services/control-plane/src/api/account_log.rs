@@ -34,7 +34,9 @@ pub struct AccountEvent {
     #[schema(value_type = String, format = DateTime)]
     pub at: OffsetDateTime,
     /// Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
-    /// `auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.
+    /// `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
+    /// `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
+    /// `auth.identity_linked` or `auth.verify_failed`.
     pub kind: String,
     /// `ok`, or `denied` for a refused sign-in or a code that stopped working.
     pub outcome: String,

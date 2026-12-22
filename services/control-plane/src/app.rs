@@ -341,6 +341,10 @@ impl AppState {
     }
 
     /// The agent-token signing key, if one is configured.
+    pub(crate) fn agent_signer_arc(&self) -> Option<Arc<AgentTokenSigner>> {
+        self.agent_signer.clone()
+    }
+
     pub fn agent_signer(&self) -> Option<&AgentTokenSigner> {
         self.agent_signer.as_deref()
     }

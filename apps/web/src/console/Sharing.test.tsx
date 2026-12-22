@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import { ShareSheet, SharedLinkPage, Sharing } from "./Sharing";
 
@@ -32,6 +33,31 @@ test("a link that opens nothing says so", async () => {
   render(<SharedLinkPage linkKey={"A".repeat(43)} />);
   fireEvent.click(screen.getByRole("button", { name: "Reveal secret" }));
   await waitFor(() => expect(screen.getByText("Link unavailable")).toBeTruthy());
+});
+
+test("a link that no longer works says so before anyone asks for the value, and counts no view", async () => {
+  const openShare = vi.fn();
+  const client = (checkShare: () => Promise<void>) => ({ checkShare, openShare }) as unknown as Client;
+  const key = "A".repeat(43);
+  const gone = render(
+    <SharedLinkPage
+      client={client(() => Promise.reject(Object.assign(new Error("gone"), { status: 404 })))}
+      linkKey={key}
+    />,
+  );
+  await screen.findByText("Link unavailable");
+  gone.unmount();
+  // A link that was cut off in a chat never reaches the API.
+  const cut = render(<SharedLinkPage client={client(() => Promise.resolve())} linkKey="short" />);
+  await screen.findByText("Link unavailable");
+  cut.unmount();
+  const live = render(<SharedLinkPage client={client(() => Promise.resolve())} linkKey={key} />);
+  await screen.findByRole("button", { name: "Reveal secret" });
+  live.unmount();
+  // A check that fails for another reason does not call the link dead.
+  render(<SharedLinkPage client={client(() => Promise.reject(new Error("offline")))} linkKey={key} />);
+  await screen.findByRole("button", { name: "Reveal secret" });
+  expect(openShare).not.toHaveBeenCalled();
 });
 
 test("a link made from a secret's row is listed on the Secret sharing pages", async () => {

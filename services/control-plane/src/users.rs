@@ -842,14 +842,21 @@ pub async fn set_email_code_on(
 ) -> Result<(), ApiError> {
     let user_id = s.user_id;
     db.with_account(user_id, move |c| {
-        Box::pin(async move {
-            sql::query("UPDATE users SET email_code_on = $2 WHERE id = $1")
-                .bind(user_id)
-                .bind(on)
-                .execute(c)
-                .await?;
-            Ok::<_, ApiError>(())
-        })
+        Box::pin(async move { Ok::<_, ApiError>(set_email_code_on_in(c, user_id, on).await?) })
     })
     .await
+}
+
+/// [`set_email_code_on`] in the caller's transaction, bound to the account.
+pub(crate) async fn set_email_code_on_in(
+    c: &mut sql::PgConnection,
+    user_id: Uuid,
+    on: bool,
+) -> sql::Result<()> {
+    sql::query("UPDATE users SET email_code_on = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(on)
+        .execute(c)
+        .await?;
+    Ok(())
 }

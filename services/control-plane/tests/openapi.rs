@@ -474,6 +474,7 @@ const NO_TOKEN: &[&str] = &[
     "create_agent_token",
     "create_workload_token",
     "preview_invite",
+    "check_share",
     "open_share",
     "reset_password",
     "request_password_reset",

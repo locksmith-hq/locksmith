@@ -67,6 +67,10 @@ ls-crypto = { path = "../../crates/ls-crypto" }
 # connection shared with the gateway, an HMAC of each id as its key, async backends.
 ls-redis = { path = "../../crates/ls-redis" }
 hmac = "0.13"
+# Authenticator apps (TOTP): HMAC-SHA-1, the only hash every app supports, from the library TLS already links, and
+# the base32 the apps read a secret in (both already in the tree).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
+data-encoding = "2.11"
 async-trait = "0.1.92"
 ls-pki = { path = "../../crates/ls-pki" }
 der = "0.8"

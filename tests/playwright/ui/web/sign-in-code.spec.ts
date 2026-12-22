@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   codePage,
   expect,
@@ -33,7 +34,7 @@ test("a user's own sign-in code: turn it on, sign in with the emailed code, turn
   const dialog = page.getByRole("dialog", { name: "Check your email" });
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Code").fill(await mailedCode(me, after));
-  await expect(page.getByText("2FA is on: you'll get a code by email at each sign-in")).toBeVisible();
+  await expect(page.getByText("2FA is on: each sign-in asks for a code")).toBeVisible();
   await expect(own).toBeChecked();
 
   // The next sign-in stops at the code page: no console until the code is in.
@@ -90,4 +91,67 @@ test("a workspace that requires a code refuses its console until the code is ent
   await page.getByLabel("Code").fill(await mailedCode(me, after));
   await expect(home(page)).toBeVisible();
   await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
+});
+
+/** What an authenticator app shows for a setup key (RFC 6238), `steps` of 30 seconds from now. */
+function appCode(setupKey: string, steps = 0): string {
+  const bits = [...setupKey.replace(/\s/g, "")]
+    .map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0"))
+    .join("");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => Number.parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + steps));
+  const mac = createHmac("sha1", key).update(step).digest();
+  const at = (mac[19] ?? 0) & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+test("an authenticator app: set it up, sign in with its code and with a recovery code, remove it", async ({ page }) => {
+  const user = await freshUser("app");
+  await signIn(page, user);
+  await open(page, "#/account");
+
+  // Setting it up asks for a code by email first, then shows the key once.
+  const after = Date.now() - 1000;
+  await page.getByRole("button", { name: "Set up", exact: true }).click();
+  const mailed = page.getByRole("dialog", { name: "Check your email" });
+  await expect(mailed).toBeVisible();
+  await mailed.getByLabel("Code").fill(await mailedCode(user.email, after));
+  const setUp = page.getByRole("dialog", { name: "Set up an authenticator app" });
+  await expect(setUp.getByRole("img", { name: /QR code/ })).toBeVisible();
+  const setupKey = (await setUp.getByLabel("Setup key", { exact: true }).textContent()) ?? "";
+  await setUp.getByLabel("Code from the app").fill(appCode(setupKey));
+  const saved = page.getByRole("dialog", { name: "Save your recovery codes" });
+  const listed = saved.getByRole("list", { name: "Recovery codes" }).getByRole("listitem");
+  await expect(listed).toHaveCount(10);
+  const recovery = await listed.allTextContents();
+  await saved.getByRole("button", { name: "I saved them" }).click();
+  await expect(page.getByText("10 recovery codes left")).toBeVisible();
+
+  // The next sign-in asks for the app's code. Each works once, so this is the one after the first.
+  const enter = page.getByRole("heading", { name: "Enter your code" });
+  await signOut(page);
+  await keycloakSignIn(page, user);
+  await expect(enter).toBeVisible();
+  await page.getByLabel("Code").fill(appCode(setupKey, 1));
+  await expect(home(page)).toBeVisible();
+
+  // Without the phone, a recovery code opens it.
+  await signOut(page);
+  await keycloakSignIn(page, user);
+  await expect(enter).toBeVisible();
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.getByLabel("Recovery code").fill(recovery[0] ?? "");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(home(page)).toBeVisible();
+  await open(page, "#/account");
+  await expect(page.getByText("9 recovery codes left")).toBeVisible();
+
+  // That code was entered a moment ago, so removing the app asks for nothing more.
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("alertdialog", { name: "Remove your authenticator app?" })
+    .getByRole("button", { name: "Remove" })
+    .click();
+  await expect(page.getByRole("button", { name: "Set up", exact: true })).toBeVisible();
 });

@@ -27,6 +27,7 @@ const SIGN_IN: &[&str] = &[
     "/v1/invites/accept",
     "/v1/invites/preview",
     "/v1/me/sign-in-code/verify",
+    "/v1/me/authenticator/confirm",
 ];
 
 /// Service-to-service routes (the gateway and the core, with the service token): not limited, because one gateway

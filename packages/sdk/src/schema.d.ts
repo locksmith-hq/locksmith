@@ -2505,6 +2505,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/authenticator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start setting up an authenticator app
+         * @description Answers a new setup key, shown once. Nothing changes until `POST /v1/me/authenticator/confirm` gets the app's first code, within 30 minutes. Needs a code entered in the last 10 minutes (`403` step-up-required). `409` when one is set up already; `503` when this Locksmith has no agent signing key.
+         */
+        post: operations["start_my_authenticator"];
+        /**
+         * Remove the authenticator app
+         * @description Its codes and the recovery codes stop working, and codes come by email again. When this Locksmith cannot send email, asking for a code at every sign-in is turned off too. Needs a code entered in the last 10 minutes (`403` step-up-required). `404` when none is set up.
+         */
+        delete: operations["delete_my_authenticator"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/authenticator/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn on an authenticator app with its first code
+         * @description From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code, and the fifth one closes the setup; `409` when the setup is closed, over 30 minutes old, or was started in another sign-in.
+         */
+        post: operations["confirm_my_authenticator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/avatar": {
         parameters: {
             query?: never;
@@ -2553,7 +2597,7 @@ export interface paths {
         put?: never;
         /**
          * Email a code to finish signing in
-         * @description Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `503` when this Locksmith cannot send email.
+         * @description Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `409` when the codes come from an authenticator app; `503` when this Locksmith cannot send email.
          */
         post: operations["send_sign_in_code"];
         delete?: never;
@@ -2593,7 +2637,7 @@ export interface paths {
         put?: never;
         /**
          * Email a code to confirm a sensitive change
-         * @description Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).
+         * @description Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`), and `409` when the codes come from an authenticator app: enter its code instead.
          */
         post: operations["send_step_up_code"];
         delete?: never;
@@ -2612,8 +2656,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Enter the code sent by email
-         * @description `400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.
+         * Enter the code
+         * @description `400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent. With an authenticator app the code is the app's, or a recovery code, which works once; 5 wrong tries stop every try for 15 minutes (`429`).
          */
         post: operations["verify_sign_in_code"];
         delete?: never;
@@ -3935,6 +3979,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/shares/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether a share link still opens, without counting a view (no sign-in) */
+        post: operations["check_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/shares/open": {
         parameters: {
             query?: never;
@@ -4228,7 +4289,9 @@ export interface components {
             digest: string;
             /**
              * @description Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
-             *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.
+             *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
+             *     `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
+             *     `auth.identity_linked` or `auth.verify_failed`.
              */
             kind: string;
             /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
@@ -4837,6 +4900,13 @@ export interface components {
              */
             truncated_at?: number | null;
         };
+        /** @description A new authenticator, not on yet. No `Debug`: it holds the secret. */
+        AuthenticatorSetup: {
+            /** @description What the QR code says (`otpauth://totp/...`). Shown once. */
+            otpauth_uri: string;
+            /** @description The setup key to type into an app that cannot read the QR code (base32). Shown once. */
+            setup_key: string;
+        };
         /** @description A certificate authority. Its key is never here; its certificate is public. */
         Authority: {
             /**
@@ -5360,7 +5430,7 @@ export interface components {
         /** @description The code a user typed. No `Debug`: it is a credential while it is live. */
         EnteredCode: {
             /**
-             * @description The 6 digits from the email. Spaces and dashes are ignored.
+             * @description The 6 digits from the email or the authenticator app, or a recovery code. Spaces and dashes are ignored.
              * @example 042917
              */
             code: string;
@@ -5409,6 +5479,14 @@ export interface components {
             description?: string | null;
             name?: string | null;
             production?: boolean | null;
+        };
+        /** @description The app's first code. No `Debug`: it is a credential while it is live. */
+        FirstCode: {
+            /**
+             * @description The 6 digits the app shows.
+             * @example 042917
+             */
+            code: string;
         };
         /** @description One flag's answer. */
         FlagValue: {
@@ -8336,6 +8414,11 @@ export interface components {
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
         };
+        /** @description The recovery codes of an authenticator just turned on. No `Debug`. */
+        RecoveryCodes: {
+            /** @description Each works once, in place of the app's code. Shown once. */
+            recovery_codes: string[];
+        };
         /** @description The token set a run signed in with. */
         RefreshAsk: {
             credential_ref: string;
@@ -8824,6 +8907,10 @@ export interface components {
         SignInCode: {
             /** @description The user asks for a code at every sign-in, in every workspace. */
             ask_every_sign_in: boolean;
+            /** @description The code comes from the user's authenticator app (or is one of their recovery codes): none is sent by email. */
+            authenticator: boolean;
+            /** @description The user can set up an authenticator app here. */
+            can_add_authenticator: boolean;
             /** @description This Locksmith can send email. Without it no code can be sent. */
             can_send: boolean;
             /**
@@ -8835,6 +8922,8 @@ export interface components {
             email_hint?: string | null;
             /** @description This sign-in entered a right code. */
             proven: boolean;
+            /** @description How many recovery codes still work. Null without an authenticator app. */
+            recovery_codes_left?: number | null;
             /**
              * Format: date-time
              * @description When another code can be sent. Null: now.
@@ -20388,6 +20477,259 @@ export interface operations {
             };
         };
     };
+    start_my_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticatorSetup"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_my_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInCode"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_my_authenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstCode"];
+            };
+        };
+        responses: {
+            /** @description On */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     set_my_avatar: {
         parameters: {
             query?: never;
@@ -28408,6 +28750,35 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    check_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenShare"];
+            };
+        };
+        responses: {
+            /** @description The link opens */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, expired, used up or revoked: always the same answer */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

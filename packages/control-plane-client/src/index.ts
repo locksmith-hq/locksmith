@@ -520,6 +520,8 @@ export interface Client {
   /** Make a share link. The body carries only sealed blobs, the link's public key and a lookup, never the link. */
   createShare(body: NewShare): Promise<Share>;
   revokeShare(shareId: string): Promise<void>;
+  /** Whether the link still opens: rejects with a `404` when it does not. Counts no view (no sign-in needed). */
+  checkShare(lookup: string): Promise<void>;
   /** The link's page: counts a view (no sign-in needed). */
   openShare(lookup: string): Promise<OpenedShare>;
   /** The systems Locksmith can connect to. */
@@ -1131,6 +1133,9 @@ export function createClient(
     createShare: (body) => run(c.POST("/v1/shares", { body })),
     revokeShare: async (share_id) => {
       await run(c.DELETE("/v1/shares/{share_id}", { params: { path: { share_id } } }));
+    },
+    checkShare: async (lookup) => {
+      await run(c.POST("/v1/shares/check", { body: { lookup } }));
     },
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
     listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,

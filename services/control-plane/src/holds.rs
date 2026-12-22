@@ -392,6 +392,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         "/v1/oauth",
         "/v1/password-reset",
         "/v1/setup",
+        "/v1/shares/check",
         "/v1/shares/open",
         "/v1/me",
         "/v1/announcements/seen",

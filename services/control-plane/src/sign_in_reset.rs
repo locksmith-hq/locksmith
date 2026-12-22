@@ -3,7 +3,7 @@
 //! can use it.
 //!
 //! In one transaction it turns every sign-in method back on and stops requiring a code in every workspace, and turns
-//! off every user's own "ask for a code" setting. Each workspace it changed gets `org.sign_in_rules_reset`, and each
+//! off every user's own "ask for a code" setting and removes every authenticator app. Each workspace it changed gets `org.sign_in_rules_reset`, and each
 //! user whose setting it turned off gets `auth.email_code.switched` (off) in their own account log, both with the
 //! `server_command` service as the actor.
 
@@ -22,6 +22,8 @@ pub struct Reset {
     pub workspaces: usize,
     /// Users who had asked for a code at every sign-in.
     pub users: usize,
+    /// Users whose authenticator app was removed.
+    pub authenticators: usize,
 }
 
 /// Reset the sign-in rules of every workspace and every user's own setting. Logs no connection details.
@@ -73,8 +75,22 @@ async fn reset_in(c: &mut PgConnection) -> Result<Reset, sql::Error> {
         crate::db::bind_account(c, user_id).await?;
         audit::append_account(c, user_id, &audit::email_code_switched_by_server(user_id)).await?;
     }
+    let with_app: Vec<Uuid> =
+        sql::query_scalar("SELECT user_id FROM authenticators WHERE removed_at IS NULL")
+            .fetch_all(&mut *c)
+            .await?;
+    let mut authenticators = 0;
+    for &user_id in &with_app {
+        crate::db::bind_account(c, user_id).await?;
+        if crate::authenticator::remove_in(c, user_id).await? {
+            authenticators += 1;
+            audit::append_account(c, user_id, &audit::authenticator_removed_by_server(user_id))
+                .await?;
+        }
+    }
     Ok(Reset {
         workspaces: orgs.len(),
         users: users.len(),
+        authenticators,
     })
 }

@@ -252,6 +252,37 @@ async fn a_pasted_value_opens_until_its_views_run_out_and_is_recorded() {
 }
 
 #[tokio::test]
+async fn checking_a_link_says_only_whether_it_opens_and_counts_no_view() {
+    let s = setup("share-check").await;
+    let check = |seed: u8| {
+        let w = &s.w;
+        async move {
+            w.anonymous()
+                .post("/v1/shares/check", json!({ "lookup": link(seed).0 }))
+                .await
+        }
+    };
+    s.w.anonymous()
+        .dev(s.org)
+        .post("/v1/shares", pasted(1, 1))
+        .await
+        .expect(StatusCode::CREATED);
+    for _ in 0..3 {
+        let live = check(1).await.expect(StatusCode::NO_CONTENT);
+        assert!(live.text.is_empty(), "{}", live.text);
+    }
+    open(&s.w, 1).await.expect(StatusCode::OK);
+    // Used up, and never made: the same answer.
+    let used = check(1).await.expect(StatusCode::NOT_FOUND);
+    let unknown = check(99).await.expect(StatusCode::NOT_FOUND);
+    assert_eq!(used.body["title"], unknown.body["title"]);
+    assert_eq!(used.body["detail"], unknown.body["detail"]);
+    // The checks left no trace in the count or the ledger.
+    let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds.iter().filter(|k| *k == "share.opened").count(), 1);
+}
+
+#[tokio::test]
 async fn a_link_can_have_its_own_expiration_and_view_limit_or_none() {
     let s = setup("share-limits").await;
     let post = |body: Value| {

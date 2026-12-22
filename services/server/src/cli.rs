@@ -286,8 +286,8 @@ async fn sign_in_rules_reset() -> ExitCode {
     match ls_control_plane::sign_in_reset::run(options).await {
         Ok(r) => {
             println!(
-                "sign-in rules reset: {} workspace(s) back to every method with no email code, {} user(s) no longer asked for a code",
-                r.workspaces, r.users
+                "sign-in rules reset: {} workspace(s) back to every method with no email code, {} user(s) no longer asked for a code, {} authenticator app(s) removed",
+                r.workspaces, r.users, r.authenticators
             );
             ExitCode::SUCCESS
         }

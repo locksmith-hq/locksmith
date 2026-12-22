@@ -581,6 +581,22 @@ function toShare(s: Share): seed.Share {
 }
 
 /**
+ * Whether a share link still opens, without counting a view. Only the API's `404` or a cut-off key says no: when the
+ * check itself fails, the page still offers to open the link.
+ */
+export async function sharedLinkOpens(client: Client, key: string): Promise<boolean> {
+  // 32 bytes as base64url.
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return false;
+  try {
+    const { shareLookup } = await loadSealer();
+    await client.checkShare(await shareLookup(key));
+    return true;
+  } catch (e) {
+    return (e as { status?: number } | null)?.status !== 404;
+  }
+}
+
+/**
  * Opens a share link (the `#/s/<key>` page). Needs no sign-in: the lookup is a hash of the key, and the key itself
  * never leaves this browser. Counts a view, so call it only when the person asks to see the value.
  */
@@ -1628,6 +1644,17 @@ export const remote = {
     return api!.send<CodeStatus>("PUT", "/v1/me/sign-in-code/setting", {
       ask_every_sign_in: on,
     });
+  },
+  /** A new authenticator app secret, shown once. Counts for nothing until `confirmAuthenticator`. */
+  async startAuthenticator() {
+    return api!.send<{ setup_key: string; otpauth_uri: string }>("POST", "/v1/me/authenticator", {});
+  },
+  /** Turn the authenticator app on with its first code; answers the recovery codes, shown once. */
+  async confirmAuthenticator(code: string) {
+    return api!.send<{ recovery_codes: string[] }>("POST", "/v1/me/authenticator/confirm", { code });
+  },
+  async removeAuthenticator() {
+    return api!.send<CodeStatus>("DELETE", "/v1/me/authenticator");
   },
   /** For an action no endpoint serves: it refuses, so the console never says it saved what it did not. */
   async unsupported(what: string): Promise<never> {

@@ -335,7 +335,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.identity_linked` or `auth.verify_failed`.",
+            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,\n`auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,\n`auth.identity_linked` or `auth.verify_failed`.",
             "type": "string"
           },
           "outcome": {
@@ -1863,6 +1863,24 @@
           "ok",
           "events",
           "checkpoints"
+        ],
+        "type": "object"
+      },
+      "AuthenticatorSetup": {
+        "description": "A new authenticator, not on yet. No `Debug`: it holds the secret.",
+        "properties": {
+          "otpauth_uri": {
+            "description": "What the QR code says (`otpauth://totp/...`). Shown once.",
+            "type": "string"
+          },
+          "setup_key": {
+            "description": "The setup key to type into an app that cannot read the QR code (base32). Shown once.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_key",
+          "otpauth_uri"
         ],
         "type": "object"
       },
@@ -3394,7 +3412,7 @@
         "description": "The code a user typed. No `Debug`: it is a credential while it is live.",
         "properties": {
           "code": {
-            "description": "The 6 digits from the email. Spaces and dashes are ignored.",
+            "description": "The 6 digits from the email or the authenticator app, or a recovery code. Spaces and dashes are ignored.",
             "example": "042917",
             "type": "string"
           }
@@ -3535,6 +3553,21 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "FirstCode": {
+        "additionalProperties": false,
+        "description": "The app's first code. No `Debug`: it is a credential while it is live.",
+        "properties": {
+          "code": {
+            "description": "The 6 digits the app shows.",
+            "example": "042917",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
         "type": "object"
       },
       "FlagValue": {
@@ -11693,6 +11726,22 @@
         ],
         "type": "object"
       },
+      "RecoveryCodes": {
+        "description": "The recovery codes of an authenticator just turned on. No `Debug`.",
+        "properties": {
+          "recovery_codes": {
+            "description": "Each works once, in place of the app's code. Shown once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "type": "object"
+      },
       "RefreshAsk": {
         "additionalProperties": false,
         "description": "The token set a run signed in with.",
@@ -12923,6 +12972,14 @@
             "description": "The user asks for a code at every sign-in, in every workspace.",
             "type": "boolean"
           },
+          "authenticator": {
+            "description": "The code comes from the user's authenticator app (or is one of their recovery codes): none is sent by email.",
+            "type": "boolean"
+          },
+          "can_add_authenticator": {
+            "description": "The user can set up an authenticator app here.",
+            "type": "boolean"
+          },
           "can_send": {
             "description": "This Locksmith can send email. Without it no code can be sent.",
             "type": "boolean"
@@ -12946,6 +13003,14 @@
             "description": "This sign-in entered a right code.",
             "type": "boolean"
           },
+          "recovery_codes_left": {
+            "description": "How many recovery codes still work. Null without an authenticator app.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "send_after": {
             "description": "When another code can be sent. Null: now.",
             "format": "date-time",
@@ -12958,7 +13023,9 @@
         "required": [
           "proven",
           "ask_every_sign_in",
-          "can_send"
+          "can_send",
+          "authenticator",
+          "can_add_authenticator"
         ],
         "type": "object"
       },
@@ -28748,6 +28815,305 @@
         ]
       }
     },
+    "/v1/me/authenticator": {
+      "delete": {
+        "description": "Its codes and the recovery codes stop working, and codes come by email again. When this Locksmith cannot send email, asking for a code at every sign-in is turned off too. Needs a code entered in the last 10 minutes (`403` step-up-required). `404` when none is set up.",
+        "operationId": "delete_my_authenticator",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInCode"
+                }
+              }
+            },
+            "description": "Removed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove the authenticator app",
+        "tags": [
+          "me"
+        ]
+      },
+      "post": {
+        "description": "Answers a new setup key, shown once. Nothing changes until `POST /v1/me/authenticator/confirm` gets the app's first code, within 30 minutes. Needs a code entered in the last 10 minutes (`403` step-up-required). `409` when one is set up already; `503` when this Locksmith has no agent signing key.",
+        "operationId": "start_my_authenticator",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticatorSetup"
+                }
+              }
+            },
+            "description": "Made"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Start setting up an authenticator app",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/authenticator/confirm": {
+      "post": {
+        "description": "From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code, and the fifth one closes the setup; `409` when the setup is closed, over 30 minutes old, or was started in another sign-in.",
+        "operationId": "confirm_my_authenticator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            },
+            "description": "On"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Turn on an authenticator app with its first code",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/avatar": {
       "delete": {
         "operationId": "delete_my_avatar",
@@ -29184,7 +29550,7 @@
         ]
       },
       "post": {
-        "description": "Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `503` when this Locksmith cannot send email.",
+        "description": "Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `409` when the codes come from an authenticator app; `503` when this Locksmith cannot send email.",
         "operationId": "send_sign_in_code",
         "responses": {
           "200": {
@@ -29398,7 +29764,7 @@
     },
     "/v1/me/sign-in-code/step-up": {
       "post": {
-        "description": "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).",
+        "description": "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`), and `409` when the codes come from an authenticator app: enter its code instead.",
         "operationId": "send_step_up_code",
         "responses": {
           "200": {
@@ -29505,7 +29871,7 @@
     },
     "/v1/me/sign-in-code/verify": {
       "post": {
-        "description": "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.",
+        "description": "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent. With an authenticator app the code is the app's, or a recovery code, which works once; 5 wrong tries stop every try for 15 minutes (`429`).",
         "operationId": "verify_sign_in_code",
         "requestBody": {
           "content": {
@@ -29604,7 +29970,7 @@
             "bearer": []
           }
         ],
-        "summary": "Enter the code sent by email",
+        "summary": "Enter the code",
         "tags": [
           "me"
         ]
@@ -39269,6 +39635,33 @@
           }
         ],
         "summary": "Make a share link for a pasted value or a saved secret (a saved one: workspace owners and admins, project admins)",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/v1/shares/check": {
+      "post": {
+        "operationId": "check_share",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The link opens"
+          },
+          "404": {
+            "description": "Unknown, expired, used up or revoked: always the same answer"
+          }
+        },
+        "summary": "Whether a share link still opens, without counting a view (no sign-in)",
         "tags": [
           "shares"
         ]

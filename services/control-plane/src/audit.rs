@@ -1180,6 +1180,22 @@ pub fn auth_email_code_switched(user: Uuid, on: bool) -> Event {
     }
 }
 
+/// `auth.authenticator.added|removed|passed|failed`, `auth.recovery_code.used`: never the secret or a code.
+pub fn auth_authenticator(kind: Code, user: Uuid) -> Event {
+    let outcome = if kind == kind::AUTH_AUTHENTICATOR_FAILED {
+        outcome::DENIED
+    } else {
+        outcome::OK
+    };
+    Event {
+        kind,
+        actor: Actor::User(user),
+        target: None,
+        outcome,
+        attrs: Attrs::new(),
+    }
+}
+
 /// `auth.sign_in_pass.given`: an owner or admin let `member` into the org without a code for 24 hours.
 pub fn sign_in_pass_given(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
     let attrs = Attrs::new().id(attr::MEMBER_ID, member);
@@ -1278,6 +1294,17 @@ pub fn email_code_switched_by_server(user: Uuid) -> Event {
         attrs: Attrs::new()
             .id(attr::MEMBER_ID, user)
             .code(attr::ENABLED, on_off(false)),
+    }
+}
+
+/// `auth.authenticator.removed` by `locksmith sign-in-rules reset`, in the user's account log.
+pub fn authenticator_removed_by_server(user: Uuid) -> Event {
+    Event {
+        kind: kind::AUTH_AUTHENTICATOR_REMOVED,
+        actor: Actor::Service(ls_audit::service::SERVER_COMMAND),
+        target: None,
+        outcome: outcome::OK,
+        attrs: Attrs::new().id(attr::MEMBER_ID, user),
     }
 }
 

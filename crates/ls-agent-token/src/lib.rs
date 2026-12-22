@@ -47,6 +47,8 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(15 * 60);
 pub const LEEWAY_SECS: u64 = 30;
 /// HKDF info that derives the ML-DSA-44 seed from the agent signing seed.
 pub const ML_DSA_SEED_INFO: &str = "locksmith.agent-token.ml-dsa-44.v1";
+/// HKDF label of [`AgentTokenSigner::account_key`].
+pub const ACCOUNT_KEY_INFO: &str = "locksmith.account-key.v1";
 /// The largest token a verifier reads.
 pub const MAX_TOKEN_BYTES: usize = 8 * 1024;
 /// The JWK key type of a composite key (draft-ietf-jose-pq-composite-sigs).
@@ -222,12 +224,14 @@ pub struct AgentTokenSigner {
     key: composite::SigningKey,
     jwk: Jwk,
     ttl: Duration,
+    account_key: ls_crypto::SecretKey32,
 }
 
 impl AgentTokenSigner {
     /// Build from the 32-byte seed. The seed is wiped when this returns.
     pub fn from_seed(seed: Zeroizing<[u8; 32]>) -> Result<Self, SignerError> {
         let ml_seed = Zeroizing::new(*ls_crypto::kdf::hkdf(&seed[..], ML_DSA_SEED_INFO).expose());
+        let account_key = ls_crypto::kdf::hkdf(&seed[..], ACCOUNT_KEY_INFO);
         let key = composite::SigningKey::from_seeds(ml_seed, seed);
         let pub_ = URL_SAFE_NO_PAD.encode(key.public_key());
         Ok(Self {
@@ -240,6 +244,7 @@ impl AgentTokenSigner {
             },
             key,
             ttl: DEFAULT_TTL,
+            account_key,
         })
     }
 
@@ -267,6 +272,12 @@ impl AgentTokenSigner {
         let mut seed = Zeroizing::new([0u8; 32]);
         seed.copy_from_slice(key.expose());
         Self::from_seed(seed)
+    }
+
+    /// The key the API encrypts users' authenticator secrets under: derived from the same seed under a label of its
+    /// own, so every install has one without another setting. It signs nothing.
+    pub fn account_key(&self) -> &ls_crypto::SecretKey32 {
+        &self.account_key
     }
 
     /// The public key, for the JWKS.

@@ -712,6 +712,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "kms_rsa_ecdsa",
         include_str!("../migrations/0142_kms_rsa_ecdsa.sql"),
     ),
+    (
+        143,
+        "authenticators",
+        include_str!("../migrations/0143_authenticators.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

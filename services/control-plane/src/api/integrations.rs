@@ -2,7 +2,8 @@
 //!
 //! - `GET /v1/integrations/providers`: the built-in providers (`ls_providers::registry`), with the fields a
 //!   connection and a sync ask for. Anyone signed in may read it.
-//! - Connections: how Locksmith signs in to another system for one project. A secret sign-in field names a token
+//! - Connections: how Locksmith signs in to another system, for the workspace (no project: owners and admins manage
+//!   it) or for one project. A secret sign-in field names a token
 //!   typed in the connect dialog and sealed in the browser for the project (`{"credential_ref": ...}`,
 //!   `integration_credentials`), or a secret of the same project (`{"secret_id": ...}`); the value stays sealed and
 //!   only the gateway opens it when it signs in.
@@ -393,6 +394,20 @@ pub(super) async fn require_manager(
     Ok(())
 }
 
+/// Refuses unless the caller manages what belongs to `project_id`: the project's managers, or, for what belongs to the
+/// workspace (`None`), those who manage its connections (owners and admins).
+pub(super) async fn require_home_manager(
+    c: &mut PgConnection,
+    access: &Access,
+    org: OrgBinding,
+    project_id: Option<Uuid>,
+) -> Result<(), ApiError> {
+    match project_id {
+        Some(project) => require_manager(c, access, project).await,
+        None => org.require(Permission::ConnectionsManage),
+    }
+}
+
 /// SQL for the `credential_ref` of `integration_credentials` row `t` ([`crate::public_id::to_ref`]).
 const TOKEN_REF_SQL: &str = "rtrim(translate(encode(uuid_send(t.id), 'base64'), '+/', '-_'), '=')";
 
@@ -403,19 +418,19 @@ pub(crate) fn names_token(col: &str) -> String {
     )
 }
 
-/// Deletes the project's typed-in tokens that no connection names and that are older than `grace_secs` (a connect
+/// Deletes the project's (`None`: the workspace's own) typed-in tokens that no connection names and that are older than `grace_secs` (a connect
 /// that failed, a token since replaced). `deleted_rows` keeps the copy. `environment_id` narrows it to one
 /// environment's.
 pub(crate) async fn drop_unused_tokens(
     c: &mut PgConnection,
-    project_id: Uuid,
+    project_id: Option<Uuid>,
     environment_id: Option<Uuid>,
     grace_secs: f64,
 ) -> Result<(), ApiError> {
     let named = names_token("n.credentials");
     sql::query(AssertSqlSafe(format!(
         "DELETE FROM integration_credentials t \
-         WHERE t.project_id = $1 AND ($2::uuid IS NULL OR t.environment_id = $2) \
+         WHERE t.project_id IS NOT DISTINCT FROM $1 AND ($2::uuid IS NULL OR t.environment_id = $2) \
            AND t.created_at < now() - make_interval(secs => $3) \
            AND NOT EXISTS (SELECT 1 FROM integration_connections n WHERE n.org_id = t.org_id AND {named})"
     )))
@@ -484,9 +499,10 @@ fn check_oauth_config(
 
 /// Every secret a credential names is a secret of `project_id`, and every typed-in token was sealed for it. A token
 /// set an OAuth sign-in made is used only by an OAuth sign-in to its own provider, and a typed-in token never by one.
+/// Without a project, the tokens are the workspace's own and no secret may be named: a secret belongs to a project.
 async fn check_credential_secrets(
     c: &mut PgConnection,
-    project_id: Uuid,
+    project_id: Option<Uuid>,
     sign_in: SignIn<'_>,
 ) -> Result<(), ApiError> {
     let SignIn {
@@ -531,7 +547,7 @@ async fn check_credential_secrets(
         };
         let found: i64 = sql::query_scalar(
             "SELECT count(*) FROM integration_credentials \
-             WHERE project_id = $1 AND id = ANY($2) AND provider IS NOT DISTINCT FROM $3 \
+             WHERE project_id IS NOT DISTINCT FROM $1 AND id = ANY($2) AND provider IS NOT DISTINCT FROM $3 \
                AND ($3 IS NULL OR created_by IS NOT DISTINCT FROM $4 OR id = ANY($5))",
         )
         .bind(project_id)
@@ -542,12 +558,18 @@ async fn check_credential_secrets(
         .fetch_one(&mut *c)
         .await?;
         if usize::try_from(found).unwrap_or_default() != typed.len() {
-            return Err(ApiError::validation(match oauth {
-                Some(_) => {
+            return Err(ApiError::validation(match (oauth, project_id) {
+                (Some(_), Some(_)) => {
                     "a `credential_ref` in `credentials` is not your own sign-in to this provider for this project"
                 }
-                None => {
+                (Some(_), None) => {
+                    "a `credential_ref` in `credentials` is not your own sign-in to this provider for the workspace"
+                }
+                (None, Some(_)) => {
                     "a `credential_ref` in `credentials` is not a token sealed for this project"
+                }
+                (None, None) => {
+                    "a `credential_ref` in `credentials` is not a token sealed for the workspace"
                 }
             }));
         }
@@ -556,6 +578,11 @@ async fn check_credential_secrets(
     if ids.is_empty() {
         return Ok(());
     }
+    let Some(project_id) = project_id else {
+        return Err(ApiError::validation(
+            "a connection with no project cannot sign in with a project's secret: give a `credential_ref`",
+        ));
+    };
     let found: i64 =
         sql::query_scalar("SELECT count(*) FROM secrets WHERE project_id = $1 AND id = ANY($2)")
             .bind(project_id)
@@ -623,7 +650,8 @@ async fn follow_instance(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Connection {
     pub id: Uuid,
-    pub project_id: Uuid,
+    /// The project it belongs to; `null` for a connection of the workspace, which owners and admins manage.
+    pub project_id: Option<Uuid>,
     pub name: String,
     pub provider: String,
     pub auth_method: String,
@@ -634,7 +662,7 @@ pub struct Connection {
     /// How many syncs use it, in every project it is shared with.
     pub syncs: i64,
     /// The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
-    /// or remove the connection.
+    /// or remove the connection; with no home, workspace owners and admins do.
     pub shared_with: Vec<Uuid>,
     /// Every project of the workspace may use it, those made later included; `shared_with` then adds nothing.
     pub all_projects: bool,
@@ -674,8 +702,12 @@ pub struct ConnectionList {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewConnection {
-    pub project_id: Uuid,
-    /// 1 to 100 characters, unique in the project.
+    /// The project it belongs to. Without it the connection belongs to the workspace and needs no project at all: only
+    /// owners and admins make one, and it signs in with a token or sign-in sealed for the workspace
+    /// (`/v1/integrations/credentials`, `/v1/integrations/oauth-flows`), never with a project's secret.
+    #[serde(default)]
+    pub project_id: Option<Uuid>,
+    /// 1 to 100 characters, unique in the project, or among the connections with no project.
     pub name: String,
     /// A provider id from `GET /v1/integrations/providers`.
     pub provider: String,
@@ -776,21 +808,29 @@ pub(super) async fn lock_connection(c: &mut PgConnection, id: Uuid) -> Result<()
 /// Whether `project_id` (a project of the workspace) may use connection `conn`: it is the connection's home, the
 /// connection is for every project, or it is shared with this one.
 fn usable_in(conn: &Connection, project_id: Uuid) -> bool {
-    conn.all_projects || conn.project_id == project_id || conn.shared_with.contains(&project_id)
+    conn.all_projects
+        || conn.project_id == Some(project_id)
+        || conn.shared_with.contains(&project_id)
 }
 
 /// The most projects [`require_user_of`] tries for a connection of the whole workspace.
 const MAX_USER_PROJECTS: i64 = 500;
 
 /// Refuses unless the caller manages a project that may use `conn` (its home, one it is shared with, or any project
-/// for a connection of the whole workspace): enough to
-/// check it or list a picker's choices through it, never to change it.
+/// for a connection of the whole workspace), or, for one with no home, the workspace's connections: enough to check it
+/// or list a picker's choices through it, never to change it.
 async fn require_user_of(
     c: &mut PgConnection,
     access: &Access,
+    org: OrgBinding,
     conn: &Connection,
 ) -> Result<(), ApiError> {
-    let mut projects: Vec<Uuid> = std::iter::once(conn.project_id)
+    if conn.project_id.is_none() && org.has(Permission::ConnectionsManage) {
+        return Ok(());
+    }
+    let mut projects: Vec<Uuid> = conn
+        .project_id
+        .into_iter()
         .chain(conn.shared_with.iter().copied())
         .collect();
     if conn.all_projects {
@@ -859,6 +899,45 @@ pub async fn list_connections(
                 .await?;
                 let truncated = super::cap(&mut rows, MAX_LIST);
                 let items = rows.iter().map(connection_row).collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, truncated))
+            })
+        })
+        .await?;
+    Ok(Json(ConnectionList { items, truncated }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/connections",
+    operation_id = "list_workspace_connections",
+    tag = "integrations",
+    summary = "Every connection of the workspace, with a project or without (owners and admins)",
+    responses(
+        (status = 200, description = "By name", body = ConnectionList),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list_workspace_connections(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<ConnectionList>, ApiError> {
+    org.require(Permission::ConnectionsManage)?;
+    let (items, truncated) = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let mut rows = sql::query(AssertSqlSafe(format!(
+                    "SELECT {CONNECTION_COLS} ORDER BY lower(c.name), c.id LIMIT $1"
+                )))
+                .bind(MAX_LIST + 1)
+                .fetch_all(&mut *c)
+                .await?;
+                let truncated = super::cap(&mut rows, MAX_LIST);
+                let items = rows
+                    .iter()
+                    .map(connection_row)
+                    .collect::<sql::Result<Vec<_>>>()?;
                 Ok::<_, ApiError>((items, truncated))
             })
         })
@@ -947,9 +1026,9 @@ fn check_refused(provider: &str, reason: &str) -> String {
     }
 }
 
-/// What the check signs in with: a draft of a connection, owned by `project_id`.
+/// What the check signs in with: a draft of a connection, owned by `project_id` or by the workspace.
 struct Draft {
-    project_id: Uuid,
+    project_id: Option<Uuid>,
     connection_id: Option<Uuid>,
     provider: String,
     auth_method: String,
@@ -1019,7 +1098,7 @@ async fn verify(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_manager(c, &access, draft.project_id).await?;
+                require_home_manager(c, &access, org, draft.project_id).await?;
                 check_credential_secrets(
                     c,
                     draft.project_id,
@@ -1194,7 +1273,7 @@ pub async fn integration_check_spec(
     path = "/v1/connections",
     operation_id = "create_connection",
     tag = "integrations",
-    summary = "Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins)",
+    summary = "Connect the workspace or one project to another system (those who manage the project; with no project or for every project, owners and admins)",
     request_body = NewConnection,
     responses(
         (status = 201, description = "Created", body = Connection),
@@ -1249,7 +1328,7 @@ pub async fn create_connection(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_manager(c, &access, input.project_id).await?;
+                require_home_manager(c, &access, binder, input.project_id).await?;
                 check_credential_secrets(
                     c,
                     input.project_id,
@@ -1350,6 +1429,43 @@ pub async fn create_integration_credential(
     ApiPath((project_id, environment_id)): ApiPath<(Uuid, Uuid)>,
     ApiJson(input): ApiJson<NewIntegrationCredential>,
 ) -> Result<Response, ApiError> {
+    let stored = store_credential(&state, org, Some((project_id, environment_id)), input).await?;
+    Ok(created(
+        format!("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials"),
+        stored,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/integrations/credentials",
+    operation_id = "create_workspace_integration_credential",
+    tag = "integrations",
+    summary = "Store the token of a connection with no project, sealed in the browser to the workspace's seal key (owners and admins)",
+    request_body = NewIntegrationCredential,
+    responses(
+        (status = 201, description = "Stored; the ref only", body = IntegrationCredential),
+        CreateErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn create_workspace_integration_credential(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<NewIntegrationCredential>,
+) -> Result<Response, ApiError> {
+    org.require(Permission::ConnectionsManage)?;
+    let stored = store_credential(&state, org, None, input).await?;
+    Ok(created("/v1/integrations/credentials".to_owned(), stored))
+}
+
+/// Stores a token sealed for `home`, a project's environment, or for the workspace.
+async fn store_credential(
+    state: &AppState,
+    org: OrgBinding,
+    home: Option<(Uuid, Uuid)>,
+    input: NewIntegrationCredential,
+) -> Result<IntegrationCredential, ApiError> {
     let id = credential_id(&input.credential_ref)
         .ok_or_else(|| ApiError::validation("`credential_ref` is not a fresh 16-byte ref"))?;
     let credential_ref = crate::public_id::to_ref(id);
@@ -1367,20 +1483,23 @@ pub async fn create_integration_credential(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_manager(c, &access, project_id).await?;
-                super::exists_or_404(
-                    c,
-                    sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
-                        .bind(environment_id)
-                        .bind(project_id),
-                )
-                .await?;
-                let active = super::sealed::active(c, environment_id)
+                let (project_id, environment_id) = home.unzip();
+                require_home_manager(c, &access, org, project_id).await?;
+                if let Some((project_id, environment_id)) = home {
+                    super::exists_or_404(
+                        c,
+                        sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
+                            .bind(environment_id)
+                            .bind(project_id),
+                    )
+                    .await?;
+                }
+                let active = super::sealed::active(c, environment_id.unwrap_or(org_id))
                     .await?
                     .map(|a| a.key.key_ref);
                 if active.as_deref() != Some(crate::public_id::to_ref(sealed.key_id).as_str()) {
                     return Err(ApiError::conflict(
-                        "the environment's seal key changed; fetch it again and re-seal",
+                        "the seal key changed; fetch it again and re-seal",
                     ));
                 }
                 // The gateway asks for a secret's version and a token alike by id: an id is one or the other.
@@ -1416,11 +1535,11 @@ pub async fn create_integration_credential(
         })
         .await?;
     // The project only: the ref names a token, and the log never needs it.
-    tracing::info!(project.id = %project_id, "integration credential stored");
-    Ok(created(
-        format!("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials"),
-        IntegrationCredential { credential_ref },
-    ))
+    tracing::info!(
+        project.id = home.map(|(p, _)| tracing::field::display(p)),
+        "integration credential stored"
+    );
+    Ok(IntegrationCredential { credential_ref })
 }
 
 #[utoipa::path(
@@ -1462,7 +1581,7 @@ pub async fn update_connection(
             .with_org(org, move |c| {
                 Box::pin(async move {
                     let current = read_connection(c, connection_id).await?;
-                    require_manager(c, &access, current.project_id).await?;
+                    require_home_manager(c, &access, org, current.project_id).await?;
                     let m = manifest(&current.provider)?;
                     // The saved permission changes only with the settings (see the UPDATE below), so a check of new
                     // credentials alone runs with the permission the connection already has.
@@ -1524,7 +1643,7 @@ pub async fn update_connection(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let current = read_connection(c, connection_id).await?;
-                require_manager(c, &access, current.project_id).await?;
+                require_home_manager(c, &access, binder, current.project_id).await?;
                 let m = manifest(&current.provider)?;
                 let name = match &input.name {
                     Some(n) => check_name(n)?,
@@ -1633,7 +1752,7 @@ pub async fn check_connection(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let current = read_connection(c, connection_id).await?;
-                require_user_of(c, &access, &current).await?;
+                require_user_of(c, &access, org, &current).await?;
                 let m = manifest(&current.provider)?;
                 let target_by_admin: bool = sql::query_scalar(
                     "SELECT target_by_admin FROM integration_connections WHERE id = $1",
@@ -1718,7 +1837,7 @@ pub async fn connection_options(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let current = read_connection(c, connection_id).await?;
-                require_user_of(c, &access, &current).await?;
+                require_user_of(c, &access, org, &current).await?;
                 let m = manifest(&current.provider)?;
                 if !m.option_fields().contains(&field) {
                     return Err(ApiError::not_found());
@@ -1786,11 +1905,12 @@ pub async fn delete_connection(
             Box::pin(async move {
                 lock_connection(c, connection_id).await?;
                 let conn = read_connection(c, connection_id).await?;
-                require_manager(c, &access, conn.project_id).await?;
+                require_home_manager(c, &access, org, conn.project_id).await?;
                 // Removing it removes the syncs of every project it is shared with: as when it is taken off one
                 // project's list, the caller must manage each project that has a sync on it.
                 let others: Vec<Uuid> = sql::query_scalar(
-                    "SELECT DISTINCT project_id FROM integration_syncs WHERE connection_id = $1 AND project_id <> $2",
+                    "SELECT DISTINCT project_id FROM integration_syncs WHERE connection_id = $1 \
+                       AND project_id IS DISTINCT FROM $2",
                 )
                 .bind(connection_id)
                 .bind(conn.project_id)
@@ -1875,8 +1995,8 @@ pub async fn share_connection(
             Box::pin(async move {
                 lock_connection(c, connection_id).await?;
                 let conn = read_connection(c, connection_id).await?;
-                require_manager(c, &access, conn.project_id).await?;
-                if wanted.contains(&conn.project_id) {
+                require_home_manager(c, &access, org, conn.project_id).await?;
+                if conn.project_id.is_some_and(|home| wanted.contains(&home)) {
                     return Err(ApiError::validation(
                         "`project_ids` names the connection's own project; list only the others",
                     ));
@@ -1911,7 +2031,7 @@ pub async fn share_connection(
                 } else if conn.all_projects {
                     sql::query_scalar(
                         "SELECT DISTINCT project_id FROM integration_syncs \
-                         WHERE connection_id = $1 AND project_id <> $2 AND project_id <> ALL($3)",
+                         WHERE connection_id = $1 AND project_id IS DISTINCT FROM $2 AND project_id <> ALL($3)",
                     )
                     .bind(connection_id)
                     .bind(conn.project_id)
@@ -1980,7 +2100,7 @@ pub async fn share_connection(
                 ] {
                     for &project in list {
                         let facts = IntegrationFacts {
-                            project_id: project,
+                            project_id: Some(project),
                             ..connection_facts(org_id, &conn)
                         };
                         audit::append(c, org_id, &audit::integration_event(kind, actor, &facts)).await?;
@@ -2197,7 +2317,7 @@ async fn read_sync(c: &mut PgConnection, id: Uuid) -> Result<Sync, ApiError> {
 fn sync_facts(org_id: Uuid, s: &Sync) -> IntegrationFacts {
     IntegrationFacts {
         org_id,
-        project_id: s.project_id,
+        project_id: Some(s.project_id),
         connection_id: s.connection_id,
         provider: s.provider.clone(),
         sync: Some((s.environment_id, s.id)),

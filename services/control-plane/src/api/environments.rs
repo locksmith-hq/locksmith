@@ -393,7 +393,7 @@ pub async fn delete(
                 }
                 // A connection's typed-in token opens only with this environment's seal key: the tokens no connection
                 // names go with it, and a token a connection still names keeps it.
-                super::integrations::drop_unused_tokens(c, project_id, Some(environment_id), 0.0).await?;
+                super::integrations::drop_unused_tokens(c, Some(project_id), Some(environment_id), 0.0).await?;
                 let in_use: bool = sql::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM integration_credentials WHERE environment_id = $1)",
                 )

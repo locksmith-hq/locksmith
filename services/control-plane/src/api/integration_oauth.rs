@@ -2,7 +2,8 @@
 //!
 //! - `GET /v1/integrations/oauth-apps`: the providers this install can sign in to with OAuth (an OAuth sign-in in the
 //!   provider's manifest, and an app for it at the gateway).
-//! - `POST /v1/projects/{project_id}/oauth-flows`: someone who manages the project starts a sign-in. The answer holds
+//! - `POST /v1/projects/{project_id}/oauth-flows`: someone who manages the project starts a sign-in
+//!   (`POST /v1/integrations/oauth-flows`: an owner or admin, for a connection with no project). The answer holds
 //!   the popup's address on the gateway (`/oauth/start?state=...`), valid for [`START_WINDOW_SECS`].
 //! - `GET /v1/integrations/oauth-flows/{flow_id}`: how it went, for the person who started it. Once done it names the stored token
 //!   set by `credential_ref`, which a connection's sign-in field then names, as it names a token typed in the dialog.
@@ -36,7 +37,7 @@ use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath};
 use super::integrations::{
-    CredentialRef, credential_id, lock_connection, manifest, require_manager,
+    CredentialRef, credential_id, lock_connection, manifest, require_home_manager,
 };
 use super::responses::{
     CreateErrors, InternalReadErrors, InternalWriteErrors, ListErrors, ReadErrors,
@@ -44,6 +45,7 @@ use super::responses::{
 use super::{created, utc};
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
 
@@ -112,6 +114,13 @@ pub struct NewOAuthFlow {
     pub environment_id: Uuid,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewWorkspaceOAuthFlow {
+    /// A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).
+    pub provider: String,
+}
+
 /// A sign-in started: open `start_url` in a popup, then read the flow until it is done.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OAuthFlowStarted {
@@ -170,8 +179,47 @@ pub async fn start_flow(
     ApiPath(project_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<NewOAuthFlow>,
 ) -> Result<Response, ApiError> {
-    manifest(&input.provider)?;
-    if !offers_oauth(&input.provider) {
+    begin(
+        state,
+        org,
+        Some((project_id, input.environment_id)),
+        input.provider,
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/integrations/oauth-flows",
+    operation_id = "start_workspace_oauth_flow",
+    tag = "integrations",
+    summary = "Start signing in to another system with OAuth for a connection with no project (owners and admins)",
+    request_body = NewWorkspaceOAuthFlow,
+    responses(
+        (status = 201, description = "Started: open `start_url`", body = OAuthFlowStarted),
+        CreateErrors,
+        (status = 503, description = "No gateway, or it did not answer", body = crate::problem::Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn start_workspace_flow(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiJson(input): ApiJson<NewWorkspaceOAuthFlow>,
+) -> Result<Response, ApiError> {
+    org.require(Permission::ConnectionsManage)?;
+    begin(state, org, None, input.provider).await
+}
+
+/// Starts a sign-in to `provider` whose token set is sealed for `home`, a project's environment, or for the workspace.
+async fn begin(
+    state: AppState,
+    org: OrgBinding,
+    home: Option<(Uuid, Uuid)>,
+    provider: String,
+) -> Result<Response, ApiError> {
+    manifest(&provider)?;
+    if !offers_oauth(&provider) {
         return Err(ApiError::validation("this provider has no OAuth sign-in"));
     }
     let Some(apps) = state.oauth_apps().cloned() else {
@@ -180,7 +228,7 @@ pub async fn start_flow(
             "signing in with OAuth needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)",
         ));
     };
-    if !available(&state).await?.contains(&input.provider) {
+    if !available(&state).await?.contains(&provider) {
         return Err(ApiError::conflict(
             "no OAuth app for this provider is set up on this install; use a token instead",
         ));
@@ -192,20 +240,23 @@ pub async fn start_flow(
     let verifier = random()?;
     let binding = random()?;
     let binding_hash = state_hash(&binding);
-    let provider = input.provider.clone();
+    let provider_id = provider.clone();
     let access = state.access(org);
     let (id, expires_at) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_manager(c, &access, project_id).await?;
-                super::exists_or_404(
-                    c,
-                    sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
-                        .bind(input.environment_id)
-                        .bind(project_id),
-                )
-                .await?;
+                let (project_id, environment_id) = home.unzip();
+                require_home_manager(c, &access, org, project_id).await?;
+                if let Some((project_id, environment_id)) = home {
+                    super::exists_or_404(
+                        c,
+                        sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
+                            .bind(environment_id)
+                            .bind(project_id),
+                    )
+                    .await?;
+                }
                 let row = sql::query(
                     "INSERT INTO integration_oauth_flows \
                          (org_id, project_id, environment_id, provider, state_hash, code_verifier, created_by, \
@@ -215,8 +266,8 @@ pub async fn start_flow(
                 )
                 .bind(org_id)
                 .bind(project_id)
-                .bind(input.environment_id)
-                .bind(&provider)
+                .bind(environment_id)
+                .bind(&provider_id)
                 .bind(hash)
                 .bind(verifier)
                 .bind(me)
@@ -228,7 +279,11 @@ pub async fn start_flow(
             })
         })
         .await?;
-    tracing::info!(project.id = %project_id, provider = %input.provider, "oauth sign-in started");
+    tracing::info!(
+        project.id = home.map(|(p, _)| tracing::field::display(p)),
+        provider = %provider,
+        "oauth sign-in started"
+    );
     Ok(created(
         format!("/v1/integrations/oauth-flows/{id}"),
         OAuthFlowStarted {
@@ -291,7 +346,7 @@ pub async fn get_flow(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                require_manager(c, &access, row.try_get("project_id")?).await?;
+                require_home_manager(c, &access, org, row.try_get("project_id")?).await?;
                 let status: String = row.try_get("status")?;
                 let past: bool = row.try_get("past")?;
                 let (status, reason) = match status.as_str() {
@@ -412,7 +467,7 @@ pub async fn internal_start(
 pub struct FlowExchange {
     pub flow_id: Uuid,
     pub provider: String,
-    /// Where the token set is sealed to.
+    /// The environment the token set is sealed for; the org's id for the workspace's own key.
     pub environment_id: Uuid,
     /// PKCE verifier (RFC 7636), for the token request only.
     pub code_verifier: String,
@@ -447,7 +502,7 @@ pub async fn internal_exchange(
                     "UPDATE integration_oauth_flows SET status = 'exchanging' \
                      WHERE state_hash = $1 AND status = 'started' \
                        AND created_at > now() - make_interval(secs => $2) \
-                     RETURNING id, provider, environment_id, code_verifier",
+                     RETURNING id, provider, COALESCE(environment_id, org_id) AS environment_id, code_verifier",
                 )
                 .bind(hash)
                 .bind(FLOW_WINDOW_SECS)
@@ -493,12 +548,12 @@ pub struct FlowResult {
 }
 
 /// Stores a sealed token set as `integration_credentials` row of `project_id`, for `provider`, after checking it is
-/// sealed to the environment's active key and the id is fresh.
+/// sealed to the environment's active key and the id is fresh. With neither, it is the workspace's, sealed to its key.
 async fn store_token_set(
     c: &mut PgConnection,
     org_id: Uuid,
-    project_id: Uuid,
-    environment_id: Uuid,
+    project_id: Option<Uuid>,
+    environment_id: Option<Uuid>,
     provider: &str,
     created_by: Option<Uuid>,
     t: SealedTokenSet,
@@ -513,7 +568,7 @@ async fn store_token_set(
     if t.credential_id.is_nil() {
         return Err(ApiError::validation("`credential_id` is not a fresh id"));
     }
-    let active = super::reseal::active_xwing(c, environment_id)
+    let active = super::reseal::active_xwing(c, environment_id.unwrap_or(org_id))
         .await?
         .map(|k| k.key_id);
     if active != Some(sealed.key_id) {
@@ -726,7 +781,8 @@ pub async fn refresh_lease(
                 let old = credential_id(&input.credential_ref)
                     .ok_or_else(|| ApiError::validation("`credential_ref` is not a ref"))?;
                 let environment_id: Uuid = sql::query_scalar(
-                    "SELECT environment_id FROM integration_credentials WHERE id = $1 AND provider IS NOT NULL",
+                    "SELECT COALESCE(environment_id, org_id) FROM integration_credentials \
+                     WHERE id = $1 AND provider IS NOT NULL",
                 )
                 .bind(old)
                 .fetch_optional(&mut *c)

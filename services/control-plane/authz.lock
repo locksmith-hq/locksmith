@@ -153,7 +153,13 @@ bindings.manage (Reserved)
   check api/gateway_bindings.rs 2
 
 connections.manage (Reserved)
-  check api/integrations.rs 4
+  route create_workspace_integration_credential
+  route get_workspace_seal_key
+  route list_workspace_connections
+  route start_workspace_oauth_flow
+  check api/integration_oauth.rs 1
+  check api/integrations.rs 8
+  check api/sealed.rs 1
 
 github_app.manage (Reserved)
   route get_integration_github_app

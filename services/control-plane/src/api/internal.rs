@@ -135,7 +135,7 @@ pub async fn material(
                 // RLS limits the read to the bound org; the explicit org_id is belt and braces.
                 // A sealed version's key_id is `seal:<seal key id>`; its seal key must be the secret's environment's.
                 // A connection's typed-in token (`integration_credentials`) is read the same way, as version 1 of its
-                // id, sealed to its environment's key. An id is a secret's or a token's, never both (the token's
+                // id, sealed to its environment's key, or to the workspace's own (bound to the org's id). An id is a secret's or a token's, never both (the token's
                 // store refuses a secret's id), and a secret comes first. A token is served only to a connection
                 // that names it, or to the check that runs just before one is saved: an unused one is never opened.
                 let row = sql::query(AssertSqlSafe(format!(
@@ -150,10 +150,11 @@ pub async fn material(
                        WHERE v.org_id = $1 AND v.secret_id = $2 AND v.version = $3 \
                        UNION ALL \
                        SELECT 1, t.ciphertext, t.wrapped_dek, t.key_id, \
-                            k.environment_id, k.wrap_key_id, k.wrapped_private_key \
+                            COALESCE(k.environment_id, k.org_id), k.wrap_key_id, k.wrapped_private_key \
                        FROM integration_credentials t \
                        LEFT JOIN environment_seal_keys k ON k.org_id = t.org_id \
-                            AND k.environment_id = t.environment_id AND 'seal:' || k.id::text = t.key_id \
+                            AND k.environment_id IS NOT DISTINCT FROM t.environment_id \
+                            AND 'seal:' || k.id::text = t.key_id \
                        WHERE t.org_id = $1 AND t.id = $2 AND $3 = 1 \
                          AND (EXISTS (SELECT 1 FROM integration_connections n \
                                       WHERE n.org_id = t.org_id AND {conn_names}) \

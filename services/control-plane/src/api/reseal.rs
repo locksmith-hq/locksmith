@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, InternalWriteErrors};
-use super::sealed::store_provisioned;
+use super::sealed::{provision, store_provisioned};
 use crate::app::AppState;
 use crate::auth::ServiceOrgBinding;
 use crate::db::sql::{self, Row};
@@ -113,7 +113,7 @@ pub async fn pending(
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ResealKey {
     pub key_id: Uuid,
-    /// The KMS binding of the private half is (org, environment, version 0).
+    /// The KMS binding of the private half is (org, environment, version 0). The org's id for the workspace's own key.
     pub environment_id: Uuid,
     /// The KMS key the private half is wrapped under, e.g. `gateway:v1`.
     pub wrap_key_id: String,
@@ -122,14 +122,15 @@ pub struct ResealKey {
     pub wrapped_key: String,
 }
 
-/// The active key if it is an X-Wing key; `Ok(None)` for none or an X25519 key.
+/// The active key if it is an X-Wing key; `Ok(None)` for none or an X25519 key. The org's id names the workspace's own.
 pub(super) async fn active_xwing(
     c: &mut sql::PgConnection,
     environment_id: Uuid,
 ) -> Result<Option<ResealKey>, ApiError> {
     let row = sql::query(
         "SELECT id, wrap_key_id, wrapped_private_key FROM environment_seal_keys \
-         WHERE environment_id = $1 AND status = 'active' AND octet_length(public_key) = $2",
+         WHERE (environment_id = $1 OR (environment_id IS NULL AND org_id = $1)) \
+           AND status = 'active' AND octet_length(public_key) = $2",
     )
     .bind(environment_id)
     .bind(XWING_PUBLIC_KEY_LEN)
@@ -146,17 +147,24 @@ pub(super) async fn active_xwing(
     .transpose()
 }
 
-/// The environment's project, if the environment exists in the org.
-async fn project_of(
+/// The environment with its project, `404` unless it exists in the org; `None` for the org's id, which names the
+/// workspace's own key.
+async fn home_of(
     c: &mut sql::PgConnection,
+    org_id: Uuid,
     environment_id: Uuid,
-) -> Result<Option<Uuid>, ApiError> {
-    Ok(
+) -> Result<Option<(Uuid, Uuid)>, ApiError> {
+    if environment_id == org_id {
+        return Ok(None);
+    }
+    let project: Option<Uuid> =
         sql::query_scalar("SELECT project_id FROM environments WHERE id = $1 FOR SHARE")
             .bind(environment_id)
             .fetch_optional(c)
-            .await?,
-    )
+            .await?;
+    project
+        .map(|p| Some((p, environment_id)))
+        .ok_or_else(ApiError::not_found)
 }
 
 #[utoipa::path(
@@ -167,7 +175,7 @@ async fn project_of(
     summary = "The environment's X-Wing seal key, private half KMS-wrapped (gateway only)",
     description = "Made by the core first when the environment has no X-Wing key; an X25519 key is retired then, so versions sealed to it still open.",
     params(
-        ("environment_id" = Uuid, Path, description = "Environment id"),
+        ("environment_id" = Uuid, Path, description = "Environment id, or the org's id for the workspace's own key"),
         ("X-Locksmith-Org" = Uuid, Header, description = "The org the gateway acts for"),
     ),
     responses(
@@ -182,43 +190,27 @@ pub async fn key(
     ApiPath(environment_id): ApiPath<Uuid>,
 ) -> Result<Json<ResealKey>, ApiError> {
     let org_id = org.org_id;
-    let (project_id, existing) = state
+    let (home, existing) = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let project = project_of(c, environment_id)
-                    .await?
-                    .ok_or_else(ApiError::not_found)?;
-                Ok::<_, ApiError>((project, active_xwing(c, environment_id).await?))
+                let home = home_of(c, org_id, environment_id).await?;
+                Ok::<_, ApiError>((home, active_xwing(c, environment_id).await?))
             })
         })
         .await?;
     if let Some(key) = existing {
         return Ok(Json(key));
     }
-    // As on the public read: the core is asked outside any transaction, and only a static label
-    // of a failure is logged.
-    let unavailable = || ApiError::new(Kind::Unavailable, "the key service is unavailable");
-    let Some(source) = state.seal_keys() else {
-        tracing::warn!("no seal key source is configured");
-        return Err(unavailable());
-    };
-    let made = source
-        .provision(org_id, environment_id)
-        .await
-        .map_err(|e| {
-            tracing::warn!(reason = e.reason(), "seal key provisioning failed");
-            unavailable()
-        })?;
+    let made = provision(&state, org_id, environment_id).await?;
     let key = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                project_of(c, environment_id)
-                    .await?
-                    .filter(|p| *p == project_id)
-                    .ok_or_else(ApiError::not_found)?;
-                store_provisioned(c, org_id, project_id, environment_id, made).await?;
+                if home_of(c, org_id, environment_id).await? != home {
+                    return Err(ApiError::not_found());
+                }
+                store_provisioned(c, org_id, home, made).await?;
                 active_xwing(c, environment_id)
                     .await?
                     .ok_or_else(|| ApiError::bare(Kind::Internal))

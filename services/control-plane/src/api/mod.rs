@@ -330,7 +330,10 @@ fn router_part_3() -> OpenApiRouter<AppState> {
 #[inline(never)]
 fn router_part_4() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(integrations::create_connection))
+        .routes(routes!(
+            integrations::list_workspace_connections,
+            integrations::create_connection
+        ))
         .routes(routes!(
             integrations::update_connection,
             integrations::delete_connection
@@ -339,11 +342,16 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::check_connection))
         .routes(routes!(integrations::share_connection))
         .routes(routes!(integrations::create_integration_credential))
+        .routes(routes!(
+            integrations::create_workspace_integration_credential
+        ))
+        .routes(routes!(sealed::workspace_key))
         .routes(routes!(integration_oauth::oauth_apps))
         .routes(routes!(aws_role::aws_role))
         .routes(routes!(github_app::github_app))
         .routes(routes!(github_app::start_setup))
         .routes(routes!(integration_oauth::start_flow))
+        .routes(routes!(integration_oauth::start_workspace_flow))
         .routes(routes!(integration_oauth::get_flow))
         .routes(routes!(integration_oauth::internal_start))
         .routes(routes!(integration_oauth::internal_exchange))

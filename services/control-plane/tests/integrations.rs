@@ -2976,3 +2976,346 @@ async fn a_sync_that_fails_for_good_is_told_once_until_a_run_works_again() {
     run(refused()).await;
     assert_eq!(failing().await.len(), 4);
 }
+
+#[tokio::test]
+async fn a_connection_needs_no_project_and_only_owners_and_admins_manage_it() {
+    let s = setup_with("int-no-project", true).await;
+    let mut c = s.w.pg.admin().await;
+    // Another workspace, with no project at all.
+    let org = s.other;
+    let me = || s.w.anonymous().dev(org);
+    let as_gateway = |org: Uuid| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+    };
+    let key: Uuid = sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, public_key, wrapped_private_key, wrap_key_id, signature, \
+             signing_key_id) \
+         VALUES ($1, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), 'gateway:v1', \
+             decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let token = Uuid::from_u128(0x0198_c0de_9999_7000_8000_0000_0000_0001);
+    let token_ref = ls_control_plane::public_id::to_ref(token);
+    let sealed = |key: Uuid| {
+        json!({
+            "credential_ref": token_ref,
+            "key_ref": ls_control_plane::public_id::to_ref(key),
+            "ciphertext": blob(1, Uuid::from_u128(0xd0d2), 72),
+            "wrapped_dek": blob(4, key, 1188),
+        })
+    };
+    me().post("/v1/integrations/credentials", sealed(Uuid::from_u128(5)))
+        .await
+        .expect(StatusCode::CONFLICT);
+    me().post("/v1/integrations/credentials", sealed(key))
+        .await
+        .expect(StatusCode::CREATED);
+
+    let conn = |name: &str, credential: Value| {
+        json!({
+            "name": name,
+            "provider": "render",
+            "auth_method": "api-key",
+            "credentials": { "api_key": credential },
+        })
+    };
+    let typed = || json!({ "credential_ref": token_ref });
+    let made = me()
+        .post("/v1/connections", conn("Render", typed()))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(made["project_id"], Value::Null);
+    assert_eq!(made["all_projects"], json!(true));
+    let public = made["id"].as_str().unwrap().to_owned();
+    let id = s.w.internal_id(&public).await;
+    // One name, one connection: the workspace's have no project to tell them apart.
+    me().post("/v1/connections", conn("Render", typed()))
+        .await
+        .expect(StatusCode::CONFLICT);
+    let list = me()
+        .get("/v1/connections")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    // The gateway opens the token with the workspace's key, bound to the org's id.
+    let m = as_gateway(org)
+        .get(&format!("/internal/v1/secrets/{token}/versions/1/material"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(m["key_id"], format!("seal:{key}"));
+    assert_eq!(m["seal_key"]["environment_id"], org.to_string());
+    as_gateway(s.org)
+        .get(&format!("/internal/v1/secrets/{token}/versions/1/material"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // A project made later uses it, and its manager can neither change nor remove it.
+    let (project, env): (Uuid, Uuid) = sql::query_as(
+        "WITH p AS (INSERT INTO projects (org_id, name) VALUES ($1, 'later') RETURNING id) \
+         SELECT id, uuidv7() FROM p",
+    )
+    .bind(org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    sql::query(
+        "INSERT INTO environments (id, org_id, project_id, name) VALUES ($1, $2, $3, 'prod')",
+    )
+    .bind(env)
+    .bind(org)
+    .bind(project)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let secret: Uuid = sql::query_scalar(
+        "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, 'K') RETURNING id",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(env)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let hana = s.w.person("hana").await;
+    s.w.plant(org, hana.id, "member").await;
+    sql::query("INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, 'admin')")
+        .bind(org)
+        .bind(project)
+        .bind(hana.id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let as_hana = || s.w.as_("hana").org(org);
+    let seen = as_hana()
+        .get(&format!("/v1/projects/{project}/connections"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(seen["items"][0]["id"], public);
+    let path = format!("/v1/connections/{id}");
+    as_hana()
+        .post(&format!("{path}/check"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    as_hana()
+        .patch(&path, json!({ "name": "Mine" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_hana().delete(&path).await.expect(StatusCode::FORBIDDEN);
+    as_hana()
+        .put(
+            &format!("{path}/projects"),
+            json!({ "project_ids": [project] }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_hana()
+        .get("/v1/connections")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_hana()
+        .post("/v1/integrations/credentials", sealed(key))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_hana()
+        .post(
+            "/v1/integrations/oauth-flows",
+            json!({ "provider": "gitlab" }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_hana()
+        .post("/v1/connections", conn("Hers", typed()))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Nor may a project's connection borrow the workspace's token, or the workspace's a project's secret.
+    let mut hers = conn("Hers", typed());
+    hers["project_id"] = json!(project);
+    as_hana()
+        .post("/v1/connections", hers)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    me().post(
+        "/v1/connections",
+        conn("By secret", json!({ "secret_id": secret })),
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+
+    // Narrowed to a list, it is out of reach of a project off the list, whose sync stops it from being narrowed.
+    let sync = as_hana()
+        .post(
+            "/v1/syncs",
+            json!({ "project_id": project, "environment_id": env, "connection_id": id, "name": "s",
+                    "scope": { "service_id": "srv-abc123" } }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let narrow = async |ids: Value| {
+        me().put(
+            &format!("{path}/projects"),
+            json!({ "project_ids": ids, "all_projects": false }),
+        )
+        .await
+    };
+    narrow(json!([])).await.expect(StatusCode::CONFLICT);
+    let body = narrow(json!([project])).await.expect(StatusCode::OK).body;
+    assert_eq!(body["all_projects"], json!(false));
+    as_hana()
+        .delete(&format!("/v1/syncs/{}", sync["id"].as_str().unwrap()))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    // It outlives the project, and goes with its token once the grace is over.
+    sql::query("DELETE FROM secrets WHERE project_id = $1")
+        .bind(project)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    me().delete(&format!("/v1/projects/{project}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let list = me()
+        .get("/v1/connections")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(list["items"][0]["id"], public);
+    sql::query(
+        "UPDATE integration_credentials SET created_at = now() - interval '1 hour' WHERE id = $1",
+    )
+    .bind(token)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    me().delete(&path).await.expect(StatusCode::NO_CONTENT);
+    assert_eq!(s.w.count("integration_credentials", org, "true").await, 0);
+    let ledger = s.w.ledger(org).await;
+    assert!(
+        ledger
+            .iter()
+            .any(|e| e.0 == "integration.connection_created")
+    );
+}
+
+#[tokio::test]
+async fn an_oauth_sign_in_for_the_workspace_is_sealed_to_its_own_key() {
+    let s = setup("int-oauth-workspace").await;
+    let mut c = s.w.pg.admin().await;
+    let of_env = seal_key(&s, &mut c).await;
+    let key: Uuid = sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, public_key, wrapped_private_key, wrap_key_id, signature, \
+             signing_key_id) \
+         VALUES ($1, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), 'gateway:v1', \
+             decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let me = || s.w.anonymous().dev(s.org);
+    let gateway = || {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &s.org.to_string())
+    };
+    let started = me()
+        .post(
+            "/v1/integrations/oauth-flows",
+            json!({ "provider": "gitlab" }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let flow = flow_id(&s, &started).await;
+    let url = url::Url::parse(started["start_url"].as_str().unwrap()).unwrap();
+    let state = url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    gateway()
+        .post(
+            "/internal/v1/oauth-flows/start",
+            json!({ "state": state, "binding": started["binding"] }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let ex = gateway()
+        .post(
+            "/internal/v1/oauth-flows/exchange",
+            json!({ "state": state }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(ex["environment_id"], s.org.to_string());
+    let credential = Uuid::from_u128(0x0198_c0de_aaaa_7000_8000_0000_0000_0001);
+    let finish = async |key: Uuid| {
+        gateway()
+            .put(
+                &format!("/internal/v1/oauth-flows/{flow}"),
+                json!({ "token_set": token_set(credential, key) }),
+            )
+            .await
+    };
+    // An environment's key is not the workspace's.
+    finish(of_env).await.expect(StatusCode::CONFLICT);
+    finish(key).await.expect(StatusCode::NO_CONTENT);
+    let done = me()
+        .get(&format!("/v1/integrations/oauth-flows/{flow}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(done["status"], "done");
+    let conn = |project: Option<Uuid>| {
+        json!({
+            "project_id": project,
+            "name": "GitLab",
+            "provider": "gitlab",
+            "auth_method": "oauth2",
+            "credentials": { "token": { "credential_ref": done["credential_ref"] } },
+            "check_scope": { "project": "acme/web" },
+        })
+    };
+    me().post("/v1/connections", conn(Some(s.project)))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let made = me()
+        .post("/v1/connections", conn(None))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let id = s.w.internal_id(made["id"].as_str().unwrap()).await;
+    // Its token set is refreshed under the same key.
+    let lease = gateway()
+        .post(
+            &format!("/internal/v1/connections/{id}/oauth-refresh"),
+            json!({ "credential_ref": done["credential_ref"] }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(lease["status"], "granted");
+    assert_eq!(lease["environment_id"], s.org.to_string());
+    gateway()
+        .put(
+            &format!("/internal/v1/connections/{id}/oauth-credential"),
+            json!({
+                "replaces": done["credential_ref"],
+                "token_set": token_set(Uuid::from_u128(0x0198_c0de_aaaa_7000_8000_0000_0000_0002), key),
+            }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}

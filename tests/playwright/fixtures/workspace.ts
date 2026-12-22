@@ -89,6 +89,15 @@ export class Workspace {
     return { id: a.agent.id, uuid: sub, name, token, grants };
   }
 
+  /** A key bound to `origin` and agents that may use it: what most setups start from. */
+  async agentsOnKey(origin: string, name: string, value: string, agents = 1) {
+    const secret = await this.secret(name, value);
+    await this.httpBinding(secret, origin);
+    const enrolled: Agent[] = [];
+    for (let i = 0; i < agents; i++) enrolled.push(await this.agent(secret));
+    return { secret, agents: enrolled };
+  }
+
   /**
    * Connects an MCP server signed in to with `secret` (`Authorization: Bearer <secret>`). Agents get the server's
    * `read` tools; `write` and `destructive` ones stay hidden. Tools are hidden until reviewed: see `toolRisk`.

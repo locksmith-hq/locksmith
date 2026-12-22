@@ -58,7 +58,8 @@ const projects: E2EProject[] = [
           stack: "dev" as const,
           testDir: "ui/review",
           // `--look` and `--explore` run their one test and nothing else.
-          testMatch: process.env.E2E_LOOK || process.env.E2E_EXPLORE ? "look.spec.ts" : /(pages|flows)\.spec\.ts/,
+          testMatch:
+            process.env.E2E_LOOK || process.env.E2E_EXPLORE ? "look.spec.ts" : /(pages|flows|setups)\.spec\.ts/,
           timeout: 120_000,
           use: { ...devices["Desktop Chrome"], baseURL: DEV.console, trace: "off" as const },
         },

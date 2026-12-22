@@ -8,7 +8,7 @@ argument-hint: "[quick | full | review | explore <what to try> | <feature>]"
 
 The repeated work is scripted, so do not write a script, a crawler or a browser driver for a run. The thinking is
 yours: `--explore` gives you Locksmith's MCP tools, agents and fake outside services, and you decide what to build with
-them and what to try. If you need the same look or setup twice, add it to `tests/playwright/ui/review/`.
+them and what to try. A setup worth keeping goes in the shared library (`ui/review/setups.ts`) for later sessions.
 
 ## Presets
 
@@ -71,18 +71,20 @@ Use it when asked for something no preset covers, and after a `review` for the f
 1. **Pick what to find out.** Write three to six questions worth an answer, such as "what does an agent see when its key
    moves to another environment?". Prefer what changed lately (`git log --oneline -20 origin/main`), what no test covers,
    and mixes: two projects, two agents on one key, a second MCP server, a name with odd characters, a revoke mid-way.
-2. **Pick the tools.** Run `--explore` alone once: it prints each tool of the hub MCP and the agent MCP with its
-   arguments. Choose the ones the questions need. Build with the MCP tools first, because that also tests them, and use
+2. **Start from what is saved.** Run `--explore` alone once: it prints the saved setups, then each tool of the hub MCP
+   and the agent MCP with its arguments. Use a saved setup when one fits (`await setups.agentsOnKey({ agents: 2 })`),
+   and build only what is missing. Choose the ones the questions need. Build with the MCP tools first, because that also tests them, and use
    the API (`w.call`) for what they can't make.
 3. **Build and try in one go**, one `--explore` for each setup, printing only the answers.
 4. **Follow what surprises you** with a second setup. Stop when the questions are answered, or after about eight runs.
-5. **Report** the setup, what you expected and what happened. A setup that found something becomes a check in
-   `ui/review/flows.spec.ts`.
+5. **Report** the setup, what you expected and what happened.
+6. **Save what is worth keeping** (below).
 
 On top of the names of a look:
 
 | Name | Is |
 | --- | --- |
+| `setups.<name>({ … })` | The saved setups |
 | `hub` | The API's MCP server, authorized for every environment: `hub.catalog()`, `hub.call("create_project", { name })` |
 | `await at("project", "environment")` | That environment, to fill: `secret(name, value())`, `httpBinding(secret, origin)`, `agent(...secrets)`, `mcpServer(url, secret)`, `toolRisk(id, tool, risk)`, `call(method, path, body)` for any API route |
 | `as(agent)`, `as(agent, server.slug)` | The agent's MCP client: on the gateway's own tools, or on a connected server (Smith MCP) |
@@ -106,6 +108,25 @@ bash scripts/e2e-dev.sh --explore '
 A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
 own lists. Projects stay for the next run, so give each a new name, or start clean
 with `E2E_LOOK_AS=<name>`. Explore only the local stack, never a deployed one.
+
+### Save a setup for later sessions
+
+Save a setup without being asked when it found a problem, when it took more than a couple of steps to get right, or when
+you would want it again. Leave out one-offs. Setups live in one file, `tests/playwright/ui/review/setups.ts`. Read it
+first, then take the first of these that works:
+
+1. **Reuse:** a saved setup already does it. Save nothing.
+2. **Extend:** one is almost right. Give it an option, with a default that keeps what it does today.
+3. **Combine:** yours contains one. Call it and add only your steps, as `connectedServer` does with `agentsOnKey`.
+4. **Add:** nothing fits. Write a new setup of the parts above, with an `about` line that says what it is for and names
+   its options.
+
+Never copy steps from another setup or fixture: a step two of them need moves to `fixtures/workspace.ts`. Keep no secret
+values, tokens or ids in a setup. A problem the setup found becomes a check in `flows.spec.ts` that starts from it (the
+`kit` fixture of `explore.ts`: `const s = await setups.connectedServer(kit)`).
+
+Then run `bash scripts/e2e-dev.sh --review -g "saved setup"`, which builds every saved setup, and open a pull request:
+the sandbox is thrown away, so a setup is saved only once it is merged. Say in the report what you saved.
 
 ## Judge the design
 

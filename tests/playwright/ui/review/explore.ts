@@ -2,19 +2,13 @@
 // The hub MCP (projects, environments, secret names, activity) is the API's own MCP server; Smith MCP is the servers a
 // workspace connects, behind the gateway; the agent MCP is the gateway's own tools.
 import { createHash, randomBytes } from "node:crypto";
-import type { Browser } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 import { AgentClient, relayed } from "../../fixtures/agents";
 import type { Gateway } from "../../fixtures/gateways";
 import type { McpUpstream, Upstream } from "../../fixtures/mocks";
 import { Workspace, type Agent } from "../../fixtures/workspace";
 import { DEV } from "../../stacks";
-import { value } from "./review";
-
-/** Run when `--explore` gets no code: the tools to choose from. */
-export const CATALOG = `
-say("hub (projects, environments, secret names):"); say(await hub.catalog());
-const w = await at("app", "production");
-say("agent (the gateway's own tools):"); say(await as(await w.agent()).catalog());`;
+import { fill, owner, test as reviewTest, value } from "./review";
 
 type Outside = { gateway: Gateway; upstream: Upstream; mcpUpstream: McpUpstream };
 
@@ -28,25 +22,51 @@ export async function explorer(authorization: string, browser: Browser, org: str
     clients.push(c);
     return c;
   };
+  const kit = {
+    hub: connect(DEV.api, await hubToken(authorization, org)),
+    /** A project's environment, to fill: `secret()`, `httpBinding()`, `mcpServer()`, `agent()`, `call()`. */
+    at: (project: string, environment: string) => Workspace.at(context.request, org, project, environment),
+    /** An agent's MCP client: on the gateway's own tools, or on the connected server `slug` (Smith MCP). */
+    as: (agent: Agent, slug?: string) => connect(gateway.url, agent.token, slug ? `/mcp/upstream/${slug}` : "/mcp"),
+    /** A request through the gateway with a secret the agent was granted: `{ status, body }`. */
+    relay: async (agent: Agent, secretName: string, url: string) =>
+      relayed(gateway, agent.token, await connect(gateway.url, agent.token).secretUuid(secretName), url),
+    upstream,
+    mcpUpstream,
+    value,
+  };
   return {
-    names: {
-      hub: connect(DEV.api, await hubToken(authorization, org)),
-      /** A project's environment, to fill: `secret()`, `httpBinding()`, `mcpServer()`, `agent()`, `call()`. */
-      at: (project: string, environment: string) => Workspace.at(context.request, org, project, environment),
-      /** An agent's MCP client: on the gateway's own tools, or on the connected server `slug` (Smith MCP). */
-      as: (agent: Agent, slug?: string) => connect(gateway.url, agent.token, slug ? `/mcp/upstream/${slug}` : "/mcp"),
-      /** A request through the gateway with a secret the agent was granted: `{ status, body }`. */
-      relay: async (agent: Agent, secretName: string, url: string) =>
-        relayed(gateway, agent.token, await connect(gateway.url, agent.token).secretUuid(secretName), url),
-      upstream,
-      mcpUpstream,
-      value,
-    },
+    kit,
     close: async () => {
       await Promise.all(clients.map((c) => c.close()));
       await context.close();
     },
   };
+}
+
+/** What a setup is built with. */
+export type Kit = Awaited<ReturnType<typeof explorer>>["kit"];
+
+/** The review's `test` with a `kit` of its own workspace, so a check can start from a saved setup. */
+export const test = reviewTest.extend<{ kit: Kit }>({
+  kit: async ({ page, browser, gateways, upstream, mcpUpstream }, use) => {
+    const auth = consoleAuthorization(page);
+    const { org } = await owner(page);
+    await fill(browser, org);
+    const { kit, close } = await explorer(auth(), browser, org, { gateway: gateways.a, upstream, mcpUpstream });
+    await use(kit);
+    await close();
+  },
+});
+export { expect } from "@playwright/test";
+
+/** Follows the header the console sends with its calls, from before the sign-in; the function gives the latest. */
+export function consoleAuthorization(page: Page): () => string {
+  let latest = "";
+  page.on("request", (r) => {
+    if (r.url().includes("/v1/")) latest = r.headers().authorization ?? latest;
+  });
+  return () => latest;
 }
 
 /** Authorizes an app on the hub MCP as the signed-in owner, with every level and every environment there is. */

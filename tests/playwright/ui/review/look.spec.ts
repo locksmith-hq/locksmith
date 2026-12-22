@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Browser } from "@playwright/test";
 import { open, reload, signIn } from "../../fixtures/console";
 import { DEV } from "../../stacks";
-import { explorer, CATALOG } from "./explore";
+import { consoleAuthorization, explorer, type Kit } from "./explore";
 import { expect, fill, owner, SCREENS, test } from "./review";
+import { setups } from "./setups";
 
 const dir = new URL("../../../../target/e2e-dev/look/", import.meta.url).pathname;
 const as = (process.env.E2E_LOOK_AS ?? "owner").replace(/\W/g, "");
@@ -16,10 +17,25 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   ...a: string[]
 ) => (...a: unknown[]) => Promise<void>;
 
-type Extra = (
-  authorization: string,
-  org: string,
-) => Promise<{ names: Record<string, unknown>; close: () => Promise<void> }>;
+/** Run when `--explore` gets no code: the saved setups and the tools to choose from. */
+const CATALOG = `
+say("saved setups:"); for (const [name, s] of Object.entries(setups)) say("setups." + name + "({ … }): " + s.about);
+say("hub (projects, environments, secret names):"); say(await hub.catalog());
+const w = await at("app", "production");
+say("agent (the gateway's own tools):"); say(await as(await w.agent()).catalog());`;
+
+/** The saved setups, each given the kit already: `await setups.project({ … })`. */
+const ready = (kit: Kit) =>
+  Object.fromEntries(
+    Object.entries(setups).map(([name, build]) => [
+      name,
+      Object.assign((options?: object) => (build as (k: Kit, o?: object) => unknown)(kit, options), {
+        about: build.about,
+      }),
+    ]),
+  );
+
+type Extra = (authorization: string, org: string) => Promise<{ kit: Kit; close: () => Promise<void> }>;
 
 if (process.env.E2E_EXPLORE)
   test("explore", async ({ browser, gateways, upstream, mcpUpstream }) => {
@@ -37,10 +53,7 @@ async function run(browser: Browser, code: string, extra?: Extra) {
   });
   const page = await context.newPage();
   await page.setViewportSize({ width: 1440, height: 900 });
-  let authorization = "";
-  page.on("request", (r) => {
-    if (r.url().includes("/v1/")) authorization = r.headers().authorization ?? authorization;
-  });
+  const authorization = consoleAuthorization(page);
   const saved = `${dir}${as}.json`;
   let user: Awaited<ReturnType<typeof owner>>;
   if (existsSync(saved)) {
@@ -52,7 +65,7 @@ async function run(browser: Browser, code: string, extra?: Extra) {
     await reload(page);
     writeFileSync(saved, JSON.stringify(user));
   }
-  const more = await extra?.(authorization, user.org);
+  const more = await extra?.(authorization(), user.org);
   const { viewport } = SCREENS[process.env.E2E_LOOK_SCREEN ?? "light"] ?? {};
   if (viewport) await page.setViewportSize(viewport);
 
@@ -90,10 +103,19 @@ async function run(browser: Browser, code: string, extra?: Extra) {
     await page.screenshot({ path: `${dir}${name}.png` });
     say(`screenshot ${dir}${name}.png`);
   };
-  const names = { page, go, text, controls, button, shot, say, expect, browser, ...more?.names } as Record<
-    string,
-    unknown
-  >;
+  const names = {
+    page,
+    go,
+    text,
+    controls,
+    button,
+    shot,
+    say,
+    expect,
+    browser,
+    ...more?.kit,
+    ...(more ? { setups: ready(more.kit) } : {}),
+  } as Record<string, unknown>;
   page.setDefaultTimeout(5000);
   try {
     await new AsyncFunction(...Object.keys(names), code)(...Object.values(names));

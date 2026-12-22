@@ -13,6 +13,9 @@
       } catch (e) {}
     </script>
     <style>
+      /* Cross-fade to and from the console instead of a hard cut; here rather than in a stylesheet, as in
+         apps/web/index.html, so the page has opted in before it is first shown. */
+      @view-transition { navigation: auto; }
       html { background: #f4f4f2; color-scheme: light; }
       html[data-theme="dark"] { background: #1b1a18; color-scheme: dark; }
       @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #1b1a18; color-scheme: dark; } }

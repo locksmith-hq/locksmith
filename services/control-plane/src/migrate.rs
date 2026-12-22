@@ -707,6 +707,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_approval_body",
         include_str!("../migrations/0141_agent_approval_body.sql"),
     ),
+    (
+        142,
+        "kms_rsa_ecdsa",
+        include_str!("../migrations/0142_kms_rsa_ecdsa.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

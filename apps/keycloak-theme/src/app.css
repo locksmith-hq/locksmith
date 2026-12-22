@@ -5,8 +5,3 @@
 @import "@locksmith-hq/ui/styles/fonts.css";
 /* Tailwind must see the classes written inside the kit's components. */
 @source "../../../design-system/ui/src";
-
-/* Cross-fade between pages of the same origin (the console and its sign-in pages) instead of a hard cut. */
-@view-transition {
-  navigation: auto;
-}

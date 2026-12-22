@@ -136,6 +136,14 @@ async fn material_at(t: &T, key: Uuid, version: Option<u32>) -> Value {
         .body
 }
 
+/// A version of a material answer once its seed is unwrapped: an RSA version also has its private key.
+fn stored(spec: KeySpec, seed: ls_kms::SecretKey32, v: &Value) -> KeyMaterial {
+    let sealed = v["sealed_private_key"]
+        .as_str()
+        .map(|s| B64.decode(s).unwrap());
+    KeyMaterial::from_stored(spec, seed, sealed.as_deref()).unwrap()
+}
+
 /// Unwrap every version in a material answer with the key service and build the key ring the gateway would.
 async fn ring(t: &T, m: &Value) -> KeyRing {
     let key = Uuid::parse_str(m["key_id"].as_str().unwrap()).unwrap();
@@ -159,8 +167,7 @@ async fn ring(t: &T, m: &Value) -> KeyRing {
             purpose: Purpose::DekWrap,
         };
         let seed = KeyWrapper::unwrap(&w, &wrapped, &binding).await.unwrap();
-        ring.insert(version, KeyMaterial::from_seed(spec, seed))
-            .unwrap();
+        ring.insert(version, stored(spec, seed, v)).unwrap();
     }
     ring
 }
@@ -175,7 +182,7 @@ async fn a_key_lives_through_versions_and_its_material_works() {
     assert!(body.get("quantum_safety").is_none());
     assert_eq!(body["state"], "enabled");
     assert_eq!(body["primary_version"], 1);
-    for field in ["wrapped_key", "seed", "public_key"] {
+    for field in ["wrapped_key", "seed", "public_key", "sealed_private_key"] {
         assert!(body.get(field).is_none(), "{field} in {body}");
     }
 
@@ -298,7 +305,7 @@ async fn uuid_material(t: &T, m: &Value, version: u32) -> KeyMaterial {
     let seed = KeyWrapper::unwrap(&wrapper(), &wrapped, &binding)
         .await
         .unwrap();
-    KeyMaterial::from_seed(spec, seed)
+    stored(spec, seed, v)
 }
 
 async fn material_by(t: &T, key: &str, status: StatusCode) -> Value {
@@ -336,7 +343,14 @@ async fn material_is_found_by_the_public_id() {
 #[tokio::test]
 async fn signatures_verify_with_the_public_key() {
     let t = start().await;
-    for spec in ["ml-dsa-65", "ml-dsa-87", "ed25519+ml-dsa-65", "ed25519"] {
+    for spec in [
+        "ml-dsa-65",
+        "ml-dsa-87",
+        "ed25519+ml-dsa-65",
+        "ed25519",
+        "ecdsa-p256",
+        "rsa-3072",
+    ] {
         let (key, body) = create(&t, &format!("sign-{}", spec.replace('+', "-")), spec).await;
         assert_eq!(body["usage"], "sign_verify");
         grant(&t, key, &["sign"]).await;
@@ -765,6 +779,24 @@ async fn who_sees_and_who_manages() {
         .await
         .expect(StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(bare.w.count("kms_keys", bare.org, "true").await, 0);
+}
+
+#[tokio::test]
+async fn an_unknown_spec_is_answered_with_every_spec_there_is() {
+    let t = start().await;
+    let refused =
+        t.w.anonymous()
+            .dev(t.org)
+            .post(
+                "/v1/kms/keys",
+                json!({ "project_id": t.project, "name": "k", "spec": "rsa-2048" }),
+            )
+            .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let detail = refused.body["detail"].as_str().unwrap();
+    for spec in KeySpec::ALL {
+        assert!(detail.contains(spec.as_str()), "{detail}");
+    }
 }
 
 /// A plan may cap how many keys a workspace keeps; a key past its deletion date no longer counts. Every spec is on

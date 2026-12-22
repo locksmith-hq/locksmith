@@ -65,10 +65,11 @@ fn seed(version: u32) -> [u8; 32] {
 }
 
 async fn wrapped(version: u32) -> KmsVersion {
-    let dek = DataKey::from_parts(
-        KeyId(*KEY.as_bytes()),
-        SecretKey32::from_bytes(seed(version)),
-    );
+    wrapped_seed(version, SecretKey32::from_bytes(seed(version))).await
+}
+
+async fn wrapped_seed(version: u32, seed: SecretKey32) -> KmsVersion {
+    let dek = DataKey::from_parts(KeyId(*KEY.as_bytes()), seed);
     let binding = Binding {
         org_id: *ORG.as_bytes(),
         secret_id: *KEY.as_bytes(),
@@ -80,6 +81,7 @@ async fn wrapped(version: u32) -> KmsVersion {
         version,
         wrap_key_id: w.key_id().to_string(),
         wrapped_key: B64.encode(w.as_bytes()),
+        sealed_private_key: None,
     }
 }
 
@@ -107,7 +109,7 @@ fn local_ring(spec: KeySpec, primary: u32, min: u32) -> KeyRing {
     for v in min..=primary {
         ring.insert(
             v,
-            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed(v))),
+            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed(v))).unwrap(),
         )
         .unwrap();
     }
@@ -407,6 +409,7 @@ async fn post_quantum_signatures_verify_everywhere() {
         KeySpec::MlDsa87,
         KeySpec::Ed25519MlDsa65,
         KeySpec::Ed25519,
+        KeySpec::EcdsaP256,
     ] {
         let h = Harness::start(Some(material(spec, 1, 1, spec.operations()).await));
         let (status, sig, _) = h
@@ -446,6 +449,66 @@ async fn post_quantum_signatures_verify_everywhere() {
         assert_eq!(
             (status, e["error"].as_str()),
             (StatusCode::FORBIDDEN, Some("operation_not_allowed"))
+        );
+    }
+}
+
+/// An RSA version has a private key of its own, sealed under the seed: the one kind the gateway opens in two steps.
+async fn rsa_material() -> (KmsMaterial, KeyMaterial) {
+    let spec = KeySpec::Rsa3072;
+    let key = KeyMaterial::generate(spec).unwrap();
+    let mut m = material(spec, 1, 1, spec.operations()).await;
+    m.versions[0] = wrapped_seed(1, SecretKey32::from_bytes(*key.seed().expose())).await;
+    m.versions[0].sealed_private_key = key.sealed_private_key().map(|k| B64.encode(k));
+    (m, key)
+}
+
+#[tokio::test]
+async fn rsa_signs_with_the_sealed_private_key() {
+    let (m, key) = rsa_material().await;
+    let h = Harness::start(Some(m));
+    let (status, sig, _) = h
+        .call("sign", json!({"message": b64(b"release v1.2.3")}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sig}");
+    let pk = key.public_key().unwrap();
+    assert!(
+        ls_kms::verify_token(
+            &[ls_kms::token_key_id(PUBLIC)],
+            KeySpec::Rsa3072,
+            |_| Some(pk.clone()),
+            b"release v1.2.3",
+            &unb64(&sig["signature"])
+        )
+        .unwrap()
+    );
+    for (message, valid) in [(&b"release v1.2.3"[..], true), (b"release v6.6.6", false)] {
+        let (_, v, _) = h
+            .call(
+                "verify",
+                json!({"message": b64(message), "signature": sig["signature"]}),
+            )
+            .await;
+        assert_eq!(v["valid"], valid);
+    }
+}
+
+#[tokio::test]
+async fn an_rsa_key_without_its_own_sealed_private_key_is_a_key_service_error() {
+    let (good, _) = rsa_material().await;
+    let sealed = B64
+        .decode(good.versions[0].sealed_private_key.as_ref().unwrap())
+        .unwrap();
+    let mut altered = sealed.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    for bad in [None, Some(B64.encode(altered)), Some("%".to_owned())] {
+        let mut m = good.clone();
+        m.versions[0].sealed_private_key = bad;
+        let h = Harness::start(Some(m));
+        let (status, e, _) = h.call("sign", json!({"message": b64(b"m")})).await;
+        assert_eq!(
+            (status, e["error"].as_str()),
+            (StatusCode::BAD_GATEWAY, Some("key_service_error"))
         );
     }
 }
@@ -791,7 +854,7 @@ async fn ciphertexts_made_under_the_uuid_still_open() {
     before
         .insert(
             1,
-            KeyMaterial::from_seed(KeySpec::Aes256Gcm, SecretKey32::from_bytes(seed(1))),
+            KeyMaterial::from_seed(KeySpec::Aes256Gcm, SecretKey32::from_bytes(seed(1))).unwrap(),
         )
         .unwrap();
     let old = before.encrypt(b"made before", b"ctx").unwrap();

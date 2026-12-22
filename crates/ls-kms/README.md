@@ -49,6 +49,11 @@ cost of a call never grows with a key's history.
 | `ed25519+ml-dsa-65` | sign, verify (both signatures must hold) | hybrid |
 | `ml-dsa-65`, `ml-dsa-87` | sign, verify (FIPS 204) | post-quantum |
 | `ed25519` | sign, verify | classical, for verifiers that need it |
+| `ecdsa-p256` | sign, verify: ECDSA with SHA-256, `r` then `s` (JOSE `ES256`) | classical, the same |
+| `rsa-3072` | sign, verify: PKCS #1 v1.5 with SHA-256 (JOSE `RS256`) | classical, the same |
+
+A version of any spec is one 32-byte seed. An RSA key is not made from a seed, so its private key is
+stored next to the wrapped seed, encrypted under it: opening it still takes the gateway's unwrap.
 
 Tokens (ciphertexts, signatures, MACs) start with a 25-byte header naming the key, the version
 and the spec, so a key rotates without breaking what it made. Formats and independent test

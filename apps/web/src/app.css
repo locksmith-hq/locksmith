@@ -9,8 +9,3 @@
 /* And the paid pages a cloud build copies into console/paid: that folder is git-ignored, which Tailwind skips unless
    it is named here, so classes written only there would otherwise never be generated. */
 @source "./console/paid";
-
-/* Cross-fade between pages of the same origin (the console and its sign-in pages) instead of a hard cut. */
-@view-transition {
-  navigation: auto;
-}

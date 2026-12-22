@@ -76,6 +76,9 @@ pub struct KmsVersion {
     pub wrap_key_id: String,
     /// Base64 of the wrapped seed.
     pub wrapped_key: String,
+    /// Base64 of the private key encrypted under the seed, for the specs that keep one (RSA).
+    #[serde(default)]
+    pub sealed_private_key: Option<String>,
 }
 
 /// One use of a key, for the ledger (`kms.used`).
@@ -596,8 +599,12 @@ async fn ring(
             .unwrap_dek(&wrapped, &binding)
             .await
             .map_err(|_| ())?;
-        ring.insert(v.version, KeyMaterial::from_seed(spec, seed))
-            .map_err(|_| ())?;
+        let sealed = match &v.sealed_private_key {
+            Some(s) => Some(B64.decode(s).map_err(|_| ())?),
+            None => None,
+        };
+        let material = KeyMaterial::from_stored(spec, seed, sealed.as_deref()).map_err(|_| ())?;
+        ring.insert(v.version, material).map_err(|_| ())?;
     }
     Ok(ring)
 }

@@ -5993,7 +5993,10 @@ export interface components {
              * @description Days between automatic rotations, or none.
              */
             rotation_days?: number | null;
-            /** @description `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`. */
+            /**
+             * @description `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65`, `ed25519`,
+             *     `ecdsa-p256` or `rsa-3072`.
+             */
             spec: string;
             /** @description `enabled`, `disabled` or `pending_deletion`. */
             state: string;
@@ -6080,7 +6083,8 @@ export interface components {
             key_id: string;
             /**
              * @description The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the
-             *     Ed25519 key then the ML-DSA-65 key), standard base64.
+             *     Ed25519 key then the ML-DSA-65 key), or a DER SubjectPublicKeyInfo for ECDSA P-256 (91 bytes) and RSA 3072
+             *     (422 bytes). Standard base64.
              */
             public_key: string;
             spec: string;
@@ -6119,6 +6123,11 @@ export interface components {
         };
         /** @description One version's wrapped seed, for the gateway to unwrap. Never the seed. */
         KmsVersionMaterial: {
+            /**
+             * @description `rsa-3072` only: the version's private key, encrypted under the seed (AES-256-GCM), standard base64. Useless
+             *     without the seed, which only the gateway unwraps.
+             */
+            sealed_private_key?: string | null;
             /** Format: int32 */
             version: number;
             /** @description The key service key that wrapped it, e.g. `gateway:v1`. */

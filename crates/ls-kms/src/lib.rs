@@ -12,7 +12,7 @@
 //! | `hmac-sha-256` | make and check MACs | 256-bit symmetric |
 //! | `ed25519+ml-dsa-65` | sign, verify | hybrid (both must hold) |
 //! | `ml-dsa-65`, `ml-dsa-87` | sign, verify | post-quantum (FIPS 204) |
-//! | `ed25519` | sign, verify | classical, for older verifiers |
+//! | `ed25519`, `ecdsa-p256`, `rsa-3072` | sign, verify | classical, for older verifiers |
 //!
 //! Every token names the key and the version that made it, so a key rotates without breaking
 //! what it made; a key's minimum version retires older ones ([`KeyRing::new`]).
@@ -28,9 +28,10 @@ pub mod wire;
 
 pub use ls_crypto::{SecretBytes, SecretKey32};
 pub use material::{
-    AES_NONCE_LEN, HYBRID_ML_DSA_INFO, KeyMaterial, MAC_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
-    ML_DSA_65_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN, ML_DSA_87_SIGNATURE_LEN, TAG_LEN,
-    XWING_ENC_LEN, XWING_PUBLIC_KEY_LEN, verify_with_public_key,
+    AES_NONCE_LEN, ECDSA_P256_INFO, ECDSA_P256_PUBLIC_KEY_LEN, HYBRID_ML_DSA_INFO, KeyMaterial,
+    MAC_LEN, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN,
+    ML_DSA_87_SIGNATURE_LEN, RSA_3072_INFO, RSA_3072_PUBLIC_KEY_LEN, RSA_3072_SIGNATURE_LEN,
+    TAG_LEN, XWING_ENC_LEN, XWING_PUBLIC_KEY_LEN, verify_with_public_key,
 };
 pub use spec::{KeySpec, Operation, QuantumSafety, Usage};
 pub use wire::{HEADER_LEN, TokenHeader, TokenKind};

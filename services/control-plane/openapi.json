@@ -5070,7 +5070,7 @@
             ]
           },
           "spec": {
-            "description": "`aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`.",
+            "description": "`aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65`, `ed25519`,\n`ecdsa-p256` or `rsa-3072`.",
             "type": "string"
           },
           "state": {
@@ -5288,7 +5288,7 @@
           },
           "public_key": {
             "contentEncoding": "base64",
-            "description": "The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the\nEd25519 key then the ML-DSA-65 key), standard base64.",
+            "description": "The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the\nEd25519 key then the ML-DSA-65 key), or a DER SubjectPublicKeyInfo for ECDSA P-256 (91 bytes) and RSA 3072\n(422 bytes). Standard base64.",
             "type": "string"
           },
           "spec": {
@@ -5391,6 +5391,14 @@
       "KmsVersionMaterial": {
         "description": "One version's wrapped seed, for the gateway to unwrap. Never the seed.",
         "properties": {
+          "sealed_private_key": {
+            "contentEncoding": "base64",
+            "description": "`rsa-3072` only: the version's private key, encrypted under the seed (AES-256-GCM), standard base64. Useless\nwithout the seed, which only the gateway unwraps.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "version": {
             "format": "int32",
             "minimum": 0,

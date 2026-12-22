@@ -67,7 +67,8 @@ pub struct KmsKey {
     pub project_id: Uuid,
     pub name: String,
     pub description: String,
-    /// `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65` or `ed25519`.
+    /// `aes-256-gcm`, `hmac-sha-256`, `x-wing`, `ml-dsa-65`, `ml-dsa-87`, `ed25519+ml-dsa-65`, `ed25519`,
+    /// `ecdsa-p256` or `rsa-3072`.
     pub spec: String,
     /// `encrypt_decrypt`, `mac` or `sign_verify`.
     pub usage: String,
@@ -191,7 +192,8 @@ pub struct KmsPublicKey {
     pub version: u32,
     pub spec: String,
     /// The raw public key (X-Wing 1216 bytes; ML-DSA-65 1952; ML-DSA-87 2592; Ed25519 32; Ed25519+ML-DSA-65 the
-    /// Ed25519 key then the ML-DSA-65 key), standard base64.
+    /// Ed25519 key then the ML-DSA-65 key), or a DER SubjectPublicKeyInfo for ECDSA P-256 (91 bytes) and RSA 3072
+    /// (422 bytes). Standard base64.
     #[schema(content_encoding = "base64")]
     pub public_key: String,
 }
@@ -263,9 +265,8 @@ pub struct KmsGrantUpdate {
 
 fn spec_of(s: &str) -> Result<KeySpec, ApiError> {
     KeySpec::parse(s).ok_or_else(|| {
-        ApiError::validation(
-            "`spec` must be one of aes-256-gcm, hmac-sha-256, x-wing, ml-dsa-65, ml-dsa-87, ed25519+ml-dsa-65, ed25519",
-        )
+        let names = KeySpec::ALL.map(KeySpec::as_str).join(", ");
+        ApiError::validation(format!("`spec` must be one of {names}"))
     })
 }
 
@@ -513,7 +514,8 @@ pub fn seed_binding(org_id: Uuid, key_id: Uuid, version: u32) -> Binding {
 }
 
 /// Make version `version` of a key: a fresh seed, its public key (asymmetric specs), the seed wrapped by the key
-/// service. The seed is dropped (zeroized) before this returns.
+/// service. An RSA version also keeps its private key, encrypted under the seed. The seed and the private key are
+/// dropped (zeroized) before this returns.
 async fn make_version(
     c: &mut PgConnection,
     kms: &dyn DekWrapper,
@@ -522,8 +524,13 @@ async fn make_version(
     spec: KeySpec,
     version: u32,
 ) -> Result<(), ApiError> {
-    let material = KeyMaterial::generate(spec).map_err(|_| ApiError::bare(Kind::Internal))?;
+    // Off the runtime's threads: finding an RSA key's primes takes a few hundred milliseconds of CPU.
+    let material = tokio::task::spawn_blocking(move || KeyMaterial::generate(spec))
+        .await
+        .map_err(|_| ApiError::bare(Kind::Internal))?
+        .map_err(|_| ApiError::bare(Kind::Internal))?;
     let public_key = material.public_key();
+    let sealed_private_key = material.sealed_private_key().map(<[u8]>::to_vec);
     let seed = SecretKey32::from_bytes(*material.seed().expose());
     drop(material);
     let dek = DataKey::from_parts(KeyId(*key_id.as_bytes()), seed);
@@ -533,8 +540,8 @@ async fn make_version(
     let wrap_key_id = wrapped.key_id().to_string();
     let stored = i32::try_from(version).map_err(|_| ApiError::bare(Kind::Internal))?;
     sql::query(
-        "INSERT INTO kms_key_versions (org_id, key_id, version, wrapped_key, wrap_key_id, public_key) \
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO kms_key_versions (org_id, key_id, version, wrapped_key, wrap_key_id, public_key, sealed_private_key) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(org_id)
     .bind(key_id)
@@ -542,6 +549,7 @@ async fn make_version(
     .bind(wrapped.into_bytes())
     .bind(wrap_key_id)
     .bind(public_key)
+    .bind(sealed_private_key)
     .execute(&mut *c)
     .await?;
     Ok(())
@@ -1616,6 +1624,11 @@ pub struct KmsVersionMaterial {
     /// A0-7 `dek-wrap` blob of the seed (binding: org, key id, version, `dek-wrap`), standard base64.
     #[schema(content_encoding = "base64")]
     pub wrapped_key: String,
+    /// `rsa-3072` only: the version's private key, encrypted under the seed (AES-256-GCM), standard base64. Useless
+    /// without the seed, which only the gateway unwraps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(content_encoding = "base64")]
+    pub sealed_private_key: Option<String>,
 }
 
 /// What the gateway needs to run an agent's operation on a key.
@@ -1812,7 +1825,7 @@ pub async fn material_for(
     let operations_limit_reached = usable(&key) && !operations.is_empty() && stopped;
     let versions = if usable(&key) && !operations.is_empty() && !operations_limit_reached {
         let rows = sql::query(
-            "SELECT version, wrap_key_id, wrapped_key FROM kms_key_versions \
+            "SELECT version, wrap_key_id, wrapped_key, sealed_private_key FROM kms_key_versions \
              WHERE key_id = $1 AND (version = $3 OR (version = $4 AND version BETWEEN $2 AND $3)) \
              ORDER BY version",
         )
@@ -1828,6 +1841,9 @@ pub async fn material_for(
                     version: u32_col(r, "version")?,
                     wrap_key_id: r.try_get("wrap_key_id")?,
                     wrapped_key: B64.encode(r.try_get::<Vec<u8>, _>("wrapped_key")?),
+                    sealed_private_key: r
+                        .try_get::<Option<Vec<u8>>, _>("sealed_private_key")?
+                        .map(|b| B64.encode(b)),
                 })
             })
             .collect::<sql::Result<Vec<_>>>()?
@@ -2050,6 +2066,8 @@ mod tests {
                 op.as_str()
             );
         }
+        // The key types a key may have, as the last migration that adds one lists them.
+        let sql = include_str!("../../migrations/0142_kms_rsa_ecdsa.sql");
         for spec in KeySpec::ALL {
             assert!(
                 sql.contains(&format!("'{}'", spec.as_str())),

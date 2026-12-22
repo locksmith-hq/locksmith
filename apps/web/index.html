@@ -19,6 +19,10 @@
       } catch (e) {}
     </script>
     <style>
+      /* Cross-fade between pages of the same origin (the console and its sign-in pages) instead of a hard cut. It is
+         here, not in a stylesheet: a page shown before its stylesheet loads has not opted in, and the browser then
+         reports an error (InvalidStateError: ViewTransition opt-in disabled). */
+      @view-transition { navigation: auto; }
       html { background: #f4f4f2; color-scheme: light; }
       html[data-theme="dark"] { background: #1b1a18; color-scheme: dark; }
       @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #1b1a18; color-scheme: dark; } }

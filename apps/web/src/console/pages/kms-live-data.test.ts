@@ -24,9 +24,19 @@ const names = {
     ({ "agent:a1": "ci", "user:u1": "ana@example.com", "service:kms_rotation": "Locksmith" })[ref] ?? ref,
 };
 
-test("the specs are the seven the KMS makes, each with its usage's operations", () => {
+test("the specs are the nine the KMS makes, each with its usage's operations", () => {
   expect(SPECS.map((s) => s.spec).sort()).toEqual(
-    ["aes-256-gcm", "ed25519", "ed25519+ml-dsa-65", "hmac-sha-256", "ml-dsa-65", "ml-dsa-87", "x-wing"].sort(),
+    [
+      "aes-256-gcm",
+      "ecdsa-p256",
+      "ed25519",
+      "ed25519+ml-dsa-65",
+      "hmac-sha-256",
+      "ml-dsa-65",
+      "ml-dsa-87",
+      "rsa-3072",
+      "x-wing",
+    ].sort(),
   );
   expect(specOps("aes-256-gcm")).toEqual(["encrypt", "decrypt", "generate_data_key", "re_encrypt"]);
   expect(specOps("x-wing")).toEqual(["encrypt", "decrypt", "generate_data_key", "re_encrypt"]);

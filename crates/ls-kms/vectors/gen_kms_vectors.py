@@ -24,14 +24,16 @@ import struct
 import sys
 
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.mldsa import (
     MLDSA65PrivateKey,
     MLDSA87PrivateKey,
 )
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
@@ -40,9 +42,12 @@ xw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(xw)
 
 LABEL = b"locksmith-kms-v1"
+ECDSA_INFO = b"locksmith.kms.ecdsa-p256.v1"
+RSA_INFO = b"locksmith.kms.rsa-3072.v1"
+P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 HYBRID_INFO = b"locksmith.kms.ed25519+ml-dsa-65.v1"
 ALG = {"aes-256-gcm": 1, "hmac-sha-256": 2, "x-wing": 3, "ml-dsa-65": 4, "ml-dsa-87": 5,
-       "ed25519+ml-dsa-65": 6, "ed25519": 7}
+       "ed25519+ml-dsa-65": 6, "ed25519": 7, "ecdsa-p256": 8, "rsa-3072": 9}
 KIND = {"ciphertext": 1, "signature": 2, "mac": 3}
 
 
@@ -62,8 +67,37 @@ def ed(seed):
     return Ed25519PrivateKey.from_private_bytes(seed)
 
 
+def hkdf(seed, info):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(seed)
+
+
 def hybrid_ml_seed(seed):
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=HYBRID_INFO).derive(seed)
+    return hkdf(seed, HYBRID_INFO)
+
+
+def ecdsa_key(seed):
+    for n in range(16):
+        d = int.from_bytes(hkdf(seed, ECDSA_INFO + b"." + str(n).encode()), "big")
+        if 0 < d < P256_N:
+            return ec.derive_private_key(d, ec.SECP256R1())
+    raise ValueError("no scalar")
+
+
+_rsa = {}
+
+
+def rsa_key(seed):
+    """RSA keys are random, not made from the seed: one per seed and run."""
+    return _rsa.setdefault(seed, rsa.generate_private_key(public_exponent=65537, key_size=3072))
+
+
+def rsa_sealed(seed, nonce):
+    der = rsa_key(seed).private_bytes(Encoding.DER, PrivateFormat.PKCS8, NoEncryption())
+    return nonce + AESGCM(hkdf(seed, RSA_INFO)).encrypt(nonce, der, field(RSA_INFO))
+
+
+def spki(key):
+    return key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
 
 
 def public_key(spec, seed):
@@ -78,6 +112,10 @@ def public_key(spec, seed):
     if spec == "ed25519+ml-dsa-65":
         ml = MLDSA65PrivateKey.from_seed_bytes(hybrid_ml_seed(seed))
         return raw(ed(seed).public_key()) + ml.public_key().public_bytes_raw()
+    if spec == "ecdsa-p256":
+        return spki(ecdsa_key(seed))
+    if spec == "rsa-3072":
+        return spki(rsa_key(seed))
     return None
 
 
@@ -90,6 +128,11 @@ def sign(spec, seed, msg):
         return ed(seed).sign(msg)
     if spec == "ed25519+ml-dsa-65":
         return ed(seed).sign(msg) + MLDSA65PrivateKey.from_seed_bytes(hybrid_ml_seed(seed)).sign(msg)
+    if spec == "ecdsa-p256":
+        der = ecdsa_key(seed).sign(msg, ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
+        return b"".join(n.to_bytes(32, "big") for n in decode_dss_signature(der))
+    if spec == "rsa-3072":
+        return rsa_key(seed).sign(msg, padding.PKCS1v15(), hashes.SHA256())
     raise ValueError(spec)
 
 
@@ -129,6 +172,8 @@ def main():
             pk = public_key(spec, seed)
             if pk is not None:
                 e["pk"] = pk.hex()
+            if spec == "rsa-3072":
+                e["sealed"] = rsa_sealed(seed, c["nonce"]).hex()
             if spec == "aes-256-gcm":
                 e["out"] = aes_token(seed, v, kid, c["context"], c["message"], c["nonce"]).hex()
             elif spec == "x-wing":

@@ -61,7 +61,9 @@ export type Spec =
   | "ml-dsa-65"
   | "ml-dsa-87"
   | "ed25519+ml-dsa-65"
-  | "ed25519";
+  | "ed25519"
+  | "ecdsa-p256"
+  | "rsa-3072";
 export interface SpecInfo {
   spec: Spec;
   name: string;
@@ -111,6 +113,18 @@ export const SPECS: readonly SpecInfo[] = [
     name: "Ed25519",
     usage: "sign_verify",
     about: "Signatures for systems that only check Ed25519.",
+  },
+  {
+    spec: "ecdsa-p256",
+    name: "ECDSA P-256",
+    usage: "sign_verify",
+    about: "ES256 signatures, for systems that only check ECDSA.",
+  },
+  {
+    spec: "rsa-3072",
+    name: "RSA 3072",
+    usage: "sign_verify",
+    about: "RS256 signatures, for systems that only check RSA.",
   },
 ];
 export const DEFAULT_SPEC: Spec = "aes-256-gcm";

@@ -21,6 +21,8 @@ struct Vector {
     message: String,
     #[serde(rename = "pk")]
     public_key: Option<String>,
+    /// `rsa-3072`: the stored private key, encrypted under the seed.
+    sealed: Option<String>,
     #[serde(rename = "out")]
     token: String,
 }
@@ -32,7 +34,7 @@ fn h(s: &str) -> Vec<u8> {
 #[test]
 fn every_vector_matches() {
     let file: File = serde_json::from_str(include_str!("../vectors/kms-v1.json")).expect("json");
-    assert_eq!(file.vectors.len(), 21);
+    assert_eq!(file.vectors.len(), 27);
     let mut seen = std::collections::BTreeSet::new();
     for v in &file.vectors {
         let spec = KeySpec::parse(&v.spec).expect("known spec");
@@ -43,7 +45,12 @@ fn every_vector_matches() {
         let mut ring = KeyRing::new(key_id, spec, v.version, 1);
         ring.insert(
             v.version,
-            KeyMaterial::from_seed(spec, SecretKey32::from_bytes(seed)),
+            KeyMaterial::from_stored(
+                spec,
+                SecretKey32::from_bytes(seed),
+                v.sealed.as_deref().map(h).as_deref(),
+            )
+            .expect("material"),
         )
         .expect("insert");
         let header = TokenHeader::parse(&token).expect("header");
@@ -74,8 +81,8 @@ fn every_vector_matches() {
                 );
                 assert!(ring.verify_mac(&message, &token).expect("verify"));
             }
-            KeySpec::Ed25519 => {
-                // Ed25519 is deterministic: the bytes must match exactly.
+            KeySpec::Ed25519 | KeySpec::EcdsaP256 | KeySpec::Rsa3072 => {
+                // Deterministic (ECDSA with RFC 6979 nonces): the bytes must match exactly.
                 assert_eq!(ring.sign(&message).expect("sign"), token);
                 assert!(ring.verify(&message, &token).expect("verify"));
             }

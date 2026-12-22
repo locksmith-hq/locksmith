@@ -17,6 +17,9 @@ hpke = { workspace = true }
 # FIPS 204 signatures, pure Rust (also used by the audit checkpoints and the seal keys).
 ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "zeroize"] }
+# ECDSA P-256 and RSA signatures for verifiers that take nothing newer: the builds ls-pki and rustls already link.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # HMAC-SHA256 keys; constant-time tag comparison.
 hmac = "0.13"
 sha2 = "0.11"

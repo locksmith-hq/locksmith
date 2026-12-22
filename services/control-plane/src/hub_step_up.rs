@@ -221,7 +221,8 @@ mod tests {
     #[test]
     fn an_app_may_use_only_the_permissions_of_its_levels() {
         use crate::authz::Permission as P;
-        let cases: [(&[(Area, Level)], &[P]); 8] = [
+        type Case<'a> = (&'a [(Area, Level)], &'a [P]);
+        let cases: [Case<'_>; 8] = [
             (&[], &[]),
             (&[(Area::AuditLog, Level::None)], &[]),
             (&[(Area::Projects, Level::View)], &[P::ProjectsAll]),

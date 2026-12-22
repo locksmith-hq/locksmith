@@ -266,7 +266,7 @@ function ImportModal({
   return (
     <Modal onClose={onClose}>
       <form className="contents" onSubmit={submit} aria-label={`Import from ${system}`}>
-        <ModalHeader icon={companyIcon(sync.provider, system)}>
+        <ModalHeader icon={companyIcon(sync.provider)}>
           <ModalTitle>Import from {system}</ModalTitle>
           <ModalDescription>
             Copies the keys at {Object.values(sync.scope).join(" / ") || system} into {sync.env}. The gateway reads them
@@ -372,7 +372,7 @@ export function SyncModal({
   return (
     <Modal onClose={onClose}>
       <form className="contents" onSubmit={submit} aria-label="Add a sync">
-        <ModalHeader icon={fresh && conn && companyIcon(conn.provider, conn.name)}>
+        <ModalHeader icon={fresh && conn && companyIcon(conn.provider)}>
           <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
           <ModalDescription>
             {fresh ? "Connected and checked. " : ""}Copy one environment to a place in a connected system. Locksmith

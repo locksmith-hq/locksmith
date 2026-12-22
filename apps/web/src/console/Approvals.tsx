@@ -187,11 +187,7 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]">
           {chosen && (
             <>
-              <SheetHeader
-                icon={<AgentLogo name={chosen.agent_name} />}
-                iconTone="plain"
-                className="border-b border-border"
-              >
+              <SheetHeader icon={agentMark(chosen)} iconTone="plain" className="border-b border-border">
                 <SheetTitle className="flex items-center gap-2">
                   {chosen.agent_name}
                   <Badge variant={TONE[chosen.state]}>{STATE[chosen.state]}</Badge>
@@ -256,6 +252,11 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
   );
 }
 
+/** The logo of the agent that asked, as its own panel shows it. An agent identity acts for no user. */
+const agentMark = (a: AgentApproval) => (
+  <AgentLogo name={a.agent_name} type={a.requested_by ? "person" : "agent_identity"} />
+);
+
 function Decide({
   a,
   approve,
@@ -290,7 +291,7 @@ function Decide({
   };
   return (
     <Modal onClose={onClose}>
-      <ModalHeader icon={<AgentLogo name={a.agent_name} />} iconTone="plain">
+      <ModalHeader icon={agentMark(a)} iconTone="plain">
         <ModalTitle>{approve ? `Let ${a.agent_name}'s call through?` : `Refuse ${a.agent_name}'s call?`}</ModalTitle>
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>

@@ -66,7 +66,7 @@ export function ShareConnection({
   return (
     <Modal onClose={onClose} label={`Share ${connection.name}`}>
       <form onSubmit={submit} aria-label={`Share ${connection.name}`} className="contents">
-        <ModalHeader icon={companyIcon(connection.provider, connection.name)}>
+        <ModalHeader icon={companyIcon(connection.provider)}>
           <ModalTitle>Share {connection.name}</ModalTitle>
           <ModalDescription>
             The syncs of the projects you pick can use this connection. It stays in {home}, and only {home}'s admins

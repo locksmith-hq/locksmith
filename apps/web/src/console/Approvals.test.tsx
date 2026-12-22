@@ -46,6 +46,18 @@ test("the waiting list loads open approvals and shows each call", async () => {
   expect(screen.getByText("This call, once")).toBeTruthy();
 });
 
+test("the window shows a server for an agent identity and a bot for a user's agent", async () => {
+  for (const [requested_by, glyph] of [
+    [null, "lucide-server"],
+    ["usr_1", "lucide-bot"],
+  ] as const) {
+    const { unmount } = render(<Approvals say={vi.fn()} load={async () => [row({ requested_by })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(screen.getByRole("dialog").querySelector(`.${glyph}`)).toBeTruthy();
+    unmount();
+  }
+});
+
 test("a call an owner's or admin's limit holds can only be refused by the agent's own user", async () => {
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false })]} />);
   await waitFor(() => expect(screen.getByText(/An owner or admin set this limit/)).toBeTruthy());

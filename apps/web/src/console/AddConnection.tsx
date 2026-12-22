@@ -50,10 +50,13 @@ export type ConnectionDraft = {
   provider: IntegrationProvider;
 };
 
-/** A company's mark in the header of a window about it. Decorative: the title names it. */
-export const companyIcon = (id: string, name: string) => (
+/**
+ * A company's mark in the header of a window about it. Without a mark it is the company's own initials, never those
+ * of the name a user gave the connection. Decorative: the title names it.
+ */
+export const companyIcon = (id: string) => (
   <span className="text-foreground">
-    <CompanyMark id={id} name={name} size={18} />
+    <CompanyMark id={id} name={SYNC_CATALOG.find((t) => t.id === id)?.name ?? id} size={18} />
   </span>
 );
 
@@ -385,7 +388,7 @@ function ConnectDialog({
           onChange={() => (touched.current = true)}
           aria-label={`Connect ${entry.name}`}
         >
-          <DialogHeader icon={companyIcon(entry.id, entry.name)}>
+          <DialogHeader icon={companyIcon(entry.id)}>
             <DialogTitle>Connect {entry.name}</DialogTitle>
             <DialogDescription>
               {p

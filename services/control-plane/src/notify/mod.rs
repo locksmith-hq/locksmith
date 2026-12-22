@@ -324,8 +324,8 @@ pub struct Payload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub host: Option<String>,
-    /// Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,
-    /// `denied_address`).
+    /// Why the gateway refused a request: what refused it (`rate_limited`, `approval_required`), else the ledger's
+    /// outcome code (`no_grant`, `denied`, `denied_address`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub reason: Option<String>,
@@ -904,7 +904,6 @@ pub fn describe(p: &Payload) -> Described {
     }
 }
 
-/// Why the gateway refused a request, in words, from the ledger's outcome code.
 /// How much a refused call needs someone. A key on its way to a host it is not for, or to an internal address, is worth a
 /// look; any other refusal (no grant, a limit, a pause) is the gateway doing its job.
 fn relay_denied_level(reason: Option<&str>) -> Level {
@@ -914,6 +913,7 @@ fn relay_denied_level(reason: Option<&str>) -> Level {
     }
 }
 
+/// Why the gateway refused a request, in words, from the event's reason.
 fn refusal(reason: Option<&str>) -> &'static str {
     match reason {
         Some("no_grant") => "The agent has no grant for this secret.",
@@ -922,7 +922,22 @@ fn refusal(reason: Option<&str>) -> &'static str {
         }
         Some("grants_unavailable") => "The gateway could not read the agent's grants.",
         Some("denied") => {
-            "The URL's host is not the one this secret is bound to, or the secret needs a binding first."
+            "The URL's host is not the one this secret is bound to, or the secret has no binding."
+        }
+        Some("limit_denied") => "The limits set for this agent do not allow the request.",
+        Some("rate_limited") => {
+            "The agent used up the number of requests its limits allow for now."
+        }
+        Some("approval_required") => "Its limits ask for a person's approval first.",
+        Some("approval_denied") => "A person denied this request.",
+        Some("approvals_busy") => {
+            "It needs approval, and too many of its requests are waiting for one already."
+        }
+        Some("binding_required") => {
+            "The secret is in a production environment and has no binding yet. An owner or admin binds it to a host first."
+        }
+        Some("binding_unavailable") => {
+            "The secret's first binding could not be saved. The agent can try again."
         }
         _ => "The gateway refused it. Check the agent's grants if it should have worked.",
     }
@@ -1137,6 +1152,22 @@ mod tests {
         assert_eq!(d.level, Level::Action);
         blocked.reason = Some("no_grant".into());
         assert_eq!(describe(&blocked).level, Level::Info);
+        // A limit or an approval at work is the gateway doing its job; a secret on its way to another host is not.
+        for (reason, level, says) in [
+            ("denied", Level::Action, "bound to"),
+            ("limit_denied", Level::Info, "limits"),
+            ("rate_limited", Level::Info, "used up"),
+            ("approval_required", Level::Info, "approval"),
+            ("approval_denied", Level::Info, "denied"),
+            ("approvals_busy", Level::Info, "waiting"),
+            ("binding_required", Level::Info, "no binding yet"),
+            ("binding_unavailable", Level::Info, "try again"),
+        ] {
+            blocked.reason = Some(reason.into());
+            let d = describe(&blocked);
+            assert_eq!(d.level, level, "{reason}");
+            assert!(d.body.contains(says), "{reason}: {}", d.body);
+        }
 
         let mut pinned = payload(Kind::BindingPinned);
         pinned.actor.as_mut().unwrap().kind = ActorType::Agent;

@@ -626,7 +626,7 @@ async fn payload(
             None => None,
         };
         let reason = (kind != Kind::BindingPinned)
-            .then(|| ev.try_get::<String, _>("outcome").ok())
+            .then(|| code_attr(attrs, "reason").or_else(|| ev.try_get("outcome").ok()))
             .flatten();
         (secret, host_attr(attrs, "host"), reason)
     } else if kind == Kind::CertificateExpiring {

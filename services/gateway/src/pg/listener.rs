@@ -409,6 +409,7 @@ impl PgListener {
             issued: None,
             token_jti: agent.jti,
             internal: false,
+            refused_by: None,
         };
         let opened_id = match relay.audit().append(event(EventKind::DbOpened, None)).await {
             Ok(id) => id,
@@ -713,6 +714,7 @@ async fn deny(relay: &Relay, agent: AgentIdentity, binding: &PgBinding, why: Out
         issued: None,
         token_jti: agent.jti,
         internal: false,
+        refused_by: None,
     };
     if let Err(e) = relay.audit().append(ev).await {
         tracing::warn!(error = %e, "pg: db.session.denied event not recorded");

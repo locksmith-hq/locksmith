@@ -12,6 +12,7 @@ import {
   hasOlderEvents,
   learnNew,
   load,
+  onLearned,
   pollingAllowed,
   POLL_IDLE_MS,
   rememberOrg,
@@ -1008,16 +1009,23 @@ test("what a connected app makes shows without a reload, and nothing is listed w
   const listProjects = vi.fn(async () =>
     made ? [project("p1", "shop"), project("p2", "made-by-app")] : [project("p1", "shop")],
   );
+  const listSecrets = vi.fn(async () => [{ id: "sec_new", name: "PAY_KEY", current_version: 1, tags: [], ...stamp }]);
   const api = {
     getOrg: async () => ({ id: "o3", name: "Team", region: "eu", ...stamp }),
     listProjects,
-    listEnvironments: async (p: string) => (p === "p2" ? [{ id: "e2", name: "qa", production: false, ...stamp }] : []),
-    listSecrets: async () => [{ id: "sec_new", name: "PAY_KEY", current_version: 1, tags: [], ...stamp }],
-    listAgents: async () => [],
+    listEnvironments: async (p: string) =>
+      p === "p2" ? [{ id: "e2", name: "qa", production: false, restricted: true, ...stamp }] : [],
+    listSecrets,
+    listAgents: async () => (made ? [{ id: "a_new", name: "app-bot", description: "", ...stamp }] : []),
+    listGrants: async () => [
+      { id: "g_new", agent_id: "a_new", secret_id: "sec_new", mode: "relay", expires_at: null, ...stamp },
+    ],
     listAgentProfiles: async () => ({ items: [] }),
     listAuditEvents: async () => ({
       items: made
         ? [
+            event(11, "grant.created", "grant:g_new", { agent_id: { id: "a_new" } }),
+            event(10, "agent.created", "agent:a_new", {}),
             event(9, "secret.created", "secret:sec_new", place),
             event(8, "environment.created", "environment:e2", place),
             event(7, "project.created", "project:p2", { project_id: { id: "p2" } }),
@@ -1042,10 +1050,34 @@ test("what a connected app makes shows without a reload, and nothing is listed w
   expect(await learnNew()).toBeNull();
   expect(listProjects).not.toHaveBeenCalled();
   made = true;
+  // Whichever page looks, the shell gets what was found.
+  const shell = vi.fn();
+  const stop = onLearned(shell);
+  // A read that fails half-way shows nothing and loses nothing: the next look finds it all.
+  listSecrets.mockRejectedValueOnce(new Error("offline"));
+  await expect(learnNew()).rejects.toThrow("offline");
+  expect(shell).not.toHaveBeenCalled();
+  expect(seed.projects.map((p) => p.id)).not.toContain("made-by-app");
   await learnNew();
+  stop();
+  expect(shell).toHaveBeenCalledWith(
+    expect.objectContaining({
+      agents: [expect.objectContaining({ name: "app-bot" })],
+      projectMembers: expect.objectContaining({ "made-by-app": expect.anything() }),
+    }),
+  );
   expect(seed.projects.map((p) => [p.id, p.envs])).toContainEqual(["made-by-app", ["qa"]]);
   const { useSecrets } = await import("./pages/gateway-data");
-  expect(useSecrets.get().map((s) => `${s.project}/${s.env}/${s.name}`)).toContain("made-by-app/qa/PAY_KEY");
+  // Its environment is restricted, so it is too; and the new agent's grant is on it.
+  expect(useSecrets.get()).toContainEqual(
+    expect.objectContaining({
+      project: "made-by-app",
+      env: "qa",
+      name: "PAY_KEY",
+      restricted: true,
+      grants: [expect.objectContaining({ agent: "app-bot" })],
+    }),
+  );
   // Read once: the next look finds nothing newer.
   listProjects.mockClear();
   expect(await learnNew()).toBeNull();

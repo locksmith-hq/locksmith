@@ -8643,6 +8643,17 @@
               }
             ]
           },
+          "refused_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelayRefusal",
+                "description": "What refused the call (`relay.denied` with outcome `denied` only). Without it the URL's host is not the\nsecret's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "region": {
             "description": "AWS region of the binding (`aws.credentials.*` only, required there), e.g. `us-east-1`.",
             "type": [
@@ -10728,7 +10739,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,\n`denied_address`).",
+            "description": "Why the gateway refused a request: what refused it (`rate_limited`, `approval_required`), else the ledger's\noutcome code (`no_grant`, `denied`, `denied_address`).",
             "type": [
               "string",
               "null"
@@ -11901,6 +11912,19 @@
           "upstream_timeout",
           "upstream_error",
           "redaction_failed"
+        ],
+        "type": "string"
+      },
+      "RelayRefusal": {
+        "description": "What refused a relayed call, when `denied` alone does not say it: the error slug the agent got.",
+        "enum": [
+          "limit_denied",
+          "rate_limited",
+          "approval_required",
+          "approval_denied",
+          "approvals_busy",
+          "binding_required",
+          "binding_unavailable"
         ],
         "type": "string"
       },

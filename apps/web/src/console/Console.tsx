@@ -93,6 +93,7 @@ import {
   failure,
   isLive,
   learnNew,
+  onLearned,
   pollingAllowed,
   projectNameOf,
   refName,
@@ -1164,19 +1165,20 @@ export function Console() {
   // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
   // back to the tab, at most every 5 seconds.
   const learnedAt = useRef(0);
+  useEffect(
+    () =>
+      onLearned((found) => {
+        setAgents((as) => [...as, ...found.agents.filter((n) => !as.some((a) => a.name === n.name))]);
+        setPm((now) => ({ ...now, ...found.projectMembers }));
+      }),
+    [],
+  );
   useEffect(() => {
     if (!seed.live.on) return;
     const learn = () => {
       if (document.visibilityState === "hidden" || Date.now() - learnedAt.current < 5_000) return;
       learnedAt.current = Date.now();
-      learnNew().then(
-        (found) => {
-          if (!found) return;
-          setAgents((as) => [...as, ...found.agents.filter((n) => !as.some((a) => a.name === n.name))]);
-          setPm((now) => ({ ...now, ...found.projectMembers }));
-        },
-        () => {}, // a failed read keeps what is shown; the next page or focus tries again
-      );
+      learnNew().catch(() => {}); // a failed read keeps what is shown; the next page or focus tries again
     };
     learn();
     window.addEventListener("focus", learn);

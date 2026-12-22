@@ -186,6 +186,10 @@ async fn non_allow_listed_bodies_are_400() {
         with("agent_id", json!(CANARY)),
         with("version", json!(0)),
         with("status", json!(42)),
+        // `refused_by` is a closed set, and only on a relay's own `denied`.
+        json!({"kind": "relay.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": CANARY}),
+        json!({"kind": "relay.denied", "outcome": "no_grant", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "rate_limited"}),
+        json!({"kind": "git.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "rate_limited"}),
         // `network` is a closed set, and only with a host.
         with("network", json!(CANARY)),
         with("network", json!("public")),
@@ -979,7 +983,8 @@ async fn endpoint_appends_are_isolated_per_org() {
         );
     }
     let denied = json!({
-        "kind": "relay.denied", "outcome": "no_grant", "agent_id": agent_b, "secret_id": secret,
+        "kind": "relay.denied", "outcome": "denied", "refused_by": "rate_limited", "agent_id": agent_b,
+        "secret_id": secret,
     });
     let r = post_event(&f.app, Some(&auth), Some(b), &denied).await;
     assert_eq!(
@@ -1000,7 +1005,11 @@ async fn endpoint_appends_are_isolated_per_org() {
     );
     assert_eq!(rows_b[0].org_id, b);
     assert_eq!(rows_b[0].kind, "relay.denied");
-    assert_eq!(rows_b[0].outcome, "no_grant");
+    assert_eq!(rows_b[0].outcome, "denied");
+    assert_eq!(
+        rows_b[0].attrs.as_ref().unwrap().to_json()["reason"],
+        json!({"code": "rate_limited"})
+    );
 
     // RLS: bound to B, reading A's chain by its id returns nothing.
     let mut c = PgConnection::connect_with(&f.pg.app()).await.unwrap();

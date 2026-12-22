@@ -578,6 +578,12 @@ impl Failure {
             )
     }
 
+    /// What refused the call, when the ledger's `denied` stands for more than a host the secret is not bound to.
+    fn refused_by(&self) -> Option<&'static str> {
+        (self.outcome == Outcome::Denied && self.slug != Outcome::Denied.as_str())
+            .then_some(self.slug)
+    }
+
     fn with_approval(mut self, approval_id: Option<String>) -> Self {
         self.approval_id = approval_id;
         self
@@ -663,6 +669,7 @@ impl CallAudit {
             issued: None,
             token_jti: self.token_jti,
             internal: host_ok && self.internal.load(std::sync::atomic::Ordering::Relaxed),
+            refused_by: None,
         }
     }
 }
@@ -921,11 +928,9 @@ async fn handle_scoped(
             }
             None if outcome.is_denial() => {
                 // One try: the call is refused whether or not the event lands.
-                if let Err(e) = relay
-                    .audit
-                    .append(call.event(EventKind::Denied(outcome), None, None))
-                    .await
-                {
+                let mut event = call.event(EventKind::Denied(outcome), None, None);
+                event.refused_by = result.as_ref().err().and_then(Failure::refused_by);
+                if let Err(e) = relay.audit.append(event).await {
                     tracing::error!(error.message = %e, "relay denied event not appended");
                 }
                 true
@@ -2299,6 +2304,7 @@ mod tests {
                 issued: None,
                 token_jti: attempt.token_jti,
                 internal: false,
+                refused_by: None,
             }
         );
         assert_eq!(
@@ -2786,10 +2792,9 @@ mod tests {
         assert_eq!(outcomes.last(), Some(&"denied_address"));
         let ev = h.audit.events();
         assert_eq!(ev.len(), 7, "a `relay.denied` event each, no attempt");
-        assert!(
-            ev.iter()
-                .all(|e| matches!(e.kind, EventKind::Denied(_)) && e.status.is_none())
-        );
+        assert!(ev.iter().all(|e| matches!(e.kind, EventKind::Denied(_))
+            && e.status.is_none()
+            && e.refused_by.is_none()));
         assert!(ev.iter().all(|e| e.agent_id == AGENT));
         // A host the binding did not match is caller input and is not recorded; the binding's
         // own host (refused by the address guard) is.
@@ -3187,6 +3192,22 @@ mod tests {
             reason(&raw).contains("\"rate_limited\""),
             "{}",
             reason(&raw)
+        );
+        // The ledger is told which of them it was.
+        let refused: Vec<_> = h
+            .audit
+            .events()
+            .into_iter()
+            .filter(|e| matches!(e.kind, EventKind::Denied(_)))
+            .map(|e| e.refused_by)
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                Some("limit_denied"),
+                Some("approval_required"),
+                Some("rate_limited"),
+            ]
         );
     }
 
@@ -3986,6 +4007,7 @@ mod tests {
             issued: None,
             token_jti: Some(Uuid::from_u128(9)),
             internal: false,
+            refused_by: None,
         };
         let attempt = sink.append(base.clone()).await.unwrap();
         let outcome = RelayEvent {

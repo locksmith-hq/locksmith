@@ -2001,8 +2001,22 @@ export interface Learned {
  * that hold something this console does not know. Answers what the shell keeps in its own state, or null for nothing new.
  */
 export function learnNew(): Promise<Learned | null> {
-  learning ??= readNew().finally(() => (learning = undefined));
+  learning ??= readNew()
+    .then((found) => {
+      if (found) shell?.(found);
+      return found;
+    })
+    .finally(() => (learning = undefined));
   return learning;
+}
+
+let shell: ((found: Learned) => void) | undefined;
+/** The shell takes what any page's {@link learnNew} finds: it is read once, so a result nobody took would be lost. */
+export function onLearned(take: (found: Learned) => void): () => void {
+  shell = take;
+  return () => {
+    if (shell === take) shell = undefined;
+  };
 }
 
 async function readNew(): Promise<Learned | null> {
@@ -2045,46 +2059,31 @@ async function readNew(): Promise<Learned | null> {
     }
   }
 
-  let members = seed.projectMembers;
-  if (projectsToRead.size) {
-    const [projects, reach] = await Promise.all([client.listProjects(), client.projectRoles()]);
-    learnManaged(projects, reach);
-    // One this viewer may not open is not in the list, and stays unknown.
-    const found = projects.filter((p) => projectsToRead.has(p.id));
-    const envs = await mapLimit(found, FAN_OUT, (p) => client.listEnvironments(p.id));
-    found.forEach((p, i) => {
-      ids.project.set(p.name, p.id);
-      for (const e of envs[i]!) {
-        if (!known.env.has(e.id)) envsToRead.add(e.id);
-        ids.env.set(`${p.name}/${e.name}`, e.id);
-      }
-      const row = toProject(p, envs[i]!);
-      const at = seed.projects.findIndex((x) => x.id === p.name);
-      if (at < 0) seed.projects.push(row);
-      else seed.projects[at] = row;
-      const email = seed.account.email;
-      const role = email ? ownRole(p, reach, email) : undefined;
-      if (email && role) members = { ...members, [p.name]: { ...members[p.name], [email]: role } };
-    });
-  }
+  // Read everything first and show it after: a read that fails half-way leaves nothing marked as known, so the next look
+  // finds all of it again.
+  let projects: ApiOf<"listProjects"> = [];
+  let reach: ApiOf<"projectRoles"> | undefined;
+  if (projectsToRead.size || envsToRead.size)
+    [projects, reach] = await Promise.all([client.listProjects(), client.projectRoles()]);
+  // One this viewer may not open is not in the list, and stays unknown. A project whose environment holds something new
+  // is read too, for the environment's name and whether it is restricted.
+  const touched = new Set(events.flatMap((e) => attr(e, "project_id") ?? []));
+  const found = projects.filter((p) => projectsToRead.has(p.id) || touched.has(p.id));
+  const envs = await mapLimit(found, FAN_OUT, (p) => client.listEnvironments(p.id));
+  for (const e of envs.flat()) if (!known.env.has(e.id)) envsToRead.add(e.id);
 
-  let agents: seed.Agent[] = [];
+  let fresh: ApiOf<"listAgents"> = [];
+  let profiles: AgentProfileOf[] = [];
   if (newAgent) {
-    const [list, profiles] = await Promise.all([
+    const [list, read] = await Promise.all([
       client.listAgents(),
       client.listAgentProfiles().catch(() => ({ items: [] as AgentProfileOf[] })),
     ]);
-    const fresh = list.filter((a) => !known.agent.has(a.id));
-    for (const a of fresh) ids.agent.set(a.name, a.id);
-    agents = fresh.map((a) =>
-      toAgent(
-        a,
-        profiles.items.find((p) => p.agent_id === a.id),
-      ),
-    );
+    fresh = list.filter((a) => !known.agent.has(a.id));
+    profiles = read.items;
   }
-
   const agentName = new Map([...ids.agent].map(([name, id]) => [id, name]));
+  for (const a of fresh) agentName.set(a.id, a.name);
   const grants = (
     await mapLimit(
       [...agentsToRead].filter((a) => agentName.has(a)),
@@ -2092,24 +2091,40 @@ async function readNew(): Promise<Learned | null> {
       (a) => client.listGrants(a),
     )
   ).flat();
-  for (const g of grants) learnGrant(g, agentName.get(g.agent_id));
 
-  const places = seed.projects.flatMap((p) =>
-    p.envs.flatMap((name) => {
-      const eid = ids.env.get(`${p.id}/${name}`);
-      return eid && envsToRead.has(eid) ? [{ project: p.id, env: name, eid }] : [];
-    }),
+  const places = found.flatMap((project, i) =>
+    envs[i]!.filter((e) => envsToRead.has(e.id)).map((env) => ({ project, env })),
   );
   const lists = await mapLimit(places, FAN_OUT, async (at) => ({
     at,
-    secrets: await client.listSecrets(ids.project.get(at.project)!, at.eid),
+    secrets: await client.listSecrets(at.project.id, at.env.id),
   }));
+
+  let members = seed.projectMembers;
+  if (reach) learnManaged(projects, reach);
+  found.forEach((p, i) => {
+    ids.project.set(p.name, p.id);
+    for (const e of envs[i]!) ids.env.set(`${p.name}/${e.name}`, e.id);
+    const row = toProject(p, envs[i]!);
+    const at = seed.projects.findIndex((x) => x.id === p.name);
+    if (at < 0) seed.projects.push(row);
+    else seed.projects[at] = row;
+    const email = seed.account.email;
+    const role = email && reach ? ownRole(p, reach, email) : undefined;
+    if (email && role) members = { ...members, [p.name]: { ...members[p.name], [email]: role } };
+  });
+  for (const a of fresh) ids.agent.set(a.name, a.id);
+  const agents: seed.Agent[] = fresh.map((a) =>
+    toAgent(
+      a,
+      profiles.find((p) => p.agent_id === a.id),
+    ),
+  );
+  for (const g of grants) learnGrant(g, agentName.get(g.agent_id));
   useSecrets.set((now) => {
     const have = new Set(now.map((s) => s.id));
     const added = lists.flatMap(({ at, secrets }) =>
-      secrets
-        .filter((s) => !have.has(s.id))
-        .map((s) => toSecret({ name: at.project }, { name: at.env }, s, [], agentName)),
+      secrets.filter((s) => !have.has(s.id)).map((s) => toSecret(at.project, at.env, s, [], agentName)),
     );
     return [...now, ...added].map((s) => {
       const given = grants.filter((g) => g.secret_id === s.id);

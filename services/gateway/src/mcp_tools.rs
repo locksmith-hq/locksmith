@@ -392,6 +392,7 @@ async fn issue_short_lived_credential(
         }),
         token_jti: agent.jti,
         internal: false,
+        refused_by: None,
     };
     if let Err(e) = relay.audit().append(event).await {
         tracing::error!(agent_id = %agent.agent_id, secret_id = %secret_id, error.message = %e, "credential.issued event not appended; nothing issued");

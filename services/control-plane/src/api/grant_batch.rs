@@ -199,7 +199,7 @@ fn check_input(input: &NewGrants) -> Result<(), ApiError> {
 
 /// Whether the caller may give an agent every secret of the environment, or of the project (`None`). Returns
 /// whether the grant includes restricted secrets (the caller manages the project).
-async fn check_give_scope(
+pub(crate) async fn check_give_scope(
     c: &mut PgConnection,
     reach: &Reach,
     caller: &Caller,

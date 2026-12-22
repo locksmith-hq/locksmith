@@ -666,11 +666,15 @@ pub async fn rotate_enrollment(
     ApiPath(agent_id): ApiPath<Uuid>,
 ) -> Result<Response, ApiError> {
     let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
+    let access = state.access(org);
     let agent = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_agent_remover(c, &org, agent_id).await?;
+                let people = agent_rights::require_agent_remover(c, &org, agent_id).await?;
+                if people.person.is_none() {
+                    agent_rights::require_may_sign_in_as(c, &org, &access, agent_id).await?;
+                }
                 let row = sql::query(concat!(
                     "UPDATE agents SET updated_at = now() WHERE id = $1 RETURNING ",
                     agent_cols!()
@@ -1144,17 +1148,16 @@ pub async fn set_agent_limits(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsManage).await?;
-                let manager = org.has(Permission::AgentsManage);
+                let people = agent_rights::agent_people(c, agent_id)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
                 let by_admin: bool =
                     sql::query_scalar("SELECT limits_by_admin FROM agents WHERE id = $1 FOR UPDATE")
                         .bind(agent_id)
                         .fetch_optional(&mut *c)
                         .await?
                         .ok_or_else(ApiError::not_found)?;
-                if by_admin && !manager {
-                    return Err(ApiError::owner_or_admin_only());
-                }
+                let admin = agent_rights::may_limit(&org, &people, by_admin)?;
                 let row = sql::query(concat!(
                     "UPDATE agents SET limits = $2::text::jsonb, limits_by_admin = $3, updated_at = now() \
                      WHERE id = $1 RETURNING ",
@@ -1162,7 +1165,7 @@ pub async fn set_agent_limits(
                 ))
                 .bind(agent_id)
                 .bind(stored)
-                .bind(manager && rules.is_some())
+                .bind(admin && rules.is_some())
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
@@ -1214,8 +1217,9 @@ pub async fn set_grant_limits(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsManage).await?;
-                let manager = org.has(Permission::AgentsManage);
+                let people = agent_rights::agent_people(c, agent_id)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
                 let by_admin: bool = sql::query_scalar(
                     "SELECT limits_by_admin FROM agent_grants WHERE id = $1 AND agent_id = $2 FOR UPDATE",
                 )
@@ -1224,9 +1228,7 @@ pub async fn set_grant_limits(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                if by_admin && !manager {
-                    return Err(ApiError::owner_or_admin_only());
-                }
+                let admin = agent_rights::may_limit(&org, &people, by_admin)?;
                 sql::query(
                     "UPDATE agent_grants SET limits = $3::text::jsonb, limits_by_admin = $4 \
                      WHERE id = $1 AND agent_id = $2",
@@ -1234,7 +1236,7 @@ pub async fn set_grant_limits(
                 .bind(grant_id)
                 .bind(agent_id)
                 .bind(stored)
-                .bind(manager && rules.is_some())
+                .bind(admin && rules.is_some())
                 .execute(&mut *c)
                 .await?;
                 audit::append(

@@ -7,7 +7,8 @@
 //!
 //! The role rules ("Roles and the last owner"): an owner manages everyone; an admin manages
 //! admins and members but never touches an owner nor makes one; a member manages nobody. An org
-//! always keeps at least one owner.
+//! always keeps at least one owner. A member whose extra role lets them remove users acts only on
+//! members who hold nothing they lack ([`may_act_on`]).
 
 use axum::Json;
 use axum::extract::State;
@@ -28,6 +29,7 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole};
 use crate::authz::Permission;
+use crate::authz::roles::{Held, Roles};
 use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite};
@@ -302,6 +304,23 @@ pub fn may_manage(actor: Option<OrgRole>, target: OrgRole, next: Option<OrgRole>
     }
 }
 
+/// Who someone is in a workspace: their built-in role, and what their extra role adds.
+#[derive(Debug, Clone, Copy)]
+pub struct Standing {
+    pub role: OrgRole,
+    pub held: Held,
+}
+
+/// Whether `actor`, who holds the permission for it, may remove `target` or block their agents. Owners and admins as
+/// in [`may_manage`]; a member only another member, and only one who holds nothing the actor lacks, or taking someone
+/// out would be a way past what they may do.
+pub fn may_act_on(actor: &Standing, target: &Standing) -> bool {
+    match actor.role {
+        OrgRole::Owner | OrgRole::Admin => may_manage(Some(actor.role), target.role, None),
+        OrgRole::Member => target.role == OrgRole::Member && actor.held.covers(&target.held),
+    }
+}
+
 /// An address as zod's `z.email()` accepted it, so an invite made before and after the move to
 /// Rust is held to one rule: a local part of letters, digits and `_'+-.` that neither starts nor
 /// ends with a dot nor has two in a row, then dot-separated labels that start with a letter or
@@ -348,23 +367,27 @@ async fn role_of(
 /// What a role change or removal needs to know, read under the owners' row locks.
 struct Locked {
     owners: usize,
-    mine: Option<OrgRole>,
-    theirs: Option<OrgRole>,
+    mine: Option<Standing>,
+    theirs: Option<Standing>,
 }
 
 impl Locked {
-    /// Whether the caller holds `permission` by the role read under the lock.
-    fn holds(&self, permission: Permission) -> bool {
-        self.mine.is_some_and(|role| permission.granted_to(role))
+    /// Whether the caller holds `permission` by the roles read under the lock, through a token that allows it.
+    fn holds(&self, org: &OrgBinding, permission: Permission) -> bool {
+        self.mine
+            .is_some_and(|m| m.held.user_holds(Some(m.role), permission))
+            && org.held.allows(permission)
     }
 }
 
 /// Locks the org's owner rows (T6 decision 5), in a fixed order so two requests cannot deadlock,
 /// then reads the caller's and the target's roles. Every role change and removal takes this lock
 /// first, so two owners acting on each other run one after the other; the one that waited finds
-/// its own role changed and is answered `409`.
+/// its own role changed and is answered `409`. The extra roles of the two are locked as well, so
+/// one that is taken away meanwhile cannot finish the change.
 async fn locked(
     c: &mut PgConnection,
+    roles: &Roles,
     org_id: Uuid,
     me: Uuid,
     target: Uuid,
@@ -385,6 +408,29 @@ async fn locked(
         ));
     }
     let theirs = role_of(c, org_id, target).await?;
+    sql::query(
+        "SELECT user_id FROM member_roles WHERE org_id = $1 AND user_id IN ($2, $3) \
+         ORDER BY user_id FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(me)
+    .bind(target)
+    .fetch_all(&mut *c)
+    .await?;
+    let mine = match mine {
+        Some(role) => Some(Standing {
+            role,
+            held: roles.held(c, org_id, me).await?,
+        }),
+        None => None,
+    };
+    let theirs = match theirs {
+        Some(role) => Some(Standing {
+            role,
+            held: roles.held(c, org_id, target).await?,
+        }),
+        None => None,
+    };
     Ok(Locked {
         owners,
         mine,
@@ -540,16 +586,17 @@ pub async fn set_role(
     let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
     let next = input.role;
+    let roles = state.roles().clone();
     let member = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let l = locked(c, org_id, me, target).await?;
-                if !l.holds(Permission::MembersRoles) {
+                let l = locked(c, &roles, org_id, me, target).await?;
+                if !l.holds(&org, Permission::MembersRoles) {
                     return Err(ApiError::forbidden());
                 }
-                let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
-                if !may_manage(l.mine, theirs, Some(next)) {
+                let theirs = l.theirs.ok_or_else(ApiError::not_found)?.role;
+                if !may_manage(l.mine.map(|m| m.role), theirs, Some(next)) {
                     return Err(ApiError::forbidden());
                 }
                 if theirs != next {
@@ -611,20 +658,21 @@ pub async fn remove(
     let target = resolve(&state, org, PublicKind::User, &target).await?;
     let org_id = org.org_id;
     let actor = org.actor();
+    let roles = state.roles().clone();
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let l = locked(c, org_id, me, target).await?;
+                let l = locked(c, &roles, org_id, me, target).await?;
                 let leaving = target == me;
-                if !leaving && !l.holds(Permission::MembersRemove) {
+                if !leaving && !l.holds(&org, Permission::MembersRemove) {
                     return Err(ApiError::forbidden());
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
-                if !leaving && !may_manage(l.mine, theirs, None) {
+                if !leaving && !l.mine.is_some_and(|m| may_act_on(&m, &theirs)) {
                     return Err(ApiError::forbidden());
                 }
-                if theirs == OrgRole::Owner && l.owners <= 1 {
+                if theirs.role == OrgRole::Owner && l.owners <= 1 {
                     return Err(last_owner());
                 }
                 sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
@@ -690,6 +738,8 @@ pub async fn invite(
     let policy = state.sign_in_policy();
     let wants_access = !input.groups.is_empty() || !input.projects.is_empty();
     if wants_access {
+        // Groups and project roles open secrets, so they take more than inviting a plain member does.
+        org.require(Permission::MembersRoles)?;
         if input.groups.len() > MAX_INVITE_GROUPS || input.projects.len() > MAX_INVITE_PROJECTS {
             return Err(ApiError::validation(format!(
                 "an invite carries at most {MAX_INVITE_GROUPS} groups and {MAX_INVITE_PROJECTS} project roles"
@@ -998,20 +1048,27 @@ pub async fn revoke(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let revoked = sql::query(
-                    "UPDATE invites SET revoked_at = now() \
-                     WHERE org_id = $1 AND id = $2 AND accepted_at IS NULL AND revoked_at IS NULL",
+                let invite = sql::query(
+                    "SELECT role, access::text AS access FROM invites \
+                     WHERE org_id = $1 AND id = $2 AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE",
                 )
                 .bind(org_id)
                 .bind(invite_id)
-                .execute(&mut *c)
+                .fetch_optional(&mut *c)
                 .await?
-                .rows_affected();
-                if revoked == 0 {
-                    return Err(ApiError::not_found());
+                .ok_or_else(ApiError::not_found)?;
+                // Taking back an invite takes what making it took.
+                let access: InviteAccess = json_col(&invite, "access")?;
+                if role_col(&invite, "role")? != OrgRole::Member || !access.is_empty() {
+                    org.require(Permission::MembersRoles)?;
                 }
+                sql::query("UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(invite_id)
+                    .execute(&mut *c)
+                    .await?;
                 audit::append(c, org_id, &audit::invite_revoked(me, org_id, invite_id)).await?;
-                Ok(())
+                Ok::<_, ApiError>(())
             })
         })
         .await?;

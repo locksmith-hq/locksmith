@@ -200,11 +200,86 @@ pub async fn require_agent_remover(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let own_client = people.person.is_some() && people.person == org.user;
-    if org.has(Permission::AgentsManage) || own_client {
+    if manages_agent(org, &people) || own_client {
         Ok(people)
     } else {
         Err(not_an_enroller())
     }
+}
+
+/// Whether the caller manages this agent by permission: `agents.manage` covers agent identities, and an agent another
+/// user connected takes `agents.others`.
+pub fn manages_agent(org: &OrgBinding, people: &AgentPeople) -> bool {
+    org.has(Permission::AgentsManage)
+        && (people.person.is_none() || org.has(Permission::AgentsOthers))
+}
+
+/// `Ok` when the caller may set limits on the agent (or on one of its grants) that carry `by_admin`, and whether the
+/// new ones are marked as an owner's or admin's. Limits marked so are only theirs to change; the ones a member with
+/// `agents.manage` sets are not marked.
+pub fn may_limit(org: &OrgBinding, people: &AgentPeople, by_admin: bool) -> Result<bool, ApiError> {
+    let admin = org.has(Permission::AgentsOthers);
+    if !(admin || manages_agent(org, people) || owns(org, people)) {
+        return Err(ApiError::forbidden());
+    }
+    if by_admin && !admin {
+        return Err(ApiError::owner_or_admin_only());
+    }
+    Ok(admin)
+}
+
+/// `Ok` when the caller may get a new way to sign in as this agent identity (a new enrollment secret, a workload that
+/// is trusted as it). Whoever holds that may do all the agent may, so without `agents.others` every grant it has must
+/// be one the caller could give, and it must have no MCP rule of its own that allows a tool.
+pub async fn require_may_sign_in_as(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    access: &Access,
+    agent_id: Uuid,
+) -> Result<(), ApiError> {
+    if org.has(Permission::AgentsOthers) {
+        return Ok(());
+    }
+    let more = || {
+        ApiError::new(
+            crate::problem::Kind::Forbidden,
+            "This agent can use more than you can give. Ask a workspace owner or admin.",
+        )
+    };
+    let allowed: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM mcp_access_rules WHERE agent_id = $1 AND effect <> 'deny' \
+         AND (expires_at IS NULL OR expires_at > now()))",
+    )
+    .bind(agent_id)
+    .fetch_one(&mut *c)
+    .await?;
+    if allowed {
+        return Err(more());
+    }
+    let grants: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sql::query_as(
+        "SELECT DISTINCT project_id, environment_id, secret_id FROM agent_grants \
+         WHERE agent_id = $1 AND (expires_at IS NULL OR expires_at > now())",
+    )
+    .bind(agent_id)
+    .fetch_all(&mut *c)
+    .await?;
+    let reach = access.reach(c).await?;
+    let caller = access.caller();
+    for (project, environment, secret) in grants {
+        let could = match secret {
+            Some(s) => crate::api::agents::check_give_secret(c, &reach, &caller, s).await,
+            None => {
+                crate::api::grant_batch::check_give_scope(c, &reach, &caller, project, environment)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        if let Err(e) = could {
+            // A refusal names nothing about a secret the caller may not see; a failure stays a failure.
+            return Err(if e.is_refusal() { more() } else { e });
+        }
+    }
+    Ok(())
 }
 
 /// A grant may go to this agent: a workspace manager gives to any agent; anyone else to their

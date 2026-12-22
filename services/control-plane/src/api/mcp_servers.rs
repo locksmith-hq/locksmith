@@ -35,6 +35,7 @@ use super::responses::{
     CreateErrors, DeleteErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors,
 };
 use super::utc;
+use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
@@ -634,8 +635,20 @@ pub async fn power(
     if everywhere > Power::Member {
         return Ok(everywhere);
     }
-    let (Some(user), Some(group)) = (org.user, steward_group) else {
-        return Ok(Power::Member);
+    Ok(if in_group(c, org, steward_group).await? {
+        Power::Steward
+    } else {
+        Power::Member
+    })
+}
+
+async fn in_group(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    group: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let (Some(user), Some(group)) = (org.user, group) else {
+        return Ok(false);
     };
     let found: Option<i32> =
         sql::query_scalar("SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2")
@@ -643,11 +656,64 @@ pub async fn power(
             .bind(user)
             .fetch_optional(c)
             .await?;
-    Ok(if found.is_some() {
-        Power::Steward
-    } else {
-        Power::Member
+    Ok(found.is_some())
+}
+
+/// Whether the caller sets rules here only because they hold `mcp.rules`: not one who also manages servers, nor a
+/// member of the server's steward group, whom an owner or admin chose for it. Such a caller gives nobody's tools to
+/// themselves ([`reaches_caller`]).
+async fn rules_by_permission_only(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    steward_group: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    Ok(workspace_power(org) == Power::Steward && !in_group(c, org, steward_group).await?)
+}
+
+/// Whether a rule for this subject would also decide for the caller: their own agents, a group or project they are
+/// in, or agents they can sign in as.
+async fn reaches_caller(
+    c: &mut PgConnection,
+    access: &Access,
+    org: &OrgBinding,
+    kind: SubjectKind,
+    id: Option<Uuid>,
+) -> Result<bool, ApiError> {
+    let id = match (kind, id) {
+        (SubjectKind::AgentIdentities, _) => {
+            if org.has(Permission::AgentsManage) {
+                return Ok(true);
+            }
+            return Ok(sql::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM agents WHERE owner_user_id IS NULL AND created_by = $1)",
+            )
+            .bind(org.user)
+            .fetch_one(c)
+            .await?);
+        }
+        (SubjectKind::Everyone | SubjectKind::UserAgents, _) | (_, None) => return Ok(true),
+        (_, Some(id)) => id,
+    };
+    Ok(match kind {
+        SubjectKind::Everyone | SubjectKind::UserAgents | SubjectKind::AgentIdentities => true,
+        SubjectKind::User => org.user == Some(id),
+        SubjectKind::Group => in_group(c, org, Some(id)).await?,
+        SubjectKind::Project => access.reach(c).await?.opens(id),
+        SubjectKind::Agent => match agent_rights::agent_people(c, id).await? {
+            Some(p) => {
+                agent_rights::owns(org, &p)
+                    || (p.person.is_none() && org.has(Permission::AgentsManage))
+            }
+            None => true,
+        },
     })
+}
+
+fn not_for_yourself() -> ApiError {
+    ApiError::new(
+        Kind::PolicyDenied,
+        "This would give tools to you or your own agents. Ask a workspace owner or admin.",
+    )
 }
 
 /// The server as a caller with `power` sees it: a member does not see how its credential is set up.
@@ -1355,6 +1421,7 @@ pub async fn update(
     } else {
         None
     };
+    let access = state.access(org);
     let server = state
         .db()
         .with_org(org, move |c| {
@@ -1372,6 +1439,28 @@ pub async fn update(
                 };
                 if !allowed {
                     return Err(ApiError::forbidden());
+                }
+                if let Some(new) = &input.default_access
+                    && rules_by_permission_only(c, &org, current.steward_group_id).await?
+                {
+                    for (kind, new, now) in [
+                        (
+                            SubjectKind::UserAgents,
+                            new.user_agents,
+                            current.default_access.user_agents,
+                        ),
+                        (
+                            SubjectKind::AgentIdentities,
+                            new.agent_identities,
+                            current.default_access.agent_identities,
+                        ),
+                    ] {
+                        if new.opens_more_than(now)
+                            && reaches_caller(c, &access, &org, kind, None).await?
+                        {
+                            return Err(not_for_yourself());
+                        }
+                    }
                 }
                 if input.default_access.as_ref().is_some_and(defaults_use_approve)
                     && !approvals_on(c, org.org_id).await?
@@ -2270,8 +2359,16 @@ async fn may_write_rule(
     server: &McpServer,
     rule: &NewMcpRule,
 ) -> Result<bool, ApiError> {
+    let mut yours = false;
     if power(c, org, server.steward_group_id).await? >= Power::Steward {
-        return Ok(false);
+        yours = rule.effect != RuleEffect::Deny
+            && rules_by_permission_only(c, org, server.steward_group_id).await?
+            && reaches_caller(c, access, org, rule.subject_kind, rule.subject_id).await?;
+        if !yours {
+            return Ok(false);
+        }
+        // As any member from here: a project admin gives up to the server's ceiling, and a member may hold back the
+        // agents they connected.
     }
     match (rule.subject_kind, rule.subject_id) {
         (SubjectKind::Project, Some(project_id)) => {
@@ -2333,6 +2430,7 @@ async fn may_write_rule(
                 _ => Err(not_your_agent()),
             }
         }
+        _ if yours => Err(not_for_yourself()),
         _ => Err(not_yours()),
     }
 }

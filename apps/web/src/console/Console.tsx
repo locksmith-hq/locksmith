@@ -89,6 +89,7 @@ import {
   UnderTabs,
   warn,
   type Trail,
+  type PageSecrets,
 } from "./kit";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
@@ -120,7 +121,7 @@ import { PageSearch } from "./PageSearch";
 import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
 import { Diagnostics } from "./Diagnostics";
-import { Grants } from "./Grants";
+import { GiveAccess, Grants, keepGiven, type GrantsDb } from "./Grants";
 import { AgentKey, NewAgent } from "./NewAgent";
 import { AgentPlatforms } from "./AgentPlatforms";
 import { ShareSheet, Sharing } from "./Sharing";
@@ -1772,6 +1773,39 @@ function NotFound() {
   );
 }
 
+/** A project's page that lives in its own module: with the list of secrets, and Give access over it when it asks. */
+export function ProjectTab({ db, project, tab, sub }: { db: GrantsDb; project: string; tab: string; sub?: string }) {
+  const [giving, setGiving] = useState<string | null>(null);
+  const { setSecrets, say } = db;
+  const secrets = useMemo<PageSecrets>(
+    () => ({
+      add: (s) =>
+        setSecrets((ss) =>
+          ss.some((x) => x.id === s.id)
+            ? ss
+            : [{ ...s, project, version: 1, updated: NOW, lastUsed: null, grants: [] }, ...ss],
+        ),
+      give: setGiving,
+    }),
+    [setSecrets, project],
+  );
+  return (
+    <>
+      <Soon id="secrets" tab={tab} project={project} sub={sub} say={say} secrets={secrets} />
+      {giving && (
+        <GiveAccess
+          open
+          db={db}
+          start="agent"
+          first={[`key:${giving}`]}
+          onClose={() => setGiving(null)}
+          onGiven={keepGiven}
+        />
+      )}
+    </>
+  );
+}
+
 function Soon({
   id,
   tab,
@@ -1779,6 +1813,7 @@ function Soon({
   project,
   sub,
   say,
+  secrets,
 }: {
   id?: string;
   tab?: string;
@@ -1786,6 +1821,7 @@ function Soon({
   project?: string;
   sub?: string;
   say: (note: string) => void;
+  secrets?: PageSecrets;
 }) {
   const p = [...seed.products, ...seed.extras].find((x) => x.id === id);
   if (!p) return <NotFound />;
@@ -1797,7 +1833,7 @@ function Soon({
   if (Page && !offline)
     return (
       <Suspense fallback={<Loader />}>
-        <Page project={project} sub={sub} say={say} />
+        <Page project={project} sub={sub} say={say} secrets={secrets} />
       </Suspense>
     );
   const item = seed.spaces[key]?.find(([t]) => t === tab);
@@ -3383,7 +3419,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   if (tab === "environments") return <ProjectEnvironments p={p} />;
   if (tab === "production") return <ProjectProductionAccess p={p} />;
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
-    return <Soon id="secrets" tab={tab} project={id} sub={envParam} say={db.say} />;
+    return <ProjectTab key={`${id}/${tab}`} db={db} project={id} tab={tab} sub={envParam} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
   if (tab === "sharing")
     return (

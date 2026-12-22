@@ -5,7 +5,7 @@
 import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, FolderOpen, KeyRound, Layers, Search, ShieldCheck, User, X } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
@@ -1154,24 +1154,44 @@ function summary(
   };
 }
 
+/** Adds what Give access gave to the console's copy of the grants, which the Grants page opens with. */
+export function keepGiven(given: { people: PersonGrant[]; scopes: AgentScopeGrant[] }) {
+  const keep = <T extends { id: string }>(rows: T[], more: T[]) => {
+    const ids = new Set(more.map((g) => g.id));
+    rows.splice(0, rows.length, ...rows.filter((r) => !ids.has(r.id)), ...more);
+  };
+  keep(personGrants, given.people);
+  keep(agentScopeGrants, given.scopes);
+}
+
 /**
  * Give access to any mix of users and agents, on any mix of keys, whole environments and whole projects, in one
  * call (PK-1). A whole environment or project includes secrets added later. A user's agents follow the user; an agent
  * here is an agent identity (whose grants are all it can use).
  */
-function GiveAccess({
+export function GiveAccess({
   open,
   onClose,
   db,
   start,
+  first = [],
   onGiven,
 }: {
   open: boolean;
   onClose: () => void;
   db: GrantsDb;
   start: "person" | "agent";
+  /** What is chosen when it opens, such as `key:<secret id>`. Read once. */
+  first?: string[];
   onGiven: (given: { people: PersonGrant[]; scopes: AgentScopeGrant[] }) => void;
 }) {
+  // Not `autoFocus`: a second search list on the page takes the focus for itself as it draws its first row.
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => search.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
   const services = db.agents.filter((a) => a.profile?.type !== "person");
   const recipients: Recipient[] = [
     ...members
@@ -1200,7 +1220,7 @@ function GiveAccess({
   const [picked, setShow] = useState<"all" | "user" | "agent" | null>(null);
   const show = picked ?? (start === "person" ? "user" : "all");
   const [who, setWho] = useState<string[]>([]);
-  const [what, setWhat] = useState<string[]>([]);
+  const [what, setWhat] = useState<string[]>(first);
   const [canWrite, setCanWrite] = useState(false);
   const [expiry, setExpiry] = useState<number | null>(null);
   const [reason, setReason] = useState("");
@@ -1375,7 +1395,7 @@ function GiveAccess({
               filter={everyWord}
               className="h-auto rounded-md border shadow-none"
             >
-              <CommandInput autoFocus placeholder="Search users and agents" />
+              <CommandInput ref={search} placeholder="Search users and agents" />
               <CommandList className="max-h-64">
                 <CommandEmpty>No user or agent matches.</CommandEmpty>
                 {userRows.length > 0 && (

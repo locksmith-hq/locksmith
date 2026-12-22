@@ -84,6 +84,7 @@ export function Settings({
   canManage = true,
   canLoosen = true,
   canHold = canManage,
+  canDelete = false,
   holds = [],
   setHolds = () => {},
   focus,
@@ -99,6 +100,8 @@ export function Settings({
   canLoosen?: boolean;
   /** Whether the viewer places and lifts holds. */
   canHold?: boolean;
+  /** Whether the viewer deletes the workspace: owners only, so an admin does not see the card. */
+  canDelete?: boolean;
   /** The workspace's live holds, and how the console learns a change to them (the agents pill reads them too). */
   holds?: WorkspaceHold[];
   setHolds?: (items: WorkspaceHold[]) => void;
@@ -265,7 +268,7 @@ export function Settings({
             )}
           </Card>
           {/* A self-hosted install is its one workspace: there is nothing to delete it from. */}
-          {!selfHosted() && (
+          {canDelete && !selfHosted() && (
             <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
               <h2 id="set-danger">Delete this workspace</h2>
               <p className="text-muted-foreground">

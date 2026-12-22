@@ -1416,7 +1416,12 @@ export function Console() {
                     Resume agents
                   </Button>
                 )}
-                <PageSearch entries={searchEntries(nav, { planned: !selfHosted() })} />
+                <PageSearch
+                  entries={searchEntries(nav, {
+                    planned: !selfHosted(),
+                    canDelete: !selfHosted() && acl.can("workspace.delete"),
+                  })}
+                />
                 <AnnouncementMenu />
                 <NoticeMenu />
                 <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />
@@ -1561,6 +1566,7 @@ export function Console() {
                         canManage={acl.can("sign_in.rules")}
                         canLoosen={acl.can("sign_in.loosen")}
                         canHold={acl.can("holds.manage")}
+                        canDelete={acl.can("workspace.delete")}
                         holds={holds}
                         setHolds={changeHolds}
                         focus={settingsFocus}

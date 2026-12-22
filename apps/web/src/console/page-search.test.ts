@@ -45,6 +45,12 @@ test("members see no workspace settings, and a self-hosted install no planned pr
   expect(find("kms", undefined, false)).toEqual([]);
 });
 
+test("deleting the workspace is found only by whoever may delete it", () => {
+  const titles = (canDelete: boolean) => searchEntries(nav(), { planned: true, canDelete }).map((e) => e.title);
+  expect(titles(true)).toContain("Delete workspace");
+  expect(titles(false)).not.toContain("Delete workspace");
+});
+
 test("letters scattered through a word do not match", () => {
   expect(matchScore("Sessions · Agent Gateway", "sso")).toBe(0);
   expect(matchScore("Single sign-on · Administration / Settings / Single sign-on", "sign")).toBeGreaterThan(0);

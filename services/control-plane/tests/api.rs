@@ -325,9 +325,12 @@ async fn other_orgs_resources_do_not_exist() {
         assert_problem(&r, StatusCode::NOT_FOUND, "not-found");
     }
     // Children of another org's parents: list and create are 404, not empty or forbidden.
-    for uri in [format!("{p_loc}/environments"), format!("{e_loc}/secrets")] {
+    for (uri, name) in [
+        (format!("{p_loc}/environments"), "x"),
+        (format!("{e_loc}/secrets"), "X"),
+    ] {
         assert_problem(&api.get(&uri, a).await, StatusCode::NOT_FOUND, "not-found");
-        let r = api.post(&uri, a, json!({"name": "x"})).await;
+        let r = api.post(&uri, a, json!({"name": name})).await;
         assert_problem(&r, StatusCode::NOT_FOUND, "not-found");
     }
     assert_problem(
@@ -558,7 +561,7 @@ async fn keyset_pagination_returns_every_item_once_in_creation_order() {
         .await;
     let secrets = format!("{}/secrets", location(&e));
     for i in 0..3 {
-        api.post(&secrets, org, json!({"name": format!("s{i}")}))
+        api.post(&secrets, org, json!({"name": format!("S{i}")}))
             .await;
     }
     let first = api.get(&format!("{secrets}?limit=2"), org).await;

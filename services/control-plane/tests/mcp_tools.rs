@@ -478,7 +478,7 @@ async fn seed(f: &Fixture, org: Uuid, tag: &str) -> Seed {
         "POST",
         &base,
         org,
-        json!({"name": format!("API_KEY_{tag}")}),
+        json!({"name": format!("API_KEY_{}", tag.to_uppercase())}),
     )
     .await;
     let secret = id_of(&s);
@@ -591,7 +591,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     conforms(&schema("list_secrets"), &out, "list_secrets");
     let s = &out["items"][0];
     assert_eq!(s["secret_id"], pid(&f, "secrets", a.secret).await);
-    assert_eq!(s["name"], "API_KEY_a");
+    assert_eq!(s["name"], "API_KEY_A");
     assert_eq!(s["latest_version"], 2);
     let versions: Vec<i64> = s["versions"]
         .as_array()
@@ -624,7 +624,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     let g = &out["items"][0];
     assert_eq!(g["grant_id"], pid(&f, "agent_grants", a.grant).await);
     assert_eq!(g["secret_id"], pid(&f, "secrets", a.secret).await);
-    assert_eq!(g["secret_name"], "API_KEY_a");
+    assert_eq!(g["secret_name"], "API_KEY_A");
     assert_eq!(g["mode"], "relay");
 
     let (err, out) = alice.call("read_activity", json!({})).await;

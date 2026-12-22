@@ -546,12 +546,51 @@ export function isInternalHost(host: string): boolean {
   return /\.(internal|local|lan|corp|home\.arpa|intranet|private)$/.test(h);
 }
 
+/** The services whose mark the console carries, by the registrable part of their hosts. */
+const MARKS: Record<string, string> = {
+  "1password.com": "1password",
+  "atlassian.com": "atlassian",
+  "atlassian.net": "atlassian",
+  "bitbucket.org": "bitbucket",
+  "buildkite.com": "buildkite",
+  "circleci.com": "circleci",
+  "databricks.com": "databricks",
+  "digitalocean.com": "digitalocean-app-platform",
+  "figma.com": "figma",
+  "fly.io": "fly-io",
+  "github.com": "github",
+  "gitlab.com": "gitlab",
+  "huggingface.co": "huggingface",
+  "koyeb.com": "koyeb",
+  "linear.app": "linear",
+  "neon.tech": "neon",
+  "netlify.com": "netlify",
+  "notion.com": "notion",
+  "posthog.com": "posthog",
+  "railway.app": "railway",
+  "railway.com": "railway",
+  "render.com": "render",
+  "snowflakecomputing.com": "snowflake",
+  "stripe.com": "stripe",
+  "supabase.co": "supabase",
+  "supabase.com": "supabase",
+  "vercel.com": "vercel",
+};
+const siteHost = (d: Pick<Domain, "key">) => d.key.replace(/^\*\./, "").replace(/:\d+$/, "");
+
+/** The mark of the service a domain belongs to (`api.stripe.com` is Stripe), if the console carries it. */
+export function domainMark(d: Pick<Domain, "key" | "label">): string | undefined {
+  if (d.key !== d.label) return undefined;
+  const site = siteHost(d).toLowerCase().split(".").slice(-2).join(".");
+  return Object.hasOwn(MARKS, site) ? MARKS[site] : undefined;
+}
+
 /**
- * The domain's icon from Google's favicon service, for a public host name only. A private name, an IP address, an AWS
- * account and a binding with no host are never sent; neither is anything when the install turns favicons off.
+ * The domain's icon from Google's favicon service, only when the install turned that on: it tells Google which hosts
+ * the workspace uses. A private name, an IP address, an AWS account and a binding with no host are never sent.
  */
-export function faviconUrl(d: Pick<Domain, "key" | "label">, enabled = true): string | null {
-  const host = d.key.replace(/^\*\./, "").replace(/:\d+$/, "");
+export function faviconUrl(d: Pick<Domain, "key" | "label">, enabled: boolean): string | null {
+  const host = siteHost(d);
   if (!enabled || d.key !== d.label || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(host) || isInternalHost(host))
     return null;
   return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;

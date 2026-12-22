@@ -161,36 +161,6 @@ fn parse<T: DeserializeOwned>(args: Option<JsonObject>) -> Result<T, McpError> {
     })
 }
 
-/// A project or environment name as the console writes it: it is part of an address there.
-fn slug_name(name: &str) -> Result<(), ApiError> {
-    let ok = !name.starts_with('-')
-        && !name.ends_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if ok {
-        Ok(())
-    } else {
-        Err(ApiError::validation(
-            "`name` takes lower case letters, digits and dashes, such as `billing-api`",
-        ))
-    }
-}
-
-/// A secret's name as the console writes it: it is the name of an environment variable.
-fn variable_name(name: &str) -> Result<(), ApiError> {
-    if name
-        .bytes()
-        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-    {
-        Ok(())
-    } else {
-        Err(ApiError::validation(
-            "`name` takes upper case letters, digits and underscores, such as `STRIPE_API_KEY`",
-        ))
-    }
-}
-
 /// `cursor` and `limit` as the REST query type `T` (`PageParams` or `AuditEventParams`).
 fn paging<T: DeserializeOwned>(cursor: Option<String>, limit: Option<u32>) -> Result<T, ApiError> {
     let mut v = serde_json::Map::new();
@@ -703,7 +673,6 @@ async fn create_project(
     a: NewProjectArgs,
 ) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
-    slug_name(&a.name)?;
     let response = projects::create(
         State(state.clone()),
         org,
@@ -738,9 +707,6 @@ async fn update_project(
 ) -> Result<Value, ApiError> {
     covers_project(principal, a.project_id)?;
     let org = org_of(state, principal).await?;
-    if let Some(name) = &a.name {
-        slug_name(name)?;
-    }
     let Json(p) = projects::patch(
         State(state.clone()),
         org,
@@ -765,7 +731,6 @@ async fn create_environment(
 ) -> Result<Value, ApiError> {
     covers_project(principal, a.project_id)?;
     let org = org_of(state, principal).await?;
-    slug_name(&a.name)?;
     let project_id = a.project_id;
     let response = environments::create(
         State(state.clone()),
@@ -807,9 +772,6 @@ async fn update_environment(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
-    if let Some(name) = &a.name {
-        slug_name(name)?;
-    }
     let Json(e) = environments::patch(
         State(state.clone()),
         org,
@@ -836,7 +798,6 @@ async fn create_secret(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
-    variable_name(&a.name)?;
     let response = secrets::create(
         State(state.clone()),
         org,

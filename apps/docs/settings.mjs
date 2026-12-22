@@ -378,9 +378,9 @@ export const settings = [
   {
     name: "LOCKSMITH_CONSOLE_FAVICONS",
     group: "server",
-    default: "on",
+    default: "off",
     meaning:
-      "`0` turns off the Bindings page's domain icons. When on, the viewer's browser asks Google's favicon service for the icon of each public domain that has a binding; private names, IP addresses and AWS accounts are never sent.",
+      "The Bindings page shows the marks of the services it knows and a plain icon for the rest. `1` fetches the missing icons: the viewer's browser then asks Google's favicon service for the icon of each such public domain, which tells Google that domain. Private names, IP addresses and AWS accounts are never sent.",
   },
   {
     name: "LOCKSMITH_CONSOLE_OIDC_PROVIDERS",

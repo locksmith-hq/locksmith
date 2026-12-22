@@ -580,7 +580,12 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  // Unreviewed servers come up in a search only.
+  expect(within(panel).queryByRole("region", { name: "From the MCP Registry" })).toBeNull();
+  expect(fake.listMcpRegistry).not.toHaveBeenCalled();
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "notes" } });
   const section = await within(panel).findByRole("region", { name: "From the MCP Registry" });
+  expect(within(section).getByText(/Not reviewed by Locksmith/)).toBeTruthy();
   fireEvent.click(within(section).getByRole("button", { name: /Team Notes/ }));
   const detail = await screen.findByRole("dialog", { name: "Team Notes" });
   expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();

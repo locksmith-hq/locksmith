@@ -630,6 +630,22 @@ async fn the_background_pass_delivers_for_every_org_without_anyone_reading() {
     assert_eq!(outbox.sent().len(), 2);
 }
 
+#[tokio::test]
+async fn the_background_pass_skips_a_deleted_org_without_an_error() {
+    let Setup { w, bob, outbox, .. } = setup().await;
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    w.exec(
+        "UPDATE orgs SET deleted_at = now() WHERE id = $1",
+        &[bob.org],
+    )
+    .await;
+    let db = w.pg.app_db(Default::default());
+    assert!(!ls_control_plane::notify::fanout::run_org(&db, bob.org, true).await);
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    ls_control_plane::notify::run_all(&db, Some(&mailer), None).await;
+    assert!(outbox.sent().is_empty());
+}
+
 /// Self-host trial 4: a first-use pin reaches the owners, naming the secret and the host; a blocked relay names the
 /// secret and says why.
 #[tokio::test]

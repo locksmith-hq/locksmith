@@ -9,6 +9,7 @@ import {
   domainsOf,
   domainMatches,
   domainUsage,
+  domainMark,
   faviconUrl,
   fieldsOf,
   guessFor,
@@ -370,19 +371,30 @@ test("hosts on a private network are marked internal", () => {
 });
 
 describe("domain icons", () => {
+  test("a known service shows the mark the console carries, and a look-alike does not", () => {
+    const mark = (host: string) => domainMark({ key: host, label: host });
+    expect(mark("api.stripe.com")).toBe("stripe");
+    expect(mark("*.GitHub.com")).toBe("github");
+    expect(mark("gitlab.com:443")).toBe("gitlab");
+    expect(mark("notstripe.com")).toBeUndefined();
+    expect(mark("stripe.com.evil.test")).toBeUndefined();
+    expect(domainMark({ key: "aws:123456789012", label: "AWS account 123456789012" })).toBeUndefined();
+  });
   const at = (host: string) => ({ key: host, label: host });
-  test("a public host name goes to Google's favicon service", () => {
-    expect(faviconUrl(at("api.stripe.com"))).toBe("https://www.google.com/s2/favicons?domain=api.stripe.com&sz=32");
-    expect(faviconUrl(at("*.acme.io"))).toContain("domain=acme.io&");
-    expect(faviconUrl(at("api.acme.io:8443"))).toContain("domain=api.acme.io&");
+  test("a public host name goes to Google's favicon service once the install turns that on", () => {
+    expect(faviconUrl(at("api.stripe.com"), true)).toBe(
+      "https://www.google.com/s2/favicons?domain=api.stripe.com&sz=32",
+    );
+    expect(faviconUrl(at("*.acme.io"), true)).toContain("domain=acme.io&");
+    expect(faviconUrl(at("api.acme.io:8443"), true)).toContain("domain=api.acme.io&");
   });
   test("private names, addresses, AWS accounts and hosts with no address are never sent", () => {
     for (const host of ["vault.corp", "db.internal", "localhost", "jira", "10.0.0.4", "8.8.8.8", "[2001:db8::1]"])
-      expect(faviconUrl(at(host)), host).toBeNull();
-    expect(faviconUrl({ key: "aws:123456789012", label: "AWS account 123456789012" })).toBeNull();
-    expect(faviconUrl({ key: "?:No address", label: "No address" })).toBeNull();
+      expect(faviconUrl(at(host), true), host).toBeNull();
+    expect(faviconUrl({ key: "aws:123456789012", label: "AWS account 123456789012" }, true)).toBeNull();
+    expect(faviconUrl({ key: "?:No address", label: "No address" }, true)).toBeNull();
   });
-  test("nothing is sent when the install turns favicons off", () => {
+  test("nothing is sent unless the install turns favicons on", () => {
     expect(faviconUrl(at("api.stripe.com"), false)).toBeNull();
   });
 });

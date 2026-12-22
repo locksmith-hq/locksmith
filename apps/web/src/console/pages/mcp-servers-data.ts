@@ -62,7 +62,7 @@ export const EFFECTS: { id: Effect; label: string; about: string }[] = [
   {
     id: "approve",
     label: "Needs approval",
-    about: "Agents see these tools, but each call is refused: approving a single call is not available yet.",
+    about: "Agents see these tools, and each call waits until a user approves it.",
   },
   { id: "deny", label: "Deny", about: "Hidden and refused." },
 ];

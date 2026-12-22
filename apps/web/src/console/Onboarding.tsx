@@ -89,6 +89,9 @@ function shownState(workspace: string): OnboardingState {
   const phone = typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches;
   return s === "open" && phone ? "folded" : s;
 }
+/** The open page's address, without its query. */
+const pageNow = () => location.hash.split("?")[0] ?? "";
+const isHome = (page: string) => page === "" || page === "#/" || page === "#/home";
 function setOnboardingState(workspace: string, state: OnboardingState) {
   keep(KEY, { ...read<Record<string, OnboardingState>>(KEY, {}), [workspace]: state });
   saveSetup({ panel: state });
@@ -350,6 +353,20 @@ export function Onboarding({
     hydrate(workspace, track);
     return shownState(workspace);
   });
+  // The open panel would cover the bottom right of whatever the viewer works on, so it stands open on Home only. On any
+  // other page it is its ring, until they open it there.
+  const [page, setPage] = useState(pageNow);
+  const [openedOn, setOpenedOn] = useState<string | null>(null);
+  useEffect(() => {
+    const moved = () => {
+      const to = pageNow();
+      setPage(to);
+      setOpenedOn((on) => (on === to ? on : null));
+    };
+    addEventListener("hashchange", moved);
+    return () => removeEventListener("hashchange", moved);
+  }, []);
+  const view: OnboardingState = state === "open" && !isHome(page) && openedOn !== page ? "folded" : state;
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
   // With "Do not show again" ticked, closing turns it off for good instead of folding it into the ring.
@@ -404,7 +421,7 @@ export function Onboarding({
     const ro = new ResizeObserver(() => onHeight?.(el.offsetHeight));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [state, onHeight]);
+  }, [state, view, onHeight]);
   // A step that got done since the panel last saw it: tick it with a flourish, once.
   const doneIds = steps.filter((s) => s.done).map((s) => s.id);
   const doneKey = doneIds.join(",");
@@ -497,23 +514,29 @@ export function Onboarding({
     />
   );
 
-  if (state === "folded")
+  if (view === "folded")
     return (
-      <Button
-        ref={(el: HTMLButtonElement | null) => {
-          box.current = el;
-        }}
-        variant="outline"
-        className="onb-pill"
-        data-tone={chapter.tone}
-        data-all={all || undefined}
-        aria-label={`Open Locksmith Setup, ${label}`}
-        title={all ? "All set" : `${chapter.name}: ${inChapter}/${chapter.steps.length}`}
-        onClick={() => go("open")}
-      >
-        {/* Folded, the setup is only its ring; the name and count are in its tooltip and label. */}
-        {ring(22)}
-      </Button>
+      <>
+        {tour}
+        <Button
+          ref={(el: HTMLButtonElement | null) => {
+            box.current = el;
+          }}
+          variant="outline"
+          className="onb-pill"
+          data-tone={chapter.tone}
+          data-all={all || undefined}
+          aria-label={`Open Locksmith Setup, ${label}`}
+          title={all ? "All set" : `${chapter.name}: ${inChapter}/${chapter.steps.length}`}
+          onClick={() => {
+            setOpenedOn(pageNow());
+            go("open");
+          }}
+        >
+          {/* Folded, the setup is only its ring; the name and count are in its tooltip and label. */}
+          {ring(22)}
+        </Button>
+      </>
     );
 
   return (

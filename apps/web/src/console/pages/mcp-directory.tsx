@@ -71,9 +71,11 @@ export function McpDirectory({
   const [picked, setPicked] = useState<McpCatalogEntry | null>(null);
   const [pickedRegistry, setPickedRegistry] = useState<McpRegistryServer | null>(null);
   const [registry, setRegistry] = useState<McpRegistryServer[]>([]);
-  // The registry is searched on the API, a moment after the last key press.
+  // The registry is searched on the API, a moment after the last key press. Nobody at Locksmith reviewed its servers, so
+  // they are never offered unasked: only a search shows them.
   useEffect(() => {
     if (!searchRegistry) return;
+    if (!q.trim()) return setRegistry([]);
     let live = true;
     const t = setTimeout(
       () =>
@@ -81,7 +83,7 @@ export function McpDirectory({
           (l) => live && setRegistry(l),
           () => live && setRegistry([]),
         ),
-      q ? 250 : 0,
+      250,
     );
     return () => {
       live = false;
@@ -200,6 +202,9 @@ export function McpDirectory({
             {!address && registry.length > 0 && (
               <section aria-label="From the MCP Registry" className="grid gap-1">
                 <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">From the MCP Registry</h3>
+                <p className="m-0 px-2 text-[12px] text-muted-foreground">
+                  Not reviewed by Locksmith. Check a server's publisher before you connect it.
+                </p>
                 <ul className="m-0 grid list-none gap-0.5 p-0">
                   {registry.map((e) => (
                     <li key={e.listing_id}>

@@ -493,13 +493,15 @@ pub async fn list_events(
                 // Owners and admins read every event. A member reads the events of the projects
                 // they may open, the events about themselves and those about their own agents.
                 let restricted = !org.has(Permission::AuditView);
-                let (visible, own_agents) = match org.user.filter(|_| restricted) {
-                    Some(me) => (
+                let (visible, own_agents) = if restricted {
+                    let me = org.user.ok_or_else(ApiError::forbidden)?;
+                    (
                         agent_rights::visible_projects(c, &org, &access, Permission::AuditView)
                             .await?,
                         agent_rights::own_agent_refs(c, me).await?,
-                    ),
-                    None => (None, Vec::new()),
+                    )
+                } else {
+                    (None, Vec::new())
                 };
                 // Filters name rows by public id; the ledger holds uuids.
                 f.actors = to_ledger_refs(c, f.actors).await?;

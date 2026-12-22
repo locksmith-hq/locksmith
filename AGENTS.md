@@ -65,6 +65,7 @@ This repository is the free product, and it must build and run with nothing else
 - Secrets live only in `secrecy`/`zeroize` types, with no Debug, Display or Clone.
 - Agents never receive secret values. Use relay, delegation, or short-lived scoped credentials.
 - Never block unlock, export or reads because of licensing, billing or update failures. A workspace hold (`services/control-plane/src/holds.rs`) may stop changes, agents and the gateway relay, never unlock, export or reading.
+- A check in the API names a permission from `services/control-plane/src/authz.rs` (`org.require(Permission::...)`), never a role. A new route is listed in `src/authz/routes.rs` with what it asks for, or the API refuses it for everyone. `authz.lock` lists what each permission opens; a change there is the owner's to review.
 - Use Rust for anything that touches plaintext secrets, keys or proxies.
 - Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack.
 

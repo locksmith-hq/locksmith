@@ -103,15 +103,8 @@ pub async fn all(c: &mut PgConnection) -> Result<Vec<(PolicyKey, bool)>, ApiErro
 /// role every member holds on every project (the open build's) does not count: there,
 /// production is the workspace owners' and admins'.
 pub fn manages_production(caller: &Caller, scope: &ProjectScope, project_id: Uuid) -> bool {
-    if caller.user.is_none() {
-        return true;
-    }
-    match caller.org_role {
-        Some(role) if Permission::ProjectsAll.granted_to(role) => true,
-        // A signed-in person always has a role in the workspace they act in (the binding refuses any other).
-        None => false,
-        Some(_) => scope.projects.get(&project_id) == Some(&ProjectRole::Admin),
-    }
+    caller.has(Permission::ProjectsAll)
+        || (caller.user.is_some() && scope.projects.get(&project_id) == Some(&ProjectRole::Admin))
 }
 
 /// `404` unless the caller may open the project; `refuse(scope)` unless they manage it
@@ -158,7 +151,7 @@ pub async fn reaches_production(
         return Ok(true);
     }
     let Some(user) = caller.user else {
-        return Ok(true);
+        return Ok(false);
     };
     let given: bool = sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM production_access \
@@ -458,6 +451,7 @@ pub async fn person_caller(
             org_id,
             user: Some(user),
             org_role: OrgRole::parse(&role),
+            dev: false,
         }));
     }
     Ok(None)
@@ -640,6 +634,7 @@ mod tests {
             org_id: Uuid::now_v7(),
             user: user.then(Uuid::now_v7),
             org_role: role,
+            dev: !user,
         }
     }
 

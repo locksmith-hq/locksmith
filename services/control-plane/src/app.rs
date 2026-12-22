@@ -780,8 +780,13 @@ fn public_ids_in_spec(api: &utoipa::openapi::OpenApi) -> serde_json::Value {
 pub fn routes() -> Router<AppState> {
     let (router, api) = api_router().split_for_parts();
     let api = public_ids_in_spec(&api);
+    let needs = crate::authz::routes::Table::of(&api);
     router
         .route("/openapi.json", get(move || async move { Json(api) }))
+        // On the routes only: an unknown path stays a `404`.
+        .route_layer(axum::middleware::from_fn(move |request, next| {
+            crate::authz::routes::gate(needs.clone(), request, next)
+        }))
         .fallback(fallback)
 }
 

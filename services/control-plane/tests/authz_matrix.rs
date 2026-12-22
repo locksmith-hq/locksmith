@@ -17,6 +17,7 @@ use axum::http::Method;
 use common::people::{DEV_ORG, ORG, World};
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{self, AgentOAuth, AppState};
+use ls_control_plane::authz::routes::{Need, need_of};
 use ls_control_plane::db::sql::{self, PgConnection};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -42,6 +43,8 @@ const BODIES: &[(&str, &str, &str)] = &[
         "url",
         r#""https://mcp.example.test/mcp""#,
     ),
+    // The workspace starts without GitHub sign-in, so these rules loosen it.
+    ("set_sign_in_rules", "require_email_code", "false"),
     ("create_workload_identity", "issuer_kind", r#""github""#),
     ("update_environment", "description", r#""new""#),
     ("update_project", "description", r#""new""#),
@@ -56,6 +59,9 @@ const BODIES: &[(&str, &str, &str)] = &[
     ("set_org_icon", "icon", PNG),
     ("set_my_avatar", "avatar", PNG),
 ];
+/// Signed-in routes that answer something else first: an invite's token is looked at before its user, and with dev auth
+/// on (never in production) a workspace can be made by nobody.
+const EARLY: [&str; 2] = ["accept_invite", "create_org"];
 const PNG: &str = "\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"";
 
 fn configure(s: AppState) -> AppState {
@@ -144,7 +150,7 @@ fn operations(spec: &Value) -> Vec<(String, Method, String, Value)> {
     }
     ops.sort_by_key(|(id, m, path, _)| {
         let last = LAST.iter().any(|l| path.contains(l));
-        (last, m != Method::GET, id.clone())
+        (id == "delete_org", last, m != Method::GET, id.clone())
     });
     ops
 }
@@ -211,6 +217,11 @@ async fn answers(w: &World, caller: &'static str) -> BTreeMap<String, u16> {
     }
     // One connection and one lookup of the workspace's public id: a new connection for each is slow in a test build.
     let mut admin = w.pg.admin().await;
+    sql::query("UPDATE orgs SET allow_github = false WHERE id = $1")
+        .bind(boss.org)
+        .execute(&mut admin)
+        .await
+        .unwrap();
     let public = w.public_id("orgs", boss.org).await;
     let bearer = format!("Bearer {}", w.token(caller));
     let mut out = BTreeMap::new();
@@ -218,7 +229,16 @@ async fn answers(w: &World, caller: &'static str) -> BTreeMap<String, u16> {
     for (id, method, path, op) in operations(&spec) {
         for kind in ["missing", "real"] {
             let ids = match kind {
-                "real" if path.contains('{') => seed(&mut admin, boss.org).await,
+                "real" if path.contains('{') => {
+                    let mut ids = seed(&mut admin, boss.org).await;
+                    ids.insert("org_id".to_owned(), public.clone());
+                    let key = match id.as_str() {
+                        "set_policy" => "protect_production",
+                        _ => "admin.matrix",
+                    };
+                    ids.insert("key".to_owned(), key.to_owned());
+                    ids
+                }
                 _ => BTreeMap::new(),
             };
             let (uri, used) = fill(&path, &ids);
@@ -251,6 +271,18 @@ async fn every_route_answers_each_role_as_recorded() {
         answers(&w, member),
         answers(&w, dev)
     );
+    // A route that asks for a permission refuses a member whatever they send, whether or not the thing exists.
+    for (op, status) in &member {
+        let (id, _) = op.split_once(' ').unwrap();
+        if let Some(Need::Permission(p)) = need_of(id) {
+            assert_eq!(
+                *status,
+                403,
+                "{op} asks for {} and answered a member",
+                p.key()
+            );
+        }
+    }
     // One line per operation: [owner, admin, member, dev].
     let mut text = String::from("{\n");
     let last = owner.len() - 1;
@@ -283,4 +315,27 @@ async fn every_route_answers_each_role_as_recorded() {
          UPDATE_AUTHZ_MATRIX=1 cargo test -p ls-control-plane --test authz_matrix",
         changed.join("\n")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_public_routes_answer_a_request_that_is_not_signed_in() {
+    let w = World::start_with(configure).await;
+    let spec = app::openapi();
+    let mut open = Vec::new();
+    for (id, method, path, op) in operations(&spec) {
+        if need_of(&id) == Some(Need::Public) || EARLY.contains(&id.as_str()) {
+            continue;
+        }
+        let none = BTreeMap::new();
+        let body = (method != Method::GET && method != Method::DELETE)
+            .then(|| body_of(&spec, &op, &id, &none));
+        let r = w
+            .anonymous()
+            .send(method, &fill(&path, &none).0, body)
+            .await;
+        if r.status != 401 {
+            open.push(format!("{id}: {}", r.status));
+        }
+    }
+    assert!(open.is_empty(), "not declared public:\n{}", open.join("\n"));
 }

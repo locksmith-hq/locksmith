@@ -11,7 +11,11 @@
 //! * A key is never renamed, reused or given a wider meaning: a role that holds it must not gain power by an update. A new
 //!   power gets a new key.
 //!
+//! What each route asks for is in [`routes`]. `authz.lock` lists the routes and the checks of every permission.
+//!
 //! These checks never gate unlock, export, or reading and writing secrets.
+
+pub mod routes;
 
 use uuid::Uuid;
 

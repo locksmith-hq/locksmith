@@ -171,11 +171,11 @@ async fn read_sessions(
         .with_org(org, move |c| {
             Box::pin(async move {
                 // `NULL` for a workspace manager: every agent.
-                let own: Option<Vec<String>> = match org.user {
-                    Some(me) if !org.has(Permission::AgentsView) => {
-                        Some(agent_rights::own_agent_refs(c, me).await?)
-                    }
-                    _ => None,
+                let own: Option<Vec<String>> = if org.has(Permission::AgentsView) {
+                    None
+                } else {
+                    let me = org.user.ok_or_else(ApiError::forbidden)?;
+                    Some(agent_rights::own_agent_refs(c, me).await?)
                 };
                 let rows = sql::query(concat!(
                     // A slug that is a secret's uuid is shown as its public id, or `unknown` once it names no row.

@@ -463,7 +463,7 @@ pub async fn read(
     ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
     let target = resolve(&state, org, PublicKind::User, &target).await?;
-    if org.user.is_some_and(|me| me != target) && !org.has(Permission::MembersView) {
+    if org.user != Some(target) && !org.has(Permission::MembersView) {
         return Err(ApiError::forbidden());
     }
     let org_id = org.org_id;
@@ -490,6 +490,7 @@ pub async fn read(
                     org_id,
                     user: Some(target),
                     org_role: Some(member.role),
+                    dev: false,
                 };
                 let reach = Access::for_caller(source, them).reach(c).await?;
                 let all_projects: Vec<(Uuid, String)> =

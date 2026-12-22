@@ -1,0 +1,175 @@
+# What each permission opens. Generated: UPDATE_AUTHZ_LOCK=1 cargo test -p ls-control-plane --test authz_routes
+# A new line under a permission gives everyone who holds it something more.
+
+workspace.settings (Grantable)
+  route get_install_update
+  route rename_org
+  route set_default_environments
+  route set_kms_defaults
+  route set_org_icon
+  check api/default_environments.rs 1
+  check api/install_update.rs 1
+  check api/kms.rs 1
+  check api/orgs.rs 2
+
+workspace.delete (OwnerOnly)
+  route delete_org
+  check api/orgs.rs 1
+
+diagnostics.export (Grantable)
+  route export_diagnostic_logs
+  route list_diagnostic_logs
+  check api/diagnostics.rs 1
+
+notifications.manage (Grantable)
+  route get_notification_channels
+  route list_notification_rules
+  route set_notification_channels
+  route set_notification_rules
+  route test_notification_channels
+  check api/notifications.rs 1
+
+holds.manage (Reserved)
+  route lift_workspace_hold
+  route place_workspace_hold
+  check api/agent_control.rs 4
+  check api/holds.rs 2
+
+members.view (Grantable)
+  route list_invite_candidates
+  route list_invites
+  check api/members.rs 3
+
+members.invite (Grantable)
+  includes members.view
+  route create_invite
+  route revoke_invite
+  check api/members.rs 2
+
+members.remove (Grantable)
+  includes members.view
+  check api/members.rs 1
+
+members.roles (Reserved)
+  route set_member_role
+  check api/members.rs 2
+
+owners.manage (OwnerOnly)
+  check api/members.rs 1
+  check api/password_reset.rs 1
+  check api/sign_in_code.rs 1
+
+sign_in.recover (Reserved)
+  route give_sign_in_pass
+  route make_password_reset_link
+  check api/password_reset.rs 1
+  check api/sign_in_code.rs 1
+
+sign_in.rules (Reserved)
+  route set_sign_in_rules
+  check api/sign_in_code.rs 1
+
+sign_in.loosen (OwnerOnly)
+  check api/sign_in_code.rs 1
+
+policies.manage (OwnerOnly)
+  route set_policy
+  check api/policies.rs 1
+
+agents.view (Grantable)
+  field AgentSession: ip, user_agent
+  field ProfileMcp: ip, user_agent
+  field ProfileConnected: ip, location, user_agent
+  field ProfileUsage: last_ip, last_user_agent
+  check api/agent_approvals.rs 1
+  check api/agent_control.rs 2
+  check api/agent_profiles.rs 1
+  check api/agents.rs 1
+  check api/grant_batch.rs 1
+  check api/hub_oauth.rs 1
+  check api/mcp_servers.rs 5
+  check hub_approvals.rs 1
+
+agents.stop (Grantable)
+  includes agents.view
+  route block_member_agents
+  route revoke_all_agent_sessions
+  route set_agent_pause
+  route unblock_member_agents
+  check api/agent_control.rs 6
+  check api/agents.rs 1
+  check api/grant_batch.rs 1
+  check api/hub_oauth.rs 1
+  check api/mcp.rs 1
+
+agents.manage (Grantable)
+  includes agents.view
+  route create_agent
+  route create_workload_identity
+  route delete_workload_identity
+  route set_agent_sign_in
+  check agent_rights.rs 2
+  check api/agent_sign_in.rs 1
+  check api/agents.rs 4
+  check api/workload_identities.rs 2
+
+agents.approve (Grantable)
+  includes agents.view
+  check api/agent_approvals.rs 1
+  check hub_approvals.rs 1
+
+agents.grant (Reserved)
+  check agent_rights.rs 1
+
+agents.trust (Reserved)
+  check api/workload_identities.rs 1
+
+mcp.rules (Grantable)
+  route update_mcp_tool_setting
+  field McpServer: header, secret_id, secret_version, template
+  check api/mcp.rs 1
+  check api/mcp_servers.rs 1
+
+mcp.servers (Reserved)
+  includes mcp.rules
+  route create_mcp_server
+  route delete_mcp_server
+  route probe_mcp_server
+  route set_mcp_server_icon
+  check api/mcp_probe.rs 1
+  check api/mcp_servers.rs 4
+
+bindings.manage (Reserved)
+  route create_gateway_binding
+  route delete_gateway_binding
+  route replace_gateway_binding
+  check api/gateway_bindings.rs 2
+
+connections.manage (Reserved)
+  check api/integrations.rs 4
+
+github_app.manage (Reserved)
+  route get_integration_github_app
+  route start_integration_github_app_setup
+  check api/github_app.rs 2
+
+certificates.manage (Grantable)
+  route create_certificate_authority
+  route disable_certificate_authority
+  route issue_certificate
+  route revoke_certificate
+  check api/pki.rs 1
+
+shares.manage (Grantable)
+  check api/shares.rs 1
+
+decoys.view (Reserved)
+  field Secret: decoy
+  check api/secrets.rs 1
+
+audit.view (Grantable)
+  route get_audit_ledger
+  check api/audit.rs 3
+
+projects.all (Reserved)
+  check policy.rs 1

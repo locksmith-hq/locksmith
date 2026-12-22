@@ -194,13 +194,17 @@ impl IntoResponse for Unauthenticated {
 impl FromRequestParts<AppState> for OrgBinding {
     type Rejection = ApiError;
 
-    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does.
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does, then the permission the
+    /// route declares ([`crate::authz::routes`]), before the handler reads the rest of the request.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let org = Self::resolve(parts, state).await?;
         crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        if let Some(crate::authz::routes::Need::Permission(p)) = parts.extensions.get() {
+            org.require(*p)?;
+        }
         Ok(org)
     }
 }

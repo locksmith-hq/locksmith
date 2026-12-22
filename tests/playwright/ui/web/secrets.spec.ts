@@ -1,8 +1,8 @@
-import { expect, open, reload, signIn, stamp, test, USERS } from "../../fixtures/console";
+import { expect, newAgent, newProject, open, reload, signIn, stamp, test, USERS } from "../../fixtures/console";
 
 test("sign in lands on the personal workspace, read from the API", async ({ page, calls }) => {
   await signIn(page);
-  await expect(page.getByText("Your home")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /home$/ })).toBeVisible();
   await expect(page.getByText(USERS.alice.email)).toBeVisible();
   // The console read the real organization, not sample data.
   expect(calls).toContain("200 GET /v1/orgs");
@@ -15,13 +15,7 @@ test("a project, its environment and an agent are saved and still there after a 
   const agent = `ci-${stamp}`;
   await signIn(page);
 
-  await open(page, "#/projects");
-  await page.getByRole("button", { name: "New project" }).first().click();
-  const newProject = page.getByRole("dialog", { name: "New project" });
-  await newProject.getByLabel("Name", { exact: true }).fill(project);
-  await newProject.getByRole("button", { name: "Create project" }).click();
-  // The dialog closes and opens the new project.
-  await expect(page.getByText(`Created ${project}`, { exact: true })).toBeVisible();
+  await newProject(page, project);
   expect(calls).toContain("201 POST /v1/projects");
 
   await open(page, `#/projects/${project}/settings`);
@@ -30,15 +24,8 @@ test("a project, its environment and an agent are saved and still there after a 
   await expect(page.getByText("prod", { exact: true }).first()).toBeVisible();
   await expect.poll(() => calls.some((c) => /^201 POST \/v1\/projects\/[^/]+\/environments$/.test(c))).toBe(true);
 
-  await open(page, "#/access/agents");
-  await page
-    .getByRole("button", { name: /New agent|Add agent/ })
-    .first()
-    .click();
-  await page.getByPlaceholder("claude-laptop").fill(agent);
-  await page.getByRole("button", { name: "Create agent" }).click();
+  await newAgent(page, agent);
   // The enrollment secret is the API's, shown once: never the sample placeholder, and never on the command line.
-  await expect(page.getByRole("heading", { name: `Connect ${agent} now` })).toBeVisible();
   await expect(page.getByText(/smith login --agent/)).toBeVisible();
   await expect(page.getByText(/smith login --agent/)).not.toContainText("lse_");
   await expect(page.getByRole("textbox", { name: `Access key for ${agent}` })).toHaveValue(/^lse_(?!sample)/);
@@ -66,13 +53,7 @@ test("a secret's value is sealed in the browser: add, new version, still there a
     if (body) sent.push(body);
   });
   await signIn(page);
-  await open(page, "#/projects");
-  await page.getByRole("button", { name: "New project" }).first().click();
-  const newProject = page.getByRole("dialog", { name: "New project" });
-  await newProject.getByLabel("Name", { exact: true }).fill(project);
-  await newProject.getByRole("button", { name: "Create project" }).click();
-  // The dialog closes and opens the new project.
-  await expect(page.getByText(`Created ${project}`, { exact: true })).toBeVisible();
+  await newProject(page, project);
   await open(page, `#/projects/${project}/settings`);
   await page.getByLabel("New environment name").fill("prod");
   await page.getByRole("button", { name: "Add environment" }).click();
@@ -81,7 +62,7 @@ test("a secret's value is sealed in the browser: add, new version, still there a
   await open(page, `#/secrets/${project}/secrets/prod`);
   await page.getByRole("button", { name: "Add secret" }).click();
   await page.locator('input[name="name"]').fill(name);
-  await page.locator('input[name="value"]').fill(value);
+  await page.getByLabel("Value", { exact: true }).fill(value);
   const stored = page.waitForResponse((r) => r.url().endsWith("/sealed-versions"));
   await page.getByRole("button", { name: "Save secret" }).click();
   expect((await stored).status()).toBe(201);
@@ -122,4 +103,39 @@ test("a secret's value is sealed in the browser: add, new version, still there a
   await reload(page);
   await open(page, `#/secrets/${project}/secrets/prod`);
   await expect(page.getByText(`No secrets in prod yet`)).toBeVisible();
+});
+
+test("a key file keeps its line breaks, and a known key's binding shows without a reload", async ({ page }) => {
+  const project = `keys-${stamp}`;
+  await signIn(page);
+  await newProject(page, project);
+  // A new project opens where work starts, not on production.
+  await expect(page.getByRole("radio", { name: /^development/ })).toBeChecked();
+
+  const add = async (name: string, value: string) => {
+    await page.getByRole("button", { name: "Add secret" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name", { exact: true }).fill(name);
+    await dialog.getByLabel("Value", { exact: true }).fill(value);
+    return dialog;
+  };
+  const file = await add("KEY_FILE", "line-1\nline-2\nline-3\n");
+  await expect(file.getByText("3 lines, saved with its line breaks.")).toBeVisible();
+  await file.getByRole("button", { name: "Save secret" }).click();
+  await expect(page.getByRole("button", { name: "KEY_FILE" }).first()).toBeVisible();
+
+  // A name already taken is said beside the name, and the value stays.
+  const again = await add("KEY_FILE", "another");
+  await expect(again.getByText(/KEY_FILE already exists in development/)).toBeVisible();
+  await expect(again.getByRole("button", { name: "Save secret" })).toBeDisabled();
+  await again.getByRole("button", { name: "Cancel" }).click();
+
+  await open(page, "#/access/bindings");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await open(page, `#/secrets/${project}/secrets`);
+  const github = await add("GITHUB_TOKEN", `ghp_${"x".repeat(36)}`);
+  await github.getByRole("button", { name: "Save secret" }).click();
+  await expect(page.getByRole("button", { name: "GITHUB_TOKEN" }).first()).toBeVisible();
+  await open(page, "#/access/bindings");
+  await expect(page.locator("main")).toContainText("api.github.com");
 });

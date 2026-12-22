@@ -38,6 +38,7 @@ import {
   type NewConnection,
   type NewSync,
   type Sync,
+  type GatewayBinding,
   type GatewayBindingUpdate,
   type McpAccessScope,
   type McpRule,
@@ -58,6 +59,7 @@ import {
 } from "@locksmith/control-plane-client";
 import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
+import { ADMIN_PAUSE } from "./holds";
 import { setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
@@ -65,6 +67,7 @@ import { live } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
 import { localZone } from "./time";
+import type { Binding } from "./pages/bindings-data";
 import { connectSetup, type SetupProgress } from "./setup-sync";
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -232,6 +235,9 @@ export const platformAccessNames = (w: WorkloadIdentity): string[] =>
   });
 /** The agents the console knows on the control plane, including those created since the page loaded. */
 export const agentNames = () => [...ids.agent.keys()];
+/** Gateway bindings as the Bindings page keeps them. */
+const bindingRows = (bs: GatewayBinding[]): Binding[] =>
+  bs.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source }));
 /** The console's name for an agent id, or the id itself for an agent it does not know. */
 export const agentNameOf = (agentId: string) => [...ids.agent].find(([, v]) => v === agentId)?.[0] ?? agentId;
 const orgRole = (role: string) => {
@@ -255,8 +261,17 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   digest: e.digest.slice(0, 8),
   ...hostOf(e.attrs),
 });
-/** An environment change that set or took off the production tag reads as that, not as a plain change. */
+/**
+ * An environment change that set or took off the production tag reads as that, not as a plain change, and the hold
+ * behind Pause agents reads as the button does.
+ */
 function labelOf(e: AuditEvent): string {
+  if (e.kind === "workspace.held" || e.kind === "workspace.released") {
+    const hold = (e.attrs as { hold?: unknown } | null)?.hold;
+    const key = typeof hold === "string" ? hold : (hold as { text?: unknown } | undefined)?.text;
+    if (key !== ADMIN_PAUSE) return e.kind;
+    return e.kind === "workspace.held" ? "agents.paused" : "agents.resumed";
+  }
   if (e.kind !== "environment.changed") return e.kind;
   const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
   return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
@@ -686,6 +701,9 @@ export const remote = {
     });
   },
   /** A new gateway binding (owners and admins); returns it as stored. */
+  async bindings(): Promise<Binding[]> {
+    return bindingRows(await api!.listGatewayBindings());
+  },
   async createBinding(body: NewGatewayBinding) {
     return api!.createGatewayBinding(body);
   },
@@ -1968,8 +1986,8 @@ export async function load(
         icon: "s_claude" as const,
         machine: p?.product ? [p.product, p.mcp?.version].filter(Boolean).join(" ") : "",
         enrolled: secs(a.created_at),
-        // Before its first call through the gateway, the last change to the agent.
-        lastSeen: secs(seen ?? a.updated_at),
+        // Null until its first call through the gateway. An API that sends no profile leaves the last change.
+        lastSeen: seen ? secs(seen) : p ? null : secs(a.updated_at),
         limits: a.limits,
         ...(p ? { profile: p } : {}),
       };
@@ -2155,15 +2173,7 @@ export async function load(
     import("./pages/gateway-data"),
     import("./pages/bindings-data"),
   ]);
-  bindingStore.useBindings.set(
-    gatewayBindings.map((b) => ({
-      id: b.id,
-      kind: b.kind,
-      name: b.name,
-      spec: b.spec,
-      source: b.source,
-    })),
-  );
+  bindingStore.useBindings.set(bindingRows(gatewayBindings));
   // The API reports each tool's switch; what kind of tool it is comes from the console's own catalog. The local
   // layer runs in the desktop app and is not in the API, so its catalog rows stay.
   platform.useTools.set((catalog) => [

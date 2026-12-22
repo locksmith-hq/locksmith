@@ -429,6 +429,20 @@ export function Onboarding({
     if (e.target === e.currentTarget && leaving) go(leaving);
   };
 
+  // A spotlit button is there to be used: pressing it ends the tour, so its dimmed layer never covers what the button
+  // opened (a dialog, a panel, another page).
+  useEffect(() => {
+    if (!touring) return;
+    const pressed = (e: MouseEvent) => {
+      const control = e.target instanceof Element ? e.target.closest("button, a, [role=switch]") : null;
+      if (!control || !touring.steps.some((s) => document.querySelector(s.target)?.contains(control))) return;
+      saveSetup({ tours: [touring.id] });
+      setTouring(null);
+    };
+    document.addEventListener("click", pressed, true);
+    return () => document.removeEventListener("click", pressed, true);
+  }, [touring]);
+
   const tour = (
     <Tour
       key={touring?.id ?? "none"}

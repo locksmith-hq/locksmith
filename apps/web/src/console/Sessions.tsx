@@ -18,7 +18,7 @@ import { blockOf } from "./AgentBlock";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
-import { Head, Icon, SectionHead, agentLogoOf, ago, plural } from "./kit";
+import { Head, Icon, ScopeNote, SectionHead, agentLogoOf, ago, plural } from "./kit";
 import { useScope } from "./scope";
 
 /** What a session reported by the gateway is for, in words. */
@@ -267,6 +267,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         you resume. Unlocking and exporting your own secrets is not affected.
       </ConfirmDialog>
 
+      <ScopeNote what="sessions" />
       {empty ? (
         <EmptyState
           kind="first-use"

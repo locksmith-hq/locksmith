@@ -133,7 +133,8 @@ export interface Agent {
   icon: IconName;
   machine: string;
   enrolled: number;
-  lastSeen: number;
+  /** Its last call through the gateway; null before the first one. */
+  lastSeen: number | null;
   /** What Locksmith knows about it (whose it is, its client, where it is used); unset on sample rows. */
   profile?: AgentProfile;
   /** Set while it is blocked on sample data; a connected agent's block is in its profile. */

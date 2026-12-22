@@ -53,7 +53,8 @@ const attentionOf = (ss: Secret[]) =>
     const add = (kind: Kind) => out.push({ id: `${s.id}-${kind}`, kind, s });
     if (NOW - s.updated >= 90 * DAY) add("stale");
     if (s.grants.some((g) => g.expires === null)) add("noexpiry");
-    if (s.lastUsed === null) add("unused");
+    // A secret made this month is new, not unused.
+    if (s.lastUsed === null && NOW - s.updated >= 30 * DAY) add("unused");
     return out;
   });
 
@@ -166,7 +167,7 @@ function Overview({ say }: PageProps) {
     if (a.kind === "unused")
       return (
         <Button
-          variant="destructive"
+          variant="outline"
           size="sm"
           type="button"
           aria-label={`Delete ${where}`}

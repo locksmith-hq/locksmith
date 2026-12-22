@@ -71,6 +71,11 @@ import "../settings.css";
 import "./kms.css";
 import "./certs.css";
 
+/** Makes a new key and a request for it; the key stays in the folder it runs in. */
+const CSR_COMMAND = `openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \\
+  -keyout server.key -out server.csr -subj "/CN=api.acme.example" \\
+  -addext "subjectAltName=DNS:api.acme.example"`;
+
 type Say = PageProps["say"];
 /** How many of the certificates that end soon the overview lists by name. */
 const NEED = 5;
@@ -806,6 +811,18 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
                 />
                 {tried && problem && <span className="field-err">{problem}</span>}
               </Label>
+              <div className="text-muted-foreground small -mt-2 grid gap-1.5">
+                <span>
+                  A certificate request (CSR) holds the public key and the names to certify. Make it where the
+                  certificate will be used, so the private key never leaves that machine:
+                </span>
+                <CodeBlock size="sm">
+                  <CodeBlockContent language="bash">{CSR_COMMAND}</CodeBlockContent>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={CSR_COMMAND} />
+                  </CodeBlockActions>
+                </CodeBlock>
+              </div>
               <div className="ct-row2">
                 <TagsInput
                   label="Names (optional)"

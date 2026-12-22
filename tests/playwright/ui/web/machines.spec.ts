@@ -1,4 +1,4 @@
-import { expect, open, reload, signIn, stamp, test } from "../../fixtures/console";
+import { expect, newAgent, newProject, open, reload, signIn, stamp, test } from "../../fixtures/console";
 
 test("a machine signs in as an agent: add a GitHub Actions workload identity, see it after a reload, revoke it", async ({
   page,
@@ -8,18 +8,8 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   const machine = `release-${stamp}`;
   await signIn(page);
 
-  await open(page, "#/projects");
-  await page.getByRole("button", { name: "New project" }).first().click();
-  const newProject = page.getByRole("dialog", { name: "New project" });
-  await newProject.getByLabel("Name", { exact: true }).fill(project);
-  await newProject.getByRole("button", { name: "Create project" }).click();
-  // The dialog closes and opens the new project.
-  await expect(page.getByText(`Created ${project}`, { exact: true })).toBeVisible();
-  await open(page, "#/access/agents");
-  await page.getByRole("button", { name: "New agent" }).click();
-  await page.getByPlaceholder("claude-laptop").fill(agent);
-  await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.getByRole("heading", { name: `Connect ${agent} now` })).toBeVisible();
+  await newProject(page, project);
+  await newAgent(page, agent);
 
   await open(page, `#/secrets/${project}/machines`);
   await page.getByRole("button", { name: "Add machine" }).first().click();

@@ -81,6 +81,42 @@ export async function open(page: Page, hash: string) {
   await page.evaluate((h) => (location.hash = h), hash);
 }
 
+/** Makes a project from the Projects page. The console then opens it. */
+export async function newProject(page: Page, name: string) {
+  await open(page, "#/projects");
+  await page.getByRole("button", { name: "New project" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New project" });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByText(`Created ${name}`, { exact: true })).toBeVisible();
+}
+
+/** Makes an agent identity with no access from the Agents page, and stops where its access key is shown, once. */
+export async function newAgent(page: Page, name: string) {
+  await open(page, "#/access/agents");
+  await page.getByRole("button", { name: "New agent" }).first().click();
+  const form = page.getByRole("dialog", { name: "New agent" });
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByLabel("Purpose").fill("End-to-end test");
+  await form.getByRole("button", { name: "Next" }).click();
+  await form.getByRole("button", { name: "Skip" }).click(); // no project: workspace-wide
+  await form.getByRole("button", { name: "Skip" }).click(); // no access yet
+  await form.getByRole("button", { name: "Next" }).click();
+  await form.getByRole("button", { name: "Create agent" }).click();
+  await expect(page.getByRole("heading", { name: `Connect ${name}` })).toBeVisible();
+}
+
+/** Makes a workspace and waits for the console to open it, which signs in again. */
+export async function newWorkspace(page: Page, name: string) {
+  await open(page, "#/welcome");
+  await page.getByLabel("Workspace name").fill(name);
+  const created = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/v1/orgs"));
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  expect((await created).status()).toBe(201);
+  await signInAgain(page);
+  await expect(page.getByRole("banner", { name: "Workspace" })).toContainText(name);
+}
+
 /**
  * Every test records the API calls the browser makes and fails if any reaches an internal route or a secret's
  * material, or if the API answers a call with a server error.

@@ -3031,7 +3031,10 @@ export interface paths {
         /** List the bound org's invites */
         get: operations["list_invites"];
         put?: never;
-        /** Invite a person to the bound org */
+        /**
+         * Invite a person to the bound org
+         * @description Inviting an admin or owner asks for an email code entered in this sign-in in the last 10 minutes, as making a member one does (`403` step-up-required).
+         */
         post: operations["create_invite"];
         delete?: never;
         options?: never;
@@ -3091,7 +3094,10 @@ export interface paths {
         delete: operations["remove_member"];
         options?: never;
         head?: never;
-        /** Change a member's role */
+        /**
+         * Change a member's role
+         * @description Making someone an admin or owner asks for an email code entered in this sign-in in the last 10 minutes (`403` step-up-required: send one with `POST /v1/me/sign-in-code/step-up`, verify it and try again). An install that cannot send email does not ask.
+         */
         patch: operations["set_member_role"];
         trace?: never;
     };

@@ -3,7 +3,8 @@
 // yet (groups, sharing, integrations) are removed, so nothing invented sits next to real data.
 // shortcut: read once per page load. Changes go through `write`; an action that is not wired to it yet still
 // changes only the page's own copy.
-import { codeApi, type CodeApi, type CodeStatus } from "./EmailCode";
+import { codeApi, type CodeApi, type CodeStatus, stepUpApi } from "./EmailCode";
+import { withFreshCode } from "./stepUp";
 import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
@@ -821,7 +822,9 @@ export const remote = {
             })),
           }
         : undefined;
-    const made = await (body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)));
+    const made = await withFreshCode(() =>
+      body ? api!.createInvite(email, orgRole(role), body) : api!.createInvite(email, orgRole(role)),
+    );
     ids.invite.set(email, made.invite.id);
     return { token: made.token, emailed: made.emailed };
   },
@@ -834,7 +837,7 @@ export const remote = {
     ids.invite.delete(email);
   },
   async setRole(email: string, role: string) {
-    await api!.setMemberRole(id("member", email), orgRole(role));
+    await withFreshCode(() => api!.setMemberRole(id("member", email), orgRole(role)));
   },
   /** Blocks every agent the person connected, and any they connect while it lasts; answers when the block ends. */
   async blockMemberAgents(email: string, end: { until: string } | { duration: "indefinite" }) {
@@ -1592,10 +1595,14 @@ export const remote = {
 };
 
 /** The email code calls, for a change that needs this sign-in proven first. */
-export const signInCodes = (): CodeApi =>
-  codeApi((method, path, body) =>
-    api ? api.send(method, path, body) : Promise.reject(new Error("Sample data has no sign-in codes.")),
-  );
+export const signInCodes = (): CodeApi => codeApi(sendCode);
+
+/** The same for a change that wants a code from the last few minutes ([`withFreshCode`]). */
+export const stepUpCodes = (): CodeApi => stepUpApi(sendCode);
+
+function sendCode(method: "GET" | "POST", path: `/v1/${string}`, body?: unknown): Promise<unknown> {
+  return api ? api.send(method, path, body) : Promise.reject(new Error("Sample data has no sign-in codes."));
+}
 
 /** A workspace's sign-in rules as the API takes them. */
 export interface SignInRules {

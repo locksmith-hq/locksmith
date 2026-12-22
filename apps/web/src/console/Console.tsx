@@ -104,6 +104,7 @@ import {
   remote,
   send,
   signInCodes,
+  stepUpCodes,
   startWorkspace,
   switchOrg,
   warmSeal,
@@ -118,6 +119,7 @@ import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironme
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
+import { StepUpDialog } from "./stepUp";
 import { PageSearch } from "./PageSearch";
 import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
@@ -1674,6 +1676,7 @@ export function Console() {
           onHeight={setOnbHeight}
         />
       )}
+      <StepUpDialog api={stepUpCodes()} />
       <Toaster
         theme={appearance}
         position="bottom-right"

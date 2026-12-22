@@ -9,7 +9,7 @@ const nav = (over: Partial<NavInput> = {}) =>
     products: products.map((p) => ({ ...p, planned: !p.href })),
     project: "acme-api",
     projectAdmin: true,
-    isAdmin: true,
+    can: () => true,
     ...over,
   });
 // The entries a search finds with the menu's own filter, best first.
@@ -40,9 +40,15 @@ test("every sidebar page and tab is listed once", () => {
 });
 
 test("members see no workspace settings, and a self-hosted install no planned products", () => {
-  const member = searchEntries(nav({ isAdmin: false }), { planned: true });
+  const member = searchEntries(nav({ can: () => false, billing: false }), { planned: true });
   expect(member.filter((e) => e.group === "Settings")).toEqual([]);
   expect(find("kms", undefined, false)).toEqual([]);
+});
+
+test("deleting the workspace is found only by whoever may delete it", () => {
+  const titles = (canDelete: boolean) => searchEntries(nav(), { planned: true, canDelete }).map((e) => e.title);
+  expect(titles(true)).toContain("Delete workspace");
+  expect(titles(false)).not.toContain("Delete workspace");
 });
 
 test("letters scattered through a word do not match", () => {

@@ -1,0 +1,58 @@
+import * as seed from "./data";
+
+/**
+ * What the viewer may do in the workspace on screen, by permission: the API's own answer
+ * (`GET /v1/orgs/current/permissions`), so a page or a button shows for whoever the API would let use it. It only
+ * decides what the console draws; the API checks every request again.
+ *
+ * Ask for the permission a page's API calls need (`services/control-plane/authz.lock` lists them), never for a role.
+ */
+export type PermissionKey =
+  | "workspace.settings"
+  | "workspace.delete"
+  | "diagnostics.export"
+  | "notifications.manage"
+  | "holds.manage"
+  | "members.view"
+  | "members.invite"
+  | "members.remove"
+  | "members.roles"
+  | "owners.manage"
+  | "sign_in.recover"
+  | "sign_in.rules"
+  | "sign_in.loosen"
+  | "policies.manage"
+  | "agents.view"
+  | "agents.stop"
+  | "agents.manage"
+  | "mcp.rules"
+  | "mcp.servers"
+  | "bindings.manage"
+  | "connections.manage"
+  | "github_app.manage"
+  | "audit.view"
+  | "projects.all";
+
+/** The ones an admin does not hold. */
+const OWNERS_ONLY: ReadonlySet<string> = new Set<PermissionKey>([
+  "workspace.delete",
+  "owners.manage",
+  "sign_in.loosen",
+  "policies.manage",
+]);
+
+let answered: ReadonlySet<string> | null = null;
+
+/** The API's answer for the workspace on screen; `null` when it could not be read. */
+export function setPermissions(keys: Iterable<string> | null) {
+  answered = keys && new Set(keys);
+}
+
+/**
+ * Whether the viewer holds `permission`. A paid page names its own the same way. Without the API's answer (sample data,
+ * a failed read, `who` another member in the sample's preview) the built-in role decides, as the API would.
+ */
+export function can(permission: PermissionKey | (string & {}), who: seed.Member | undefined = seed.viewer()): boolean {
+  if (answered && who === seed.viewer()) return answered.has(permission);
+  return who?.role === "Owner" || (who?.role === "Admin" && !OWNERS_ONLY.has(permission));
+}

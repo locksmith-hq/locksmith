@@ -20,7 +20,8 @@ import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages 
 import { paid } from "../paid";
 import { useLocked } from "../plans";
 import { callReason, callResult, cellText, cellTone, filterCalls, toCalls, type ToolCall } from "./mcp-access-data";
-import { Problem, call, subjectName, viewerIsAdmin } from "./mcp-servers";
+import { can } from "../permissions";
+import { Problem, call, subjectName } from "./mcp-servers";
 import { decisionLabel, expired, ruleLabel, subjectInText } from "./mcp-servers-data";
 import { ServerLogo } from "./mcp-logo";
 
@@ -174,7 +175,7 @@ function RuleList({ rules, servers, label }: { rules: McpRule[]; servers: McpAcc
 
 /** Page: every agent on every server (owners and admins), or one project's agents. */
 export function AccessMapPage(_: PageProps) {
-  const admin = viewerIsAdmin();
+  const admin = can("agents.view");
   const [project, setProject] = useState("");
   // Only owners and admins read the whole map: a member's page never asks for it.
   const { data: map, failed } = useLoad(admin ? `map:${project}` : "", () =>

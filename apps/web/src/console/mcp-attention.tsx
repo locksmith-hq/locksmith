@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import type { McpServer } from "@locksmith/control-plane-client";
-import { viewer } from "./data";
 import { send } from "./live";
+import { can } from "./permissions";
 import { needsFix, serverIssues, STATUS_LABEL } from "./pages/mcp-servers-data";
 
 const BASE = "#/access/mcp-servers";
@@ -13,7 +13,7 @@ const BASE = "#/access/mcp-servers";
  * each server with its status and first problem, and leaves once every server works again. Sample data has none.
  */
 export function McpAttention() {
-  const admin = viewer()?.role === "Owner" || viewer()?.role === "Admin";
+  const admin = can("mcp.servers");
   const [broken, setBroken] = useState<McpServer[]>([]);
   useEffect(() => {
     if (!admin) return;

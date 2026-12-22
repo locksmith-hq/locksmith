@@ -58,6 +58,7 @@ import {
 } from "@locksmith/control-plane-client";
 import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
+import { setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live } from "./paid";
@@ -1997,9 +1998,15 @@ export async function load(
   // Invites need a signed-in owner or admin: the API refuses the list to a member, and with the dev org header.
   // Asking anyway would stop a member's console from opening at all.
   const now = Date.now();
+  // What the viewer may do here. An API that cannot answer leaves it to their built-in role.
   const role = own?.chosen.role ?? "owner";
+  const permissions = await Promise.resolve()
+    .then(() => api.myPermissions())
+    .then((p) => new Set(p.permissions))
+    .catch(() => null);
+  setPermissions(permissions);
   const invites =
-    viewer && (role === "owner" || role === "admin")
+    viewer && (permissions?.has("members.view") ?? (role === "owner" || role === "admin"))
       ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
       : [];
   for (const m of members) {

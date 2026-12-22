@@ -25,9 +25,9 @@ const PAGE_WORDS: Record<string, string[]> = {
 };
 
 /** Settings found by name, with the Settings tab that holds each. */
-const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string }[] = [
+const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string; deletes?: true }[] = [
   { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
-  { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"] },
+  { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"], deletes: true },
   { tab: "sign-in", title: "Sign-in methods", keywords: ["authentication", "login", "password", "google", "github"] },
   {
     tab: "sign-in",
@@ -62,7 +62,8 @@ const ON_PAGES: { href: string; title: string; keywords: string[] }[] = [
   },
 ];
 
-export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
+/** `canDelete`: whether General shows this viewer the card that deletes the workspace. */
+export function searchEntries(nav: Nav, o: { planned: boolean; canDelete?: boolean }): Entry[] {
   const out: Entry[] = [];
   const page = (title: string, where: string, href: string, extra: string[] = []) =>
     out.push({ title, where, href, group: "Pages", keywords: [...(PAGE_WORDS[href] ?? []), ...extra] });
@@ -80,6 +81,7 @@ export function searchEntries(nav: Nav, o: { planned: boolean }): Entry[] {
   // The settings an owner or admin looks for, on the tabs this workspace has.
   const settings = nav.workspace.pages.find((p) => p.id === "settings");
   for (const s of SETTINGS) {
+    if (s.deletes && !o.canDelete) continue;
     const tab = settings?.sections.find((x) => x.id === s.tab);
     if (tab)
       out.push({

@@ -41,7 +41,7 @@ import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { write } from "../live";
 import { setting } from "../runtimeSettings";
-import { viewerIsAdmin } from "./mcp-servers";
+import { can } from "../permissions";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
 import {
   AUTH,
@@ -953,7 +953,7 @@ type Open =
   | { panel: "edit"; id: string; key: string };
 
 function Bindings({ say }: PageProps) {
-  const canEdit = viewerIsAdmin();
+  const canEdit = can("bindings.manage");
   const [list, setList] = useBindings();
   const [secs] = useSecrets();
   const [reqs] = useReqs();

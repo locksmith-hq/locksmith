@@ -37,6 +37,17 @@ test("the save bar says why Save is off, whichever tab holds the field", async (
   expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+test("only a viewer who may delete the workspace sees that card on General", async () => {
+  const { Settings } = await import("./Settings");
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  render(createElement(Settings, { tab: "general", ws, say: () => {}, canManage: true }));
+  expect(screen.getByLabelText("Name")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Delete Acme" })).toBeNull();
+  cleanup();
+  render(createElement(Settings, { tab: "general", ws, say: () => {}, canDelete: true }));
+  expect(screen.getByRole("button", { name: "Delete Acme" })).toBeTruthy();
+});
+
 test("a paid action in a page header opens the paid build's setup, and on a plan without it leads to the upgrade", async () => {
   const { PaidAction } = await import("./PaidAction");
   paid.pages["settings/recovery"] = ({ action }: { action: string }) => createElement("button", null, action);

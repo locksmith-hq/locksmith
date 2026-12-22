@@ -44,7 +44,12 @@ playwright() {
 stop_kept() {
   [ -f "$kept" ] || return 0
   local p
-  while read -r p; do kill -- "-$p" 2>/dev/null || true; done <"$kept"
+  while read -r p; do
+    # The file outlives a reboot or a crash, and the system reuses numbers: stop only what is still ours.
+    case "$(ps -o args= -p "$p" 2>/dev/null)" in
+      *locksmith-api* | *locksmith-gateway* | *vite*) kill -- "-$p" 2>/dev/null || true ;;
+    esac
+  done <"$kept"
   rm -f "$kept"
 }
 if [ "$mode" = down ]; then

@@ -121,8 +121,8 @@ async function created(api: APIRequestContext, path: string, org: string | undef
 
 /** The item called `name` in a list the API returns, if there is one. */
 async function named(api: APIRequestContext, path: string, org: string, name: string) {
-  const { items } = (await (await api.get(path, { headers: { "x-locksmith-dev-org": org } })).json()) as {
-    items: { id: string; name: string }[];
-  };
+  const r = await api.get(path, { headers: { "x-locksmith-dev-org": org } });
+  expect(r.status(), `GET ${path}: ${r.ok() ? "" : await r.text()}`).toBe(200);
+  const { items } = (await r.json()) as { items: { id: string; name: string }[] };
   return items.find((i) => i.name === name);
 }

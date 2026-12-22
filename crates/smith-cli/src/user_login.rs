@@ -158,7 +158,22 @@ impl TokenStore for KeyringTokenStore {
 /// The stored user sign-in with an access token that still works, renewed when it is about to
 /// expire. None: nobody is signed in. Never printed.
 pub fn session() -> Result<Option<TokenSet>, Fail> {
+    let _one = one_at_a_time();
     fresh(&KeyringTokenStore)
+}
+
+/// Held while the stored sign-in is read and renewed: an issuer may accept a refresh token once
+/// and end the sign-in when it sees it again, so two smith processes must not both send it. The
+/// one that waited reads the store after this and finds the renewed token. Released on drop.
+/// None: the folder is not writable, and the command goes on without it.
+fn one_at_a_time() -> Option<std::fs::File> {
+    let dir = ls_core::config_dir();
+    ls_platform::fs::ensure_private_dir(&dir).ok()?;
+    let f = ls_platform::fs::PrivateFile::new()
+        .open(dir.join("user-sign-in.lock"))
+        .ok()?;
+    f.lock().ok()?;
+    Some(f)
 }
 
 fn now() -> i64 {
@@ -224,6 +239,7 @@ fn token_set(
 /// Forgets the stored sign-in and ends it at the issuer (RFC 7009), best effort: the tokens
 /// leave this machine even when the issuer cannot be reached. False: nobody was signed in.
 pub fn sign_out() -> Result<bool, Fail> {
+    let _one = one_at_a_time();
     sign_out_of(&KeyringTokenStore)
 }
 

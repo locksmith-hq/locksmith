@@ -105,6 +105,10 @@ log() {
   id=$(gh api "$api/commits/$(gh api "$api/pulls/$n" --jq .head.sha)/check-runs?per_page=100" --jq '.check_runs[]|[.id,.name]|@tsv' |
     awk -F'\t' -v name="${1:?log needs a check name}" '$2 == name { print $1; exit }')
   [ -n "$id" ] || { echo "pr: no check named $1 on #$n" >&2; exit 1; }
+  gh api "$api/actions/jobs/$id/logs" >/dev/null 2>&1 || {
+    echo "pr: no log for $1: it is still running, never started or is not an Actions job; see pr.sh status" >&2
+    exit 1
+  }
   job_log "$id" | tail -n 80 | cut -c1-300
 }
 

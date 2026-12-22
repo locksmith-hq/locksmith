@@ -2540,7 +2540,7 @@ export interface paths {
         put?: never;
         /**
          * Turn on an authenticator app with its first code
-         * @description From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code; `409` when the setup is over 30 minutes old.
+         * @description From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code, and the fifth one closes the setup; `409` when the setup is closed, over 30 minutes old, or was started in another sign-in.
          */
         post: operations["confirm_my_authenticator"];
         delete?: never;

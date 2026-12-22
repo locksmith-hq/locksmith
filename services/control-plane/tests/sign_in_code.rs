@@ -1544,7 +1544,7 @@ async fn an_authenticator_app_takes_over_from_email_codes() {
 #[tokio::test]
 async fn wrong_authenticator_codes_lock_it_for_a_while() {
     let (w, outbox) = app_world(true).await;
-    w.person("alice").await;
+    let alice = w.person("alice").await;
     prove(&w, &outbox, "alice", 1).await;
     let (key, recovery) = add_app(&w, "alice", 1).await;
     // A code that is neither now's nor a neighbour's.
@@ -1566,6 +1566,14 @@ async fn wrong_authenticator_codes_lock_it_for_a_while() {
         outbox.sent().last().unwrap().subject,
         "Someone entered 5 wrong codes for your Locksmith account"
     );
+    let outcome: String = ls_control_plane::db::sql::query_scalar(
+        "SELECT outcome FROM account_events WHERE user_id = $1 AND kind = 'auth.authenticator.failed'",
+    )
+    .bind(alice.id)
+    .fetch_one(&mut w.pg.admin().await)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "denied");
     // Right codes are refused too until the lock ends, from any sign-in.
     for code in [app_code(&key, 1), recovery[0].clone()] {
         enter(&w, "alice", 3, &code)
@@ -1581,6 +1589,52 @@ async fn wrong_authenticator_codes_lock_it_for_a_while() {
     enter(&w, "alice", 3, &app_code(&key, 1))
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_waiting_setup_takes_no_guesses_from_another_sign_in_and_closes_after_five() {
+    let (w, _) = app_world(false).await;
+    let alice = w.person("alice").await;
+    let start = async || {
+        let r = w
+            .as_with("alice", sid(1))
+            .post("/v1/me/authenticator", json!({}))
+            .await
+            .expect(StatusCode::CREATED);
+        r.body["setup_key"].as_str().unwrap().to_owned()
+    };
+    let confirm = async |n: u32, code: &str| {
+        w.as_with("alice", sid(n))
+            .post("/v1/me/authenticator/confirm", json!({ "code": code }))
+            .await
+    };
+    let key = start().await;
+    // Another sign-in of the same user cannot finish it, not even with the right code.
+    confirm(2, &app_code(&key, 0))
+        .await
+        .expect(StatusCode::CONFLICT);
+    // Five wrong codes close it, so the right one is refused too.
+    let wrong = app_code(&key, 100);
+    for _ in 0..5 {
+        confirm(1, &wrong).await.expect(StatusCode::BAD_REQUEST);
+    }
+    confirm(1, &app_code(&key, 0))
+        .await
+        .expect(StatusCode::CONFLICT);
+    let log = w.account_log(alice.id).await;
+    assert!(log.iter().all(|(k, ..)| k != "auth.authenticator.added"));
+
+    let key = start().await;
+    confirm(1, &wrong).await.expect(StatusCode::BAD_REQUEST);
+    confirm(1, &app_code(&key, 0)).await.expect(StatusCode::OK);
+    // The wrong code of the setup does not count against the app.
+    let left = enter(&w, "alice", 2, "000000").await;
+    assert_eq!(left.status, StatusCode::BAD_REQUEST);
+    assert!(
+        left.body.to_string().contains("4 tries left"),
+        "{}",
+        left.body
+    );
 }
 
 #[tokio::test]
@@ -1603,6 +1657,14 @@ async fn an_authenticator_works_without_email_and_the_server_reset_removes_it() 
         .await
         .expect(StatusCode::OK);
     assert_eq!(r.body["ask_every_sign_in"], json!(false));
+    // Nor can it be turned on again, though this sign-in is still proven: the next one could get no code.
+    w.as_with("alice", sid(2))
+        .put(
+            "/v1/me/sign-in-code/setting",
+            json!({ "ask_every_sign_in": true }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
     w.as_with("alice", sid(3))
         .get("/v1/orgs/current")
         .await
@@ -1630,6 +1692,39 @@ async fn an_authenticator_works_without_email_and_the_server_reset_removes_it() 
         })
         .count();
     assert_eq!(removed, 1);
+}
+
+#[tokio::test]
+async fn after_the_signing_key_is_replaced_recovery_codes_work_where_no_email_can() {
+    for mail in [false, true] {
+        let (w, outbox) = app_world(mail).await;
+        w.person("alice").await;
+        if mail {
+            prove(&w, &outbox, "alice", 1).await;
+        }
+        let (key, recovery) = add_app(&w, "alice", 1).await;
+        // What a new key does to a stored secret: it no longer opens.
+        ls_control_plane::db::sql::query("UPDATE authenticators SET sealed_secret = '\\x00'")
+            .execute(&mut w.pg.admin().await)
+            .await
+            .unwrap();
+        if mail {
+            // Codes come by email again, as if no app was set up.
+            prove(&w, &outbox, "alice", 2).await;
+            continue;
+        }
+        enter(&w, "alice", 2, &app_code(&key, 1))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+        enter(&w, "alice", 2, &recovery[0])
+            .await
+            .expect(StatusCode::OK);
+        w.as_with("alice", sid(2))
+            .delete("/v1/me/authenticator")
+            .await
+            .expect(StatusCode::OK);
+        add_app(&w, "alice", 2).await;
+    }
 }
 
 #[tokio::test]

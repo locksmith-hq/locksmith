@@ -301,6 +301,13 @@ pub async fn set(
         return Err(ApiError::second_step_required());
     }
     let on = body.ask_every_sign_in;
+    // A sign-in can be proven by an authenticator app that was removed since.
+    let by_email = state.mailer().is_some() && s.email.is_some();
+    if on && !by_email && !authenticator::is_on(&state, s.user_id).await? {
+        return Err(ApiError::conflict(
+            "This Locksmith cannot email you a code. Add an authenticator app first.",
+        ));
+    }
     if on != s.email_code_on {
         crate::users::set_email_code_on(state.db(), &s, on).await?;
         let event = audit::auth_email_code_switched(s.user_id, on);

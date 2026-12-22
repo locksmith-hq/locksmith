@@ -56,6 +56,7 @@ code it requires, cannot open that workspace.
 > [!SELF-HOSTED]
 > Codes by email need SMTP settings (see the [Settings](../self-hosting/settings.md)); an authenticator app works
 > without them. Authenticator secrets are encrypted under a key made from the server's agent signing key, so replacing
-> that key turns every authenticator app off.
+> that key turns every authenticator app off and codes come by email again. On a server without email, users sign in with
+> a recovery code, then remove the app and add it again.
 > If someone is locked out, `locksmith sign-in-rules reset` on the server resets every workspace's rules, turns 2FA off
 > for every user and removes their authenticator apps.

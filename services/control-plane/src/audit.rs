@@ -1182,11 +1182,16 @@ pub fn auth_email_code_switched(user: Uuid, on: bool) -> Event {
 
 /// `auth.authenticator.added|removed|passed|failed`, `auth.recovery_code.used`: never the secret or a code.
 pub fn auth_authenticator(kind: Code, user: Uuid) -> Event {
+    let outcome = if kind == kind::AUTH_AUTHENTICATOR_FAILED {
+        outcome::DENIED
+    } else {
+        outcome::OK
+    };
     Event {
         kind,
         actor: Actor::User(user),
         target: None,
-        outcome: outcome::OK,
+        outcome,
         attrs: Attrs::new(),
     }
 }

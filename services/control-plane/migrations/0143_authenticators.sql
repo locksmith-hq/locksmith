@@ -2,7 +2,8 @@
 --
 -- One live row per user. The app's secret is kept encrypted (AES-256-GCM under a key only the API's configuration
 -- holds), because checking a code needs it; it is emptied when the authenticator is removed. `last_step` is the last
--- 30-second step a code was accepted for, so a code works once. `tries` counts wrong codes since `tries_since`.
+-- 30-second step a code was accepted for, so a code works once. `tries` counts wrong codes since `tries_since`;
+-- before the first right code, 5 wrong ones close the setup.
 -- Recovery codes are kept as SHA-256 of 80 random bits, and leave the array when used. Belongs to the user's account,
 -- like `email_codes` (0122).
 SET LOCAL ROLE locksmith_owner;
@@ -11,6 +12,8 @@ CREATE TABLE authenticators (
     id              uuid        PRIMARY KEY,
     user_id         uuid        NOT NULL REFERENCES users (id),
     sealed_secret   bytea,
+    -- The sign-in that started the setup (its SHA-256, like `proven_sign_ins`): only that one can finish it.
+    set_up_in       bytea       NOT NULL,
     recovery_hashes bytea[]     NOT NULL DEFAULT '{}',
     last_step       bigint      NOT NULL DEFAULT 0,
     tries           smallint    NOT NULL DEFAULT 0 CHECK (tries >= 0),

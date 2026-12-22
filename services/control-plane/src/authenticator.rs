@@ -8,11 +8,13 @@
 //!
 //! A code works once (`last_step`), and [`MAX_TRIES`] wrong ones stop every try for [`LOCK`]. The secret is encrypted
 //! under [`ls_agent_token::AgentTokenSigner::account_key`]. When that key was replaced the secret cannot be read: the
-//! authenticator then counts as not set up, so the user falls back to the code by email instead of being locked out.
+//! authenticator then counts as not set up, so the user falls back to the code by email. Where none can be sent, the
+//! recovery codes still work, so nobody is locked out.
 //! The secret and the recovery codes are shown once and are never logged.
 
 use aws_lc_rs::hmac;
 use data_encoding::BASE32_NOPAD;
+use ls_audit::kind;
 use ls_crypto::SecretKey32;
 use ls_crypto::aead::{self, Aad, Sealed};
 use sha2::{Digest as _, Sha256};
@@ -21,9 +23,11 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::app::AppState;
+use crate::audit;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
 use crate::second_step::{self, SignInKey};
+use crate::users;
 
 /// Seconds a code lasts (RFC 6238's default; what every app assumes).
 const STEP_SECS: i64 = 30;
@@ -129,23 +133,37 @@ fn entered(text: &str) -> Option<Entered> {
 /// The user's live row. No `Debug`: it holds the open secret.
 struct Live {
     id: Uuid,
-    secret: Secret,
+    /// `None` when this server's key does not open it.
+    secret: Option<Secret>,
     confirmed_at: Option<OffsetDateTime>,
     created_at: OffsetDateTime,
     recovery_hashes: Vec<Vec<u8>>,
     last_step: i64,
     tries: i16,
     tries_since: Option<OffsetDateTime>,
+    /// The sign-in that started the setup.
+    set_up_in: Vec<u8>,
+    /// The user has an address a code could go to.
+    has_email: bool,
 }
 
-/// The user's authenticator, locked for the transaction, unless none is set up or its secret cannot be read.
+impl Live {
+    /// Codes come from this authenticator. With an unreadable secret it stays on only for its recovery codes, and
+    /// only when no code can come by email (`mail`: this server sends any).
+    fn is_on(&self, mail: bool) -> bool {
+        self.confirmed_at.is_some() && (self.secret.is_some() || !(mail && self.has_email))
+    }
+}
+
+/// The user's authenticator, locked for the transaction, unless none is set up.
 async fn live(
     c: &mut PgConnection,
     key: &SecretKey32,
     user_id: Uuid,
 ) -> Result<Option<Live>, ApiError> {
     let row = sql::query(
-        "SELECT id, sealed_secret, confirmed_at, created_at, recovery_hashes, last_step, tries, tries_since \
+        "SELECT id, sealed_secret, confirmed_at, created_at, recovery_hashes, last_step, tries, tries_since, \
+         set_up_in, EXISTS (SELECT 1 FROM users u WHERE u.id = user_id AND u.email IS NOT NULL) AS has_email \
          FROM authenticators WHERE user_id = $1 AND removed_at IS NULL FOR UPDATE",
     )
     .bind(user_id)
@@ -154,10 +172,10 @@ async fn live(
     let Some(r) = row else { return Ok(None) };
     let id: Uuid = r.try_get("id")?;
     let stored: Vec<u8> = r.try_get("sealed_secret")?;
-    let Some(secret) = open(key, user_id, id, &stored) else {
+    let secret = open(key, user_id, id, &stored);
+    if secret.is_none() {
         tracing::warn!("authenticator secret not readable with this server's key");
-        return Ok(None);
-    };
+    }
     Ok(Some(Live {
         id,
         secret,
@@ -167,6 +185,8 @@ async fn live(
         last_step: r.try_get("last_step")?,
         tries: r.try_get("tries")?,
         tries_since: r.try_get("tries_since")?,
+        set_up_in: r.try_get("set_up_in")?,
+        has_email: r.try_get("has_email")?,
     }))
 }
 
@@ -182,11 +202,14 @@ pub async fn status(state: &AppState, user_id: Uuid) -> Result<Option<Status>, A
     let Some(signer) = state.agent_signer_arc() else {
         return Ok(None);
     };
+    let mail = state.mailer().is_some();
     state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                let row = live(c, signer.account_key(), user_id).await?;
+                let row = live(c, signer.account_key(), user_id)
+                    .await?
+                    .filter(|l| l.is_on(mail));
                 Ok::<_, ApiError>(row.and_then(|l| {
                     l.confirmed_at.map(|added_at| Status {
                         added_at,
@@ -232,19 +255,25 @@ fn encode(s: &str) -> String {
 
 /// Make a secret for the user to add to their app. It counts for nothing until [`confirm`]; starting again replaces
 /// one that was never confirmed.
-pub async fn begin(state: &AppState, user_id: Uuid, account: &str) -> Result<Setup, ApiError> {
+pub async fn begin(
+    state: &AppState,
+    user_id: Uuid,
+    sign_in: SignInKey,
+    account: &str,
+) -> Result<Setup, ApiError> {
     let signer = state.agent_signer_arc().ok_or_else(unavailable)?;
     let secret = random::<SECRET_LEN>()?;
     let id = Uuid::now_v7();
     let sealed = seal(signer.account_key(), user_id, id, &secret[..])
         .ok_or_else(|| ApiError::bare(Kind::Internal))?;
+    let mail = state.mailer().is_some();
     state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
                 if live(c, signer.account_key(), user_id)
                     .await?
-                    .is_some_and(|l| l.confirmed_at.is_some())
+                    .is_some_and(|l| l.is_on(mail))
                 {
                     return Err(ApiError::conflict(
                         "You already have an authenticator app. Remove it before you add another.",
@@ -252,11 +281,13 @@ pub async fn begin(state: &AppState, user_id: Uuid, account: &str) -> Result<Set
                 }
                 remove_in(c, user_id).await?;
                 sql::query(
-                    "INSERT INTO authenticators (id, user_id, sealed_secret) VALUES ($1, $2, $3)",
+                    "INSERT INTO authenticators (id, user_id, sealed_secret, set_up_in) \
+                     VALUES ($1, $2, $3, $4)",
                 )
                 .bind(id)
                 .bind(user_id)
                 .bind(sealed)
+                .bind(sign_in.bytes())
                 .execute(&mut *c)
                 .await?;
                 Ok(())
@@ -273,11 +304,16 @@ pub async fn begin(state: &AppState, user_id: Uuid, account: &str) -> Result<Set
 }
 
 /// Turn the new authenticator on with its first code, which also proves this sign-in. Returns the recovery codes,
-/// shown once.
+/// shown once. From then on every sign-in asks for a code; `asks` says whether it did already.
+///
+/// All of it is one transaction, the ledger rows too: an app that is on while its recovery codes were never shown
+/// would lock its user out. Only the sign-in that started the setup can finish it, and [`MAX_TRIES`] wrong codes close
+/// it, so nobody else can guess a code while it waits.
 pub async fn confirm(
     state: &AppState,
     user_id: Uuid,
     sign_in: SignInKey,
+    asks: bool,
     text: &str,
 ) -> Result<Vec<Zeroizing<String>>, ApiError> {
     let signer = state.agent_signer_arc().ok_or_else(unavailable)?;
@@ -293,27 +329,43 @@ pub async fn confirm(
             [&plain[..4], &plain[4..8], &plain[8..12], &plain[12..]].join("-"),
         ));
     }
-    state
+    let wrong = state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
                 let now = OffsetDateTime::now_utc();
                 let Some(l) = live(c, signer.account_key(), user_id)
                     .await?
-                    .filter(|l| l.confirmed_at.is_none() && l.created_at > now - SETUP_LIFE)
+                    .filter(|l| {
+                        l.confirmed_at.is_none()
+                            && l.created_at > now - SETUP_LIFE
+                            && l.set_up_in == sign_in.bytes()
+                    })
                 else {
                     return Err(ApiError::conflict(
                         "This setup is no longer open. Start again to get a new QR code.",
                     ));
                 };
-                let Some(step) = step_of(&l.secret, &digits, now) else {
-                    return Err(ApiError::validation(
+                let step = l.secret.as_ref().and_then(|s| step_of(s, &digits, now));
+                let Some(step) = step else {
+                    // Committed, not rolled back with an error: the count must hold.
+                    if l.tries + 1 >= MAX_TRIES {
+                        remove_in(c, user_id).await?;
+                        return Ok(Some(
+                            "That code is not right either, so this setup is closed. Start again to get a new QR code.",
+                        ));
+                    }
+                    sql::query("UPDATE authenticators SET tries = tries + 1 WHERE id = $1")
+                        .bind(l.id)
+                        .execute(&mut *c)
+                        .await?;
+                    return Ok(Some(
                         "That code is not right. Check that your phone's clock is set automatically, and enter the code the app shows now.",
                     ));
                 };
                 sql::query(
-                    "UPDATE authenticators SET confirmed_at = now(), last_step = $2, recovery_hashes = $3 \
-                     WHERE id = $1",
+                    "UPDATE authenticators SET confirmed_at = now(), last_step = $2, recovery_hashes = $3, \
+                     tries = 0 WHERE id = $1",
                 )
                 .bind(l.id)
                 .bind(step)
@@ -321,11 +373,19 @@ pub async fn confirm(
                 .execute(&mut *c)
                 .await?;
                 second_step::prove_in(c, user_id, sign_in, sign_in.proven_life()).await?;
-                Ok(())
+                let added = audit::auth_authenticator(kind::AUTH_AUTHENTICATOR_ADDED, user_id);
+                audit::append_account(c, user_id, &added).await?;
+                if !asks {
+                    ask_in(c, user_id, true).await?;
+                }
+                Ok(None)
             })
         })
         .await?;
-    Ok(codes)
+    match wrong {
+        Some(why) => Err(ApiError::validation(why)),
+        None => Ok(codes),
+    }
 }
 
 /// What entering a code did.
@@ -356,13 +416,14 @@ pub async fn check(
         return Ok(None);
     };
     let typed = entered(text);
+    let mail = state.mailer().is_some();
     state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
                 let Some(l) = live(c, signer.account_key(), user_id)
                     .await?
-                    .filter(|l| l.confirmed_at.is_some())
+                    .filter(|l| l.is_on(mail))
                 else {
                     return Ok(None);
                 };
@@ -380,7 +441,7 @@ pub async fn check(
                             "Enter the 6 digits your authenticator app shows, or one of your recovery codes.",
                         ));
                     }
-                    Some(Entered::Digits(digits)) => match step_of(&l.secret, &digits, now) {
+                    Some(Entered::Digits(digits)) => match l.secret.as_ref().and_then(|s| step_of(s, &digits, now)) {
                         // The row is locked, so two entries of one code cannot both pass.
                         Some(step) if step > l.last_step => {
                             sql::query(
@@ -449,11 +510,30 @@ pub async fn remove_in(c: &mut PgConnection, user_id: Uuid) -> sql::Result<bool>
     Ok(was.unwrap_or(false))
 }
 
-pub async fn remove(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
+/// Whether every sign-in asks for a code, with its ledger row.
+async fn ask_in(c: &mut PgConnection, user_id: Uuid, on: bool) -> sql::Result<()> {
+    users::set_email_code_on_in(c, user_id, on).await?;
+    audit::append_account(c, user_id, &audit::auth_email_code_switched(user_id, on)).await?;
+    Ok(())
+}
+
+/// Remove the user's authenticator; `false` when none was on. `stop_asking` also stops asking for a code at every
+/// sign-in, in the same transaction: with no way left to get one, asking would lock the user out.
+pub async fn remove(state: &AppState, user_id: Uuid, stop_asking: bool) -> Result<bool, ApiError> {
     state
         .db()
         .with_account(user_id, move |c| {
-            Box::pin(async move { Ok::<_, ApiError>(remove_in(c, user_id).await?) })
+            Box::pin(async move {
+                if !remove_in(c, user_id).await? {
+                    return Ok::<_, ApiError>(false);
+                }
+                let removed = audit::auth_authenticator(kind::AUTH_AUTHENTICATOR_REMOVED, user_id);
+                audit::append_account(c, user_id, &removed).await?;
+                if stop_asking {
+                    ask_in(c, user_id, false).await?;
+                }
+                Ok(true)
+            })
         })
         .await
 }

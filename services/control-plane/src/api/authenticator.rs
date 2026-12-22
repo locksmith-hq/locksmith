@@ -54,7 +54,7 @@ pub async fn start(
 ) -> Result<(StatusCode, Json<AuthenticatorSetup>), ApiError> {
     second_step::require_step_up(&state, &s).await?;
     let account = s.email.as_deref().unwrap_or("account");
-    let setup = authenticator::begin(&state, s.user_id, account).await?;
+    let setup = authenticator::begin(&state, s.user_id, s.sign_in, account).await?;
     Ok((
         StatusCode::CREATED,
         Json(AuthenticatorSetup {
@@ -87,7 +87,7 @@ pub struct RecoveryCodes {
     operation_id = "confirm_my_authenticator",
     tag = "me",
     summary = "Turn on an authenticator app with its first code",
-    description = "From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code; `409` when the setup is over 30 minutes old.",
+    description = "From then on codes come from the app, every sign-in asks for one, and none is sent by email. Answers 10 recovery codes, shown once; each works once when the app is not at hand. `400` for a wrong code, and the fifth one closes the setup; `409` when the setup is closed, over 30 minutes old, or was started in another sign-in.",
     request_body = FirstCode,
     responses((status = 200, description = "On", body = RecoveryCodes), WriteErrors),
     security(("bearer" = [])),
@@ -97,23 +97,9 @@ pub async fn confirm(
     s: HumanSession,
     ApiJson(body): ApiJson<FirstCode>,
 ) -> Result<Json<RecoveryCodes>, ApiError> {
-    let codes = authenticator::confirm(&state, s.user_id, s.sign_in, &body.code).await?;
+    let codes =
+        authenticator::confirm(&state, s.user_id, s.sign_in, s.email_code_on, &body.code).await?;
     drop(body);
-    account_append(
-        &state,
-        s.user_id,
-        audit::auth_authenticator(ls_audit::kind::AUTH_AUTHENTICATOR_ADDED, s.user_id),
-    )
-    .await?;
-    if !s.email_code_on {
-        crate::users::set_email_code_on(state.db(), &s, true).await?;
-        account_append(
-            &state,
-            s.user_id,
-            audit::auth_email_code_switched(s.user_id, true),
-        )
-        .await?;
-    }
     tell(
         &state,
         &s,
@@ -143,27 +129,12 @@ pub async fn remove(
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
     second_step::require_step_up(&state, &s).await?;
-    if !authenticator::remove(&state, s.user_id).await? {
+    // With no way left to get a code, asking for one would lock the user out.
+    let stop_asking = s.email_code_on && (state.mailer().is_none() || s.email.is_none());
+    if !authenticator::remove(&state, s.user_id, stop_asking).await? {
         return Err(ApiError::not_found());
     }
-    account_append(
-        &state,
-        s.user_id,
-        audit::auth_authenticator(ls_audit::kind::AUTH_AUTHENTICATOR_REMOVED, s.user_id),
-    )
-    .await?;
-    // With no way left to get a code, asking for one would lock the user out.
-    let mut ask = s.email_code_on;
-    if ask && (state.mailer().is_none() || s.email.is_none()) {
-        crate::users::set_email_code_on(state.db(), &s, false).await?;
-        account_append(
-            &state,
-            s.user_id,
-            audit::auth_email_code_switched(s.user_id, false),
-        )
-        .await?;
-        ask = false;
-    }
+    let ask = s.email_code_on && !stop_asking;
     tell(
         &state,
         &s,

@@ -15,7 +15,7 @@ type AuthField = IntegrationProvider["auth"][number]["fields"][number];
  * A connection's secret sign-in field (an API token): typed in here and encrypted in this browser before it is sent,
  * or a secret the project already keeps. Either way the API never sees the value.
  */
-export function TokenField({ f, project }: { f: AuthField; project: string }) {
+export function TokenField({ f, project, error }: { f: AuthField; project: string; error?: string }) {
   const own = secrets.filter((s) => s.project === project);
   const [fromSecret, setFromSecret] = useState(false);
   const toggle = (label: string) => (
@@ -51,6 +51,7 @@ export function TokenField({ f, project }: { f: AuthField; project: string }) {
         name={`auth.${f.name}.typed`}
         required={f.required}
         placeholder={f.example ?? ""}
+        error={error}
         help={`${f.help ? `${f.help} ` : ""}Encrypted in your browser. Locksmith cannot read it.`}
       />
       {own.length > 0 && toggle("Use a project secret")}

@@ -324,12 +324,17 @@ auth-e2e:
 # A stack is what is brought up (dev by default; selfhost, upgrade, docs), a project what is tested
 # (`--project=web|mobile|api|gateway`), a tag when it runs (`--grep-invert @slow`). Examples: `just e2e`,
 # `just e2e dev --project=gateway`, `just e2e -g "machines"`, `just e2e selfhost [version]`, `just e2e upgrade <from>`.
+# `just e2e up` keeps the dev stack running between runs (`just e2e down` stops it). `just e2e quick|full|review`
+# are presets with a short summary (.claude/skills/run-e2e).
 # Playwright end-to-end tests (tests/playwright): just e2e [stack] [playwright args]
 e2e *args:
     #!/usr/bin/env bash
     set -euo pipefail
     stack=dev
     case "${1:-}" in dev|selfhost|upgrade|docs) stack=$1; shift ;; esac
+    case "$stack:${1:-}" in
+      dev:up | dev:down | dev:quick | dev:full | dev:review | dev:look) preset=$1; shift; exec bash scripts/e2e-dev.sh "--$preset" "$@" ;;
+    esac
     case "$stack" in
       dev) exec bash scripts/e2e-dev.sh "$@" ;;
       selfhost) exec bash scripts/bundle-smoke.sh --e2e "${1:-smoke}" ;;

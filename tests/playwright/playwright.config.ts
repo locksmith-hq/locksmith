@@ -49,6 +49,21 @@ const projects: E2EProject[] = [
   },
   // The docs site: static pages, on a desktop and a phone screen.
   { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
+  // The product review (.claude/skills/run-e2e): a walk of every console page and checks of weak spots. A failure is a
+  // finding to report, not a regression, so it runs only when asked for (`just e2e review`), never with the suites.
+  ...(process.env.E2E_REVIEW
+    ? [
+        {
+          name: "review",
+          stack: "dev" as const,
+          testDir: "ui/review",
+          // `--look` runs its one test and nothing else.
+          testMatch: process.env.E2E_LOOK ? "look.spec.ts" : /(pages|flows)\.spec\.ts/,
+          timeout: 120_000,
+          use: { ...devices["Desktop Chrome"], baseURL: DEV.console, trace: "off" as const },
+        },
+      ]
+    : []),
   // Backend: requests across the services, no browser.
   { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
   // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
@@ -112,6 +127,8 @@ export default defineConfig({
   outputDir: `test-results/${stack}`,
   reporter: process.env.CI
     ? [["list"], ["html", { open: "never", outputFolder: `playwright-report/${stack}` }]]
-    : "list",
+    : process.env.E2E_SUMMARY
+      ? [["./stacks/summary-reporter.ts"]]
+      : "list",
   use: { trace: "retain-on-failure", screenshot: "only-on-failure" },
 });

@@ -32,6 +32,8 @@ tests/playwright/
     docs/                project `docs`: the docs site (apps/docs), built and served  (docs stack)
     upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
                          made on the previous release, upgraded
+    review/              project `review`: a walk of every console page, checks of weak spots and `--look`; runs only
+                         when asked for, because a failure is a finding to report           (dev stack)
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
     gateway/             project `gateway`: agents on the gateway                  (dev stack)
@@ -67,10 +69,16 @@ just e2e                         # dev stack, every project on it (works offline
 just e2e --project=web           # one project
 just e2e -g "machines"           # one test, by title
 just e2e --grep-invert @slow     # the fast tier, as a pull request runs it
+just e2e up                      # keep the stack running, so the next runs start in seconds (`just e2e down` stops it)
+just e2e quick                   # the fast tier with a short summary; also `full` (everything) and `review`
 E2E_WORKERS=2 just e2e           # fewer parallel workers (default 4)
 just e2e selfhost                # the self-hosted bundle and its browser test
 just e2e docs                    # the docs site, built and served locally
 ```
+
+`quick`, `full`, `review` and `look` are the presets of the `run-e2e` skill (`.claude/skills/run-e2e`), which says when
+to use which. Without `just` (a cloud sandbox), call `bash scripts/e2e-dev.sh --quick` and so on. In a Claude Code cloud
+session `scripts/e2e-cloud.sh` starts Docker and builds the two images from binaries built on the host.
 
 With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test
 --project=api`. `npm run e2e:list -w @locksmith/e2e-playwright` lists every test of the dev stack without running it.
@@ -109,7 +117,8 @@ With a stack already up, run Playwright directly: `cd tests/playwright && E2E_ST
 
 ## Output
 
-Logs of the services land in `target/e2e-dev/`. A failed test keeps its trace and screenshot in
+Logs of the services land in `target/e2e-dev/`, and with a preset also `summary.md`, `failures.md` and the review's
+screenshots (`pages/`). A failed test keeps its trace and screenshot in
 `tests/playwright/test-results/<stack>/`; on CI the HTML report is `tests/playwright/playwright-report/<stack>/`.
 
 ## CI

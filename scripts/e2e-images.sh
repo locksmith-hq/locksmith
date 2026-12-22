@@ -51,7 +51,13 @@ if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ ${#stale[@]} -gt 0 ]; then
 fi
 if [ ${#stale[@]} -gt 0 ]; then
   echo "e2e: building ${stale[*]} (inputs changed)" >&2
-  "${compose[@]}" build "${stale[@]}"
+  if declare -F host_image >/dev/null; then # a cloud container (scripts/e2e-cloud.sh)
+    for svc in "${stale[@]}"; do
+      if [ "$svc" = keycloak ]; then host_image "$svc" "$KEYCLOAK_INPUTS_HASH"; else host_image "$svc" "$CORE_INPUTS_HASH"; fi
+    done
+  else
+    "${compose[@]}" build "${stale[@]}"
+  fi
   if [ -n "${E2E_IMAGE_REGISTRY:-}" ] && [ "${E2E_IMAGE_PUSH:-}" = 1 ]; then
     for svc in "${stale[@]}"; do
       want="CORE_INPUTS_HASH"

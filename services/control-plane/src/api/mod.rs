@@ -19,6 +19,7 @@ pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
+mod authenticator;
 pub mod aws_role;
 mod bindings;
 mod console_auth;
@@ -294,6 +295,8 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(sign_in_code::step_up))
         .routes(routes!(sign_in_code::verify))
         .routes(routes!(sign_in_code::set))
+        .routes(routes!(authenticator::start, authenticator::remove))
+        .routes(routes!(authenticator::confirm))
         .routes(routes!(sign_in_code::get_rules, sign_in_code::set_rules))
         .routes(routes!(sign_in_code::give_pass))
         .routes(routes!(password_reset::make_link))
@@ -322,6 +325,7 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(shares::list, shares::create))
         .routes(routes!(shares::revoke))
         .routes(routes!(shares::open))
+        .routes(routes!(shares::check_link))
         .routes(routes!(shares::rewrap_target))
         .routes(routes!(integrations::providers))
         .routes(routes!(integrations::list_connections))

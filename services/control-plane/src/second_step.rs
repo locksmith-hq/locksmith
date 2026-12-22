@@ -78,7 +78,7 @@ impl SignInKey {
         &self.hash
     }
 
-    fn proven_life(&self) -> Duration {
+    pub(crate) fn proven_life(&self) -> Duration {
         if self.marked {
             PROVEN_LIFE
         } else {
@@ -444,7 +444,8 @@ pub async fn check(
     .await
 }
 
-async fn prove_in(
+/// Mark the sign-in proven from now, in the caller's transaction.
+pub(crate) async fn prove_in(
     c: &mut PgConnection,
     user_id: Uuid,
     key: SignInKey,
@@ -538,16 +539,18 @@ pub async fn proven_within(
 
 /// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`
 /// step-up-required, which the console answers by sending a code (`POST /v1/me/sign-in-code/step-up`), asking for
-/// it and trying again. A Locksmith that cannot send email cannot ask, so it does not (as a workspace cannot require
-/// a code there either). An account with no email address is refused (`403`): no code can reach it.
+/// it and trying again. With an authenticator app the code is the app's. Without one, a Locksmith that cannot send
+/// email cannot ask, so it does not (as a workspace cannot require a code there either), and an account with no email
+/// address is refused (`403`): no code can reach it.
 pub async fn require_step_up(
     state: &crate::app::AppState,
     s: &crate::auth::HumanSession,
 ) -> Result<(), ApiError> {
-    if state.mailer().is_none() {
+    let app = crate::authenticator::is_on(state, s.user_id).await?;
+    if state.mailer().is_none() && !app {
         return Ok(());
     }
-    if s.email.is_none() {
+    if s.email.is_none() && !app {
         // No address to send the code to: say so, instead of asking for a code that cannot come.
         return Err(ApiError::new(
             crate::problem::Kind::Forbidden,

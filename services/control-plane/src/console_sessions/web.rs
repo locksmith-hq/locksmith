@@ -566,7 +566,7 @@ fn by_cookie(path: &str) -> bool {
 }
 
 /// Where the 2FA code is entered: a cookie session moves to a new id after it (no fixation).
-const CODE_VERIFY_PATH: &str = "/v1/me/sign-in-code/verify";
+const CODE_VERIFY_PATHS: [&str; 2] = ["/v1/me/sign-in-code/verify", "/v1/me/authenticator/confirm"];
 
 /// Middleware: a `/v1` request with the session cookie is authenticated by it (see the module
 /// doc). Runs once per request, before anything reads the `Authorization` header.
@@ -600,7 +600,7 @@ pub async fn attach(State(state): State<AppState>, mut req: Request, next: Next)
     if own_cookie(path) {
         return next.run(req).await;
     }
-    let rotate = req.method() == Method::POST && path == CODE_VERIFY_PATH;
+    let rotate = req.method() == Method::POST && CODE_VERIFY_PATHS.contains(&path);
     let signed_out = || {
         let mut r = ApiError::unauthenticated().into_response();
         r.headers_mut().append(header::SET_COOKIE, clear_cookie());

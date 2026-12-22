@@ -33,7 +33,7 @@ import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
-import { isLive, linkFor, openSharedLink, send } from "./live";
+import { isLive, linkFor, openSharedLink, send, sharedLinkOpens } from "./live";
 import { DocsLink } from "./docs";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
@@ -576,15 +576,27 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
 
 /**
  * The page a share link opens (`#/s/<key>`), signed in or not. The value is opened in this browser with the key from
- * the link; opening counts a view, so it waits for the person to ask.
+ * the link; opening counts a view, so it waits for the person to ask. A link that no longer
+ * works says so at once, from a check that counts nothing.
  */
 export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: string }) {
   const [state, setState] = useState<
+    | { at: "checking" }
     | { at: "ready" }
     | { at: "opening" }
     | { at: "open"; label: string; value: string; expires: number | null; viewsLeft: number | null }
     | { at: "gone" }
-  >({ at: "ready" });
+  >({ at: client ? "checking" : "ready" });
+  useEffect(() => {
+    if (!client) return;
+    let gone = false;
+    sharedLinkOpens(client, linkKey).then((opens) => {
+      if (!gone) setState((s) => (s.at === "checking" ? { at: opens ? "ready" : "gone" } : s));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [client, linkKey]);
   const reveal = () => {
     if (!client) return setState({ at: "gone" });
     setState({ at: "opening" });
@@ -633,6 +645,8 @@ export function SharedLinkPage({ client, linkKey }: { client?: Client; linkKey: 
           <EmptyState kind="no-results" title="Link unavailable">
             This link has expired, reached its view limit, been revoked, or is incomplete. Ask the sender for a new one.
           </EmptyState>
+        ) : state.at === "checking" ? (
+          <Spinner aria-label="Checking the link" />
         ) : (
           <>
             <div className="grid gap-1">

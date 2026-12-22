@@ -208,6 +208,7 @@ import {
 import { PRODUCT_ICON } from "./pages/platformNotify";
 import "./settings.css";
 import { NOW, ago, days } from "./kit";
+import { AuthenticatorRow } from "./Authenticator";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { type Agent, type Secret, type Session } from "./data";
 
@@ -450,7 +451,7 @@ function Account({
         setSavingCode(false);
         setAskCode(on);
         seed.account.askEverySignIn = on;
-        say(on ? "2FA is on: you'll get a code by email at each sign-in" : "2FA is off");
+        say(on ? "2FA is on: each sign-in asks for a code" : "2FA is off");
       },
       (e: unknown) => {
         setSavingCode(false);
@@ -589,7 +590,7 @@ function Account({
           </SettingRow>
           <SettingRow
             title="Two-factor authentication (2FA)"
-            about="After you sign in, enter a 6-digit code sent to your email. A workspace can also require it for everyone."
+            about="After you sign in, enter a 6-digit code from your authenticator app, or sent to your email if you have none. A workspace can also require it for everyone."
           >
             <Switch
               label="Use two-factor authentication"
@@ -598,6 +599,13 @@ function Account({
               onChange={(on) => setAskEverySignIn(on)}
             />
           </SettingRow>
+          <AuthenticatorRow
+            say={say}
+            asks={(on) => {
+              setAskCode(on);
+              seed.account.askEverySignIn = on;
+            }}
+          />
         </div>
       </Card>
       <AccountActivity />

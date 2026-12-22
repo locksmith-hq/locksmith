@@ -698,6 +698,15 @@ fn facts_of(org_id: Uuid, share_id: Uuid, r: &PgRow) -> sql::Result<ShareFacts> 
     })
 }
 
+/// The links that still open, for the lookup hash bound as `$1`.
+macro_rules! openable {
+    () => {
+        "lookup_hash = $1 AND revoked_at IS NULL AND wrapped_dek IS NOT NULL \
+           AND (expires_at IS NULL OR expires_at > now()) \
+           AND (max_views IS NULL OR views < max_views)"
+    };
+}
+
 #[utoipa::path(
     post,
     path = "/v1/shares/open",
@@ -724,14 +733,12 @@ pub async fn open(
                     .execute(&mut *c)
                     .await?;
                 // The row lock makes the count exact: a second open waits here, then sees the new count.
-                let row = sql::query(
-                    "UPDATE secret_shares SET views = views + 1 \
-                     WHERE lookup_hash = $1 AND revoked_at IS NULL AND wrapped_dek IS NOT NULL \
-                       AND (expires_at IS NULL OR expires_at > now()) \
-                       AND (max_views IS NULL OR views < max_views) \
-                     RETURNING id, org_id, label, project_id, environment_id, secret_id, bind_id, version, \
+                let row = sql::query(concat!(
+                    "UPDATE secret_shares SET views = views + 1 WHERE ",
+                    openable!(),
+                    " RETURNING id, org_id, label, project_id, environment_id, secret_id, bind_id, version, \
                                ciphertext, wrapped_dek, expires_at, max_views - views AS views_left",
-                )
+                ))
                 .bind(hash.as_slice())
                 .fetch_optional(&mut *c)
                 .await?
@@ -757,6 +764,47 @@ pub async fn open(
         })
         .await?;
     Ok(Json(opened))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/shares/check",
+    operation_id = "check_share",
+    tag = "shares",
+    summary = "Whether a share link still opens, without counting a view (no sign-in)",
+    request_body = OpenShare,
+    responses(
+        (status = 204, description = "The link opens"),
+        (status = 404, description = "Unknown, expired, used up or revoked: always the same answer"),
+    ),
+)]
+pub async fn check_link(
+    State(state): State<AppState>,
+    ApiJson(input): ApiJson<OpenShare>,
+) -> Result<StatusCode, ApiError> {
+    let hash = lookup_hash(&input.lookup).ok_or_else(ApiError::not_found)?;
+    state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query("SELECT set_config('app.share_lookup', $1, true)")
+                    .bind(hex::encode(hash))
+                    .execute(&mut *c)
+                    .await?;
+                // It says only yes or no, never the label or the views left: a link preview or a mail scanner that
+                // loads the page learns nothing about the secret, and uses no view.
+                sql::query_scalar::<_, i32>(concat!(
+                    "SELECT 1 FROM secret_shares WHERE ",
+                    openable!()
+                ))
+                .bind(hash.as_slice())
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)
+            })
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

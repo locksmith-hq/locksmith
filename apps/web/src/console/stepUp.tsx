@@ -1,5 +1,5 @@
 // A change that wants a code entered in the last few minutes (making someone an admin or owner, say): the API answers
-// step-up-required, the user enters a code from their email in a dialog, and the change is made again.
+// step-up-required, the user enters a code from their email or authenticator app in a dialog, and the change is made again.
 import { useSyncExternalStore } from "react";
 import { type CodeApi, EmailCodeDialog, problemType, STEP_UP } from "./EmailCode";
 
@@ -30,7 +30,8 @@ export async function withFreshCode<T>(change: () => Promise<T>): Promise<T> {
     // With no dialog on the page nobody could answer, so the refusal goes to the caller.
     if (problemType(e) !== STEP_UP || listeners.size === 0) throw e;
   }
-  if (!(await askForCode())) throw new Error("This change needs a code from your email, and none was entered.");
+  if (!(await askForCode()))
+    throw new Error("This change needs a two-factor authentication (2FA) code, and none was entered.");
   return change();
 }
 

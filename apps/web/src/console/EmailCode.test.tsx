@@ -124,3 +124,19 @@ test("a step-up asks for a new code even on a proven sign-in", async () => {
     "POST /v1/me/sign-in-code/verify",
   ]);
 });
+
+test("with an authenticator app no email is sent, and a recovery code works in its place", async () => {
+  const app = { ...base, authenticator: true, can_send: false, ask_every_sign_in: true, recovery_codes_left: 10 };
+  const api = fake({ status: vi.fn(async () => app), verify: vi.fn(async () => ({ ...app, proven: true })) });
+  const done = vi.fn();
+  render(<EmailCodePage api={api} done={done} signOut={vi.fn()} />);
+  expect(await screen.findByRole("heading", { name: "Enter your code" })).toBeTruthy();
+  expect(screen.getByText(/your authenticator app shows/)).toBeTruthy();
+  expect(screen.queryByText(/new code/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Use a recovery code" }));
+  fireEvent.change(screen.getByLabelText("Recovery code"), { target: { value: "ABCD-EFGH-JKLM-NPQR" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(api.verify).toHaveBeenCalledWith("ABCD-EFGH-JKLM-NPQR");
+  expect(api.send).not.toHaveBeenCalled();
+});

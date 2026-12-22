@@ -23,6 +23,11 @@ const LABEL: Record<string, string> = {
   "auth.email_code.passed": "2FA code entered",
   "auth.email_code.failed": "2FA code used up by wrong tries",
   "auth.email_code.switched": "2FA turned on or off",
+  "auth.authenticator.added": "Authenticator app added",
+  "auth.authenticator.removed": "Authenticator app removed",
+  "auth.authenticator.passed": "Authenticator app code entered",
+  "auth.authenticator.failed": "Authenticator app locked after wrong codes",
+  "auth.recovery_code.used": "Recovery code used",
   // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
   "security.alert": "Repeated wrong codes",
 };
@@ -32,7 +37,10 @@ const warns = (e: AccountEventView) => e.outcome !== "ok" || e.kind === "securit
 const FILTERS: Record<string, { label: string; keep: (kind: string, outcome: string) => boolean }> = {
   all: { label: "All events", keep: () => true },
   sessions: { label: "Sign-ins and sign-outs", keep: (k) => k === "auth.sign_in" || k === "auth.sign_out" },
-  twofa: { label: "Two-factor authentication", keep: (k) => k.startsWith("auth.email_code.") },
+  twofa: {
+    label: "Two-factor authentication",
+    keep: (k) => /^auth\.(email_code|authenticator|recovery_code)\./.test(k),
+  },
   refused: { label: "Refused and alerts", keep: (k, o) => o !== "ok" || k === "security.alert" },
 };
 

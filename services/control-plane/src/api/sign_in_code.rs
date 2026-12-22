@@ -12,6 +12,9 @@
 //! * `POST /v1/orgs/current/members/{user_id}/sign-in-pass`: an owner or admin lets a member who cannot reach their
 //!   email into the workspace without a code for 24 hours (MF-7).
 //!
+//! A user with an authenticator app enters its code (or a recovery code) with the same `verify`, and none is sent by
+//! email ([`crate::authenticator`]; [`super::authenticator`] sets it up).
+//!
 //! The code routes need a verified human bearer token and no workspace, so a user whose workspace
 //! refuses every request until the code is entered can still get one. The code is never in a
 //! response, a log or the ledger.
@@ -29,6 +32,7 @@ use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{HumanSession, OrgBinding, SignInMethod};
+use crate::authenticator;
 use crate::authz::Permission;
 use crate::problem::{ApiError, Kind};
 use crate::second_step::{self, Checked, CodeState, Sent};
@@ -53,17 +57,32 @@ pub struct SignInCode {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub send_after: Option<OffsetDateTime>,
+    /// The code comes from the user's authenticator app (or is one of their recovery codes): none is sent by email.
+    pub authenticator: bool,
+    /// The user can set up an authenticator app here.
+    pub can_add_authenticator: bool,
+    /// How many recovery codes still work. Null without an authenticator app.
+    pub recovery_codes_left: Option<usize>,
 }
 
-fn view(state: &AppState, s: &HumanSession, code: CodeState, ask: bool) -> SignInCode {
-    SignInCode {
+pub(super) async fn view(
+    state: &AppState,
+    s: &HumanSession,
+    code: CodeState,
+    ask: bool,
+) -> Result<SignInCode, ApiError> {
+    let app = authenticator::status(state, s.user_id).await?;
+    Ok(SignInCode {
         proven: code.proven,
         ask_every_sign_in: ask,
         email_hint: s.email.as_deref().map(second_step::email_hint),
         can_send: state.mailer().is_some(),
         code_expires_at: code.code_expires_at,
         send_after: code.send_after,
-    }
+        authenticator: app.is_some(),
+        can_add_authenticator: app.is_none() && state.agent_signer().is_some(),
+        recovery_codes_left: app.map(|a| a.recovery_codes_left),
+    })
 }
 
 /// `GET /v1/me/sign-in-code`: whether this sign-in entered a code, and when one can be sent.
@@ -81,7 +100,7 @@ pub async fn get(
     s: HumanSession,
 ) -> Result<Json<SignInCode>, ApiError> {
     let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
-    Ok(Json(view(&state, &s, code, s.email_code_on)))
+    Ok(Json(view(&state, &s, code, s.email_code_on).await?))
 }
 
 /// `POST /v1/me/sign-in-code`: email a 6-digit code for this sign-in, valid for 10 minutes.
@@ -91,7 +110,7 @@ pub async fn get(
     operation_id = "send_sign_in_code",
     tag = "me",
     summary = "Email a code to finish signing in",
-    description = "Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `503` when this Locksmith cannot send email.",
+    description = "Sends a new code unless this sign-in is proven already. A new code makes the one before it stop working. One code every 30 seconds per sign-in and 5 an hour per user at most (`429`); `409` when the codes come from an authenticator app; `503` when this Locksmith cannot send email.",
     responses(
         (status = 200, description = "Sent, or the sign-in is proven already", body = SignInCode),
         (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
@@ -113,7 +132,7 @@ pub async fn send(
     operation_id = "send_step_up_code",
     tag = "me",
     summary = "Email a code to confirm a sensitive change",
-    description = "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`).",
+    description = "Like `POST /v1/me/sign-in-code`, but sends a code even when this sign-in is proven: a change that answers `403` step-up-required (restoring a project to an earlier moment, say) wants a code entered in the last 10 minutes. Enter it with `POST /v1/me/sign-in-code/verify`, then try the change again. `proven` in the answer is false until then. The same limits apply (`429`, `503`), and `409` when the codes come from an authenticator app: enter its code instead.",
     responses(
         (status = 200, description = "Sent", body = SignInCode),
         (status = 429, description = "Too soon after the last code", body = crate::problem::Problem),
@@ -135,6 +154,11 @@ async fn send_code(
     s: &HumanSession,
     again: bool,
 ) -> Result<Json<SignInCode>, ApiError> {
+    if authenticator::is_on(state, s.user_id).await? {
+        return Err(ApiError::conflict(
+            "Your codes come from your authenticator app, so none is sent by email. Enter the code it shows.",
+        ));
+    }
     let mailer = state.mailer().cloned().ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
@@ -154,7 +178,7 @@ async fn send_code(
     )
     .await?
     {
-        Sent::Proven(code) => Ok(Json(view(state, s, code, s.email_code_on))),
+        Sent::Proven(code) => Ok(Json(view(state, s, code, s.email_code_on).await?)),
         Sent::TooSoon(code) => {
             let wait = code
                 .send_after
@@ -176,7 +200,7 @@ async fn send_code(
             let event =
                 audit::auth_email_code(ls_audit::kind::AUTH_EMAIL_CODE_SENT, s.user_id, &s.issuer);
             account_append(state, s.user_id, event).await?;
-            Ok(Json(view(state, s, code, s.email_code_on)))
+            Ok(Json(view(state, s, code, s.email_code_on).await?))
         }
     }
 }
@@ -185,7 +209,7 @@ async fn send_code(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnteredCode {
-    /// The 6 digits from the email. Spaces and dashes are ignored.
+    /// The 6 digits from the email or the authenticator app, or a recovery code. Spaces and dashes are ignored.
     #[schema(example = "042917")]
     pub code: String,
 }
@@ -196,8 +220,8 @@ pub struct EnteredCode {
     path = "/v1/me/sign-in-code/verify",
     operation_id = "verify_sign_in_code",
     tag = "me",
-    summary = "Enter the code sent by email",
-    description = "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent.",
+    summary = "Enter the code",
+    description = "`400` for a wrong code, with the tries left; after 5 wrong tries, or once it expires, the code stops working and a new one must be sent. With an authenticator app the code is the app's, or a recovery code, which works once; 5 wrong tries stop every try for 15 minutes (`429`).",
     request_body = EnteredCode,
     responses((status = 200, description = "Proven", body = SignInCode), WriteErrors),
     security(("bearer" = [])),
@@ -207,6 +231,10 @@ pub async fn verify(
     s: HumanSession,
     ApiJson(body): ApiJson<EnteredCode>,
 ) -> Result<Json<SignInCode>, ApiError> {
+    if let Some(checked) = authenticator::check(&state, s.user_id, s.sign_in, &body.code).await? {
+        drop(body);
+        return super::authenticator::entered(&state, &s, checked).await;
+    }
     let Some(code) = second_step::normalise(&body.code) else {
         return Err(ApiError::validation("Enter the 6 digits from the email."));
     };
@@ -221,7 +249,7 @@ pub async fn verify(
             account_append(&state, s.user_id, event).await?;
             let code =
                 second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
-            Ok(Json(view(&state, &s, code, s.email_code_on)))
+            Ok(Json(view(&state, &s, code, s.email_code_on).await?))
         }
         Checked::Wrong { tries_left } => Err(ApiError::validation(format!(
             "That code is not right. {tries_left} {} left.",
@@ -278,7 +306,7 @@ pub async fn set(
         let event = audit::auth_email_code_switched(s.user_id, on);
         account_append(&state, s.user_id, event).await?;
     }
-    Ok(Json(view(&state, &s, code, on)))
+    Ok(Json(view(&state, &s, code, on).await?))
 }
 
 /// How people sign in to a workspace.

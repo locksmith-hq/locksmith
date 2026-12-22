@@ -130,6 +130,16 @@ pub mod kind {
     pub const AUTH_EMAIL_CODE_FAILED: Code = Code::new("auth.email_code.failed");
     /// The user turned asking for a code at every sign-in on or off (`enabled`).
     pub const AUTH_EMAIL_CODE_SWITCHED: Code = Code::new("auth.email_code.switched");
+    /// The user set up an authenticator app: its codes prove a sign-in in place of a code by email.
+    pub const AUTH_AUTHENTICATOR_ADDED: Code = Code::new("auth.authenticator.added");
+    /// The user removed their authenticator app, or `locksmith sign-in-rules reset` did.
+    pub const AUTH_AUTHENTICATOR_REMOVED: Code = Code::new("auth.authenticator.removed");
+    /// The user entered a right code from their authenticator app.
+    pub const AUTH_AUTHENTICATOR_PASSED: Code = Code::new("auth.authenticator.passed");
+    /// Too many wrong codes for the authenticator app: none is taken for a while.
+    pub const AUTH_AUTHENTICATOR_FAILED: Code = Code::new("auth.authenticator.failed");
+    /// The user signed in with a recovery code, which no longer works.
+    pub const AUTH_RECOVERY_CODE_USED: Code = Code::new("auth.recovery_code.used");
     /// An owner or admin let a member sign in without a code for 24 hours (`member_id`), for a
     /// member who cannot reach their email.
     pub const AUTH_SIGN_IN_PASS_GIVEN: Code = Code::new("auth.sign_in_pass.given");
@@ -520,6 +530,11 @@ pub mod kind {
         AUTH_EMAIL_CODE_PASSED,
         AUTH_EMAIL_CODE_FAILED,
         AUTH_EMAIL_CODE_SWITCHED,
+        AUTH_AUTHENTICATOR_ADDED,
+        AUTH_AUTHENTICATOR_REMOVED,
+        AUTH_AUTHENTICATOR_PASSED,
+        AUTH_AUTHENTICATOR_FAILED,
+        AUTH_RECOVERY_CODE_USED,
         AUTH_SIGN_IN_PASS_GIVEN,
         AUTH_PASSWORD_RESET_LINK_MADE,
         AUTH_PASSWORD_RESET_EMAILED,

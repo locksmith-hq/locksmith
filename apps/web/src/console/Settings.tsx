@@ -377,8 +377,8 @@ export function Settings({
               badge={<DocsLink topic="sign-in" />}
               about={
                 r.canSend
-                  ? "After signing in, everyone enters a 6-digit code sent to their email, whichever sign-in method they used."
-                  : "This Locksmith cannot send email, so it cannot require 2FA by email code. Set up email first."
+                  ? "After signing in, everyone enters a 6-digit code from their authenticator app, or sent to their email if they have none."
+                  : "This Locksmith cannot send email, so it cannot require 2FA. Set up email first."
               }
             >
               {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}

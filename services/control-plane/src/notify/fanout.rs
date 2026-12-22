@@ -382,7 +382,7 @@ const REQUEST_DECISIONS: &[&str] = &["approved", "denied", "withdrawn", "expired
 const ROLE_CHANGES: &[&str] = &["given", "changed", "removed"];
 
 /// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
-const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
+const ALERT_RULES: &[&str] = &["denied_burst", "permission_refusals", "sign_in_failures"];
 
 /// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
 fn text_attr(attrs: &str, key: &str) -> Option<String> {

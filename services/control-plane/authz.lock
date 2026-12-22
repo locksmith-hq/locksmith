@@ -32,7 +32,7 @@ notifications.manage (Grantable)
 holds.manage (Reserved)
   route lift_workspace_hold
   route place_workspace_hold
-  check api/agent_control.rs 6
+  check api/agent_control.rs 7
   check api/holds.rs 2
 
 members.view (Grantable)
@@ -48,16 +48,16 @@ members.invite (Grantable)
 
 members.remove (Grantable)
   includes members.view
-  check api/members.rs 1
+  check api/members.rs 2
 
 members.roles (Reserved)
   route set_member_role
-  check api/members.rs 4
+  check api/members.rs 6
 
 owners.manage (OwnerOnly)
-  check api/members.rs 1
-  check api/password_reset.rs 1
-  check api/sign_in_code.rs 1
+  check api/members.rs 3
+  check api/password_reset.rs 2
+  check api/sign_in_code.rs 2
 
 sign_in.recover (Reserved)
   route give_sign_in_pass
@@ -70,7 +70,7 @@ sign_in.rules (Reserved)
   check api/sign_in_code.rs 1
 
 sign_in.loosen (OwnerOnly)
-  check api/sign_in_code.rs 1
+  check api/sign_in_code.rs 2
 
 policies.manage (OwnerOnly)
   route set_policy
@@ -98,10 +98,10 @@ agents.stop (Grantable)
   route set_agent_pause
   route unblock_member_agents
   check api/agent_control.rs 6
-  check api/agents.rs 1
-  check api/grant_batch.rs 1
+  check api/agents.rs 2
+  check api/grant_batch.rs 2
   check api/hub_oauth.rs 1
-  check api/mcp.rs 1
+  check api/mcp.rs 2
   check hub_connections.rs 1
 
 agents.manage (Grantable)
@@ -110,7 +110,7 @@ agents.manage (Grantable)
   route create_workload_identity
   route delete_workload_identity
   route set_agent_sign_in
-  check agent_rights.rs 2
+  check agent_rights.rs 5
   check api/agent_sign_in.rs 1
   check api/mcp_servers.rs 2
   check api/workload_identities.rs 2
@@ -121,13 +121,13 @@ agents.approve (Grantable)
   check hub_approvals.rs 1
 
 agents.grant (Reserved)
-  check agent_rights.rs 1
+  check agent_rights.rs 2
 
 agents.trust (Reserved)
   check api/workload_identities.rs 2
 
 agents.others (Reserved)
-  check agent_rights.rs 3
+  check agent_rights.rs 7
   check api/agent_approvals.rs 1
   check api/workload_identities.rs 2
 
@@ -135,7 +135,7 @@ mcp.rules (Grantable)
   route update_mcp_tool_setting
   field McpServer: header, secret_id, secret_version, template
   check api/mcp.rs 1
-  check api/mcp_servers.rs 1
+  check api/mcp_servers.rs 5
 
 mcp.servers (Reserved)
   includes mcp.rules
@@ -144,7 +144,7 @@ mcp.servers (Reserved)
   route probe_mcp_server
   route set_mcp_server_icon
   check api/mcp_probe.rs 1
-  check api/mcp_servers.rs 4
+  check api/mcp_servers.rs 6
 
 bindings.manage (Reserved)
   route create_gateway_binding
@@ -158,7 +158,7 @@ connections.manage (Reserved)
   route list_workspace_connections
   route start_workspace_oauth_flow
   check api/integration_oauth.rs 1
-  check api/integrations.rs 8
+  check api/integrations.rs 10
   check api/sealed.rs 1
 
 github_app.manage (Reserved)

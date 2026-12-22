@@ -388,9 +388,12 @@ pub async fn set_rules(
         || (rules.allow_google && !before.allow_google)
         || (rules.allow_github && !before.allow_github);
     if loosens && !org.has(Permission::SignInLoosen) {
-        return Err(ApiError::new(
-            crate::problem::Kind::Forbidden,
-            "Only a workspace owner turns off the sign-in code or lets a sign-in method back in.",
+        return Err(org.refused(
+            Permission::SignInLoosen,
+            ApiError::new(
+                crate::problem::Kind::Forbidden,
+                "Only a workspace owner turns off the sign-in code or lets a sign-in method back in.",
+            ),
         ));
     }
     if rules.require_email_code && !before.require_email_code {
@@ -485,7 +488,7 @@ pub async fn give_pass(
                 };
                 // Only an owner lets an owner in without a code: an admin must not lower an owner's second step.
                 if role == "owner" && !caller_is_owner {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::OwnersManage, ApiError::forbidden()));
                 }
                 // One person must not both choose a member's password (a reset link they made) and skip their code.
                 second_step::lock_member(c, org_id, member).await?;

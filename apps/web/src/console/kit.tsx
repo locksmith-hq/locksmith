@@ -138,6 +138,15 @@ export interface PageProps {
   say: (note: string) => void;
   /** The console's agents with its own block and unblock, for a page that offers them (Connect AI tools). */
   agents?: { list: Agent[]; block: (name: string, end: BlockEnd) => void; unblock: (name: string) => void };
+  /** On a project's page, for one that makes secrets of its own. */
+  secrets?: PageSecrets;
+}
+/** The console's list of secrets, as a project's page may use it. */
+export interface PageSecrets {
+  /** Puts a secret the page just made in the list, so other pages know it without a reload. */
+  add: (s: { id: string; env: string; name: string; restricted?: boolean }) => void;
+  /** Opens Give access with one secret chosen. It has to be in the list. */
+  give: (id: string) => void;
 }
 export type Pages = Record<string, ComponentType<PageProps>>;
 

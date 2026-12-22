@@ -1295,7 +1295,7 @@ pub async fn create_connection(
     // Lending a sign-in to every project is the workspace's call: owners and admins get it by default.
     let all_projects = match input.all_projects {
         Some(true) if !org.has(Permission::ConnectionsManage) => {
-            return Err(workspace_admins_only());
+            return Err(org.refused(Permission::ConnectionsManage, workspace_admins_only()));
         }
         Some(wanted) => wanted,
         None => org.has(Permission::ConnectionsManage),
@@ -2003,7 +2003,7 @@ pub async fn share_connection(
                 }
                 let all_projects = input.all_projects.unwrap_or(conn.all_projects);
                 if all_projects != conn.all_projects && !admin {
-                    return Err(workspace_admins_only());
+                    return Err(org.refused(Permission::ConnectionsManage, workspace_admins_only()));
                 }
                 let had: BTreeSet<Uuid> = conn.shared_with.iter().copied().collect();
                 let added: Vec<Uuid> = wanted.difference(&had).copied().collect();

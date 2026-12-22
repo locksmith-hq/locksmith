@@ -45,54 +45,17 @@ async fn org_with_secrets(w: &World, name: &str) -> Org {
 }
 
 async fn secrets_in(w: &World, id: Uuid) -> Org {
-    let mut c = w.pg.admin().await;
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
-            .bind(id)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let env: Uuid = sql::query_scalar(
-        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
-    )
-    .bind(id)
-    .bind(project)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    let mut made = Vec::new();
-    for name in ["one", "two"] {
-        let secret: Uuid = sql::query_scalar(
-            "INSERT INTO secrets (org_id, project_id, environment_id, name) \
-             VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(id)
-        .bind(project)
-        .bind(env)
-        .bind(name)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
-        made.push(secret);
-    }
+    let mut m = w.pg.make(id).await;
+    let env = m.place("p", "e").await.env;
     Org {
         id,
-        s1: made[0],
-        s2: made[1],
+        s1: m.secret(env, "one").await,
+        s2: m.secret(env, "two").await,
     }
 }
 
 async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
-    let mut c = w.pg.admin().await;
-    sql::query_scalar(
-        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
-         RETURNING id",
-    )
-    .bind(org)
-    .bind(name)
-    .fetch_one(&mut c)
-    .await
-    .unwrap()
+    w.pg.make(org).await.agent(name).await
 }
 
 fn relay_spec(secret: impl std::fmt::Display) -> Value {

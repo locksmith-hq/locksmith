@@ -615,7 +615,7 @@ pub async fn revoke_scope(
                         .await?
                         .is_some_and(|p| agent_rights::owns(&org, &p));
                     if !manages && !giver && !own {
-                        return Err(ApiError::forbidden());
+                        return Err(org.refused(Permission::AgentsStop, ApiError::forbidden()));
                     }
                 }
                 let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND secret_id IS NULL")

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import * as seed from "./data";
 import { write } from "./live";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { envName } from "./Environments";
 import { Head, warn } from "./kit";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { inTime } from "./time";
@@ -67,10 +68,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
       warn,
     );
   const add = () => {
-    const v = draft
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, "-");
+    const v = envName(draft);
     if (v && p.envs.includes(v)) warn(`${p.id} already has ${v}`);
     else if (v)
       write(

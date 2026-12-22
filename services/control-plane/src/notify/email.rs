@@ -368,7 +368,14 @@ fn render_for(
         let label = match p.kind {
             Kind::HoneyTriggered => "Secret",
             Kind::SignInPassGiven => "User",
-            Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => "User",
+            Kind::SecurityAlert
+                if matches!(
+                    p.reason.as_deref(),
+                    Some("sign_in_failures" | "permission_refusals")
+                ) =>
+            {
+                "User"
+            }
             _ => "Agent",
         };
         rows.push((label.to_owned(), name.clone()));
@@ -379,6 +386,7 @@ fn render_for(
         let label = match p.reason.as_deref() {
             Some("sign_in_failures") => "Codes used up",
             Some("denied_burst") => "Requests refused",
+            Some("permission_refusals") => "Changes refused",
             _ => "Events",
         };
         rows.push((label.to_owned(), count.to_string()));

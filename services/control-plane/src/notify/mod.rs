@@ -866,6 +866,18 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Security",
         ),
+        Kind::SecurityAlert if p.reason.as_deref() == Some("permission_refusals") => words(
+            format!(
+                "{} keeps trying changes their role does not allow",
+                p.object_name.as_deref().unwrap_or("A user")
+            ),
+            format!(
+                "Locksmith refused {} changes by this user in a short time, and none of them happened. Ask them about it. If it was not them, someone may be using their account: remove their access until they have it back.",
+                p.count.unwrap_or(0)
+            ),
+            Level::Urgent,
+            "Security",
+        ),
         // A rule this build has no words for: say what is known and send them to the page.
         Kind::SecurityAlert => words(
             match p.object_name.as_deref() {
@@ -930,8 +942,8 @@ pub async fn catch_up(
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
 ) {
-    fanout::run_org(db, org_id, mailer.is_some()).await;
-    if let Some(mailer) = mailer {
+    let live = fanout::run_org(db, org_id, mailer.is_some()).await;
+    if let (Some(mailer), true) = (mailer, live) {
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;
     }
 }

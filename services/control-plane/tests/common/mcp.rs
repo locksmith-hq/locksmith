@@ -145,34 +145,13 @@ pub async fn workspace(w: &World, name: &str) -> Org {
         .execute(&mut c)
         .await
         .unwrap();
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
-            .bind(id)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let env: Uuid = sql::query_scalar(
-        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
-    )
-    .bind(id)
-    .bind(project)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    let mut secrets = [Uuid::nil(); 3];
-    for (i, name) in ["one", "two", "three"].into_iter().enumerate() {
-        secrets[i] = sql::query_scalar(
-            "INSERT INTO secrets (org_id, project_id, environment_id, name) \
-             VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(id)
-        .bind(project)
-        .bind(env)
-        .bind(name)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
-    }
+    let mut m = w.pg.make(id).await;
+    let env = m.place("p", "e").await.env;
+    let secrets = [
+        m.secret(env, "one").await,
+        m.secret(env, "two").await,
+        m.secret(env, "three").await,
+    ];
     Org { id, secrets }
 }
 
@@ -194,45 +173,19 @@ pub async fn member(w: &World, org: Uuid, subject: &str, role: &str) -> Uuid {
 
 /// An agent, connected by `person` when given (a user agent), else an agent identity.
 pub async fn agent(w: &World, org: Uuid, name: &str, person: Option<Uuid>) -> Uuid {
-    let mut c = w.pg.admin().await;
-    let id: Uuid = sql::query_scalar(
-        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
-         RETURNING id",
-    )
-    .bind(org)
-    .bind(name)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let mut m = w.pg.make(org).await;
+    let id = match person {
+        Some(p) => m.user_agent(name, p).await,
+        None => m.agent(name).await,
+    };
     // Its secret, as an enrolled agent has.
-    sql::query("SELECT agent_new_secret($1, '$argon2id$stub', NULL)")
-        .bind(id)
-        .execute(&mut c)
-        .await
-        .unwrap();
-    if let Some(p) = person {
-        sql::query(
-            "INSERT INTO agent_profiles (org_id, agent_id, connected_by, connected_at) \
-             VALUES ($1, $2, $3, now())",
-        )
-        .bind(org)
-        .bind(id)
-        .bind(p)
-        .execute(&mut c)
-        .await
-        .unwrap();
-    }
+    w.exec("SELECT agent_new_secret($1, '$argon2id$stub', NULL)", &[id])
+        .await;
     id
 }
 
 pub async fn project(w: &World, org: Uuid, name: &str) -> Uuid {
-    let mut c = w.pg.admin().await;
-    sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
-        .bind(org)
-        .bind(name)
-        .fetch_one(&mut c)
-        .await
-        .unwrap()
+    w.pg.make(org).await.project(name).await
 }
 
 pub async fn group_of(w: &World, org: Uuid, name: &str, members: &[Uuid]) -> Uuid {

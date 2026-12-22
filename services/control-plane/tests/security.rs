@@ -338,12 +338,18 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
         alert(s.bob.org, "sign_in_failures", &person, 2),
     )
     .await;
+    ledger(
+        &s.w,
+        s.bob.org,
+        alert(s.bob.org, "permission_refusals", &person, 20),
+    )
+    .await;
     // A rule the open build does not know is still notified, without its words.
     ledger(&s.w, s.bob.org, alert(s.bob.org, "made_up", &agent, 3)).await;
 
     let page = inbox(&s.w).await;
     let alerts = of_kind(&page, "security.alert");
-    assert_eq!(alerts.len(), 3, "{page}");
+    assert_eq!(alerts.len(), 4, "{page}");
     let titles: Vec<&str> = alerts
         .iter()
         .map(|a| a["title"].as_str().unwrap())
@@ -354,6 +360,10 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
     );
     assert!(
         titles.contains(&"Repeated failed sign-ins for bob@acme.test"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"bob@acme.test keeps trying changes their role does not allow"),
         "{titles:?}"
     );
     assert!(

@@ -857,6 +857,11 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     let router = router.merge(mcp_endpoint::router(&state));
     let cors = cors(&state.web_origins);
     let edge = state.clone();
+    // Under the time limit below, on the routes only.
+    let router = router.route_layer(axum::middleware::from_fn_with_state(
+        edge.clone(),
+        crate::authz::refusals::record,
+    ));
     let inner = router.with_state(state).layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(id_header.clone(), MakeRequestUuid))

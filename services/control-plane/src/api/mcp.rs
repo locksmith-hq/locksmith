@@ -398,7 +398,7 @@ async fn require_own_client(
     if own {
         Ok(())
     } else {
-        Err(ApiError::forbidden())
+        Err(org.refused(Permission::AgentsStop, ApiError::forbidden()))
     }
 }
 

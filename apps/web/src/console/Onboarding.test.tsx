@@ -25,6 +25,7 @@ let reduced = true;
 // jsdom plays no animations: with reduced motion the panel changes at once, without it a test ends the animation.
 beforeEach(() => {
   localStorage.clear();
+  location.hash = "";
   reduced = true;
   window.matchMedia = ((q: string) => ({
     matches: reduced && q.includes("reduce"),
@@ -40,6 +41,25 @@ it("shows only the open chapter's steps, and a step's button opens its page", ()
   expect(screen.getByRole("progressbar", { name: "1 of 3 steps of Getting started done" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Do environments: Step environments" }));
   expect(location.hash).toBe("#/environments");
+});
+
+it("stands open on Home only, and on another page opens when asked, there alone", () => {
+  render(<Onboarding workspace="acme" steps={steps} />);
+  const move = (hash: string) => {
+    location.hash = hash;
+    fireEvent(window, new HashChangeEvent("hashchange"));
+  };
+  move("#/secrets?q=a");
+  expect(screen.queryByRole("heading", { name: CHAPTER_TITLE })).toBeNull();
+  // Folding by itself is not the viewer's choice, so it is not kept as one.
+  expect(onboardingState("acme")).toBe("open");
+  fireEvent.click(screen.getByRole("button", { name: /Open Locksmith Setup/ }));
+  move("#/secrets?q=b");
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
+  move("#/agents");
+  expect(screen.queryByRole("heading", { name: CHAPTER_TITLE })).toBeNull();
+  move("#/home");
+  expect(screen.getByRole("heading", { name: CHAPTER_TITLE })).toBeTruthy();
 });
 
 it("closes into the ring and opens again", () => {

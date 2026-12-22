@@ -18,6 +18,7 @@
 //!
 //! These checks never gate unlock, export, or reading and writing secrets.
 
+pub mod refusals;
 pub mod roles;
 pub mod routes;
 
@@ -361,7 +362,8 @@ impl Permission {
         }
     }
 
-    /// The `403` for a caller who does not hold it, naming who does.
+    /// The words of the `403` for a caller who does not hold it, naming who does. A check answers with
+    /// [`OrgBinding::refuse`], which also leaves a trace.
     pub fn refusal(self) -> ApiError {
         match self.spec().holder {
             Holder::OwnerOnly => ApiError::new(
@@ -388,19 +390,37 @@ impl OrgBinding {
         if self.has(permission) {
             return Ok(());
         }
+        Err(self.refuse(permission))
+    }
+
+    /// The `403` for a caller who does not hold `permission`, with its trace.
+    pub fn refuse(&self, permission: Permission) -> ApiError {
+        let error = if self.user.is_some() && !self.held.allows(permission) {
+            ApiError::new(Kind::Forbidden, "This app is not authorized to do this.")
+        } else {
+            permission.refusal()
+        };
+        self.refused(permission, error)
+    }
+
+    /// `error`, for a caller who lacks `permission`, with its trace: a log line, and who was refused what for
+    /// [`refusals::record`]. For a check with its own words, or one that asks more than [`Self::has`] (whose agent,
+    /// whose membership).
+    pub fn refused(&self, permission: Permission, error: ApiError) -> ApiError {
         tracing::info!(
             permission = permission.key(),
             org_id = %self.org_id,
             user_id = self.user.map(tracing::field::display),
             "permission refused"
         );
-        if self.user.is_some() && !self.held.allows(permission) {
-            return Err(ApiError::new(
-                Kind::Forbidden,
-                "This app is not authorized to do this.",
-            ));
+        match self.user {
+            Some(user) => error.with_refused(refusals::Refused {
+                org_id: self.org_id,
+                user,
+                permission,
+            }),
+            None => error,
         }
-        Err(permission.refusal())
     }
 
     /// The signed-in user, who holds `permission`: `401` for the development caller, which names nobody to hold
@@ -440,6 +460,8 @@ mod tests {
                 assert!(!part.is_empty());
                 assert!(part.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
             }
+            // The audit log names the permission of a refusal by its key.
+            assert!(ls_audit::Code::try_new(p.key()).is_ok());
             assert_eq!(Permission::parse(p.key()), Some(p));
             assert!(!p.spec().description.is_empty());
         }

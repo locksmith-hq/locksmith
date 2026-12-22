@@ -28,16 +28,7 @@ async fn org_with_agent(w: &World, name: &str) -> (Uuid, Uuid) {
 }
 
 async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
-    let mut c = w.pg.admin().await;
-    sql::query_scalar(
-        "INSERT INTO agents (org_id, name) VALUES ($1, $2) \
-         RETURNING id",
-    )
-    .bind(org)
-    .bind(name)
-    .fetch_one(&mut c)
-    .await
-    .unwrap()
+    w.pg.make(org).await.agent(name).await
 }
 
 /// A session as the token mint and the gateway would record it: last seen `ago` seconds ago, opened `started` seconds
@@ -916,38 +907,10 @@ async fn signed_in_by(w: &World, org: Uuid, agent: Uuid, person: Uuid) {
 
 /// A grant of a new secret to `agent`, planted as the superuser.
 async fn grant_one(w: &World, org: Uuid, agent: Uuid) {
-    let mut c = w.pg.admin().await;
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
-            .bind(org)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let env: Uuid = sql::query_scalar(
-        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    let secret: Uuid = sql::query_scalar(
-        "INSERT INTO secrets (org_id, project_id, environment_id, name) \
-         VALUES ($1, $2, $3, 'one') RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(env)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    sql::query("INSERT INTO agent_grants (org_id, agent_id, secret_id) VALUES ($1, $2, $3)")
-        .bind(org)
-        .bind(agent)
-        .bind(secret)
-        .execute(&mut c)
-        .await
-        .unwrap();
+    let mut m = w.pg.make(org).await;
+    let env = m.place("p", "e").await.env;
+    let secret = m.secret(env, "one").await;
+    m.grant(agent, secret).await;
 }
 
 /// Owner decision 2026-12-14: removing a member deletes the agents they connected, with their

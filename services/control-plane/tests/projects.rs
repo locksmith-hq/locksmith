@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use common::people::World;
-use ls_control_plane::db::sql::PgConnection;
+use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, OpenAccess, ProjectAccessSource, ProjectRole, ProjectScope,
 };
@@ -378,31 +378,38 @@ async fn a_project_out_of_reach_is_hidden_and_a_role_that_is_too_low_is_refused(
 async fn a_rename_is_trimmed_refuses_a_taken_name_and_is_ledgered_without_the_name() {
     let w = World::start().await;
     let (a, _) = two_orgs(&w).await;
-    let p = project(&w, a, "Payments").await;
-    project(&w, a, "Billing").await;
+    let p = project(&w, a, "payments").await;
+    project(&w, a, "billing").await;
     let path = format!("/v1/projects/{p}");
     let call = || w.anonymous().dev(a);
 
-    let r = call().patch(&path, json!({ "name": "  Checkout  " })).await;
-    assert_eq!(r.expect(StatusCode::OK).body["name"], "Checkout");
+    let r = call().patch(&path, json!({ "name": "  checkout  " })).await;
+    assert_eq!(r.expect(StatusCode::OK).body["name"], "checkout");
     // The same name again, or only a new description, is no rename.
     call()
         .patch(
             &path,
-            json!({ "name": "Checkout", "description": "Card payments" }),
+            json!({ "name": "checkout", "description": "Card payments" }),
         )
         .await
         .expect(StatusCode::OK);
     // Another project's name is taken; a blank one is refused.
-    let taken = call().patch(&path, json!({ "name": "Billing" })).await;
+    let taken = call().patch(&path, json!({ "name": "billing" })).await;
     taken.expect(StatusCode::CONFLICT);
     let blank = call().patch(&path, json!({ "name": "   " })).await;
     blank.expect(StatusCode::BAD_REQUEST);
+    // A name is part of an address and of a command, so it takes no spaces or capitals, here or on a new project.
+    for odd in ["Check out", "-checkout", "check/out"] {
+        let renamed = call().patch(&path, json!({ "name": odd })).await;
+        renamed.expect(StatusCode::BAD_REQUEST);
+        let made = call().post("/v1/projects", json!({ "name": odd })).await;
+        made.expect(StatusCode::BAD_REQUEST);
+    }
 
     let got = call().get(&path).await.expect(StatusCode::OK).body;
     assert_eq!(
         (got["name"].clone(), got["description"].clone()),
-        (json!("Checkout"), json!("Card payments"))
+        (json!("checkout"), json!("Card payments"))
     );
     let ledger = w.ledger(a).await;
     let renames: Vec<_> = ledger.iter().filter(|e| e.0 == "project.renamed").collect();
@@ -410,5 +417,57 @@ async fn a_rename_is_trimmed_refuses_a_taken_name_and_is_ledgered_without_the_na
     assert_eq!(renames[0].2, Some(format!("org:{a}")));
     assert!(renames[0].3.contains(&p.to_string()));
     let text = format!("{ledger:?}");
-    assert!(!text.contains("Checkout") && !text.contains("Payments"));
+    assert!(!text.contains("checkout") && !text.contains("payments"));
+}
+
+/// Names from before the rule for new ones (or from a provider's import) stay editable; a new name must follow it.
+#[tokio::test]
+async fn a_resource_with_an_old_style_name_can_still_be_edited() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let p = project(&w, a, "payments").await;
+    let env = environments(&w, a, p).await[0].0;
+    let call = || w.anonymous().dev(a);
+    let project_path = format!("/v1/projects/{p}");
+    let env_path = format!("{project_path}/environments/{env}");
+    let secrets = format!("{env_path}/secrets");
+    let made = call().post(&secrets, json!({ "name": "API_KEY" })).await;
+    let made = made.expect(StatusCode::CREATED).body["id"].clone();
+    let secret_path = format!("{secrets}/{}", made.as_str().unwrap());
+
+    let mut c = w.pg.admin().await;
+    for update in [
+        "UPDATE projects SET name = 'Old payments' WHERE org_id = $1",
+        "UPDATE secrets SET name = 'old key!' WHERE org_id = $1",
+        "INSERT INTO default_environments (org_id, name, production, position) VALUES ($1, 'Pre prod', false, 0)",
+    ] {
+        sql::query(update).bind(a).execute(&mut c).await.unwrap();
+    }
+    sql::query("UPDATE environments SET name = 'Old env' WHERE id = $1")
+        .bind(env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+
+    for (path, old) in [
+        (&project_path, "Old payments"),
+        (&env_path, "Old env"),
+        (&secret_path, "old key!"),
+    ] {
+        let kept = json!({ "name": old, "description": "still editable" });
+        let kept = call().patch(path, kept).await.expect(StatusCode::OK);
+        assert_eq!(kept.body["description"], "still editable", "{path}");
+        let renamed = call().patch(path, json!({ "name": "also bad!" })).await;
+        renamed.expect(StatusCode::BAD_REQUEST);
+    }
+
+    // The workspace's default environments are sent as a whole list, old names included.
+    let list = |new: &str| json!({ "items": [{ "name": "Pre prod" }, { "name": new }] });
+    let bad = call().put(DEFAULTS, list("Also bad")).await;
+    bad.expect(StatusCode::BAD_REQUEST);
+    let good = call().put(DEFAULTS, list("qa")).await;
+    assert_eq!(
+        good.expect(StatusCode::OK).body["items"][0]["name"],
+        "Pre prod"
+    );
 }

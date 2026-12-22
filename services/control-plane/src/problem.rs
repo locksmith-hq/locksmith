@@ -12,6 +12,7 @@ use ls_service::telemetry::Refusal;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::authz::refusals::Refused;
 use crate::db::sql;
 
 /// Media type of every error body.
@@ -164,6 +165,8 @@ pub struct ApiError {
     literal: Option<&'static str>,
     /// The line that made this error, for the log.
     at: &'static Location<'static>,
+    /// The permission check that refused the request, for the audit log. Never in the response's body.
+    refused: Option<Refused>,
 }
 
 impl ApiError {
@@ -178,6 +181,7 @@ impl ApiError {
             },
             detail: Some(detail.into_owned()),
             at: Location::caller(),
+            refused: None,
         }
     }
 
@@ -188,6 +192,7 @@ impl ApiError {
             detail: None,
             literal: None,
             at: Location::caller(),
+            refused: None,
         }
     }
 
@@ -199,6 +204,14 @@ impl ApiError {
     /// `file:line` of what made this error, for the `error.source` of a log line.
     pub fn source_line(&self) -> String {
         ls_service::telemetry::requests::source_line(self.at)
+    }
+
+    /// The same error, naming the permission check it comes from.
+    pub(crate) fn with_refused(self, refused: Refused) -> Self {
+        Self {
+            refused: Some(refused),
+            ..self
+        }
     }
 
     /// Whether the request was refused, rather than the server failing to answer it.
@@ -340,6 +353,9 @@ impl IntoResponse for ApiError {
             detail: self.detail,
         };
         let mut response = (status, Json(body)).into_response();
+        if let Some(refused) = self.refused {
+            response.extensions_mut().insert(refused);
+        }
         response
             .headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));

@@ -8,7 +8,7 @@ import DefaultPage from "keycloakify/login/DefaultPage";
 import Template from "keycloakify/login/Template";
 import type { KcContext } from "./KcContext";
 import { useI18n } from "./i18n";
-import { Shell, TextField } from "./Shell";
+import { Shell, PASSWORD_HINT, TextField } from "./Shell";
 
 const UserProfileFormFields = lazy(() => import("keycloakify/login/UserProfileFormFields"));
 
@@ -149,6 +149,7 @@ function Register({ kc }: { kc: Page<"register.ftl"> }) {
               label="Password"
               type="password"
               autoComplete="new-password"
+              hint={PASSWORD_HINT}
               required
               error={error("password")}
             />
@@ -210,6 +211,7 @@ function UpdatePassword({ kc }: { kc: Page<"login-update-password.ftl"> }) {
           label="New password"
           type="password"
           autoComplete="new-password"
+          hint={PASSWORD_HINT}
           autoFocus
           required
           error={error("password")}

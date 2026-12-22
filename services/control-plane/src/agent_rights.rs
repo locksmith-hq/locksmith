@@ -166,7 +166,7 @@ pub async fn require_own_agent(
     if org.has(everyone) || owns(org, &people) {
         Ok(people)
     } else {
-        Err(ApiError::forbidden())
+        Err(org.refused(everyone, ApiError::forbidden()))
     }
 }
 
@@ -176,7 +176,7 @@ pub fn require_enroller(org: &OrgBinding) -> Result<(), ApiError> {
     if org.has(Permission::AgentsManage) {
         Ok(())
     } else {
-        Err(not_an_enroller())
+        Err(org.refused(Permission::AgentsManage, not_an_enroller()))
     }
 }
 
@@ -203,7 +203,12 @@ pub async fn require_agent_remover(
     if manages_agent(org, &people) || own_client {
         Ok(people)
     } else {
-        Err(not_an_enroller())
+        let lacks = if org.has(Permission::AgentsManage) {
+            Permission::AgentsOthers
+        } else {
+            Permission::AgentsManage
+        };
+        Err(org.refused(lacks, not_an_enroller()))
     }
 }
 
@@ -220,10 +225,10 @@ pub fn manages_agent(org: &OrgBinding, people: &AgentPeople) -> bool {
 pub fn may_limit(org: &OrgBinding, people: &AgentPeople, by_admin: bool) -> Result<bool, ApiError> {
     let admin = org.has(Permission::AgentsOthers);
     if !(admin || manages_agent(org, people) || owns(org, people)) {
-        return Err(ApiError::forbidden());
+        return Err(org.refused(Permission::AgentsOthers, ApiError::forbidden()));
     }
     if by_admin && !admin {
-        return Err(ApiError::owner_or_admin_only());
+        return Err(org.refused(Permission::AgentsOthers, ApiError::owner_or_admin_only()));
     }
     Ok(admin)
 }
@@ -241,9 +246,12 @@ pub async fn require_may_sign_in_as(
         return Ok(());
     }
     let more = || {
-        ApiError::new(
-            crate::problem::Kind::Forbidden,
-            "This agent can use more than you can give. Ask a workspace owner or admin.",
+        org.refused(
+            Permission::AgentsOthers,
+            ApiError::new(
+                crate::problem::Kind::Forbidden,
+                "This agent can use more than you can give. Ask a workspace owner or admin.",
+            ),
         )
     };
     let allowed: bool = sql::query_scalar(
@@ -289,7 +297,7 @@ pub fn may_grant_to(org: &OrgBinding, people: &AgentPeople) -> Result<(), ApiErr
     if org.has(Permission::AgentsGrant) || owns(org, people) || people.person.is_none() {
         Ok(())
     } else {
-        Err(ApiError::forbidden())
+        Err(org.refused(Permission::AgentsGrant, ApiError::forbidden()))
     }
 }
 

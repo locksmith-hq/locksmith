@@ -1293,6 +1293,35 @@ async fn an_app_sets_agents_up_only_where_it_may_work_and_only_with_that_area() 
             .contains(&format!("environment:{}", b.env))
     );
 
+    // Never to another user's agent, though the user who authorized the app is an owner and could.
+    let bob = w.person("bob").await;
+    w.plant(alice.org, bob.id, "member").await;
+    let theirs = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({"name": "bobs"}))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["agent"]["id"]
+        .clone();
+    let id = w.internal_id(theirs.as_str().unwrap()).await;
+    w.exec(
+        "UPDATE agents SET kind = 'user', owner_user_id = $2, created_by = $2 WHERE id = $1",
+        &[id, bob.id],
+    )
+    .await;
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), grant(&a, &theirs)).await;
+    assert_eq!(m["result"]["isError"], true, "{m}");
+    assert!(m.to_string().contains("403"), "{m}");
+    w.as_("alice")
+        .org(alice.org)
+        .post(
+            &format!("/v1/agents/{}/grants", theirs.as_str().unwrap()),
+            json!({"secret_id": a.secret}),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+
     // A binding of a secret elsewhere is not listed.
     for (p, name) in [(&a, "one"), (&b, "two")] {
         w.as_("alice")

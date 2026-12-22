@@ -5247,7 +5247,7 @@ export interface components {
             role: string;
         };
         ConsentArea: {
-            /** @description `projects`, `secrets`, `agent_access` or `audit_log`. */
+            /** @description `projects`, `secrets`, `agent_access`, `agent_setup`, `users` or `audit_log`. */
             area: string;
             /** @description The levels the person's role can authorize, `none` first. */
             levels: string[];

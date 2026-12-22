@@ -219,7 +219,7 @@ pub struct ConsentQuery {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConsentArea {
-    /// `projects`, `secrets`, `agent_access` or `audit_log`.
+    /// `projects`, `secrets`, `agent_access`, `agent_setup`, `users` or `audit_log`.
     pub area: &'static str,
     pub title: &'static str,
     pub summary: &'static str,

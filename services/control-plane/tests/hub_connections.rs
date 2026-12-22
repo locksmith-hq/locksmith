@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::entities;
 use common::people::{Reply, World};
 use http_body_util::BodyExt as _;
 use ls_control_plane::agent_token::AgentTokenSigner;
@@ -47,32 +48,9 @@ struct Place {
 
 /// A project with one environment and one secret in `org`.
 async fn place(w: &World, org: Uuid, name: &str) -> Place {
-    let mut c = w.pg.admin().await;
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, $2) RETURNING id")
-            .bind(org)
-            .bind(name)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let env: Uuid = sql::query_scalar(
-        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'dev') RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    let secret: Uuid = sql::query_scalar(
-        "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, $4) RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(env)
-    .bind(format!("{}_KEY", name.to_uppercase()))
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let mut m = w.pg.make(org).await;
+    let entities::Place { project, env } = m.place(name, "dev").await;
+    let secret = m.secret(env, &format!("{}_KEY", name.to_uppercase())).await;
     Place {
         project,
         env,

@@ -3,6 +3,7 @@
 //! helper.
 #![allow(dead_code)]
 
+pub mod entities;
 pub mod mcp;
 pub mod people;
 

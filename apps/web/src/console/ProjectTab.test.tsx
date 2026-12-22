@@ -52,6 +52,9 @@ test("a project's page can add the secret it made and open Give access with it c
   expect(chosen.textContent).toContain("ORDERS_DB");
   expect(now.map((s) => [s.id, s.project])).toEqual([["sec_made", "payments"]]);
 
+  await waitFor(() =>
+    expect(document.activeElement).toBe(within(dialog).getByPlaceholderText("Search users and agents")),
+  );
   fireEvent.click(within(dialog).getByRole("option", { name: /ci-deploy/ }));
   fireEvent.click(within(dialog).getByRole("button", { name: /^Give/ }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

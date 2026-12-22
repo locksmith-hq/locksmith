@@ -5,7 +5,7 @@
 import { DocsLink } from "./docs";
 import { part } from "./page-key";
 import { AGENT_TYPE } from "./agentName";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, FolderOpen, KeyRound, Layers, Search, ShieldCheck, User, X } from "lucide-react";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
@@ -1185,6 +1185,13 @@ export function GiveAccess({
   first?: string[];
   onGiven: (given: { people: PersonGrant[]; scopes: AgentScopeGrant[] }) => void;
 }) {
+  // Not `autoFocus`: a second search list on the page takes the focus for itself as it draws its first row.
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => search.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
   const services = db.agents.filter((a) => a.profile?.type !== "person");
   const recipients: Recipient[] = [
     ...members
@@ -1388,7 +1395,7 @@ export function GiveAccess({
               filter={everyWord}
               className="h-auto rounded-md border shadow-none"
             >
-              <CommandInput autoFocus placeholder="Search users and agents" />
+              <CommandInput ref={search} placeholder="Search users and agents" />
               <CommandList className="max-h-64">
                 <CommandEmpty>No user or agent matches.</CommandEmpty>
                 {userRows.length > 0 && (

@@ -88,7 +88,7 @@ On top of the names of a look:
 | `hub` | The API's MCP server, authorized for every environment: `hub.catalog()`, `hub.call("create_project", { name })` |
 | `await at("project", "environment")` | That environment, to fill: `secret(name, value())`, `httpBinding(secret, origin)`, `agent(...secrets)`, `mcpServer(url, secret)`, `toolRisk(id, tool, risk)`, `call(method, path, body)` for any API route |
 | `as(agent)`, `as(agent, server.slug)` | The agent's MCP client: on the gateway's own tools, or on a connected server (Smith MCP) |
-| `relay(agent, "SECRET_NAME", url)` | A request through the gateway with that secret: `{ status, body }` |
+| `relay(agent, secret, url)` | A request through the gateway with the newest version of that secret (or its name): `{ status, body }` |
 | `upstream`, `mcpUpstream` | A fake outside service (`origin`, `received(path)`) and a fake MCP server (`url`, `calls(tool)`), for this run only |
 
 ```sh
@@ -105,7 +105,8 @@ bash scripts/e2e-dev.sh --explore '
   await go("#/access/bindings"); await shot("bindings")'
 ```
 
-A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
+A new binding, grant, server or secret version reaches the gateway within about 15 seconds: wait with `expect.poll`
+before calling a refusal a finding. A failed call returns `{ ok: false, code, why }`. The hub takes internal ids: `agent.uuid`, not `agent.id`, and ids from its
 own lists. Projects stay for the next run, so give each a new name, or start clean
 with `E2E_LOOK_AS=<name>`. Explore only the local stack, never a deployed one.
 

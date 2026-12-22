@@ -6,7 +6,7 @@ import type { Browser, Page } from "@playwright/test";
 import { AgentClient, relayed } from "../../fixtures/agents";
 import type { Gateway } from "../../fixtures/gateways";
 import type { McpUpstream, Upstream } from "../../fixtures/mocks";
-import { Workspace, type Agent } from "../../fixtures/workspace";
+import { Workspace, type Agent, type Secret } from "../../fixtures/workspace";
 import { DEV } from "../../stacks";
 import { fill, owner, test as reviewTest, value } from "./review";
 
@@ -17,20 +17,20 @@ export async function explorer(authorization: string, browser: Browser, org: str
   const { gateway, upstream, mcpUpstream } = outside;
   const context = await browser.newContext({ baseURL: DEV.api });
   const clients: AgentClient[] = [];
-  const connect = (url: string, token: string, path = "/mcp") => {
+  const connect = (url: string, token: string | (() => Promise<string>), path = "/mcp") => {
     const c = new AgentClient({ url, stop: async () => {} }, token, path);
     clients.push(c);
     return c;
   };
   const kit = {
-    hub: connect(DEV.api, await hubToken(authorization, org)),
+    hub: connect(DEV.api, () => hubToken(authorization, org)),
     /** A project's environment, to fill: `secret()`, `httpBinding()`, `mcpServer()`, `agent()`, `call()`. */
     at: (project: string, environment: string) => Workspace.at(context.request, org, project, environment),
     /** An agent's MCP client: on the gateway's own tools, or on the connected server `slug` (Smith MCP). */
     as: (agent: Agent, slug?: string) => connect(gateway.url, agent.token, slug ? `/mcp/upstream/${slug}` : "/mcp"),
-    /** A request through the gateway with a secret the agent was granted: `{ status, body }`. */
-    relay: async (agent: Agent, secretName: string, url: string) =>
-      relayed(gateway, agent.token, await connect(gateway.url, agent.token).secretUuid(secretName), url),
+    /** A request through the gateway with the newest version of a secret the agent was granted, by it or its name. */
+    relay: async (agent: Agent, secret: Secret | string, url: string) =>
+      relayed(gateway, agent.token, await connect(gateway.url, agent.token).secretUuid(secret), url, null),
     upstream,
     mcpUpstream,
     value,
@@ -71,6 +71,7 @@ export function consoleAuthorization(page: Page): () => string {
 
 /** Authorizes an app on the hub MCP as the signed-in owner, with every level and every environment there is. */
 async function hubToken(authorization: string, org: string): Promise<string> {
+  if (!authorization) throw new Error("the console sent no authorization header yet: the hub needs a signed-in owner");
   const oauth = `${DEV.api}/v1/oauth`;
   const json = async (r: Response) => {
     if (!r.ok) throw new Error(`${new URL(r.url).pathname}: ${r.status} ${await r.text()}`);

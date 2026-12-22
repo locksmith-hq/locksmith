@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use common::people::World;
-use ls_control_plane::db::sql::PgConnection;
+use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, OpenAccess, ProjectAccessSource, ProjectRole, ProjectScope,
 };
@@ -418,4 +418,56 @@ async fn a_rename_is_trimmed_refuses_a_taken_name_and_is_ledgered_without_the_na
     assert!(renames[0].3.contains(&p.to_string()));
     let text = format!("{ledger:?}");
     assert!(!text.contains("checkout") && !text.contains("payments"));
+}
+
+/// Names from before the rule for new ones (or from a provider's import) stay editable; a new name must follow it.
+#[tokio::test]
+async fn a_resource_with_an_old_style_name_can_still_be_edited() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let p = project(&w, a, "payments").await;
+    let env = environments(&w, a, p).await[0].0;
+    let call = || w.anonymous().dev(a);
+    let project_path = format!("/v1/projects/{p}");
+    let env_path = format!("{project_path}/environments/{env}");
+    let secrets = format!("{env_path}/secrets");
+    let made = call().post(&secrets, json!({ "name": "API_KEY" })).await;
+    let made = made.expect(StatusCode::CREATED).body["id"].clone();
+    let secret_path = format!("{secrets}/{}", made.as_str().unwrap());
+
+    let mut c = w.pg.admin().await;
+    for update in [
+        "UPDATE projects SET name = 'Old payments' WHERE org_id = $1",
+        "UPDATE secrets SET name = 'old key!' WHERE org_id = $1",
+        "INSERT INTO default_environments (org_id, name, production, position) VALUES ($1, 'Pre prod', false, 0)",
+    ] {
+        sql::query(update).bind(a).execute(&mut c).await.unwrap();
+    }
+    sql::query("UPDATE environments SET name = 'Old env' WHERE id = $1")
+        .bind(env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+
+    for (path, old) in [
+        (&project_path, "Old payments"),
+        (&env_path, "Old env"),
+        (&secret_path, "old key!"),
+    ] {
+        let kept = json!({ "name": old, "description": "still editable" });
+        let kept = call().patch(path, kept).await.expect(StatusCode::OK);
+        assert_eq!(kept.body["description"], "still editable", "{path}");
+        let renamed = call().patch(path, json!({ "name": "also bad!" })).await;
+        renamed.expect(StatusCode::BAD_REQUEST);
+    }
+
+    // The workspace's default environments are sent as a whole list, old names included.
+    let list = |new: &str| json!({ "items": [{ "name": "Pre prod" }, { "name": new }] });
+    let bad = call().put(DEFAULTS, list("Also bad")).await;
+    bad.expect(StatusCode::BAD_REQUEST);
+    let good = call().put(DEFAULTS, list("qa")).await;
+    assert_eq!(
+        good.expect(StatusCode::OK).body["items"][0]["name"],
+        "Pre prod"
+    );
 }

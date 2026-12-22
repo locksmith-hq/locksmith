@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 
 use super::extract::ApiJson;
 use super::responses::{ReadErrors, WriteErrors};
-use super::validate_slug_name;
+use super::{validate_name, validate_slug_name};
 use crate::app::AppState;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
@@ -146,7 +146,7 @@ pub async fn put(
         })
         .collect();
     for item in &items {
-        validate_slug_name(&item.name)?;
+        validate_name(&item.name)?;
     }
     let names: BTreeSet<&str> = items.iter().map(|i| i.name.as_str()).collect();
     if names.len() != items.len() {
@@ -169,6 +169,16 @@ pub async fn put(
                         ls_entitlements::Limit::EnvironmentsPerProject,
                         max,
                     ));
+                }
+                // The list is sent whole, so it repeats names that got in before the rule for new ones: those stay.
+                let had: BTreeSet<String> = sql::query("SELECT name FROM default_environments")
+                    .fetch_all(&mut *c)
+                    .await?
+                    .iter()
+                    .map(|r| r.try_get("name"))
+                    .collect::<Result<_, _>>()?;
+                for item in stored.iter().filter(|i| !had.contains(&i.name)) {
+                    validate_slug_name(&item.name)?;
                 }
                 // The replaced rows are kept in `deleted_rows` by the trigger, as for every
                 // product table.

@@ -1,4 +1,4 @@
-import { expect, freshUser, keycloakSignIn, open, signIn, signOut, test } from "../../fixtures/console";
+import { expect, freshUser, home, keycloakSignIn, open, signIn, signOut, test } from "../../fixtures/console";
 import { replaceUser } from "../../fixtures/keycloak";
 import { mailedSubject } from "../../fixtures/mail";
 
@@ -20,6 +20,8 @@ test("a new identity with the same verified email opens the same account and is 
   await replaceUser(user.email, user.password, "link");
   await page.goto("/");
   const after = await keycloakSignIn(page, user);
+  // Until the console is up it is still trading the sign-in for a session, and then goes to its own address.
+  await expect(home(page)).toBeVisible();
 
   // The same account: its name, and now two ways in, this one marked.
   await open(page, "#/account");

@@ -18,6 +18,20 @@ use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectAccessSource;
 
+/// SQL that is true for an agent (`a`) the gateway refuses whatever its grants: blocked on its own, past its absolute
+/// end (`agents.expires_at`), of a person whose agents are blocked (a reconnected client is a new agent, and the
+/// person's block covers it too), or of a person who is no longer a member.
+macro_rules! agent_refused {
+    () => {
+        "(a.blocked_until > now() OR a.expires_at <= now() \
+          OR EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id) \
+          OR (a.owner_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.user_id = a.owner_user_id)))"
+    };
+}
+pub(super) use agent_refused;
+
 /// One secret an agent may use, and the grant it comes from.
 #[derive(Debug, Clone)]
 pub struct Reached {
@@ -30,6 +44,60 @@ pub struct Reached {
     pub expires_at: Option<OffsetDateTime>,
     /// The grant's own limits (agent data model v2, V5); none for a key computed from its user's access.
     pub limits: Option<ls_agent_token::limits::Limits>,
+}
+
+/// An agent's use of one secret through the gateway, now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelayUse {
+    /// When its longest-running grant ends; `None`: it has no end.
+    pub expires_at: Option<OffsetDateTime>,
+    /// The grant or the agent has rules on its calls. A way of using a secret that cannot check them must refuse.
+    pub limited: bool,
+}
+
+/// Whether the agent may use `secret_id` through the gateway now: by the same grants the gateway reads, and unless the
+/// agent itself is refused ([`agent_refused`]). `None`: it may not. For a build that decides on the server before it
+/// makes a credential. The caller checks what is not the agent's own: the workspace's holds (a pause of its agents is
+/// one, [`crate::holds::active`]) and the session.
+pub async fn relay_use(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    secret_id: Uuid,
+) -> Result<Option<RelayUse>, ApiError> {
+    let held: Vec<Reached> = reached(&mut *c, source, org_id, agent_id)
+        .await?
+        .into_iter()
+        .filter(|g| g.secret_id == secret_id && g.mode == GrantMode::Relay)
+        .collect();
+    if held.is_empty() {
+        return Ok(None);
+    }
+    let agent_limited: Option<bool> = sql::query_scalar(concat!(
+        "SELECT coalesce(jsonb_array_length(a.limits -> 'rules') > 0, false) FROM agents a \
+         WHERE a.id = $1 AND NOT coalesce(",
+        agent_refused!(),
+        ", false)"
+    ))
+    .bind(agent_id)
+    .fetch_optional(c)
+    .await?;
+    let Some(agent_limited) = agent_limited else {
+        return Ok(None);
+    };
+    Ok(Some(RelayUse {
+        // `None` (no end) outlasts every date.
+        expires_at: held
+            .iter()
+            .map(|g| g.expires_at)
+            .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
+            .flatten(),
+        limited: agent_limited
+            || held
+                .iter()
+                .any(|g| g.limits.as_ref().is_some_and(|l| !l.rules.is_empty())),
+    }))
 }
 
 /// The agent's unexpired uses, one per secret and mode, ordered by grant then secret. Runs in the caller's tenant

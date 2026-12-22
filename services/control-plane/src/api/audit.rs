@@ -134,6 +134,7 @@ struct Filters {
 /// The codes of the `secrets` area. An entry ending in `.` is a prefix, any other a whole code.
 const SECRETS_CODES: &[&str] = &[
     "secret.",
+    "dynamic_secret.",
     "access_grant.",
     "restriction.",
     "share.",
@@ -149,6 +150,7 @@ const GATEWAY_CODES: &[&str] = &[
     "git.",
     "aws.",
     "db.",
+    "lease.",
     "mcp.",
     "agent.",
     "agents.",
@@ -846,6 +848,8 @@ mod tests {
             ("access_grant.given", "secrets"),
             ("restriction.changed", "secrets"),
             ("share.opened", "secrets"),
+            ("dynamic_secret.created", "secrets"),
+            ("lease.started", "gateway"),
             ("integration.sync_ran", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),

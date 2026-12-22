@@ -8249,7 +8249,7 @@ export interface components {
          * @description The outcome of a relay event (the gateway's outcome codes, plus `pending` for an attempt).
          * @enum {string}
          */
-        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "credential_unavailable" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
         /** @description A one-call pass the gateway set aside and didn't use. */
         ReleasePass: {
             /** Format: uuid */

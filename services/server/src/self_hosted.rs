@@ -26,10 +26,12 @@ pub type Lookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Run the API (and in [`Mode::All`] the gateway) until the process is told to stop. `build` turns the API's
 /// state into its router ([`ls_control_plane::app::build`] in the open build); the console is put in front of it.
+/// `gateway` is what a private build adds to the gateway.
 pub async fn serve(
     mode: Mode,
     lookup: Lookup,
     build: impl FnOnce(AppState) -> axum::Router,
+    gateway: ls_gateway::server::Extensions,
 ) -> ExitCode {
     let lookup = with_defaults(lookup);
     let Ok(lookup) = crate::app_role::prepare(lookup).await else {
@@ -74,7 +76,7 @@ pub async fn serve(
             if mode == Mode::All {
                 let config =
                     ls_gateway::server::config_from_lookup(env).map_err(|_| StartFailed)?;
-                let gateway = ls_gateway::server::prepare(config)
+                let gateway = ls_gateway::server::prepare_with(config, gateway)
                     .await
                     .map_err(|_| StartFailed)?;
                 embedded.companion =

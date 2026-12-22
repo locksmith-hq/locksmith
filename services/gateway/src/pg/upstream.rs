@@ -519,7 +519,7 @@ async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail
     // Inserted last: the bound identity wins over any parameter of the same name.
     startup
         .parameters
-        .insert("user".to_owned(), binding.user.clone());
+        .insert("user".to_owned(), session.user.clone());
     startup
         .parameters
         .insert("database".to_owned(), binding.database.clone());
@@ -553,7 +553,7 @@ async fn authenticate(up: &mut Upstream, session: &PgSession) -> Result<(), Fail
                         write_secret_frame(&mut up.io, b'p', &p).await?;
                     }
                     5 if data.len() == 4 => {
-                        let hashed = md5_password(password, &binding.user, data);
+                        let hashed = md5_password(password, &session.user, data);
                         write_secret_frame(&mut up.io, b'p', &hashed).await?;
                     }
                     10 => {

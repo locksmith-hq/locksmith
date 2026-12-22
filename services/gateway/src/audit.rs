@@ -61,6 +61,8 @@ pub enum Outcome {
     MaterialError,
     /// The data key did not unwrap or the ciphertext did not open.
     DecryptFailed,
+    /// A credential made when it is used could not be made ([`crate::credential`]); no stored secret was involved.
+    CredentialUnavailable,
     /// The value cannot be placed in the binding's header.
     InjectFailed,
     /// DNS failed or the connection was refused.
@@ -84,6 +86,7 @@ impl Outcome {
             Self::DeniedAddress => "denied_address",
             Self::MaterialError => "material_error",
             Self::DecryptFailed => "decrypt_failed",
+            Self::CredentialUnavailable => "credential_unavailable",
             Self::InjectFailed => "inject_failed",
             Self::UpstreamUnreachable => "upstream_unreachable",
             Self::UpstreamTimeout => "upstream_timeout",

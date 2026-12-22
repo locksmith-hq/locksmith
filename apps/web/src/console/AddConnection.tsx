@@ -528,7 +528,15 @@ function ConnectDialog({
             {!workspace && (
               <Field>
                 <FieldLabel>Project</FieldLabel>
-                <Dropdown value={project} onChange={setProject} aria-label="Project">
+                <Dropdown
+                  value={project}
+                  onChange={(x) => {
+                    setProject(x);
+                    // The name starts again from the new project's default.
+                    setProblems(({ name: _, ...rest }) => rest);
+                  }}
+                  aria-label="Project"
+                >
                   {projects.map((x) => (
                     <Option key={x}>{x}</Option>
                   ))}

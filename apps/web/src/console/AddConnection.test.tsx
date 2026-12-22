@@ -421,3 +421,22 @@ it("a company without a mark shows its own initials in a window's header", () =>
   const { container } = render(companyIcon("aws-secrets-manager"));
   expect(container.textContent).toBe("AS");
 });
+
+it("takes back the name's message when another project fills the name in again", () => {
+  render(
+    <AddConnection
+      providers={sampleProviders}
+      projects={["acme-api", "billing"]}
+      onClose={() => {}}
+      onConnect={vi.fn(async () => {})}
+    />,
+  );
+  fireEvent.click(system(/Vercel/));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Vercel/ }));
+  expect(screen.getByText("Name is required.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("combobox", { name: "Project" }));
+  fireEvent.click(screen.getByRole("option", { name: "billing" }));
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for billing");
+  expect(screen.queryByText("Name is required.")).toBeNull();
+});

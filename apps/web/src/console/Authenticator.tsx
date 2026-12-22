@@ -18,7 +18,7 @@ import { withFreshCode } from "./stepUp";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A QR code, dark on white in both themes so every camera reads it. */
-export function QrCode({ text, label }: { text: string; label: string }) {
+function QrCode({ text, label }: { text: string; label: string }) {
   const { size, path } = useMemo(() => {
     const { size, data } = encode(text, { ecc: "M", border: 4 });
     const path = data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ""))).join("");

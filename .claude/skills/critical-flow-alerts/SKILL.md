@@ -81,6 +81,10 @@ The short form for synchronous code: `let v = flow.in_scope(read).map_err(|e| fl
 
 Never set `critical = true` or `critical_flow` on an event yourself; only `ls-flows` does.
 
+## Tag console errors for Sentry
+
+Run a browser flow's code inside `withFlow("<flow id>", fn)` from `@locksmith/browser-telemetry` and report what it throws with `reportError`; the Sentry event then carries `critical_flow`. The id is a plain string: copy it from the catalog. Never put a value in a tag, extra or breadcrumb (load `no-secrets-in-telemetry`).
+
 ## Check it locally
 
 1. `just up`: the `lgtm` Grafana (http://localhost:3000) provisions the rules (Alerting > Alert rules, folder "Critical flows") and the Critical flows dashboard.

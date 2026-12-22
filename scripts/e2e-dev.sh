@@ -9,19 +9,70 @@
 # Dev-only values from .env.example.
 # Usage: scripts/e2e-dev.sh [playwright args...]   (`just e2e`, `just e2e dev --project=gateway`)
 #        scripts/e2e-dev.sh --prepare              (`just e2e-prepare`: fetch and build everything, run nothing)
+#        scripts/e2e-dev.sh --up | --down          (`just e2e up`, `just e2e down`: keep the stack running between runs)
+#        scripts/e2e-dev.sh --quick | --full | --review [playwright args...]   (`just e2e quick`, ...: the presets of the
+#        run-e2e skill, with a short summary: the fast tier; every suite and the review walk; the walk alone)
+#        scripts/e2e-dev.sh --look '<code>'        (`just e2e look`: a few lines of Playwright, see ui/review/look.spec.ts)
+# While a kept stack is up, a run uses it as it is and starts in seconds. After changing Rust code: --down, then --up.
 # After one --prepare (or one run) online, a run needs no network: each compose image is rebuilt only when its own
 # inputs change (a hash of them is the image's dev.locksmith.inputs label), and every download is cached.
 set -euo pipefail
-prepare=0
-if [ "${1:-}" = "--prepare" ]; then
-  prepare=1
-  shift
-fi
+mode=run
+case "${1:-}" in
+  --prepare | --up | --down) mode="${1#--}"; shift ;;
+  --quick) shift; set -- --project=web --project=mobile --project=api --grep-invert @slow "$@"; export E2E_SUMMARY=1 ;;
+  --full) shift; export E2E_SUMMARY=1 E2E_REVIEW=1 ;;
+  --review) shift; set -- --project=review "$@"; export E2E_SUMMARY=1 E2E_REVIEW=1 ;;
+  --look) export E2E_LOOK="${2:?--look needs the code to run}" E2E_SUMMARY=1 E2E_REVIEW=1; set -- --project=review ;;
+esac
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 logs="$root/target/e2e-dev"
 mkdir -p "$logs"
-compose=(docker compose -f infra/compose/compose.yaml --env-file infra/compose/.env.example --profile auth)
+kept="$logs/kept.pids" # the processes of a stack left running by --up
+target="${CARGO_TARGET_DIR:-$root/target}"
+export LOCKSMITH_GATEWAY_BIN="$target/debug/locksmith-gateway"
+
+playwright() {
+  set -a
+  # shellcheck disable=SC1091
+  . infra/compose/.env.example
+  set +a
+  cd tests/playwright
+  E2E_STACK=dev npx playwright test "$@"
+}
+stop_kept() {
+  [ -f "$kept" ] || return 0
+  local p
+  while read -r p; do
+    # The file outlives a reboot or a crash, and the system reuses numbers: stop only what is still ours.
+    case "$(ps -o args= -p "$p" 2>/dev/null)" in
+      *locksmith-api* | *locksmith-gateway* | *vite*) kill -- "-$p" 2>/dev/null || true ;;
+    esac
+  done <"$kept"
+  rm -f "$kept"
+}
+if [ "$mode" = down ]; then
+  stop_kept
+  if docker info >/dev/null 2>&1; then
+    docker compose --progress quiet -f infra/compose/compose.yaml --env-file infra/compose/.env.example --profile auth stop
+  fi
+  exit 0
+fi
+if [ -f "$kept" ] && curl -sf -o /dev/null http://127.0.0.1:8080/readyz && curl -sf -o /dev/null http://localhost:5173/; then
+  echo "e2e-dev: using the stack that is up (stop it: scripts/e2e-dev.sh --down)" >&2
+  if [ -n "$(find crates services -name '*.rs' -newer "$kept" -print -quit)" ]; then
+    echo "e2e-dev: Rust files changed since it started; --down and --up to run the new code" >&2
+  fi
+  if [ "$mode" = run ]; then playwright "$@"; fi
+  exit
+fi
+stop_kept
+if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+  # shellcheck source=scripts/e2e-cloud.sh
+  . "$root/scripts/e2e-cloud.sh"
+fi
+compose=(docker compose --progress quiet -f infra/compose/compose.yaml --env-file infra/compose/.env.example --profile auth)
 images=(core keycloak)
 # shellcheck source=scripts/e2e-images.sh
 . "$root/scripts/e2e-images.sh"
@@ -35,6 +86,7 @@ set +a
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
+if [ "$mode" = up ]; then set -m; fi # each service in its own process group, so --down stops its children too
 
 wait_for() { # url name log
   for _ in $(seq 1 180); do
@@ -47,14 +99,12 @@ wait_for() { # url name log
 }
 
 cargo build -q -p ls-control-plane --bin locksmith-api -p ls-gateway --bin locksmith-gateway
-target="${CARGO_TARGET_DIR:-$root/target}"
-export LOCKSMITH_GATEWAY_BIN="$target/debug/locksmith-gateway"
 # The console imports the built design system and API client (turbo replays its cache when nothing changed).
 npx turbo run build --filter=@locksmith/web^... --output-logs=errors-only >"$logs/build.log" 2>&1 || {
   tail -n 40 "$logs/build.log" >&2
   exit 1
 }
-if [ "$prepare" = 1 ]; then
+if [ "$mode" = prepare ]; then
   (cd tests/playwright && npx playwright install chromium)
   echo "e2e-dev: ready; runs need no network until an image's inputs or a dependency change" >&2
   exit 0
@@ -86,5 +136,23 @@ if ! kill -0 "$gateway_pid" 2>/dev/null; then
   exit 1
 fi
 
-cd tests/playwright
-E2E_STACK=dev npx playwright test "$@"
+if [ "$mode" = up ]; then
+  # The console, with the settings Playwright gives it (playwright.config.ts), which then reuses this server.
+  (
+    cd apps/web
+    export VITE_API_URL=/ VITE_OIDC_ISSUER="$LOCKSMITH_OIDC_ISSUER" VITE_OIDC_CLIENT_ID=locksmith-web
+    export API_PROXY=http://127.0.0.1:8080
+    VITE_SEAL_VERIFYING_KEY="$(tr -d '\n' <"$root/tests/playwright/stacks/dev-seal-verifying-key.b64")"
+    export VITE_SEAL_VERIFYING_KEY
+    exec npx vite --host localhost
+  ) >"$logs/console.log" 2>&1 </dev/null &
+  pids+=($!)
+  wait_for http://localhost:5173/ "the console" "$logs/console.log"
+  trap - EXIT
+  printf '%s\n' "${pids[@]}" >"$kept"
+  disown -a
+  echo "e2e-dev: up. Console http://localhost:5173, API :8080, gateway :8090, mail http://127.0.0.1:8025; logs in target/e2e-dev" >&2
+  exit 0
+fi
+
+playwright "$@"

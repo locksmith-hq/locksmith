@@ -27,11 +27,15 @@ export class Workspace {
     private readonly secretsPath: string,
   ) {}
 
-  /** A new workspace with one project and one environment. */
-  static async create(api: APIRequestContext): Promise<Workspace> {
-    const org = await created(api, "/v1/orgs", undefined, { name: uniq("org") });
+  /** A new workspace with one project and one environment; with `existing`, a project in that workspace instead,
+   * using the production environment a new project starts with, which is the one the console opens. */
+  static async create(api: APIRequestContext, existing?: string): Promise<Workspace> {
+    const org = existing ? { id: existing } : await created(api, "/v1/orgs", undefined, { name: uniq("org") });
     const project = await created(api, "/v1/projects", org.id, { name: "app" });
-    const env = await created(api, `/v1/projects/${project.id}/environments`, org.id, { name: "prod" });
+    const environments = `/v1/projects/${project.id}/environments`;
+    const env =
+      (existing && (await named(api, environments, org.id, "production"))) ||
+      (await created(api, environments, org.id, { name: "prod" }));
     return new Workspace(api, org.id, `/v1/projects/${project.id}/environments/${env.id}/secrets`);
   }
 
@@ -113,4 +117,12 @@ async function created(api: APIRequestContext, path: string, org: string | undef
   const r = await api.post(path, { data, headers: org ? { "x-locksmith-dev-org": org } : {} });
   expect(r.status(), `POST ${path}: ${r.status() === 201 ? "" : await r.text()}`).toBe(201);
   return (await r.json()) as { id: string } & Record<string, unknown>;
+}
+
+/** The item called `name` in a list the API returns, if there is one. */
+async function named(api: APIRequestContext, path: string, org: string, name: string) {
+  const r = await api.get(path, { headers: { "x-locksmith-dev-org": org } });
+  expect(r.status(), `GET ${path}: ${r.ok() ? "" : await r.text()}`).toBe(200);
+  const { items } = (await r.json()) as { items: { id: string; name: string }[] };
+  return items.find((i) => i.name === name);
 }

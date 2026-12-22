@@ -77,6 +77,17 @@ async fn a_server_shows_its_status_and_admins_check_it_now() {
         .expect(StatusCode::OK)
         .body;
     assert_eq!(r["status"], "needs_sign_in");
+    check.fails("secret_too_short");
+    let r = olga()
+        .post(&now, json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(r["status"], "needs_sign_in");
+    assert!(
+        r["check_problem"].as_str().unwrap().contains("too short"),
+        "{r}"
+    );
     // The server refuses the key, or wants an OAuth sign-in: someone has to sign in, and the page says which.
     for (reason, says) in [
         ("upstream_unauthorized", "refused the credential"),
@@ -139,8 +150,8 @@ async fn a_server_shows_its_status_and_admins_check_it_now() {
     assert_eq!(r["status"], "needs_sign_in");
     assert_eq!(check.ran.lock().unwrap().len(), ran);
 
-    // Connect and the five checks that reached the gateway are each in the audit log.
-    assert_eq!(checked_events(&w.ledger(x.id).await), 6);
+    // Connect and the six checks that reached the gateway are each in the audit log.
+    assert_eq!(checked_events(&w.ledger(x.id).await), 7);
 }
 
 #[tokio::test]

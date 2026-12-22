@@ -268,7 +268,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     <section>
       <Crumbs trail={trail} />
       <Head title={`Session of ${agentTitle(s.agent, agent)}`}>
-        {isLiveSession && (
+        {seed.isOpen(s) && (
           <Button
             variant="outline"
             className="text-(--destructive-text)"

@@ -534,6 +534,16 @@ impl Failure {
         }
     }
 
+    /// The answer is a refusal, not a broken relay: a denial, or a stored value that cannot be used (or no such
+    /// version), which is the workspace's to fix.
+    fn is_refusal(&self) -> bool {
+        self.outcome.is_denial()
+            || matches!(
+                self.slug,
+                "secret_too_short" | "secret_unusable" | "not_found"
+            )
+    }
+
     fn with_approval(mut self, approval_id: Option<String>) -> Self {
         self.approval_id = approval_id;
         self
@@ -897,10 +907,7 @@ async fn handle_scoped(
             }
             Ok(_) => flow.ok(),
             Err(f) if f.outcome.is_denial() => flow.refused(f.outcome.as_str()),
-            // A value the workspace stored that cannot be used, or no such version: theirs to fix, not a broken relay.
-            Err(f) if matches!(f.slug, "secret_too_short" | "secret_unusable" | "not_found") => {
-                flow.refused(f.slug)
-            }
+            Err(f) if f.is_refusal() => flow.refused(f.slug),
             Err(f) => flow.fail_with(
                 f.outcome.as_str(),
                 &format_args!("relay ended with {} ({})", f.outcome.as_str(), f.slug),
@@ -924,7 +931,7 @@ async fn handle_scoped(
                 r
             }
             Err(f) => {
-                if f.outcome.is_denial() {
+                if f.is_refusal() {
                     tracing::info!("relay refused");
                 } else {
                     tracing::warn!("relay failed");

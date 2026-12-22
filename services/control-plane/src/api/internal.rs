@@ -1271,6 +1271,8 @@ pub enum McpUpstreamReason {
     UpstreamUnreachable,
     SecretUnavailable,
     SecretUnusable,
+    /// The credential's value is too short for the gateway to find in an answer.
+    SecretTooShort,
     UpstreamError,
     UpstreamUnsupported,
     /// The upstream refused the credential (HTTP 401 or 403).
@@ -1322,6 +1324,7 @@ impl McpUpstreamReason {
             Self::UpstreamUnreachable => Code::new("upstream_unreachable"),
             Self::SecretUnavailable => Code::new("secret_unavailable"),
             Self::SecretUnusable => Code::new("secret_unusable"),
+            Self::SecretTooShort => Code::new("secret_too_short"),
             Self::UpstreamError => Code::new("upstream_error"),
             Self::UpstreamUnsupported => Code::new("upstream_unsupported"),
             Self::UpstreamUnauthorized => Code::new("upstream_unauthorized"),

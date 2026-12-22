@@ -562,6 +562,7 @@ fn only_a_server_that_cannot_be_reached_or_refuses_its_credential_is_a_failed_li
         HopError::DeniedAddress,
         HopError::SecretUnavailable,
         HopError::SecretUnusable,
+        HopError::SecretTooShort,
         HopError::Upstream,
         HopError::Unsupported,
         HopError::RedactionFailed,

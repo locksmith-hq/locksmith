@@ -62,6 +62,8 @@ interface Row {
   s: Session;
   agent: Agent | undefined;
   live: boolean;
+  /** Live, or held by a block: it can still be revoked. */
+  open: boolean;
   type: "person" | "agent_identity";
   product: string;
   logo: string | null;
@@ -89,6 +91,7 @@ function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
     s,
     agent,
     live: s.state === "active",
+    open: seed.isOpen(s),
     type: p?.type ?? (agent?.icon === "s_claude" ? "person" : "agent_identity"),
     product: p?.product ?? "",
     logo: p?.logo ?? agentLogoFor(p?.product, s.agent) ?? agentLogoOf(agent),
@@ -99,7 +102,7 @@ function rowOf(s: Session, agents: Agent[], inProject: boolean): Row {
 function matches(r: Row, q: string, f: FilterValue): boolean {
   const pick = (k: string, v: string) => !f[k]?.length || f[k]!.includes(v);
   if (!pick("person", personOf(r.agent))) return false;
-  if (!pick("status", r.live ? "Live" : "Ended")) return false;
+  if (!pick("status", r.live ? "Live" : r.open ? "Blocked" : "Ended")) return false;
   if (!pick("type", TYPE_LABEL[r.type])) return false;
   if (!pick("client", r.product || "Unknown")) return false;
   const uses = kindsOf(r.s);
@@ -136,8 +139,9 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
 
   const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents, !!project)), [db.sessions, db.agents, project]);
   const empty = rows.length === 0;
-  const live = rows.filter((r) => r.live).sort((a, b) => a.s.expires - b.s.expires);
-  const ended = rows.filter((r) => !r.live).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
+  const live = rows.filter((r) => r.open).sort((a, b) => a.s.expires - b.s.expires);
+  const held = live.filter((r) => !r.live).length;
+  const ended = rows.filter((r) => !r.open).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
   const shownLive = live.filter((r) => matches(r, q, filters));
   const shownEnded = ended.filter((r) => matches(r, q, filters));
   const shown = [...shownLive, ...shownEnded];
@@ -192,7 +196,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
               onChange={setFilters}
               filters={[
                 { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
-                { key: "status", label: "Status", options: ["Live", "Ended"] },
+                { key: "status", label: "Status", options: ["Live", "Blocked", "Ended"] },
                 { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.agent_identity] },
                 { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },
                 {
@@ -251,7 +255,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         open={asking === "revoke"}
         onClose={() => setAsking(null)}
         onConfirm={() => db.revoke(live.map((r) => r.s.id))}
-        title={`Revoke ${plural(live.length, "live session")}?`}
+        title={`Revoke ${plural(live.length, "session")}?`}
         confirmLabel="Revoke all"
       >
         Each agent loses its current token within 10 seconds. Agents keep their sign-in and grants, so one that calls
@@ -297,7 +301,8 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             <SectionHead inset>
               <h2>Sessions</h2>
               <span className="n">
-                {live.length} live{ended.length > 0 && ` · ${ended.length} ended`}
+                {live.length - held} live{held > 0 && ` · ${held} blocked`}
+                {ended.length > 0 && ` · ${ended.length} ended`}
               </span>
             </SectionHead>
             {shown.length === 0 ? (
@@ -321,7 +326,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
                             className="w-full justify-start text-muted-foreground"
                             onClick={() => setOpened((o) => new Set(o).add(first.s.agent))}
                           >
-                            {`${plural(more.length, "more live session")} of ${first.s.agent}`}
+                            {`${plural(more.length, "more session")} of ${first.s.agent}`}
                           </Button>
                         </li>
                       </Fragment>
@@ -385,7 +390,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
   add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
   add(
-    r.live ? "Token expires" : "Ended",
+    r.live ? "Token expires" : r.open ? "Agent" : "Ended",
     r.live
       ? clock(s.expires)
       : s.state === "blocked"
@@ -436,7 +441,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
           </p>
         </div>
         <div className="flex basis-full flex-wrap gap-2 min-[480px]:pl-[52px]">
-          {r.live && (
+          {r.open && (
             <Button
               variant="outline"
               size="sm"

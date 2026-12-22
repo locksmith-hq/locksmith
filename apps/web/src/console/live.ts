@@ -508,7 +508,7 @@ function toSession(s: AgentSession): seed.Session {
     secrets: names,
     started: secs(s.started_at),
     expires: secs(s.expires_at),
-    state: s.state === "live" ? "active" : s.state,
+    state: s.state !== "live" ? s.state : s.blocked ? "blocked" : "active",
     ...(s.ended_at ? { endedAt: secs(s.ended_at) } : {}),
     ...(kinds[0] ? { kind: kinds[0] } : {}),
     kinds,

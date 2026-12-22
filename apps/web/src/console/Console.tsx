@@ -1024,7 +1024,8 @@ export function Console() {
   const ended = (ids: string[]) => (s: Session) =>
     ids.includes(s.id) ? { ...s, state: "revoked" as const, endedAt: NOW } : s;
   const revoke = (ids: string[]) => {
-    const all = live.length > 0 && live.every((s) => ids.includes(s.id));
+    const open = sessions.filter(seed.isOpen);
+    const all = open.length > 0 && open.every((s) => ids.includes(s.id));
     write(
       (r) => r.revokeSessions(ids, all),
       (now) => {
@@ -1033,7 +1034,7 @@ export function Console() {
           if (!now) return marked;
           const fresh = new Set(now.map((s) => s.id));
           // Keep the ended rows shown under "Recently ended", replace the live ones with what the API lists.
-          return [...now, ...marked.filter((s) => s.state !== "active" && !fresh.has(s.id))];
+          return [...now, ...marked.filter((s) => !seed.isOpen(s) && !fresh.has(s.id))];
         });
         say(`Ended ${plural(ids.length, "session")}. Their tokens are refused within 10 seconds.`);
       },
@@ -1042,6 +1043,15 @@ export function Console() {
   };
   // A block lives on the agent (its profile when connected) and holds its live sessions; the agent keeps its sign-in
   // and connection, and the gateway refuses each call it makes until the block ends.
+  const holdSessions = (of: (agent: string) => boolean, held: boolean) =>
+    setSessions((ss) =>
+      ss.map((s) => {
+        if (!seed.isOpen(s) || !of(s.agent)) return s;
+        return { ...s, state: held ? "blocked" : s.expires > NOW ? "active" : "expired" };
+      }),
+    );
+  const holdMemberSessions = (email: string, held: boolean) =>
+    holdSessions((name) => agents.find((a) => a.name === name)?.profile?.person?.email === email, held);
   const setBlock = (name: string, b: Block) =>
     setAgents((as) =>
       as.map((a) =>
@@ -1054,9 +1064,7 @@ export function Console() {
       (answer) => {
         const b = { until: answer ? answer.until : endOf(d) };
         setBlock(name, b);
-        setSessions((ss) =>
-          ss.map((s) => (s.agent === name && s.state === "active" ? { ...s, state: "blocked" as const } : s)),
-        );
+        holdSessions((agent) => agent === name, true);
         say(`Blocked ${agentLabel(name).name} ${blockedUntil(b)}. The gateway refuses it within 10 seconds.`);
       },
       warn,
@@ -1066,11 +1074,7 @@ export function Console() {
       (r) => r.unblockAgent(name),
       () => {
         setBlock(name, null);
-        setSessions((ss) =>
-          ss.map((s) =>
-            s.agent === name && s.state === "blocked" ? { ...s, state: s.expires > NOW ? "active" : "expired" } : s,
-          ),
-        );
+        holdSessions((agent) => agent === name, false);
         say(`Unblocked ${agentLabel(name).name}`);
       },
       warn,
@@ -1121,7 +1125,7 @@ export function Console() {
             now &&
             setSessions((ss) => {
               const fresh = new Set(now.map((s) => s.id));
-              return [...now, ...ss.filter((s) => s.state !== "active" && !fresh.has(s.id))];
+              return [...now, ...ss.filter((s) => !seed.isOpen(s) && !fresh.has(s.id))];
             }),
           () => {}, // a missed refresh keeps what is shown; the next one tries again
         ),
@@ -1605,7 +1609,7 @@ export function Console() {
                     ) : page === "members" && route[1] === "groups" && route[2] ? (
                       <GroupPage key={route[2]} id={decodePart(route[2])} />
                     ) : page === "members" ? (
-                      <Members acl={acl} tab={route[1]} onCount={setMemberCount} />
+                      <Members acl={acl} tab={route[1]} onCount={setMemberCount} onAgentsHeld={holdMemberSessions} />
                     ) : page === "account" ? (
                       <Account appearance={appearance} setAppearance={setAppearance} say={say} />
                     ) : page === "app" ? (
@@ -2003,7 +2007,18 @@ function Integrations({ say }: { say: (note: string) => void }) {
   );
 }
 
-function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: number) => void }) {
+function Members({
+  acl,
+  tab,
+  onCount,
+  onAgentsHeld,
+}: {
+  acl: Acl;
+  tab?: string;
+  onCount?: (n: number) => void;
+  /** A user's agents were blocked (`held`) or unblocked. */
+  onAgentsHeld?: (email: string, held: boolean) => void;
+}) {
   const at = tab === "groups" || tab === "roles" ? tab : "users";
   const roles = seed.roles;
   const [users, setUsers] = useState(() => seed.members.map((m, i) => ({ ...m, i, invited: m.invited ?? false })));
@@ -2317,6 +2332,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                               (r) => r.unblockMemberAgents(u.email),
                               () => {
                                 setUsers((us) => us.map((x) => (x === u ? { ...x, agentsBlock: null } : x)));
+                                onAgentsHeld?.(u.email, false);
                                 toast.success(`Unblocked ${u.name}'s agents`);
                               },
                               warn,
@@ -2328,6 +2344,7 @@ function Members({ acl, tab, onCount }: { acl: Acl; tab?: string; onCount?: (n: 
                               (answer) => {
                                 const b = { until: answer ? answer.until : endOf(d) };
                                 setUsers((us) => us.map((x) => (x === u ? { ...x, agentsBlock: b } : x)));
+                                onAgentsHeld?.(u.email, true);
                                 toast.success(
                                   `Blocked ${u.name}'s agents ${blockedUntil(b)}. The gateway refuses them within 10 seconds.`,
                                 );
@@ -4520,7 +4537,7 @@ export function Agents({ db }: { db: Db }) {
           const it = db.agents.find((x) => x.name === name);
           setOpen(null);
           if (it && isUserAgent(it)) {
-            const ids = db.sessions.filter((s) => s.agent === name && s.state === "active").map((s) => s.id);
+            const ids = db.sessions.filter((s) => s.agent === name && seed.isOpen(s)).map((s) => s.id);
             if (ids.length) db.revoke(ids);
             db.say(
               `Revoked the authentication of ${agentTitle(name, it)}. Its user signs in again from the client to use it.`,

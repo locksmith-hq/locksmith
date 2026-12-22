@@ -49,8 +49,6 @@ pub enum SessionState {
     /// Its token's lifetime has passed.
     Expired,
     Revoked,
-    /// Unended, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block ends.
-    Blocked,
 }
 
 /// One thing a session used.
@@ -77,6 +75,9 @@ pub struct AgentSession {
     #[schema(required = true)]
     pub credential_kind: Option<String>,
     pub state: SessionState,
+    /// It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
+    /// ends.
+    pub blocked: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub started_at: OffsetDateTime,
@@ -87,7 +88,7 @@ pub struct AgentSession {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub expires_at: OffsetDateTime,
-    /// When it was revoked, or when its token expired; `null` while live or blocked.
+    /// When it was revoked, or when its token expired; `null` while live.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub ended_at: Option<OffsetDateTime>,
@@ -222,9 +223,6 @@ async fn read_sessions(
                             .map(|t| t.to_offset(time::UtcOffset::UTC));
                         let (state, ended_at) = match revoked_at {
                             Some(at) => (SessionState::Revoked, Some(at)),
-                            None if r.try_get("live")? && r.try_get("blocked")? => {
-                                (SessionState::Blocked, None)
-                            }
                             None if r.try_get("live")? => (SessionState::Live, None),
                             None => (SessionState::Expired, Some(expires_at)),
                         };
@@ -250,6 +248,7 @@ async fn read_sessions(
                                 .collect(),
                             credential_kind: r.try_get("credential_kind")?,
                             state,
+                            blocked: state == SessionState::Live && r.try_get("blocked")?,
                             started_at,
                             last_seen_at: utc(r, "last_seen_at")?,
                             expires_at,

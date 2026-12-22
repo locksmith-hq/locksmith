@@ -570,6 +570,7 @@ async fn upstream_calls_append_pairs_denials_and_idempotent_outcomes() {
         "upstream_unreachable",
         "secret_unavailable",
         "secret_unusable",
+        "secret_too_short",
         "upstream_error",
         "upstream_unsupported",
         "redaction_failed",
@@ -689,7 +690,7 @@ async fn upstream_calls_append_pairs_denials_and_idempotent_outcomes() {
         ("mcp.upstream_call", "pending"),
         ("mcp.upstream_outcome", "error"),
     ];
-    for _ in 0..9 {
+    for _ in 0..10 {
         expected.push(("mcp.upstream_call", "pending"));
         expected.push(("mcp.upstream_outcome", "error"));
     }

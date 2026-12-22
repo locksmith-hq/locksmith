@@ -173,6 +173,7 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
         [
             "agent_id",
             "agent_name",
+            "blocked",
             "calls",
             "credential_kind",
             "ended_at",
@@ -396,7 +397,9 @@ async fn blocking_an_agent_holds_its_live_sessions_and_each_change_is_recorded()
     let ends = (time(&hour.body["until"]) - OffsetDateTime::now_utc()).whole_minutes();
     assert!((55..=65).contains(&ends), "{ends}");
     // Refused, not ended: its token is on no revoked list, so it works again when the block ends.
-    assert_eq!(ids(&listed(&w, x.0).await, "blocked"), sorted(&[live]));
+    let held = listed(&w, x.0).await;
+    assert_eq!(ids(&held, "live"), sorted(&[live]));
+    assert!(held.iter().all(|s| s["blocked"] == (s["state"] == "live")));
     assert_eq!(
         w.count("agent_sessions", x.0, "revoked_at IS NOT NULL")
             .await,
@@ -421,7 +424,9 @@ async fn blocking_an_agent_holds_its_live_sessions_and_each_change_is_recorded()
             json!({ "blocked": false, "until": null })
         );
     }
-    assert_eq!(ids(&listed(&w, x.0).await, "live"), sorted(&[live]));
+    let back = listed(&w, x.0).await;
+    assert_eq!(ids(&back, "live"), sorted(&[live]));
+    assert!(back.iter().all(|s| s["blocked"] == false));
     assert_eq!(
         events(&w, x.0).await,
         ["agent.blocked", "agent.blocked", "agent.unblocked"].map(|kind| (
@@ -463,6 +468,51 @@ async fn blocking_an_agent_holds_its_live_sessions_and_each_change_is_recorded()
     }
     let nobody = w.anonymous().put(&path, json!({ "duration": "1h" })).await;
     nobody.expect(StatusCode::UNAUTHORIZED);
+}
+
+/// Blocking a user's agents holds the sessions of every agent they own, and no one else's, until it ends.
+#[tokio::test]
+async fn blocking_a_members_agents_holds_their_sessions_until_it_ends() {
+    let w = World::start().await;
+    let bob = w.person("bob").await;
+    let noah = w.person("noah").await;
+    let org = bob.org;
+    w.plant(org, noah.id, "member").await;
+    let noahs = agent(&w, org, "Noah's Claude").await;
+    let ci = agent(&w, org, "ci").await;
+    {
+        let mut c = w.pg.admin().await;
+        sql::query("UPDATE agents SET kind = 'user', owner_user_id = $2 WHERE id = $1")
+            .bind(noahs)
+            .bind(noah.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+    let his = fresh(&w, (org, noahs), "mcp").await;
+    let other = fresh(&w, (org, ci), "http").await;
+    let path = format!(
+        "/v1/orgs/current/members/{}/agent-block",
+        w.user_public(noah.id).await
+    );
+    let held = async || {
+        let items = listed(&w, org).await;
+        assert_eq!(ids(&items, "live"), sorted(&[his, other]));
+        let of: Vec<Value> = items.into_iter().filter(|s| s["blocked"] == true).collect();
+        ids(&of, "live")
+    };
+    let body = json!({ "duration": "1h" });
+    let r = w.as_("bob").org(org).put(&path, body).await;
+    r.expect(StatusCode::OK);
+    assert_eq!(held().await, sorted(&[his]));
+    let r = w.as_("bob").org(org).delete(&path).await;
+    r.expect(StatusCode::OK);
+    assert!(held().await.is_empty());
+    assert_eq!(
+        w.count("agent_sessions", org, "revoked_at IS NOT NULL")
+            .await,
+        0
+    );
 }
 
 #[tokio::test]

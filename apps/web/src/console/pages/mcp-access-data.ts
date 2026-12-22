@@ -178,6 +178,7 @@ const REASONS: Record<string, string> = {
   upstream_unreachable: "The server could not be reached.",
   secret_unavailable: "The server's secret could not be read.",
   secret_unusable: "The server's secret could not be used.",
+  secret_too_short: "The server's secret is too short for the gateway to use.",
   upstream_error: "The server answered with an error.",
   upstream_unsupported: "The server asked for something the gateway does not support.",
   upstream_unauthorized: "The server refused the credential.",

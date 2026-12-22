@@ -4474,6 +4474,11 @@ export interface components {
             agent_id: string;
             agent_name: string;
             /**
+             * @description It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
+             *     ends.
+             */
+            blocked: boolean;
+            /**
              * Format: int64
              * @description Calls the gateway counted in this session.
              */
@@ -4485,7 +4490,7 @@ export interface components {
             credential_kind: string | null;
             /**
              * Format: date-time
-             * @description When it was revoked, or when its token expired; `null` while live or blocked.
+             * @description When it was revoked, or when its token expired; `null` while live.
              */
             ended_at: string | null;
             /**
@@ -6588,7 +6593,7 @@ export interface components {
          *     (phase `outcome`, outcome `error`; the gateway's hop error slugs).
          * @enum {string}
          */
-        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret" | "skill_unknown" | "skill_changed" | "skill_too_large" | "skill_contains_secret";
+        McpUpstreamReason: "hide" | "deny" | "hold" | "unknown_tool" | "policy_unavailable" | "catalogue_unavailable" | "denied" | "denied_address" | "upstream_unreachable" | "secret_unavailable" | "secret_unusable" | "secret_too_short" | "upstream_error" | "upstream_unsupported" | "upstream_unauthorized" | "upstream_oauth_required" | "upstream_timeout" | "upstream_unavailable" | "redaction_failed" | "internal" | "input_request_unsupported" | "input_mode_not_allowed" | "input_asks_for_secret" | "input_link_refused" | "input_too_large" | "input_state_invalid" | "input_answer_invalid" | "input_answer_holds_secret" | "skill_unknown" | "skill_changed" | "skill_too_large" | "skill_contains_secret";
         /** @description The signed-in user's profile. */
         Me: {
             /** @description The user asks for a code by email at every sign-in (`PUT /v1/me/sign-in-code/setting`). */
@@ -8609,7 +8614,7 @@ export interface components {
             items: components["schemas"]["ReportedSession"][];
         };
         /** @enum {string} */
-        SessionState: "live" | "expired" | "revoked" | "blocked";
+        SessionState: "live" | "expired" | "revoked";
         /** @description One thing a session used. */
         SessionUsed: {
             /** @description `http`, `git`, `aws`, `pg` or `mcp`. */

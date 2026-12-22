@@ -1164,6 +1164,7 @@ pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
         | HopError::DeniedAddress
         | HopError::SecretUnavailable
         | HopError::SecretUnusable
+        | HopError::SecretTooShort
         | HopError::Upstream
         | HopError::Unsupported
         | HopError::SecretInAnswer

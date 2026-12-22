@@ -938,8 +938,8 @@ export interface Role {
 const ALL = permissions.map(([, k]) => k);
 export const roles: Role[] = [
   { name: "Owner", builtIn: true, can: ALL },
-  { name: "Admin", builtIn: true, can: ALL.filter((k) => k !== "org.billing") },
-  { name: "Member", builtIn: true, can: ["sm.share", "gw.revoke"] },
+  { name: "Admin", builtIn: true, can: ALL },
+  { name: "Member", builtIn: true, can: ["sm.projects", "sm.share", "gw.revoke"] },
 ];
 export const groups = [
   {

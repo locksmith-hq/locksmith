@@ -38,6 +38,8 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   const bob = await browser.newContext();
   const bobPage = await bob.newPage();
   await bobPage.goto(link);
+  // The sign-in page says what the invite is for, so signing in from it joins without asking again.
+  await expect(bobPage.getByText(USERS.bob.email, { exact: true })).toBeVisible();
   await signInHere(bobPage, "bob");
   await expect(bobPage.getByRole("banner", { name: "Workspace" })).toContainText(name);
   // A member is not offered what only an owner may do.

@@ -96,8 +96,14 @@ async fn a_refused_read_an_allowed_change_and_the_development_caller_leave_none(
 #[tokio::test]
 async fn one_user_cannot_fill_the_audit_log_with_refusals() {
     let (w, org, _) = start().await;
-    for _ in 0..52 {
+    for _ in 0..46 {
         rename(&w, org).await.expect(StatusCode::FORBIDDEN);
+    }
+    // The last ones at the same time: they must not all count before any is written.
+    let r = || rename(&w, org);
+    let last: [Reply; 8] = tokio::join!(r(), r(), r(), r(), r(), r(), r(), r()).into();
+    for reply in last {
+        reply.expect(StatusCode::FORBIDDEN);
     }
     assert_eq!(refusals(&w, org).await.len(), 50);
     // Another user's refusals are still recorded.

@@ -5,6 +5,9 @@
 //! in the error. [`record`] runs after the handler, when its transaction is over (a refusal rolls it back), and appends
 //! `member.permission_refused`: the user, the workspace and the permission's key, nothing of the request.
 //!
+//! A tool call of an app the user connected (the hub's MCP tools) is not recorded here: the audit log already has an
+//! `mcp.call` event for each one, which names the tool and says it was refused, and the app made the call, not the user.
+//!
 //! Only a refused change is recorded. A page may ask for a list its user may not see, which says nothing about the user.
 
 use axum::extract::{Request, State};
@@ -55,6 +58,14 @@ pub async fn record(State(state): State<AppState>, request: Request, next: Next)
 }
 
 async fn append(c: &mut sql::PgConnection, refused: Refused) -> Result<(), sql::Error> {
+    // One at a time per user, so refusals sent together cannot all count before any of them is written.
+    sql::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('permission_refusals:' || $1::text || ':' || $2::text, 0))",
+    )
+    .bind(refused.org_id)
+    .bind(refused.user)
+    .execute(&mut *c)
+    .await?;
     let recent: i64 = sql::query_scalar(
         "SELECT count(*) FROM (SELECT 1 FROM audit_events \
          WHERE org_id = $1 AND at > now() - make_interval(mins => $2) AND kind = $3 AND actor = $4 \

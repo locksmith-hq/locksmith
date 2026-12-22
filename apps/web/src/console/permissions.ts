@@ -1,4 +1,5 @@
 import * as seed from "./data";
+import { paid } from "./paid";
 
 /**
  * What the viewer may do in the workspace on screen, by permission: the API's own answer
@@ -55,4 +56,13 @@ export function setPermissions(keys: Iterable<string> | null) {
 export function can(permission: PermissionKey | (string & {}), who: seed.Member | undefined = seed.viewer()): boolean {
   if (answered && who === seed.viewer()) return answered.has(permission);
   return who?.role === "Owner" || (who?.role === "Admin" && !OWNERS_ONLY.has(permission));
+}
+
+/**
+ * Whether the viewer opens the paid page with this key, by the permission the paid build names for it (`needs` in
+ * ./paid.ts). `undefined` when it names none: the place that asks then decides as the open build does.
+ */
+export function opensPaid(page: string, who: seed.Member | undefined = seed.viewer()): boolean | undefined {
+  const needs = paid.needs?.[page];
+  return needs === undefined ? undefined : can(needs, who);
 }

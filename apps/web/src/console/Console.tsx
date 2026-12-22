@@ -121,7 +121,7 @@ import {
 } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
-import { can, type PermissionKey } from "./permissions";
+import { can, opensPaid, type PermissionKey } from "./permissions";
 import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
@@ -865,6 +865,7 @@ export function Console() {
   const [pm, setPm] = useState(seed.projectMembers);
   const viewer = seed.members[viewerAt]!;
   const isAdmin = viewer.role === "Owner" || viewer.role === "Admin";
+  const seesBilling = opensPaid("billing", viewer) ?? isAdmin;
   const [onbHeight, setOnbHeight] = useState(0);
   const allowed = (p: PermissionKey) => can(p, viewer);
   const everyProject = allowed("projects.all");
@@ -963,8 +964,9 @@ export function Console() {
     projectAdmin: scope !== "all" && acl.roleIn(scope) === "Admin",
     managesProjects: visible.some((p) => acl.roleIn(p.id) === "Admin"),
     can: acl.can,
+    opensPaid: (key) => opensPaid(key, viewer),
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
-    billing: isAdmin && (!selfHosted() || !!paid.billing),
+    billing: seesBilling && (!selfHosted() || !!paid.billing),
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
   });
@@ -1453,7 +1455,7 @@ export function Console() {
               {/* A paid build's notice for owners and admins on every page, such as a licence that ends soon. */}
               {paid.Banner && (
                 <paid.Banner
-                  isAdmin={isAdmin}
+                  isAdmin={seesBilling}
                   owner={viewer.role === "Owner"}
                   compact={page !== "home" && page !== "billing"}
                 />
@@ -3382,7 +3384,9 @@ function Projects({
     <section>
       <Head title={all ? "Projects" : "Secret Management"}>
         {/* Point-in-time recovery: the paid build lists the deleted projects and restores one (settings/recovery). */}
-        {all && acl.can("projects.all") && seed.live.on && <PaidAction feature="recovery" label="Deleted projects" />}
+        {all && (opensPaid("settings/recovery", acl.viewer) ?? acl.can("projects.all")) && seed.live.on && (
+          <PaidAction feature="recovery" label="Deleted projects" />
+        )}
         {acl.can("projects.all") && (
           <Button
             type="button"

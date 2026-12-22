@@ -15,6 +15,12 @@ export interface Paid {
    * plan and says itself what a plan adds), "projects/members" and "notifications/channels". */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /**
+   * The permission a page's own API calls need, by the page's key ("billing" for the billing page), so the console shows
+   * the way to it to whoever holds that permission (`opensPaid` in ./permissions.ts). A page with none named is shown
+   * as in the open build: to owners and admins.
+   */
+  needs?: Record<string, string>;
   /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */
   billing?: ComponentType<{ ws: number; name: string; plan: PlanId; setPlan: (p: PlanId) => void }>;
   /** The plan catalog with its limits. Without it nothing is limited, as when self-hosted. */
@@ -39,7 +45,8 @@ export interface Paid {
   changePlan?: (plan: PlanId) => Promise<Entitlements>;
   /**
    * A notice shown above every page, such as a licence that ends soon or has lapsed. It draws nothing when there is
-   * nothing to say, and decides from the viewer's role whether to say it.
+   * nothing to say, and decides from the viewer's role whether to say it. `isAdmin` is whether the viewer opens the
+   * billing or licence page.
    */
   Banner?: ComponentType<{
     isAdmin: boolean;
@@ -107,6 +114,7 @@ export const live: {
 
 export function registerPaid(more: Partial<Paid>) {
   Object.assign(paid.pages, more.pages);
+  if (more.needs) paid.needs = { ...paid.needs, ...more.needs };
   if (more.billing) paid.billing = more.billing;
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;

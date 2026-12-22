@@ -372,3 +372,18 @@ test("a project's syncs, environments and settings open on its own page from the
   ])
     expect(movedProjectPage(r)).toBeUndefined();
 });
+
+test("a role that opens one paid page gets the way to it, and nothing else", () => {
+  const pages = (key?: string) => {
+    const n = navModel(input({ ...member, opensPaid: (k) => k === key }));
+    return [...n.top, ...n.workspace.pages].map((p) => p.id);
+  };
+  const plain = pages();
+  const added = (key: string) => pages(key).filter((id) => !plain.includes(id));
+  expect(plain).not.toContain("settings");
+  expect(added("members/groups")).toEqual(["members"]);
+  expect(added("settings/recovery")).toEqual(["projects"]);
+  expect(added("settings/sso")).toEqual(["settings"]);
+  const settings = navModel(input({ ...member, opensPaid: (k) => k === "settings/scim" })).workspace.pages.at(-1);
+  expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in"]);
+});

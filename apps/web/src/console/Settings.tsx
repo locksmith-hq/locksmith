@@ -17,6 +17,7 @@ import { parseProviders } from "./auth";
 import { selfHosted, setting } from "./runtimeSettings";
 import { FEATURES, GateBadge, LicenceLink, offersUpgrade, salesLink, useLocked, type Feature } from "./plans";
 import { paid } from "./paid";
+import { opensPaid } from "./permissions";
 import { HoldsCard } from "./HoldsCard";
 import { GithubAppCard } from "./GithubAppCard";
 import { DocsLink } from "./docs";
@@ -171,6 +172,9 @@ export function Settings({
   const toggle = (k: Flag, label: string, off = false) => (
     <Switch label={label} checked={s[k]} disabled={fixed || off || locked(k)} onChange={(on) => set(k, on)} />
   );
+  // Hidden only from a viewer whose role does not open them; a plan without them still shows where they are.
+  const opensSso = opensPaid("settings/sso") !== false;
+  const opensScim = opensPaid("settings/scim") !== false;
   const noSignIn = !s.password && !s.google && !s.github;
   // Why Save is off, said in the save bar, which shows on every tab (the field may be on another one).
   const blocked = noSignIn
@@ -336,31 +340,37 @@ export function Settings({
             )}
           </Card>
           {/* Company sign-in sits with the other sign-in settings: an admin looks for it under Authentication. */}
-          <Card variant="panel" className="panel block" role="region" aria-labelledby="set-sso" id="sso">
-            <h2 id="set-sso">Single sign-on (SSO)</h2>
-            <SettingRow
-              title="Identity provider"
-              about="Users sign in through your company's OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
-              badge={
-                <>
-                  <GateBadge feature="sso" /> <DocsLink topic="sso" />
-                </>
-              }
-            >
-              <Paid feature="sso" action="Set up" />
-            </SettingRow>
-            <SettingRow
-              title="SCIM provisioning"
-              about="Your identity provider adds and removes users and groups here as they change there, through a SCIM 2.0 address and token."
-              badge={
-                <>
-                  <GateBadge feature="scim" /> <DocsLink topic="scim" />
-                </>
-              }
-            >
-              <Paid feature="scim" action="Set up" />
-            </SettingRow>
-          </Card>
+          {(opensSso || opensScim) && (
+            <Card variant="panel" className="panel block" role="region" aria-labelledby="set-sso" id="sso">
+              <h2 id="set-sso">Single sign-on (SSO)</h2>
+              {opensSso && (
+                <SettingRow
+                  title="Identity provider"
+                  about="Users sign in through your company's OpenID Connect (OIDC) provider, such as Okta, Microsoft Entra ID or Google Workspace."
+                  badge={
+                    <>
+                      <GateBadge feature="sso" /> <DocsLink topic="sso" />
+                    </>
+                  }
+                >
+                  <Paid feature="sso" action="Set up" />
+                </SettingRow>
+              )}
+              {opensScim && (
+                <SettingRow
+                  title="SCIM provisioning"
+                  about="Your identity provider adds and removes users and groups here as they change there, through a SCIM 2.0 address and token."
+                  badge={
+                    <>
+                      <GateBadge feature="scim" /> <DocsLink topic="scim" />
+                    </>
+                  }
+                >
+                  <Paid feature="scim" action="Set up" />
+                </SettingRow>
+              )}
+            </Card>
+          )}
           <Card variant="panel" className="panel block" role="region" aria-label="Two-factor authentication (2FA)">
             <SettingRow
               title="Require two-factor authentication (2FA)"

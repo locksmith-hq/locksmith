@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test } from "vitest";
 import * as seed from "./data";
-import { can, setPermissions } from "./permissions";
+import { paid, registerPaid } from "./paid";
+import { can, opensPaid, setPermissions } from "./permissions";
 
-afterEach(() => setPermissions(null));
+afterEach(() => {
+  setPermissions(null);
+  delete paid.needs;
+});
 
 test("the API's answer decides, whatever the built-in role is", () => {
   // The sample's viewer is an owner.
@@ -39,4 +43,13 @@ test("every permission the console asks for is one the API has, and the owners' 
   expect(asked.filter((k) => !holder.has(k))).toEqual([]);
   const admin = { ...seed.members[0]!, role: "Admin" };
   for (const [key, kind] of holder) expect([key, can(key, admin)]).toEqual([key, kind !== "OwnerOnly"]);
+});
+
+test("a paid page opens for whoever holds the permission its build names, and is undecided when it names none", () => {
+  setPermissions(["made.view"]);
+  expect(opensPaid("settings/made")).toBeUndefined();
+  registerPaid({ needs: { "settings/made": "made.view" } });
+  registerPaid({ needs: { "settings/other": "other.view" } });
+  expect(opensPaid("settings/made")).toBe(true);
+  expect(opensPaid("settings/other")).toBe(false);
 });

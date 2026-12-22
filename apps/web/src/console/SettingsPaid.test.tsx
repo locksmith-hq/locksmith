@@ -2,12 +2,15 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, test } from "vitest";
 import { paid } from "./paid";
+import { setPermissions } from "./permissions";
 import { PlanContext } from "./plans";
 import { Paid } from "./Settings";
 
 afterEach(() => {
   cleanup();
   delete paid.pages["settings/sso"];
+  delete paid.needs;
+  setPermissions(null);
 });
 
 const onEnterprise = (feature: "sso" | "scim" | "streaming") =>
@@ -74,4 +77,25 @@ test("a paid action in a page header opens the paid build's setup, and on a plan
   } finally {
     delete paid.pages["settings/recovery"];
   }
+});
+
+test("a viewer whose role does not open a paid setup does not see it, and one whose role does sees only that", async () => {
+  const { Settings } = await import("./Settings");
+  const { PaidAction } = await import("./PaidAction");
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  const show = () => {
+    cleanup();
+    render(createElement(Settings, { tab: "sign-in", ws, say: () => {} }));
+    render(createElement(PaidAction, { feature: "recovery", label: "Deleted projects" }));
+  };
+  paid.needs = { "settings/sso": "made.sso", "settings/scim": "made.scim", "settings/recovery": "made.recovery" };
+  setPermissions([]);
+  show();
+  expect(screen.queryByText("Single sign-on (SSO)")).toBeNull();
+  expect(screen.queryByText("Deleted projects")).toBeNull();
+  setPermissions(["made.scim", "made.recovery"]);
+  show();
+  expect(screen.getByText("SCIM provisioning")).toBeTruthy();
+  expect(screen.queryByText("Identity provider")).toBeNull();
+  expect(screen.getByText("Deleted projects")).toBeTruthy();
 });

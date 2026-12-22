@@ -78,6 +78,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 
 The local stack (Postgres, Grafana LGTM, OpenBao, WireMock) is described in [dev-harness.md](dev-harness.md).
 
+- `just t`, `just tw`, `just shots` and `just pr` are the everyday loop: Rust tests with their own Postgres, console tests, console screenshots and pull requests. The `dev-loop` skill (`.claude/skills/dev-loop`) describes them; none needs the stack.
 - `just up` starts the stack, `just down` stops it and `just reset` wipes it.
 - Behind a TLS-intercepting proxy (cloud VMs), `just up` and `just up-lite` pass the CA bundle named by `SSL_CERT_FILE` (or `CREW_EXTRA_CA`) to the core image build as the `extra_ca` BuildKit secret; it is never stored in an image layer.
 - `just ps` and `just logs` show what runs.
@@ -107,6 +108,5 @@ The local stack (Postgres, Grafana LGTM, OpenBao, WireMock) is described in [dev
 ## Adding or changing an API route
 
 1. Write the handler and its tests in `services/control-plane`.
-2. Run `UPDATE_OPENAPI=1 cargo test -p ls-control-plane --test openapi` to regenerate `services/control-plane/openapi.json`; commit it.
-3. Run `just sdk-gen` to regenerate the SDK types from it.
+2. Run `just t --gen`: it regenerates `services/control-plane/openapi.json`, the SDK types and the authorization matrix. Commit them.
 <!-- merge-gate smoke test 2026-11-24: safe to delete -->

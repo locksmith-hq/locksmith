@@ -363,7 +363,8 @@ async fn rename_member_is_403_non_member_and_other_ids_404_dev_header_401() {
     }
     assert_eq!(c.name_of(team).await, "Team");
     assert_ne!(c.name_of(c.alice.org).await, "No");
-    assert_eq!(c.w.ledger(team).await.len(), 1, "only org.created");
+    let kinds: Vec<_> = c.w.ledger(team).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, ["org.created", "member.permission_refused"]);
 }
 
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE=";
@@ -450,7 +451,15 @@ async fn only_an_owner_may_delete() {
     let dev = c.w.anonymous().dev(team).delete(&path).await;
     dev.expect(StatusCode::UNAUTHORIZED);
     assert_eq!(c.w.count("memberships", team, "true").await, 3);
-    assert_eq!(c.w.ledger(team).await.len(), 1, "only org.created");
+    let kinds: Vec<_> = c.w.ledger(team).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        kinds,
+        [
+            "org.created",
+            "member.permission_refused",
+            "member.permission_refused"
+        ]
+    );
 }
 
 #[tokio::test]

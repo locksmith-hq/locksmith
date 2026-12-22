@@ -18,7 +18,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
     Page, PageParams, Paged, all, common_cols, created, deleted_or_404, exists_or_404, one, utc,
-    validate_description, validate_name,
+    validate_description, validate_name, validate_rename, validate_slug_name,
 };
 use crate::app::AppState;
 use crate::audit;
@@ -118,7 +118,7 @@ pub async fn create(
     ApiPath(project_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<NewEnvironment>,
 ) -> Result<Response, ApiError> {
-    validate_name(&input.name)?;
+    validate_slug_name(&input.name)?;
     validate_description(&input.description)?;
     let access = state.access(org);
     let env = state
@@ -292,14 +292,17 @@ pub async fn patch(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
-                let before: Option<bool> = sql::query_scalar(
-                    "SELECT production FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                let before = sql::query(
+                    "SELECT production, name FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
                 )
                 .bind(environment_id)
                 .bind(project_id)
                 .fetch_optional(&mut *c)
                 .await?;
                 let before = before.ok_or_else(ApiError::not_found)?;
+                let old: String = before.try_get("name")?;
+                let before: bool = before.try_get("production")?;
+                validate_rename(&old, input.name.as_deref(), validate_slug_name)?;
                 let tag = input.production.filter(|p| *p != before);
                 // The tag, and a production environment's name (which agents, `smith` and deployments use), need the
                 // right to manage production.

@@ -14,25 +14,30 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{ActorType, Channel, Kind, Payload, PayloadActor, iso_millis};
-use crate::db::Database;
 use crate::db::sql::{self, PgConnection, Row};
+use crate::db::{Database, OrgDeleted};
 
 /// Ledger rows read per org and pass.
 const BATCH: i64 = 500;
 
 /// One org, in its own committed transaction. A failure is logged by name and never returned:
 /// one org's failure must not stop the others or a request, and no row data is logged.
-/// Returns the notifications written.
-pub async fn run_org(db: &Database, org_id: Uuid, email: bool) -> u64 {
-    let written: Result<u64, sql::Error> = db
+/// Returns whether the org is still there: a deleted org keeps its rows, and so its cursor, until the
+/// retention purge, but nobody in it is told anything any more. That is no failure, so nothing is logged.
+pub async fn run_org(db: &Database, org_id: Uuid, email: bool) -> bool {
+    let done: Result<u64, sql::Error> = db
         .with_org(org_id, move |c| {
             Box::pin(async move { process_org(c, org_id, email).await })
         })
         .await;
-    written.unwrap_or_else(|_| {
-        tracing::error!("notify.fanout failed for one org");
-        0
-    })
+    match done {
+        Ok(_) => true,
+        Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => false,
+        Err(_) => {
+            tracing::error!("notify.fanout failed for one org");
+            true
+        }
+    }
 }
 
 struct Rule {
@@ -382,7 +387,7 @@ const REQUEST_DECISIONS: &[&str] = &["approved", "denied", "withdrawn", "expired
 const ROLE_CHANGES: &[&str] = &["given", "changed", "removed"];
 
 /// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
-const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
+const ALERT_RULES: &[&str] = &["denied_burst", "permission_refusals", "sign_in_failures"];
 
 /// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
 fn text_attr(attrs: &str, key: &str) -> Option<String> {

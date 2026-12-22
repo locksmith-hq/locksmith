@@ -192,7 +192,7 @@ pub async fn make_link(
         .await?;
     let (role, issuer, subject) = row;
     if role == "owner" && !org.has(Permission::OwnersManage) {
-        return Err(ApiError::forbidden());
+        return Err(org.refused(Permission::OwnersManage, ApiError::forbidden()));
     }
     if !principal_prefix_ok(&issuer, &subject) {
         return Err(ApiError::conflict(

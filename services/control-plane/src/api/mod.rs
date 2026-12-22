@@ -513,6 +513,51 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// A project's or environment's name is part of an address in the console and of a `smith` command.
+pub(crate) fn validate_slug_name(name: &str) -> Result<(), ApiError> {
+    validate_name(name)?;
+    let ok = !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::validation(
+            "`name` takes lower case letters, digits and dashes, such as `billing-api`",
+        ))
+    }
+}
+
+/// A secret's name is the name of the environment variable a process reads it from.
+pub(crate) fn validate_variable_name(name: &str) -> Result<(), ApiError> {
+    validate_name(name)?;
+    if name
+        .bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    {
+        Ok(())
+    } else {
+        Err(ApiError::validation(
+            "`name` takes upper case letters, digits and underscores, such as `STRIPE_API_KEY`",
+        ))
+    }
+}
+
+/// A `PATCH` checks only a name it changes: a resource that got its name before these rules, or from a provider's
+/// import, can still be edited.
+pub(crate) fn validate_rename(
+    old: &str,
+    new: Option<&str>,
+    rule: fn(&str) -> Result<(), ApiError>,
+) -> Result<(), ApiError> {
+    match new {
+        Some(n) if n != old => rule(n),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn validate_description(description: &str) -> Result<(), ApiError> {
     if description.chars().count() > MAX_DESCRIPTION_CHARS {
         return Err(ApiError::validation(format!(

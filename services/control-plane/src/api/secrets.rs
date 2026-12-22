@@ -15,7 +15,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
     Page, PageParams, Paged, Patch, all, common_cols, created, deleted_or_404, exists_or_404, one,
-    utc, validate_description, validate_name,
+    utc, validate_description, validate_rename, validate_variable_name,
 };
 use crate::app::AppState;
 use crate::audit;
@@ -126,7 +126,7 @@ pub async fn create(
     ApiPath((project_id, environment_id)): ApiPath<(Uuid, Uuid)>,
     ApiJson(input): ApiJson<NewSecret>,
 ) -> Result<Response, ApiError> {
-    validate_name(&input.name)?;
+    validate_variable_name(&input.name)?;
     validate_description(&input.description)?;
     let access = state.access(org);
     let secret = state
@@ -333,6 +333,17 @@ pub async fn patch(
                 access
                     .require_secret_write(c, project_id, environment_id, secret_id)
                     .await?;
+                let before: String = sql::query_scalar(
+                    "SELECT name FROM secrets \
+                     WHERE id = $1 AND project_id = $2 AND environment_id = $3 FOR UPDATE",
+                )
+                .bind(secret_id)
+                .bind(project_id)
+                .bind(environment_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+                validate_rename(&before, input.name.as_deref(), validate_variable_name)?;
                 let row = sql::query(concat!(
                     "UPDATE secrets SET name = COALESCE($4, name), \
                      description = COALESCE($5, description), updated_at = now() \

@@ -345,7 +345,24 @@ async fn a_member_reads_the_list_but_cannot_change_a_role_remove_anyone_or_touch
         c.w.role_of(c.bob.org, c.carol.id).await.as_deref(),
         Some("member")
     );
-    assert!(c.events(c.bob.org).await.is_empty());
+    // Four of them asked for a change; the refused read leaves nothing.
+    let refused = |permission: &str| {
+        entry(
+            "member.permission_refused",
+            c.bob.id,
+            c.bob.org,
+            &json!({ "permission": permission }),
+        )
+    };
+    assert_eq!(
+        c.events(c.bob.org).await,
+        [
+            refused("members.roles"),
+            refused("members.remove"),
+            refused("members.invite"),
+            refused("members.invite"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -402,7 +419,25 @@ async fn an_admin_changes_and_removes_members_but_cannot_make_change_or_remove_a
         c.bob.org,
         &json!({ "member_id": c.carol.id }),
     );
-    assert_eq!(c.events(c.bob.org).await, [changed, removed]);
+    let refused = |permission: &str| {
+        entry(
+            "member.permission_refused",
+            c.bob.id,
+            c.bob.org,
+            &json!({ "permission": permission }),
+        )
+    };
+    assert_eq!(
+        c.events(c.bob.org).await,
+        [
+            changed,
+            refused("owners.manage"),
+            refused("owners.manage"),
+            refused("owners.manage"),
+            refused("owners.manage"),
+            removed,
+        ]
+    );
 }
 
 #[tokio::test]
@@ -474,7 +509,9 @@ async fn two_owners_demoting_each_other_at_once_leave_exactly_one_owner() {
         c.w.count("memberships", c.bob.org, "role = 'owner'").await,
         1
     );
-    assert_eq!(c.events(c.bob.org).await.len(), 1);
+    let mut events = c.events(c.bob.org).await;
+    events.retain(|e| e.0 == "member.role_changed");
+    assert_eq!(events.len(), 1);
 }
 
 #[tokio::test]

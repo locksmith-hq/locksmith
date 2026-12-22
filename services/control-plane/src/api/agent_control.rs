@@ -20,7 +20,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath};
-use super::members::{Standing, may_act_on};
+use super::members::{Standing, above, may_act_on};
 use super::responses::{ReadErrors, WriteErrors};
 use super::utc;
 use crate::agent_rights;
@@ -692,7 +692,7 @@ pub async fn unblock(
                     .fetch_optional(&mut *c)
                     .await?;
                     if block.is_some_and(|by| by.is_none() || by != org.user) {
-                        return Err(ApiError::forbidden());
+                        return Err(org.refused(Permission::HoldsManage, ApiError::forbidden()));
                     }
                 }
                 let changed = sql::query(
@@ -752,7 +752,7 @@ async fn require_manages_member(
     if me.is_some_and(|me| may_act_on(&me, &them)) {
         Ok(())
     } else {
-        Err(ApiError::forbidden())
+        Err(org.refused(above(theirs), ApiError::forbidden()))
     }
 }
 
@@ -870,7 +870,7 @@ pub async fn unblock_member(
                     .fetch_optional(&mut *c)
                     .await?;
                     if block.is_some_and(|by| by.is_none() || by != org.user) {
-                        return Err(Permission::HoldsManage.refusal());
+                        return Err(org.refuse(Permission::HoldsManage));
                     }
                 }
                 let changed = sql::query(

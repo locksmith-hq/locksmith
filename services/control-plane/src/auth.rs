@@ -110,41 +110,6 @@ impl OrgBinding {
     }
 }
 
-/// Role checks for builds that have not moved to [`crate::authz::Permission`] yet. Nothing in this repository calls
-/// them; use [`OrgBinding::require`].
-impl OrgBinding {
-    /// The signed-in person acting as an owner of the bound org, or as an admin too when `admin`
-    /// is set: `401` with the dev header (no person), `403` for any lower role.
-    pub fn manager(&self, admin: bool) -> Result<Uuid, ApiError> {
-        let user = self.user.ok_or_else(ApiError::unauthenticated)?;
-        match self.role {
-            Some(OrgRole::Owner) => Ok(user),
-            Some(OrgRole::Admin) if admin => Ok(user),
-            _ => Err(ApiError::forbidden()),
-        }
-    }
-
-    /// Whether the caller manages the whole workspace: an owner or admin, or the dev org header.
-    pub fn manages_workspace(&self) -> bool {
-        self.is_owner_or_admin()
-    }
-
-    /// `403` unless the caller [manages the workspace](Self::manages_workspace).
-    pub fn require_manager(&self) -> Result<(), ApiError> {
-        if self.manages_workspace() {
-            Ok(())
-        } else {
-            Err(ApiError::forbidden())
-        }
-    }
-
-    /// An owner or admin of the workspace, or the dev org header.
-    pub fn is_owner_or_admin(&self) -> bool {
-        self.dev
-            || (self.user.is_some() && matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin)))
-    }
-}
-
 impl From<OrgBinding> for crate::db::Scope {
     fn from(org: OrgBinding) -> Self {
         Self {
@@ -599,23 +564,6 @@ pub use ls_service::auth::{bearer, bearer_challenge};
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_binding_with_no_user_or_no_role_manages_nothing() {
-        let of = |user: bool, role| OrgBinding {
-            org_id: Uuid::now_v7(),
-            role,
-            member: None,
-            user: user.then(Uuid::now_v7),
-            dev: false,
-            held: Held::NONE,
-        };
-        assert!(OrgBinding::dev(Uuid::now_v7()).manages_workspace());
-        assert!(of(true, Some(OrgRole::Admin)).is_owner_or_admin());
-        assert!(!of(true, Some(OrgRole::Member)).is_owner_or_admin());
-        assert!(!of(true, None).is_owner_or_admin());
-        assert!(!of(false, Some(OrgRole::Owner)).is_owner_or_admin());
-    }
 
     #[test]
     fn service_token_matches_only_the_exact_value() {

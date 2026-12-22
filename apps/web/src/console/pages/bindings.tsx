@@ -36,6 +36,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { KeyRound, ShieldCheck, Sparkles } from "lucide-react";
 import { KIND_ICONS, KindIcon, type KindIconComponent } from "@locksmith-hq/ui/kind-icon";
+import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
+import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
@@ -68,6 +70,7 @@ import {
   sourceLabel,
   domainMatches,
   domainSources,
+  domainMark,
   faviconUrl,
   isInternalHost,
   specOf,
@@ -76,6 +79,7 @@ import {
   withAuth,
 } from "./bindings-data";
 import { type Secret, label, useReqs, useSecrets } from "./gateway-data";
+import { CATALOG_LOGOS } from "./mcp-logo";
 import { SecretPicker } from "./secret-picker";
 
 // MCP servers are connected on their own page (MCP servers), with rules per tool: the API refuses a new `mcp` binding.
@@ -802,10 +806,16 @@ function SecretChip({ s, fallback }: { s: Secret | undefined; fallback: string }
   );
 }
 
-/** The domain's favicon, or the binding kind's icon when it is not sent (see `faviconUrl`) or does not load. */
+/**
+ * The service's own mark when the console carries it, else the binding kind's icon. Only an install that turned favicons
+ * on (`faviconUrl`) asks Google for the rest.
+ */
 function DomainIcon({ domain }: { domain: Domain }) {
   const [failed, setFailed] = useState(false);
-  const src = faviconUrl(domain, setting("VITE_FAVICONS") !== "0");
+  const id = domainMark(domain);
+  const mark = id ? (CATALOG_LOGOS[id] ?? providerIcon(id)) : undefined;
+  if (mark) return <BrandIcon svg={mark.svg} mono={mark.mono} size={16} className="shrink-0" />;
+  const src = faviconUrl(domain, setting("VITE_FAVICONS") === "1");
   if (failed || !src)
     return <KindIcon kind={domain.kinds[0] ?? "http"} className="size-4 shrink-0 text-muted-foreground" />;
   return (

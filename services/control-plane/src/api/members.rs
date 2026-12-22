@@ -331,6 +331,14 @@ pub fn may_act_on(actor: &Standing, target: &Standing) -> bool {
     }
 }
 
+/// The permission that names why someone who may act on members may not act on one whose role is `target`.
+pub fn above(target: OrgRole) -> Permission {
+    match target {
+        OrgRole::Owner => Permission::OwnersManage,
+        OrgRole::Admin | OrgRole::Member => Permission::MembersRoles,
+    }
+}
+
 /// An address as zod's `z.email()` accepted it, so an invite made before and after the move to
 /// Rust is held to one rule: a local part of letters, digits and `_'+-.` that neither starts nor
 /// ends with a dot nor has two in a row, then dot-separated labels that start with a letter or
@@ -611,11 +619,11 @@ pub async fn set_role(
             Box::pin(async move {
                 let l = locked(c, &roles, org_id, me, target).await?;
                 if !l.holds(&org, Permission::MembersRoles) {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::MembersRoles, ApiError::forbidden()));
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?.role;
                 if !may_manage(l.mine.map(|m| m.role), theirs, Some(next)) {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::OwnersManage, ApiError::forbidden()));
                 }
                 if raises(theirs, next) {
                     confirmed?;
@@ -687,11 +695,11 @@ pub async fn remove(
                 let l = locked(c, &roles, org_id, me, target).await?;
                 let leaving = target == me;
                 if !leaving && !l.holds(&org, Permission::MembersRemove) {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::MembersRemove, ApiError::forbidden()));
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
                 if !leaving && !l.mine.is_some_and(|m| may_act_on(&m, &theirs)) {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(above(theirs.role), ApiError::forbidden()));
                 }
                 if theirs.role == OrgRole::Owner && l.owners <= 1 {
                     return Err(last_owner());

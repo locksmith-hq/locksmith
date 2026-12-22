@@ -11,6 +11,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use common::entities;
 use common::people::World;
 use http_body_util::BodyExt as _;
 use ls_control_plane::auth::ServiceToken;
@@ -198,31 +199,9 @@ async fn setup(name: &str) -> Setup {
     gw.app.set(w.app.clone()).ok().unwrap();
     let org = new_org(&w, name).await;
     let other = new_org(&w, &format!("{name}-other")).await;
-    let mut c = w.pg.admin().await;
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
-            .bind(org)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let env: Uuid = sql::query_scalar(
-        "INSERT INTO environments (org_id, project_id, name) VALUES ($1, $2, 'e') RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
-    let secret: Uuid = sql::query_scalar(
-        "INSERT INTO secrets (org_id, project_id, environment_id, name) \
-         VALUES ($1, $2, $3, 'API_KEY') RETURNING id",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(env)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let mut m = w.pg.make(org).await;
+    let entities::Place { project, env } = m.place("p", "e").await;
+    let secret = m.secret(env, "API_KEY").await;
     let env_path = format!("/v1/projects/{project}/environments/{env}");
     let k = w
         .anonymous()

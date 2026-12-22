@@ -251,6 +251,9 @@ pub mod kind {
     /// A member got a custom role, another one, or lost it: `member_id`, `role_id` and `change` (`given`, `changed`
     /// or `removed`).
     pub const MEMBER_CUSTOM_ROLE_CHANGED: Code = Code::new("member.custom_role_changed");
+    /// A user asked for a change that needs a permission they do not hold: `permission`, its key. Targets the org;
+    /// nothing of the request. Not more than a few dozen for one user in a few minutes.
+    pub const MEMBER_PERMISSION_REFUSED: Code = Code::new("member.permission_refused");
     /// A member was added to or removed from a group: `group_id` and `member_id`.
     pub const GROUP_MEMBER_ADDED: Code = Code::new("group.member_added");
     pub const GROUP_MEMBER_REMOVED: Code = Code::new("group.member_removed");
@@ -564,6 +567,7 @@ pub mod kind {
         ROLE_CHANGED,
         ROLE_DELETED,
         MEMBER_CUSTOM_ROLE_CHANGED,
+        MEMBER_PERMISSION_REFUSED,
         GROUP_MEMBER_ADDED,
         GROUP_MEMBER_REMOVED,
         PROJECT_ROLE_SET,
@@ -754,6 +758,8 @@ pub mod attr {
     pub const INVITE_ID: Code = Code::new("invite_id");
     /// A custom role of the org.
     pub const ROLE_ID: Code = Code::new("role_id");
+    /// The key of a workspace permission (`members.invite`).
+    pub const PERMISSION: Code = Code::new("permission");
     /// A member role (`owner`, `admin`, `member`).
     pub const ROLE: Code = Code::new("role");
     /// The id of an agent session (T8), never its token or `jti`.
@@ -910,6 +916,7 @@ pub mod attr {
         MEMBER_ID,
         INVITE_ID,
         ROLE_ID,
+        PERMISSION,
         ROLE,
         SESSION_ID,
         SESSIONS_REVOKED,

@@ -108,6 +108,8 @@ try {
         await page.locator("main").first().waitFor({ timeout: 45_000 });
         await page.waitForLoadState("networkidle");
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        if (await page.getByText("Page not found", { exact: true }).count())
+          throw new Error("the console has no such page");
         await steps(page, screen, shot, say);
         await shot(name);
       } catch (e) {

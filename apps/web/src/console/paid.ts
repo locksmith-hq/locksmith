@@ -79,6 +79,8 @@ export interface ProjectAccess {
 export interface RoleChoice {
   id: string;
   name: string;
+  /** Whether it opens every project, whatever projects the user was added to. */
+  everyProject?: boolean;
 }
 /** The added role a user was given. One that has ended gives nothing. */
 export interface HeldRole extends RoleChoice {

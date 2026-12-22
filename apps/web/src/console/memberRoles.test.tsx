@@ -53,6 +53,14 @@ test("a role that ended says so, and gives the user the built-in name elsewhere"
   expect(roleName("Admin", support)).toBe("Admin");
 });
 
+test("a role that opens every project shows so in the Projects column", async () => {
+  build({ ...support, everyProject: true });
+  members();
+  const row = () => within(roleMenu().closest("tr")!);
+  expect(row().queryByText("All projects")).toBeNull();
+  expect(await row().findByText("All projects")).toBeTruthy();
+});
+
 test("a held role stays on screen on a plan that gives none", async () => {
   build();
   members(undefined, "Team");

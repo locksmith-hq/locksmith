@@ -717,6 +717,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "authenticators",
         include_str!("../migrations/0143_authenticators.sql"),
     ),
+    (
+        144,
+        "open_tenant",
+        include_str!("../migrations/0144_open_tenant.sql"),
+    ),
+    (
+        145,
+        "agent_session_indexes",
+        include_str!("../migrations/0145_agent_session_indexes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

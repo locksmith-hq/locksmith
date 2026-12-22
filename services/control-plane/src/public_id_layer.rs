@@ -22,12 +22,14 @@
 //! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use moka::sync::Cache;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -210,10 +212,51 @@ fn swap_public(v: &mut Value, swap: &impl Fn(&str) -> Option<String>) {
     }
 }
 
+/// The pairs of uuid and public id this process has read. A pair never changes: `public_ids` takes inserts only and
+/// keeps deleted rows' pairs, and it says nothing about who may see the row, which the handler decides. An id with no
+/// pair is never kept, since its row may be created a moment later.
+#[derive(Clone)]
+pub struct PublicIds {
+    by_uuid: Cache<Uuid, Arc<str>>,
+    by_public: Cache<Arc<str>, Uuid>,
+}
+
+/// The most pairs kept, in each direction (roughly 10 MB when full).
+const PAIRS_KEPT: u64 = 50_000;
+
+impl Default for PublicIds {
+    fn default() -> Self {
+        Self {
+            by_uuid: Cache::new(PAIRS_KEPT),
+            by_public: Cache::new(PAIRS_KEPT),
+        }
+    }
+}
+
+impl PublicIds {
+    fn keep(&self, id: Uuid, public: &str) {
+        let public: Arc<str> = public.into();
+        self.by_uuid.insert(id, public.clone());
+        self.by_public.insert(public, id);
+    }
+}
+
 async fn uuids_of(
     state: &AppState,
-    publics: Vec<String>,
+    mut publics: Vec<String>,
 ) -> Result<HashMap<String, Uuid>, ApiError> {
+    let cache = state.public_ids();
+    let mut found = HashMap::new();
+    publics.retain(|p| match cache.by_public.get(p.as_str()) {
+        Some(id) => {
+            found.insert(p.clone(), id);
+            false
+        }
+        None => true,
+    });
+    if publics.is_empty() {
+        return Ok(found);
+    }
     let rows: Vec<(String, Uuid)> = state
         .db()
         .without_org(move |c| {
@@ -225,7 +268,11 @@ async fn uuids_of(
             })
         })
         .await?;
-    Ok(rows.into_iter().collect())
+    for (public, id) in rows {
+        cache.keep(id, &public);
+        found.insert(public, id);
+    }
+    Ok(found)
 }
 
 /// The arguments of a hub MCP tool call, with the public id in each `*_id` argument turned into its row's uuid; a uuid
@@ -329,7 +376,22 @@ async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Respo
     Ok(Response::from_parts(parts, body))
 }
 
-async fn publics_of(state: &AppState, ids: Vec<Uuid>) -> Result<HashMap<Uuid, String>, ApiError> {
+async fn publics_of(
+    state: &AppState,
+    mut ids: Vec<Uuid>,
+) -> Result<HashMap<Uuid, String>, ApiError> {
+    let cache = state.public_ids();
+    let mut found = HashMap::new();
+    ids.retain(|id| match cache.by_uuid.get(id) {
+        Some(public) => {
+            found.insert(*id, public.to_string());
+            false
+        }
+        None => true,
+    });
+    if ids.is_empty() {
+        return Ok(found);
+    }
     let rows: Vec<(Uuid, String)> = state
         .db()
         .without_org(move |c| {
@@ -341,7 +403,11 @@ async fn publics_of(state: &AppState, ids: Vec<Uuid>) -> Result<HashMap<Uuid, St
             })
         })
         .await?;
-    Ok(rows.into_iter().collect())
+    for (id, public) in rows {
+        cache.keep(id, &public);
+        found.insert(id, public);
+    }
+    Ok(found)
 }
 
 /// Keys whose values are text a person wrote: a uuid typed into a name is not an id, so it is left as written.

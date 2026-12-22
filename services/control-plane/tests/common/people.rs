@@ -16,6 +16,7 @@ use http_body_util::BodyExt as _;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use ls_control_plane::app::{self, AppState};
 use ls_control_plane::auth::human::{HumanAuth, HumanAuthConfig};
+use ls_control_plane::db::Database;
 use ls_control_plane::db::sql::{self, PgRow, Row as _};
 use ls_control_plane::readiness::ReadyFlag;
 use p256::pkcs8::EncodePrivateKey as _;
@@ -75,6 +76,14 @@ impl World {
 
     /// As [`Self::start`], with the app state changed by `configure` before the app is built.
     pub async fn start_with(configure: impl FnOnce(AppState) -> AppState) -> Self {
+        Self::start_on(configure, |pg| pg.app_db(Default::default())).await
+    }
+
+    /// As [`Self::start_with`], with the app's database handle made by `connect`.
+    pub async fn start_on(
+        configure: impl FnOnce(AppState) -> AppState,
+        connect: impl FnOnce(&super::Pg) -> Database,
+    ) -> Self {
         let pg = super::Pg::migrated().await;
         // A deterministic throwaway P-256 key (test only).
         let signing = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
@@ -100,12 +109,8 @@ impl World {
             Duration::from_secs(3600),
         )
         .unwrap();
-        let state = AppState::new(
-            true,
-            Arc::new(ReadyFlag::new(true)),
-            pg.app_db(Default::default()),
-        )
-        .with_human_auth(human);
+        let state = AppState::new(true, Arc::new(ReadyFlag::new(true)), connect(&pg))
+            .with_human_auth(human);
         Self {
             app: app::build(configure(state)),
             pg,

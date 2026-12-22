@@ -215,6 +215,7 @@ pub struct AppState {
     update_check: Option<crate::update_check::UpdateCheck>,
     diagnostics: Option<Arc<ls_service::telemetry::LogRing>>,
     holds: crate::holds::HoldGate,
+    public_ids: crate::public_id_layer::PublicIds,
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
     console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
@@ -260,6 +261,7 @@ impl AppState {
             update_check: None,
             diagnostics: None,
             holds: crate::holds::HoldGate::default(),
+            public_ids: Default::default(),
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
             console_sessions: None,
@@ -273,6 +275,11 @@ impl AppState {
     pub fn with_terms(mut self, terms: crate::terms::Terms) -> Self {
         self.terms = Some(Arc::new(terms));
         self
+    }
+
+    /// The uuid and public id pairs already read ([`crate::public_id_layer`]).
+    pub(crate) fn public_ids(&self) -> &crate::public_id_layer::PublicIds {
+        &self.public_ids
     }
 
     /// The terms of service users accept here, when this install has them.

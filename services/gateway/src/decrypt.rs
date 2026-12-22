@@ -125,7 +125,7 @@ impl ControlPlane {
         org_id: Uuid,
         token: SecretString,
     ) -> Result<Self, http_client::ClientBuildError> {
-        let client = http_client::build(Duration::from_secs(3), Duration::from_secs(10), None)?;
+        let client = http_client::build_for_api(Duration::from_secs(3), Duration::from_secs(10))?;
         Ok(Self {
             client,
             base,

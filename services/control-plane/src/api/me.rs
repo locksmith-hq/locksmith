@@ -557,7 +557,7 @@ pub async fn set_default_workspace(
     ApiJson(input): ApiJson<DefaultWorkspace>,
 ) -> Result<axum::http::StatusCode, ApiError> {
     let db = state.db();
-    let org = crate::users::org_by_public_id(db, session.user_id, input.workspace)
+    let (org, _) = crate::users::access_by_public_id(&state, session.user_id, input.workspace)
         .await?
         .ok_or_else(ApiError::not_found)?;
     if state.single_workspace().is_some() {
@@ -565,10 +565,6 @@ pub async fn set_default_workspace(
         if install != Some(org) {
             return Err(ApiError::not_found());
         }
-    }
-    let access = crate::users::access_in(&state, session.user_id, org).await?;
-    if access.role.is_none() {
-        return Err(ApiError::not_found());
     }
     db.with_account(session.user_id, move |c| {
         Box::pin(async move {

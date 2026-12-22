@@ -99,7 +99,17 @@ pub async fn append_in_tx(
     org_id: Uuid,
     event: &Event,
 ) -> Result<Appended, Error> {
-    let (seq, head) = lock_head(conn, org_id).await?;
+    let head = lock_head(conn, org_id).await?;
+    append_after(conn, org_id, event, head).await
+}
+
+/// Append after `(seq, head)`, which [`lock_head`] returned in this transaction.
+async fn append_after(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    event: &Event,
+    (seq, head): (u64, Hash),
+) -> Result<Appended, Error> {
     let seq = seq + 1;
     let record = Record::new(org_id, seq, Uuid::now_v7(), now_micros(), event, head);
     let attrs = record
@@ -109,10 +119,13 @@ pub async fn append_in_tx(
         .unwrap_or_default()
         .to_string();
     query(
-        "INSERT INTO audit_events
-             (org_id, seq, id, at, kind, actor, target, outcome, attrs, prev_hash, hash)
-         VALUES ($1, $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond',
-                 $5, $6, $7, $8, $9::jsonb, $10, $11)",
+        "WITH event AS (
+             INSERT INTO audit_events
+                 (org_id, seq, id, at, kind, actor, target, outcome, attrs, prev_hash, hash)
+             VALUES ($1, $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                     $5, $6, $7, $8, $9::jsonb, $10, $11)
+         )
+         UPDATE audit_heads SET seq = $2, hash = $11, updated_at = now() WHERE org_id = $1",
     )
     .bind(org_id)
     .bind(to_i64(seq)?)
@@ -127,12 +140,6 @@ pub async fn append_in_tx(
     .bind(&record.hash[..])
     .execute(&mut *conn)
     .await?;
-    query("UPDATE audit_heads SET seq = $2, hash = $3, updated_at = now() WHERE org_id = $1")
-        .bind(org_id)
-        .bind(to_i64(seq)?)
-        .bind(&record.hash[..])
-        .execute(&mut *conn)
-        .await?;
     Ok(Appended {
         seq,
         id: record.id,
@@ -166,7 +173,7 @@ pub async fn append_outcome_once(
     attempt_id: Uuid,
     event: &Event,
 ) -> Result<Once, Error> {
-    lock_head(c, org_id).await?;
+    let head = lock_head(c, org_id).await?;
     let existing: Option<StoredOutcome> = query_as(
         "SELECT id, seq, hash, actor, target, outcome, attrs::text FROM audit_events \
              WHERE org_id = $1 AND kind = $2 AND (attrs -> 'attempt_id' ->> 'id') = $3",
@@ -177,7 +184,9 @@ pub async fn append_outcome_once(
     .fetch_optional(&mut *c)
     .await?;
     let Some((id, seq, hash, actor, target, outcome, attrs)) = existing else {
-        return append_in_tx(c, org_id, event).await.map(Once::Appended);
+        return append_after(c, org_id, event, head)
+            .await
+            .map(Once::Appended);
     };
     let stored_attrs = serde_json::from_str(&attrs)
         .ok()
@@ -200,18 +209,26 @@ pub async fn append_outcome_once(
 /// must check the chain before appending (e.g. an idempotent append) takes it first and then
 /// sees no concurrent append. Taking it again in the same transaction is a no-op.
 pub async fn lock_head(conn: &mut PgConnection, org_id: Uuid) -> Result<(u64, Hash), Error> {
-    // The first append creates the head; a concurrent first append waits on the unique index
-    // and then does nothing.
-    query("INSERT INTO audit_heads (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
+    // Every append after the first finds the head: one round trip.
+    let lock = "SELECT seq, hash FROM audit_heads WHERE org_id = $1 FOR UPDATE";
+    let mut head: Option<(i64, Vec<u8>)> = query_as(lock)
         .bind(org_id)
-        .execute(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-    let (seq, head): (i64, Vec<u8>) =
-        query_as("SELECT seq, hash FROM audit_heads WHERE org_id = $1 FOR UPDATE")
+    if head.is_none() {
+        // The first append creates it; a concurrent first append waits on the unique index
+        // and then does nothing.
+        query("INSERT INTO audit_heads (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING")
             .bind(org_id)
-            .fetch_one(&mut *conn)
+            .execute(&mut *conn)
             .await?;
-    Ok((to_seq(seq)?, to_hash(&head)?))
+        head = query_as(lock)
+            .bind(org_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
+    let (seq, hash) = head.ok_or(Error::RowNotFound)?;
+    Ok((to_seq(seq)?, to_hash(&hash)?))
 }
 
 /// `org_id`'s head `(seq, hash)` as visible in this transaction, without locking it; `None`
@@ -444,16 +461,26 @@ pub async fn lock_account_head(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<(u64, Hash), Error> {
-    query("INSERT INTO account_heads (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING")
+    // Every append after the first finds the head: one round trip.
+    let lock = "SELECT seq, hash FROM account_heads WHERE user_id = $1 FOR UPDATE";
+    let mut head: Option<(i64, Vec<u8>)> = query_as(lock)
         .bind(user_id)
-        .execute(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
-    let (seq, head): (i64, Vec<u8>) =
-        query_as("SELECT seq, hash FROM account_heads WHERE user_id = $1 FOR UPDATE")
+    if head.is_none() {
+        // The first append creates it; a concurrent first append waits on the unique index
+        // and then does nothing.
+        query("INSERT INTO account_heads (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING")
             .bind(user_id)
-            .fetch_one(&mut *conn)
+            .execute(&mut *conn)
             .await?;
-    Ok((to_seq(seq)?, to_hash(&head)?))
+        head = query_as(lock)
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
+    let (seq, hash) = head.ok_or(Error::RowNotFound)?;
+    Ok((to_seq(seq)?, to_hash(&hash)?))
 }
 
 /// Append `event` to `user_id`'s account chain inside the caller's transaction (bound with `app.account_user`). The
@@ -474,10 +501,13 @@ pub async fn append_account_in_tx(
         .unwrap_or_default()
         .to_string();
     query(
-        "INSERT INTO account_events
-             (user_id, seq, id, at, kind, actor, target, outcome, attrs, prev_hash, hash)
-         VALUES ($1, $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond',
-                 $5, $6, $7, $8, $9::jsonb, $10, $11)",
+        "WITH event AS (
+             INSERT INTO account_events
+                 (user_id, seq, id, at, kind, actor, target, outcome, attrs, prev_hash, hash)
+             VALUES ($1, $2, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                     $5, $6, $7, $8, $9::jsonb, $10, $11)
+         )
+         UPDATE account_heads SET seq = $2, hash = $11, updated_at = now() WHERE user_id = $1",
     )
     .bind(user_id)
     .bind(to_i64(seq)?)
@@ -492,12 +522,6 @@ pub async fn append_account_in_tx(
     .bind(&record.hash[..])
     .execute(&mut *conn)
     .await?;
-    query("UPDATE account_heads SET seq = $2, hash = $3, updated_at = now() WHERE user_id = $1")
-        .bind(user_id)
-        .bind(to_i64(seq)?)
-        .bind(&record.hash[..])
-        .execute(&mut *conn)
-        .await?;
     Ok(Appended {
         seq,
         id: record.id,

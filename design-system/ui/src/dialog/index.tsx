@@ -117,8 +117,9 @@ function DialogFooter({
   );
 }
 
+/** The dialog's name. It keeps clear of the close button, so a long title wraps before it. */
 function DialogTitle({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("font-heading", className)} {...props} />;
+  return <DialogPrimitive.Title data-slot="dialog-title" className={cn("pr-8 font-heading", className)} {...props} />;
 }
 
 function DialogDescription({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) {

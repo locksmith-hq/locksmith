@@ -50,6 +50,13 @@ export type ConnectionDraft = {
   provider: IntegrationProvider;
 };
 
+/** A company's mark in the header of a window about it. Decorative: the title names it. */
+export const companyIcon = (id: string, name: string) => (
+  <span className="text-foreground">
+    <CompanyMark id={id} name={name} size={18} />
+  </span>
+);
+
 /** A company's mark, or its initials on a tile when Simple Icons has no mark for it. Decorative: the name is beside it. */
 function CompanyMark({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
   const icon = providerIcon(id);
@@ -378,11 +385,8 @@ function ConnectDialog({
           onChange={() => (touched.current = true)}
           aria-label={`Connect ${entry.name}`}
         >
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2.5">
-              <CompanyMark id={entry.id} name={entry.name} size={24} />
-              Connect {entry.name}
-            </DialogTitle>
+          <DialogHeader icon={companyIcon(entry.id, entry.name)}>
+            <DialogTitle>Connect {entry.name}</DialogTitle>
             <DialogDescription>
               {p
                 ? `Syncs write to ${entry.what ? entry.what.charAt(0).toLowerCase() + entry.what.slice(1) : entry.name} in ${entry.name}. Locksmith checks the sign-in before saving. Your token is encrypted before it reaches Locksmith.`

@@ -749,7 +749,7 @@ function LinkProjects({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader icon={<Icon name="s_layers" />}>
           <DialogTitle>Link projects to {env}</DialogTitle>
           <DialogDescription>Each project you pick gets an empty {env} environment of its own.</DialogDescription>
         </DialogHeader>

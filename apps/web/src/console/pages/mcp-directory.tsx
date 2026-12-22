@@ -304,11 +304,8 @@ function RegistryDetail({
 }) {
   return (
     <Modal wide onClose={onBack}>
-      <ModalHeader>
-        <ModalTitle className="flex items-center gap-2.5">
-          <ServerLogo icon={e.icon} name={e.title} size={28} />
-          {e.title}
-        </ModalTitle>
+      <ModalHeader icon={<ServerLogo icon={e.icon} name={e.title} size={18} className="text-foreground" />}>
+        <ModalTitle>{e.title}</ModalTitle>
         <ModalDescription>{e.description}</ModalDescription>
         <Badge variant="outline" className="w-fit">
           From the MCP Registry
@@ -378,11 +375,10 @@ function ServerDetail({
 }) {
   return (
     <Modal wide onClose={onBack}>
-      <ModalHeader>
-        <ModalTitle className="flex items-center gap-2.5">
-          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={28} />
-          {e.display_name}
-        </ModalTitle>
+      <ModalHeader
+        icon={<ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={18} className="text-foreground" />}
+      >
+        <ModalTitle>{e.display_name}</ModalTitle>
         <ModalDescription>{e.summary}</ModalDescription>
       </ModalHeader>
       <ModalBody>

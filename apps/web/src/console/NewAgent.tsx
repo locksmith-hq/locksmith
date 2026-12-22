@@ -16,6 +16,7 @@ import { Stepper } from "@locksmith-hq/ui/stepper";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { KeyRound } from "lucide-react";
 import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin";
 import { agentScopeGrants, projects, type Agent, type Secret } from "./data";
@@ -316,7 +317,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
     return (
       // The key is shown once: only "I have copied it" closes this.
       <Modal onClose={close} wide locked>
-        <ModalHeader>
+        <ModalHeader icon={<AgentLogo name={made.name} type="agent_identity" />} iconTone="plain">
           <ModalTitle>Connect {made.name}</ModalTitle>
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">

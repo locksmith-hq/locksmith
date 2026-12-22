@@ -574,7 +574,18 @@ function ChangeExpiry({
               .finally(() => setBusy(false));
           }}
         >
-          <DialogHeader>
+          <DialogHeader
+            icon={
+              one && (
+                <AgentLogo
+                  logo={agentLogoOf(one.agent)}
+                  name={one.g.agent}
+                  type={one.agent?.profile?.type ?? "agent_identity"}
+                />
+              )
+            }
+            iconTone="plain"
+          >
             <DialogTitle>
               {one
                 ? `Change expiry of ${agentLabel(one.g.agent).name} on ${one.s.name}`
@@ -917,7 +928,17 @@ function PeopleGrants({
               );
             }}
           >
-            <DialogHeader>
+            <DialogHeader
+              icon={
+                renewing && (
+                  <PictureAvatar
+                    name={personName(renewing.who)}
+                    src={members.find((m) => m.email === renewing.who)?.avatar}
+                  />
+                )
+              }
+              iconTone="plain"
+            >
               <DialogTitle>{renewing ? `Renew ${personName(renewing.who)}'s access` : "Renew"}</DialogTitle>
               <DialogDescription>
                 {renewing && `${targetOf(renewing, db.secrets)}. The new end is counted from now.`}

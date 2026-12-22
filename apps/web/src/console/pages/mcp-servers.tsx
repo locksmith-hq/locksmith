@@ -782,11 +782,19 @@ function ConnectModal({
   return (
     <Modal wide onClose={onClose} label={title}>
       <form className="contents" onSubmit={submit} aria-label={title} noValidate>
-        <ModalHeader>
-          <ModalTitle className="flex items-center gap-2">
-            {entry && <ServerLogo catalogKey={entry.catalog_key} name={entry.display_name} size={24} />}
-            {title}
-          </ModalTitle>
+        <ModalHeader
+          icon={
+            entry && (
+              <ServerLogo
+                catalogKey={entry.catalog_key}
+                name={entry.display_name}
+                size={18}
+                className="text-foreground"
+              />
+            )
+          }
+        >
+          <ModalTitle>{title}</ModalTitle>
           <ModalDescription>
             The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
             through the gateway and get what its default access gives, once someone reviews each tool.

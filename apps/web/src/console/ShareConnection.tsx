@@ -7,6 +7,7 @@ import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Switch } from "@locksmith-hq/ui/switch";
 import type { Connection } from "@locksmith/control-plane-client";
 import { useState, type FormEvent } from "react";
+import { companyIcon } from "./AddConnection";
 import { projectNameOf, send } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
@@ -65,7 +66,7 @@ export function ShareConnection({
   return (
     <Modal onClose={onClose} label={`Share ${connection.name}`}>
       <form onSubmit={submit} aria-label={`Share ${connection.name}`} className="contents">
-        <ModalHeader>
+        <ModalHeader icon={companyIcon(connection.provider, connection.name)}>
           <ModalTitle>Share {connection.name}</ModalTitle>
           <ModalDescription>
             The syncs of the projects you pick can use this connection. It stays in {home}, and only {home}'s admins

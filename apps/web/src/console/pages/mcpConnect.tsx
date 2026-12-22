@@ -49,9 +49,9 @@ function serverFor(where: Where, url: string, kind: Integration["kind"]): Server
 }
 
 /** A client's logo. One-colour logos are drawn in the text colour so they read in light and dark themes. */
-export function Logo({ id, size = 28 }: { id: string; size?: number }) {
+export function Logo({ id, size = 28, className }: { id: string; size?: number; className?: string }) {
   const icon = ICONS[id] ?? ICONS["other"];
-  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} /> : null;
+  return icon ? <BrandIcon svg={icon.svg} mono={icon.mono} size={size} className={className} /> : null;
 }
 
 /** The catalog entry that best matches a client's reported name ("Claude Code", "Cursor"...). */
@@ -206,15 +206,10 @@ export function Gallery({ where, url }: { where: Where; url: string }) {
         <SheetContent className="mc-sheet">
           {chosen && (
             <>
-              <SheetHeader>
-                <div className="mc-head">
-                  <Logo id={chosen.id} size={40} />
-                  <div className="min-w-0">
-                    <SheetTitle>Connect {chosen.name}</SheetTitle>
-                    <SheetDescription>Three steps. Your secrets never reach {chosen.name}.</SheetDescription>
-                    <DocsLink topic="connect" />
-                  </div>
-                </div>
+              <SheetHeader icon={<Logo id={chosen.id} size={18} className="text-foreground" />}>
+                <SheetTitle>Connect {chosen.name}</SheetTitle>
+                <SheetDescription>Three steps. Your secrets never reach {chosen.name}.</SheetDescription>
+                <DocsLink topic="connect" />
               </SheetHeader>
               <SheetBody>
                 <Steps i={chosen} where={where} url={url} />

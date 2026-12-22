@@ -24,7 +24,7 @@ import { can } from "../permissions";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { AddConnection } from "../AddConnection";
+import { AddConnection, companyIcon } from "../AddConnection";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
 type LiveSync = Sync & { env: string };
@@ -266,7 +266,7 @@ function ImportModal({
   return (
     <Modal onClose={onClose}>
       <form className="contents" onSubmit={submit} aria-label={`Import from ${system}`}>
-        <ModalHeader>
+        <ModalHeader icon={companyIcon(sync.provider, system)}>
           <ModalTitle>Import from {system}</ModalTitle>
           <ModalDescription>
             Copies the keys at {Object.values(sync.scope).join(" / ") || system} into {sync.env}. The gateway reads them
@@ -372,7 +372,7 @@ export function SyncModal({
   return (
     <Modal onClose={onClose}>
       <form className="contents" onSubmit={submit} aria-label="Add a sync">
-        <ModalHeader>
+        <ModalHeader icon={fresh && conn && companyIcon(conn.provider, conn.name)}>
           <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
           <ModalDescription>
             {fresh ? "Connected and checked. " : ""}Copy one environment to a place in a connected system. Locksmith

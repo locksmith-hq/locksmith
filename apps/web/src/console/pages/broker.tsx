@@ -13,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { Check } from "lucide-react";
 import { useState } from "react";
 import {
   Crumbs,
@@ -684,7 +685,7 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
       <Modal onClose={onClose} label={done.kind === "open" ? `Session ${done.id} is open` : "Waiting for approval"}>
         {done.kind === "open" ? (
           <>
-            <ModalHeader>
+            <ModalHeader icon={<Check />} iconTone="success">
               <ModalTitle>Session {done.id} is open</ModalTitle>
               <ModalDescription>
                 Run this in a terminal to connect. The password is never shown: the broker types it in for you.

@@ -287,7 +287,7 @@ function Overview({ say }: PageProps) {
       </div>
       {doomed && (
         <Modal onClose={() => setConfirm(null)}>
-          <ModalHeader>
+          <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
             <ModalTitle>Delete {doomed.s.name}?</ModalTitle>
             <ModalDescription>
               From {doomed.s.project}/{doomed.s.env}. Its versions go with it and this cannot be undone.

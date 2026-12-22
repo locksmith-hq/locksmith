@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { localDay, localTime, localWeekday, sameShownDay } from "./time";
 import { Ban, ChevronDown } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -71,10 +71,13 @@ const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
 export function useAgentBlock({
   name,
   onBlock,
+  icon,
   person = false,
 }: {
   name: string;
   onBlock: (e: BlockEnd) => void;
+  /** The agent's logo or the user's picture, 32px, for the title of the date picker. */
+  icon?: ReactNode;
   /** Block every agent of the person `name`, and any they connect while it lasts, instead of one agent. */
   person?: boolean;
 }) {
@@ -154,7 +157,7 @@ export function useAgentBlock({
       </ConfirmDialog>
       <Dialog open={custom} onOpenChange={setCustom}>
         <DialogContent className="sm:max-w-[420px]">
-          <DialogHeader>
+          <DialogHeader icon={icon} iconTone="plain">
             <DialogTitle>Block {what} until…</DialogTitle>
             <DialogDescription>
               {person
@@ -215,16 +218,19 @@ export function AgentBlockButton({
   block,
   onBlock,
   size = "sm",
+  icon,
   person = false,
 }: {
   name: string;
   block: Block;
   onBlock: (e: BlockEnd) => void;
   size?: "sm" | "default";
+  /** As in `useAgentBlock`. */
+  icon?: ReactNode;
   /** Block every agent of the person `name`, and any they connect while it lasts, instead of one agent. */
   person?: boolean;
 }) {
-  const { items, dialogs, action } = useAgentBlock({ name, onBlock, person });
+  const { items, dialogs, action } = useAgentBlock({ name, onBlock, icon, person });
   if (block) return null;
   return (
     <>

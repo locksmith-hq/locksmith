@@ -4,6 +4,7 @@
 // shared as it is stored: the gateway seals its data key to the link, so the value never comes to this page either.
 // The person who opens the link gets the value in their own browser (SharedLinkPage).
 import { localDateTime } from "./time";
+import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -193,7 +194,7 @@ export function ShareSheet({
     <Modal onClose={() => !busy && close()}>
       {link ? (
         <>
-          <ModalHeader>
+          <ModalHeader icon={<Check />} iconTone="success">
             <ModalTitle>Share link created</ModalTitle>
             <ModalDescription>
               Copy the link now. It is shown only once and is not stored by Locksmith. Anyone with the link can view the
@@ -220,7 +221,7 @@ export function ShareSheet({
         </>
       ) : (
         <form className="contents" onSubmit={submit} aria-label="Share a secret" aria-busy={busy}>
-          <ModalHeader>
+          <ModalHeader icon={secret && <Icon name="key" />}>
             <ModalTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</ModalTitle>
             <ModalDescription>
               Create a link for someone outside this workspace. Agents cannot use share links.

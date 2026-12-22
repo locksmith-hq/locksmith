@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
+use common::entities;
 use common::people::World;
 use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::sql;
@@ -137,55 +138,15 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
     .await;
     let org = new_org(&w, name).await;
     let other = new_org(&w, &format!("{name}-other")).await;
-    let mut c = w.pg.admin().await;
-    let project: Uuid =
-        sql::query_scalar("INSERT INTO projects (org_id, name) VALUES ($1, 'p') RETURNING id")
-            .bind(org)
-            .fetch_one(&mut c)
-            .await
-            .unwrap();
-    let mut env_of = async |n: &str, prod: bool| -> Uuid {
-        sql::query_scalar(
-            "INSERT INTO environments (org_id, project_id, name, production) VALUES ($1, $2, $3, $4) RETURNING id",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(n)
-        .bind(prod)
-        .fetch_one(&mut c)
-        .await
-        .unwrap()
-    };
-    let env = env_of("development", false).await;
-    let prod = env_of("production", true).await;
-    let mut secret_in = async |env: Uuid| -> Uuid {
-        let id: Uuid = sql::query_scalar(
-            "INSERT INTO secrets (org_id, project_id, environment_id, name) VALUES ($1, $2, $3, 'API_KEY') RETURNING id",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(env)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
-        for v in [1, 2] {
-            sql::query(
-                "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
-                 VALUES ($1, $2, $3, $4, $5, 'gateway:v1')",
-            )
-            .bind(org)
-            .bind(id)
-            .bind(v)
-            .bind(vec![v as u8; 60])
-            .bind(vec![9u8; 80])
-            .execute(&mut c)
-            .await
-            .unwrap();
-        }
-        id
-    };
-    let secret = secret_in(env).await;
-    let prod_secret = secret_in(prod).await;
+    let mut m = w.pg.make(org).await;
+    let entities::Place { project, env } = m.place("p", "development").await;
+    let prod = m.production(project, "production").await;
+    let secret = m.secret(env, "API_KEY").await;
+    let prod_secret = m.secret(prod, "API_KEY").await;
+    for v in [1, 2] {
+        m.version(secret, v).await;
+        m.version(prod_secret, v).await;
+    }
     Setup {
         w,
         gw,

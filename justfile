@@ -7,6 +7,23 @@ ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check pu
 quick base="origin/main":
     scripts/quick.sh "$1"
 
+# The everyday loop: t, tw, shots and pr (the dev-loop skill).
+# Rust tests, ready to run (Docker, a kept Postgres, short output): `just t -p ls-control-plane share_link`.
+t *args:
+    scripts/test-rust.sh "$@"
+
+# Console typecheck and tests, of what the branch changes by default: `just tw`, `just tw --all`.
+tw *args:
+    scripts/test-web.sh "$@"
+
+# Console screenshots on sample data, light, dark and phone: `just shots '#/settings/general'`.
+shots *args:
+    node scripts/shots.mjs "$@"
+
+# A pull request's routine: `just pr` (status), `just pr open "<title>" body.md`, `just pr reply <comment> "<text>"`.
+pr *args:
+    scripts/pr.sh "$@"
+
 # Turn on the git hooks (pre-commit: format, lint, typecheck of staged files; pre-push: quick + guards).
 # `npm install` does this too.
 hooks:

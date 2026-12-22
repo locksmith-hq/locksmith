@@ -3419,7 +3419,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   if (tab === "environments") return <ProjectEnvironments p={p} />;
   if (tab === "production") return <ProjectProductionAccess p={p} />;
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
-    return <ProjectTab key={id} db={db} project={id} tab={tab} sub={envParam} />;
+    return <ProjectTab key={`${id}/${tab}`} db={db} project={id} tab={tab} sub={envParam} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
   if (tab === "sharing")
     return (

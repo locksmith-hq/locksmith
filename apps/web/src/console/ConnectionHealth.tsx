@@ -1,4 +1,4 @@
-// A connection's health, shown on the Integrations page and a project's Syncs page: whether its sign-in last worked,
+// A connection's health, shown on the Integrations page and a project's Integrations tab: whether its sign-in last worked,
 // from Check now and from each sync run, with what to fix when it did not.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";

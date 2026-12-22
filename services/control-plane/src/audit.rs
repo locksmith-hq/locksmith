@@ -1561,7 +1561,8 @@ pub fn share_revoked(actor: Actor, f: &ShareFacts) -> Event {
 #[derive(Debug, Clone)]
 pub struct IntegrationFacts {
     pub org_id: Uuid,
-    pub project_id: Uuid,
+    /// `None`: the connection belongs to the workspace, not to a project.
+    pub project_id: Option<Uuid>,
     pub connection_id: Uuid,
     /// The built-in provider id (checked against the list before it gets here).
     pub provider: String,
@@ -1570,9 +1571,11 @@ pub struct IntegrationFacts {
 }
 
 fn integration_attrs(f: &IntegrationFacts) -> Attrs {
-    let mut attrs = Attrs::new()
-        .id(attr::PROJECT_ID, f.project_id)
-        .id(attr::CONNECTION_ID, f.connection_id);
+    let mut attrs = Attrs::new();
+    if let Some(project) = f.project_id {
+        attrs = attrs.id(attr::PROJECT_ID, project);
+    }
+    attrs = attrs.id(attr::CONNECTION_ID, f.connection_id);
     if let Ok(t) = Text::parse(&f.provider) {
         attrs = attrs.text(attr::PROVIDER, t);
     }

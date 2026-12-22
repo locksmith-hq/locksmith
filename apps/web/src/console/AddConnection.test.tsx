@@ -141,8 +141,10 @@ it("asks a project's admin which project it is for, and connects the whole works
   fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
-  const [draft] = onConnect.mock.calls[0] as unknown as [{ project: string }];
-  expect(draft.project).toBe("acme-api");
+  // It belongs to the workspace, not to one of its projects, and so does its token.
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ project: string | null }];
+  expect(draft.project).toBeNull();
+  expect(sealed.every((s) => s.startsWith("null:"))).toBe(true);
 });
 
 it("says a planned system is not available yet", () => {

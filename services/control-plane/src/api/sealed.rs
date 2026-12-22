@@ -26,6 +26,7 @@ use super::{created, exists_or_404, gateway_bindings};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::problem::{ApiError, Kind, Problem};
 use crate::seal_keys::ProvisionedSealKey;
@@ -53,7 +54,7 @@ const MAX_SERVICE_CHARS: usize = 32;
 pub struct SealKey {
     pub key_ref: String,
     pub org_ref: String,
-    /// The environment's public id.
+    /// The environment's public id; the workspace's for its own key (`/v1/integrations/seal-key`).
     pub environment_id: Uuid,
     pub environment_ref: String,
     /// X-Wing (ML-KEM-768 + X25519) public key, 1216 bytes, base64.
@@ -179,14 +180,15 @@ fn seal_key(r: &PgRow) -> Result<Active, ApiError> {
     Ok(Active { key, x25519 })
 }
 
-/// The environment's active seal key, if it has one.
+/// The environment's active seal key, if it has one; the workspace's own for the org's id.
 pub(crate) async fn active(
     c: &mut PgConnection,
     environment_id: Uuid,
 ) -> Result<Option<Active>, ApiError> {
     sql::query(
-        "SELECT id, org_id, environment_id, public_key, signature, signing_key_id \
-         FROM environment_seal_keys WHERE environment_id = $1 AND status = 'active'",
+        "SELECT id, org_id, COALESCE(environment_id, org_id) AS environment_id, public_key, signature, signing_key_id \
+         FROM environment_seal_keys \
+         WHERE (environment_id = $1 OR (environment_id IS NULL AND org_id = $1)) AND status = 'active'",
     )
     .bind(environment_id)
     .fetch_optional(c)
@@ -198,6 +200,70 @@ pub(crate) async fn active(
 
 fn unavailable() -> ApiError {
     ApiError::new(Kind::Unavailable, "the key service is unavailable")
+}
+
+/// Has the core make a key pair bound to `environment_id` (the org's id for the workspace's own key). Call it outside
+/// any transaction, so a slow key service holds no database connection. The cause is never forwarded: only its static
+/// label is logged.
+pub(super) async fn provision(
+    state: &AppState,
+    org_id: Uuid,
+    environment_id: Uuid,
+) -> Result<ProvisionedSealKey, ApiError> {
+    let Some(source) = state.seal_keys() else {
+        tracing::warn!("no seal key source is configured");
+        return Err(unavailable());
+    };
+    source.provision(org_id, environment_id).await.map_err(|e| {
+        tracing::warn!(reason = e.reason(), "seal key provisioning failed");
+        unavailable()
+    })
+}
+
+/// Made on first use, like an environment's. What is sealed to it has no project: the sign-ins of the workspace's own
+/// connections.
+#[utoipa::path(
+    get,
+    path = "/v1/integrations/seal-key",
+    operation_id = "get_workspace_seal_key",
+    tag = "integrations",
+    summary = "The workspace's seal key, for the sign-in of a connection with no project (owners and admins)",
+    responses(
+        (status = 200, description = "`environment_id` is the workspace's id: seal with it as the environment", body = SealKey),
+        ReadErrors,
+        (status = 503, description = "The key service is unavailable", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn workspace_key(
+    State(state): State<AppState>,
+    org: OrgBinding,
+) -> Result<Json<SealKey>, ApiError> {
+    org.require(Permission::ConnectionsManage)?;
+    let org_id = org.org_id;
+    let existing = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { active(c, org_id).await })
+        })
+        .await?;
+    if let Some(Active { key, x25519: false }) = existing {
+        return Ok(Json(key));
+    }
+    let made = provision(&state, org_id, org_id).await?;
+    let key = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                store_provisioned(c, org_id, None, made).await?;
+                active(c, org_id)
+                    .await?
+                    .map(|a| a.key)
+                    .ok_or_else(|| ApiError::bare(Kind::Internal))
+            })
+        })
+        .await?;
+    Ok(Json(key))
 }
 
 /// Made by the core on first use, and again when the active key is an X25519 key made before
@@ -248,19 +314,7 @@ pub async fn key(
         return Ok(Json(key));
     }
 
-    // The core is asked outside any transaction, so a slow key service holds no database
-    // connection. The cause is never forwarded: only its static label is logged.
-    let Some(source) = state.seal_keys() else {
-        tracing::warn!("no seal key source is configured");
-        return Err(unavailable());
-    };
-    let made = source
-        .provision(org_id, environment_id)
-        .await
-        .map_err(|e| {
-            tracing::warn!(reason = e.reason(), "seal key provisioning failed");
-            unavailable()
-        })?;
+    let made = provision(&state, org_id, environment_id).await?;
 
     // Two first uses (or replacements) at once: the partial unique index keeps one active key,
     // and the loser reads the winner's. An environment deleted meanwhile fails the foreign key: a
@@ -278,7 +332,7 @@ pub async fn key(
                     .bind(project_id),
                 )
                 .await?;
-                store_provisioned(c, org_id, project_id, environment_id, made).await?;
+                store_provisioned(c, org_id, Some((project_id, environment_id)), made).await?;
                 active(c, environment_id)
                     .await?
                     .map(|a| a.key)
@@ -289,23 +343,24 @@ pub async fn key(
     Ok(Json(key))
 }
 
-/// Store a key the core just made as the environment's active key, retiring an X25519 one in the
-/// same transaction. Two provisionings at once: the partial unique index keeps one active key, and
+/// Store a key the core just made as the active key of `home`, a project's environment (`None`: the
+/// workspace's own key), retiring an X25519 one in the same transaction. Two provisionings at once: the partial unique index keeps one active key, and
 /// the loser's insert does nothing (read [`active`] afterwards).
 pub(crate) async fn store_provisioned(
     c: &mut PgConnection,
     org_id: Uuid,
-    project_id: Uuid,
-    environment_id: Uuid,
+    home: Option<(Uuid, Uuid)>,
     made: ProvisionedSealKey,
 ) -> Result<(), ApiError> {
+    let (project_id, environment_id) = home.unzip();
     sql::query(
         "UPDATE environment_seal_keys SET status = 'retired' \
-             WHERE environment_id = $1 AND status = 'active' \
+             WHERE environment_id IS NOT DISTINCT FROM $1 AND org_id = $3 AND status = 'active' \
              AND octet_length(public_key) = $2",
     )
     .bind(environment_id)
     .bind(X25519_PUBLIC_KEY_LEN as i32)
+    .bind(org_id)
     .execute(&mut *c)
     .await?;
     sql::query(
@@ -313,7 +368,7 @@ pub(crate) async fn store_provisioned(
              (id, org_id, project_id, environment_id, public_key, wrapped_private_key, \
               wrap_key_id, signature, signing_key_id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-             ON CONFLICT (org_id, environment_id) WHERE status = 'active' DO NOTHING",
+             ON CONFLICT DO NOTHING",
     )
     .bind(made.key_id)
     .bind(org_id)

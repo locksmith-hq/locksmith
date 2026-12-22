@@ -1930,7 +1930,7 @@ function Integrations({ say }: { say: (note: string) => void }) {
             add({
               name: body.name,
               provider: provider.name,
-              scope: project,
+              scope: project ?? "All projects",
               kind:
                 category === "CI and source control"
                   ? "Source and CI"

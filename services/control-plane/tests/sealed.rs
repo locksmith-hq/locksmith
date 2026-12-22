@@ -709,3 +709,61 @@ async fn only_an_x25519_data_key_may_be_replaced_in_the_database() {
         assert!(err.to_string().contains("append-only"), "{stmt}: {err}");
     }
 }
+
+/// The workspace's own seal key, for connections with no project: owners and admins read it, the core binds it to the
+/// org's id, and the gateway gets the same key under that id. It is never an environment's key.
+#[tokio::test]
+async fn the_workspace_has_a_seal_key_of_its_own_bound_to_the_org() {
+    let s = setup("seal-workspace").await;
+    let read = || s.w.anonymous().dev(s.org).get("/v1/integrations/seal-key");
+    let key = read().await.expect(StatusCode::OK).body;
+    assert_eq!(key["environment_ref"], ref_of(&s.org.to_string()));
+    assert_eq!(key["environment_ref"], key["org_ref"]);
+    assert_eq!(*s.core.asked.lock().unwrap(), [(s.org, s.org)]);
+    // Made once, and apart from the environment's.
+    assert_eq!(read().await.expect(StatusCode::OK).body, key);
+    assert_eq!(s.core.made.load(Ordering::SeqCst), 1);
+    assert_ne!(s.key().await["key_ref"], key["key_ref"]);
+    let reseal = async |org: Uuid, id: Uuid| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {GATEWAY_TOKEN}"))
+            .header("x-locksmith-org", &org.to_string())
+            .get(&format!("/internal/v1/environments/{id}/reseal-key"))
+            .await
+    };
+    let got = reseal(s.org, s.org).await.expect(StatusCode::OK).body;
+    assert_eq!(got["key_id"], key_uuid(&key));
+    assert_eq!(got["environment_id"], s.org.to_string());
+    // Another org cannot name it, and an old key is replaced like an environment's.
+    reseal(s.other, s.org).await.expect(StatusCode::NOT_FOUND);
+    s.w.exec(
+        "UPDATE environment_seal_keys SET public_key = decode(repeat('07', 32), 'hex'), \
+         signature = decode(repeat('09', 64), 'hex') WHERE id = $1",
+        &[key_uuid(&key).parse().unwrap()],
+    )
+    .await;
+    assert_ne!(
+        read().await.expect(StatusCode::OK).body["key_ref"],
+        key["key_ref"]
+    );
+    let of_workspace = "environment_id IS NULL AND status =";
+    for status in ["'active'", "'retired'"] {
+        let n =
+            s.w.count(
+                "environment_seal_keys",
+                s.org,
+                &format!("{of_workspace} {status}"),
+            )
+            .await;
+        assert_eq!(n, 1, "{status}");
+    }
+
+    // A member who is neither owner nor admin gets none.
+    let mia = s.w.person("mia").await;
+    s.w.plant(s.org, mia.id, "member").await;
+    s.w.as_("mia")
+        .org(s.org)
+        .get("/v1/integrations/seal-key")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}

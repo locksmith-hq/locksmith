@@ -935,7 +935,7 @@ async fn a_failing_sync_tells_the_owners_and_admins_with_the_connection_and_the_
     .await;
     let facts = audit::IntegrationFacts {
         org_id: bob.org,
-        project_id: project,
+        project_id: Some(project),
         connection_id: connection,
         provider: "render".into(),
         sync: Some((Uuid::now_v7(), Uuid::now_v7())),

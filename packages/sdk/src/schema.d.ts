@@ -1444,9 +1444,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Every connection of the workspace, with a project or without (owners and admins) */
+        get: operations["list_workspace_connections"];
         put?: never;
-        /** Connect the workspace or one project to another system (those who manage the project; for every project, owners and admins) */
+        /** Connect the workspace or one project to another system (those who manage the project; with no project or for every project, owners and admins) */
         post: operations["create_connection"];
         delete?: never;
         options?: never;
@@ -1650,6 +1651,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store the token of a connection with no project, sealed in the browser to the workspace's seal key (owners and admins) */
+        post: operations["create_workspace_integration_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/github-app": {
         parameters: {
             query?: never;
@@ -1701,6 +1719,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/oauth-flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in to another system with OAuth for a connection with no project (owners and admins) */
+        post: operations["start_workspace_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/oauth-flows/{flow_id}": {
         parameters: {
             query?: never;
@@ -1727,6 +1762,23 @@ export interface paths {
         };
         /** The systems Locksmith can connect to, with the fields a connection and a sync ask for */
         get: operations["list_integration_providers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/seal-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's seal key, for the sign-in of a connection with no project (owners and admins) */
+        get: operations["get_workspace_seal_key"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5101,11 +5153,12 @@ export interface components {
             };
             id: string;
             name: string;
-            project_id: string;
+            /** @description The project it belongs to; `null` for a connection of the workspace, which owners and admins manage. */
+            project_id?: string | null;
             provider: string;
             /**
              * @description The other projects whose syncs may use it (its home is `project_id`). Only the home project's managers change
-             *     or remove the connection.
+             *     or remove the connection; with no home, workspace owners and admins do.
              */
             shared_with: string[];
             /**
@@ -5368,7 +5421,7 @@ export interface components {
             code_verifier: string;
             /**
              * Format: uuid
-             * @description Where the token set is sealed to.
+             * @description The environment the token set is sealed for; the org's id for the workspace's own key.
              */
             environment_id: string;
             /** Format: uuid */
@@ -6875,9 +6928,14 @@ export interface components {
             credentials?: {
                 [key: string]: components["schemas"]["CredentialRef"];
             };
-            /** @description 1 to 100 characters, unique in the project. */
+            /** @description 1 to 100 characters, unique in the project, or among the connections with no project. */
             name: string;
-            project_id: string;
+            /**
+             * @description The project it belongs to. Without it the connection belongs to the workspace and needs no project at all: only
+             *     owners and admins make one, and it signs in with a token or sign-in sealed for the workspace
+             *     (`/v1/integrations/credentials`, `/v1/integrations/oauth-flows`), never with a project's secret.
+             */
+            project_id?: string | null;
             /** @description A provider id from `GET /v1/integrations/providers`. */
             provider: string;
         };
@@ -7343,6 +7401,10 @@ export interface components {
              */
             issuer_kind: string;
             name: string;
+        };
+        NewWorkspaceOAuthFlow: {
+            /** @description A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`). */
+            provider: string;
         };
         /** @description One item of the caller's inbox. */
         Notification: {
@@ -8354,7 +8416,7 @@ export interface components {
         ResealKey: {
             /**
              * Format: uuid
-             * @description The KMS binding of the private half is (org, environment, version 0).
+             * @description The KMS binding of the private half is (org, environment, version 0). The org's id for the workspace's own key.
              */
             environment_id: string;
             /** Format: uuid */
@@ -8429,7 +8491,7 @@ export interface components {
          *     returned. The signature binds internal ids, which come as opaque `_ref` values (base64url of the 16 bytes).
          */
         SealKey: {
-            /** @description The environment's public id. */
+            /** @description The environment's public id; the workspace's for its own key (`/v1/integrations/seal-key`). */
             environment_id: string;
             environment_ref: string;
             key_ref: string;
@@ -9781,7 +9843,7 @@ export interface operations {
                 "X-Locksmith-Org": string;
             };
             path: {
-                /** @description Environment id */
+                /** @description Environment id, or the org's id for the workspace's own key */
                 environment_id: string;
             };
             cookie?: never;
@@ -15055,6 +15117,71 @@ export interface operations {
             };
         };
     };
+    list_workspace_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_connection: {
         parameters: {
             query?: never;
@@ -16111,6 +16238,84 @@ export interface operations {
             };
         };
     };
+    create_workspace_integration_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIntegrationCredential"];
+            };
+        };
+        responses: {
+            /** @description Stored; the ref only */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationCredential"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_integration_github_app: {
         parameters: {
             query?: never;
@@ -16310,6 +16515,84 @@ export interface operations {
             };
         };
     };
+    start_workspace_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkspaceOAuthFlow"];
+            };
+        };
+        responses: {
+            /** @description Started: open `start_url` */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlowStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway, or it did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_oauth_flow: {
         parameters: {
             query?: never;
@@ -16424,6 +16707,62 @@ export interface operations {
                 };
             };
             /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_workspace_seal_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `environment_id` is the workspace's id: seal with it as the environment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SealKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key service is unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

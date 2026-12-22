@@ -342,6 +342,15 @@ pub const ROUTES: &[(Need, &[&str])] = &[
         &["delete_org"],
     ),
     (
+        Need::Permission(Permission::ConnectionsManage),
+        &[
+            "create_workspace_integration_credential",
+            "get_workspace_seal_key",
+            "list_workspace_connections",
+            "start_workspace_oauth_flow",
+        ],
+    ),
+    (
         Need::Permission(Permission::GithubAppManage),
         &[
             "get_integration_github_app",

@@ -289,11 +289,11 @@ async fn sweep_with_timeout(
         let pending = match tokio::time::timeout(step, store.pending()).await {
             Ok(Ok(p)) => p,
             Ok(Err(e)) => {
-                tracing::warn!(org.id = %org, reason = ?e, "re-seal: pending versions unavailable");
+                tracing::warn!(org_id = %org, reason = ?e, "re-seal: pending versions unavailable");
                 break;
             }
             Err(_) => {
-                tracing::warn!(org.id = %org, "re-seal: pending versions timed out");
+                tracing::warn!(org_id = %org, "re-seal: pending versions timed out");
                 break;
             }
         };
@@ -312,9 +312,9 @@ async fn sweep_with_timeout(
                 Err(e) => {
                     counts.failed += 1;
                     tracing::warn!(
-                        org.id = %org,
-                        secret.id = %secret_id,
-                        secret.version = version,
+                        org_id = %org,
+                        secret_id = %secret_id,
+                        version = version,
                         reason = ?e,
                         "re-seal: version not re-sealed"
                     );
@@ -327,7 +327,7 @@ async fn sweep_with_timeout(
     }
     if counts != Counts::default() {
         tracing::info!(
-            org.id = %org,
+            org_id = %org,
             resealed = counts.resealed,
             skipped = counts.skipped,
             failed = counts.failed,

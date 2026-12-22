@@ -15,6 +15,16 @@ nav: smith CLI
 | `--version` | Print version information. |
 | `--passphrase-stdin` | Read the passphrase from the first line of stdin instead of asking (not allowed for `reveal`). |
 
+## When something does not work
+
+- `LOCKSMITH_LOG=debug smith <command>` prints a line on stderr for each call to the server or gateway: its status,
+  how long it took and the `request_id` to search for in the server's log.
+- `locksmithd`, started by smith, writes `locksmithd.log` in Locksmith's configuration folder: when it locked or
+  unlocked, and which request it refused and by which rule. Started with `LOCKSMITH_LOG=debug`, it also lists the
+  requests it allowed. The file starts empty each time.
+
+Neither prints a secret, a key's name, a header, a body or an address.
+
 ## Set up
 
 | Command | What it does |

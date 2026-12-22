@@ -60,12 +60,13 @@ pub fn fetch_github_token(
 ) -> Result<SecretString> {
     let mut url = parse_runner_url(request_url)?;
     url.query_pairs_mut().append_pair("audience", audience);
-    let resp = client()?
-        .get(url)
-        .bearer_auth(request_token.expose_secret())
-        .header("accept", "application/json")
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "runner_identity",
+        client()?
+            .get(url)
+            .bearer_auth(request_token.expose_secret())
+            .header("accept", "application/json"),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {
@@ -125,13 +126,14 @@ pub fn login_workload(
         serde_json::to_vec(&json!({ "policy": policy, "token": external.expose_secret() }))
             .map_err(|_| fail("cannot encode the request"))?,
     );
-    let resp = client()?
-        .post(format!("{control_plane}/v1/workload-tokens"))
-        .header("content-type", "application/json")
-        .header("x-amz-content-sha256", crate::body_sha256(&req))
-        .body(std::mem::take(&mut *req))
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "workload_token",
+        client()?
+            .post(format!("{control_plane}/v1/workload-tokens"))
+            .header("content-type", "application/json")
+            .header("x-amz-content-sha256", crate::body_sha256(&req))
+            .body(std::mem::take(&mut *req)),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {

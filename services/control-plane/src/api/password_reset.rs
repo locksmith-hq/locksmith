@@ -270,11 +270,13 @@ pub async fn request(
     // Everything that depends on the address happens after the answer, so neither the answer nor the time it takes
     // says whether the address has an account.
     tokio::spawn(async move {
-        if email_link(&state, &*mailer, org_id, email, &console)
-            .await
-            .is_err()
-        {
-            tracing::warn!("could not email a password reset link");
+        if let Err(e) = email_link(&state, &*mailer, org_id, email, &console).await {
+            tracing::warn!(
+                org_id = %org_id,
+                error.type = e.error_type(),
+                error.source = e.source_line(),
+                "could not email a password reset link"
+            );
         }
     });
     Ok(StatusCode::ACCEPTED)
@@ -474,9 +476,9 @@ pub async fn reset(
         .await?;
     // Tell the user, so a password changed through a link someone else made does not go unnoticed.
     if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email)
-        && mailer.send(&changed_mail(&to, user_id)).await.is_err()
+        && let Err(e) = mailer.send(&changed_mail(&to, user_id)).await
     {
-        tracing::warn!("password changed email not sent");
+        tracing::warn!(user_id = %user_id, error.type = e.code.as_str(), "password changed email not sent");
     }
     Ok(StatusCode::NO_CONTENT)
 }

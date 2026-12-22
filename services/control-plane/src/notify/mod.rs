@@ -960,7 +960,10 @@ pub async fn run_all(
                 catch_up(db, org_id, mailer, console_url).await;
             }
         }
-        Err(_) => tracing::error!("notify: could not list the orgs"),
+        Err(e) => tracing::error!(
+            error.type = %crate::problem::db_error_type(&e),
+            "notify: could not list the orgs"
+        ),
     }
 }
 

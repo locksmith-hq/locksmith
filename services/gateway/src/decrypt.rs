@@ -249,15 +249,18 @@ impl ControlPlane {
             .request(reqwest::Method::GET, path, None)?
             .send()
             .await
-            .map_err(|_| Internal::Unavailable)?;
+            .map_err(|e| unanswered(&e))?;
         match resp.status().as_u16() {
             200 => {}
             404 => return Err(Internal::NotFound),
             401 | 403 => return Err(Internal::Denied),
-            _ => return Err(Internal::Unavailable),
+            other => {
+                ls_service::telemetry::call_refused("control_plane", "internal", other);
+                return Err(Internal::Unavailable);
+            }
         }
         let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| Internal::Unavailable)? {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| unanswered(&e))? {
             if body.len() + chunk.len() > max {
                 return Err(Internal::BadResponse);
             }
@@ -302,10 +305,13 @@ impl ControlPlane {
             .request(method, path, Some(body))?
             .send()
             .await
-            .map_err(|_| Internal::Unavailable)?;
+            .map_err(|e| unanswered(&e))?;
         let status = resp.status().as_u16();
+        if status >= 500 {
+            ls_service::telemetry::call_refused("control_plane", "internal", status);
+        }
         let mut out = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| Internal::Unavailable)? {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| unanswered(&e))? {
             if out.len() + chunk.len() > max {
                 return Err(Internal::BadResponse);
             }
@@ -327,6 +333,14 @@ impl ControlPlane {
             })?;
         parse_material(&body, secret_id, version)
     }
+}
+
+/// The control plane did not answer: logged here once, for every internal call. The path is left to the trace (the
+/// control plane's own span has its route).
+#[track_caller]
+fn unanswered(e: &reqwest::Error) -> Internal {
+    ls_service::telemetry::call_unanswered("control_plane", "internal", ls_http::error_type(e));
+    Internal::Unavailable
 }
 
 /// How an internal control-plane call failed. Status classes only.

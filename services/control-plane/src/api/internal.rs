@@ -125,7 +125,7 @@ pub async fn material(
         })
         .await?;
     if decoy {
-        tracing::warn!(secret.id = %secret_id, "decoy material refused");
+        tracing::warn!(secret_id = %secret_id, "decoy material refused");
         return Err(ApiError::forbidden());
     }
     let material = state
@@ -195,8 +195,8 @@ pub async fn material(
         .await?;
     // Ids only: never the material.
     tracing::info!(
-        secret.id = %secret_id,
-        secret.version = version,
+        secret_id = %secret_id,
+        version = version,
         "secret version material served"
     );
     Ok(Json(material))
@@ -343,7 +343,7 @@ pub async fn agent_grants(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, grants = items.len(), "agent grants served");
+    tracing::info!(agent_id = %agent_id, grants = items.len(), "agent grants served");
     Ok(Json(AgentGrantSet { agent_id, items }))
 }
 

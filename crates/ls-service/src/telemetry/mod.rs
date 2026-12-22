@@ -29,8 +29,9 @@
 //! Metrics go through the global meter ([`meter`]). Labels must stay low-cardinality: route
 //! templates, status classes, flow ids and outcomes, never ids, users or paths.
 //!
-//! Only method, route template, status code, org id and session id are recorded on request spans.
-//! Headers and bodies are never read here (apart from `traceparent` and `baggage`).
+//! Request spans record the method, route template, status code and ids (request, org, user, agent, session). Headers
+//! and bodies are never read here (apart from `traceparent`, `baggage` and a UUID `x-request-id`). Every request ends
+//! with one `request finished` line, and panics are logged ([`requests`]).
 //!
 //! Besides the console and OTLP, an install controls three local sinks ([`settings`]): JSON
 //! lines on stdout (`LOCKSMITH_LOG_FORMAT=json`), rotating NDJSON files (`LOCKSMITH_LOG_DIR`)
@@ -39,10 +40,12 @@
 //! redaction as the console and OTLP. Personal data (emails, client addresses) is redacted in
 //! every sink unless `LOCKSMITH_LOG_PERSONAL_DATA=true`.
 
+pub mod calls;
 pub mod diagnostics;
 pub mod propagation;
 pub mod record;
 pub mod redact;
+pub mod requests;
 pub mod settings;
 pub mod sinks;
 pub mod stage;
@@ -78,9 +81,11 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
+pub use calls::{call_refused, call_unanswered};
 pub use propagation::{continue_trace, inject_headers, note_route, trace_requests};
 pub use record::{LogRecord, Severity};
 pub use redact::{REDACTED, Redactor};
+pub use requests::{Refusal, request_finished};
 pub use settings::{LogFormat, LogSettings, stdout_filter};
 pub use sinks::LogRing;
 pub use stage::{CRITICAL_FIELD, CRITICAL_TEXT, is_critical};
@@ -838,6 +843,7 @@ where
         .with(log_layer_context)
         .try_init()
         .map_err(|_| TelemetryError::SubscriberInstalled)?;
+    requests::log_panics();
 
     // Incoming `traceparent` / `baggage` are read, and outgoing calls to our services write them.
     opentelemetry::global::set_text_map_propagator(propagation::propagator());

@@ -280,7 +280,7 @@ async fn begin(
         })
         .await?;
     tracing::info!(
-        project.id = home.map(|(p, _)| tracing::field::display(p)),
+        project_id = home.map(|(p, _)| tracing::field::display(p)),
         provider = %provider,
         "oauth sign-in started"
     );
@@ -458,7 +458,7 @@ pub async fn internal_start(
             })
         })
         .await?;
-    tracing::info!(flow.id = %start.flow_id, "oauth sign-in sent to the provider");
+    tracing::info!(flow_id = %start.flow_id, "oauth sign-in sent to the provider");
     Ok(Json(start))
 }
 
@@ -680,7 +680,7 @@ pub async fn internal_finish(
             })
         })
         .await?;
-    tracing::info!(flow.id = %flow_id, outcome, "oauth sign-in finished");
+    tracing::info!(flow_id = %flow_id, outcome, "oauth sign-in finished");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -892,7 +892,7 @@ pub async fn store_refreshed(
             })
         })
         .await?;
-    tracing::info!(connection.id = %connection_id, "oauth token set refreshed");
+    tracing::info!(connection_id = %connection_id, "oauth token set refreshed");
     Ok(StatusCode::NO_CONTENT)
 }
 

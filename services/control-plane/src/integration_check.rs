@@ -145,11 +145,30 @@ impl IntegrationCheck for GatewayIntegrationCheck {
                 .header(ORG_HEADER, org_id.to_string())
                 .send()
                 .await
-                .map_err(|_| CheckError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "integration_check",
+                        ls_http::error_type(&e),
+                    );
+                    CheckError::Unavailable
+                })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused(
+                    "gateway",
+                    "integration_check",
+                    resp.status().as_u16(),
+                );
                 return Err(CheckError::Unavailable);
             }
-            let bytes = resp.bytes().await.map_err(|_| CheckError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "integration_check",
+                    ls_http::error_type(&e),
+                );
+                CheckError::Unavailable
+            })?;
             if bytes.len() > MAX_ANSWER {
                 return Err(CheckError::Malformed);
             }

@@ -7,6 +7,7 @@ mod aws;
 mod db;
 mod git;
 mod http;
+mod log;
 mod policy;
 // Off Unix `run::run` only refuses (no fd passing yet), so the rest of the module is unused.
 #[cfg_attr(not(unix), allow(dead_code, unused_imports))]
@@ -108,6 +109,21 @@ impl State {
         ls_proxy::forward::set_allow_private(
             p.as_ref().map(|p| p.allow_private()).unwrap_or_default(),
         );
+        // The reason can quote the person's file, so it goes to who asks for an agent session, not to the log.
+        if p.is_err() {
+            let (level, message) = if policy::default_path().exists() {
+                (
+                    log::Level::Warn,
+                    "agent policy refused; agent sessions are off and say why when one is started",
+                )
+            } else {
+                (
+                    log::Level::Info,
+                    "no agent policy; agent-started sessions are off",
+                )
+            };
+            log::line(level, message, &[]);
+        }
         self.agent_policy = Some(p);
     }
 
@@ -122,18 +138,34 @@ impl State {
 
     /// Append now when unlocked; while locked, queue (flushed on the next unlock).
     pub fn audit(&mut self, r: AuditRecord) -> Result<(), String> {
+        log::audited(&r);
         let Some(v) = &self.vault else {
             if self.pending.len() < MAX_PENDING {
                 self.pending.push(r);
+            } else {
+                log::line(
+                    log::Level::Warn,
+                    "audit event dropped: too many while the vault is locked",
+                    &[("action", &r.action)],
+                );
             }
             return Ok(());
         };
+        // Most callers go on when a refusal could not be recorded, so the failure is said here.
+        let append = |r: &AuditRecord| {
+            v.audit_append(r).map(|_| ()).map_err(|e| {
+                log::line(
+                    log::Level::Warn,
+                    "audit event not written",
+                    &[("action", &r.action), ("error", &e)],
+                );
+                format!("audit failed: {e}")
+            })
+        };
         for p in std::mem::take(&mut self.pending) {
-            let _ = v.audit_append(&p);
+            let _ = append(&p);
         }
-        v.audit_append(&r)
-            .map(|_| ())
-            .map_err(|e| format!("audit failed: {e}"))
+        append(&r)
     }
 }
 
@@ -768,14 +800,24 @@ fn watch(d: Arc<Daemon>) {
 fn start_git_forwarder(d: &Arc<Daemon>) {
     let l = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
         Ok(l) => l,
-        Err(e) => return eprintln!("locksmithd: Git forwarder unavailable ({e})"),
+        Err(e) => {
+            return log::line(
+                log::Level::Warn,
+                "Git forwarder unavailable",
+                &[("error", &e)],
+            );
+        }
     };
     let Ok(port) = l.local_addr().map(|a| a.port()) else {
         return;
     };
     let _ = d.git.port.set(port);
     if let Err(e) = git::write_include(port) {
-        eprintln!("locksmithd: cannot write the Git include file ({e})");
+        log::line(
+            log::Level::Warn,
+            "cannot write the Git include file",
+            &[("error", &e)],
+        );
     }
     let gate = Arc::new(git::Gate(d.clone()));
     let up = Arc::new(git::upstream());
@@ -787,7 +829,7 @@ fn start_git_forwarder(d: &Arc<Daemon>) {
 fn start_http_relay(d: &Arc<Daemon>) {
     let l = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
         Ok(l) => l,
-        Err(e) => return eprintln!("locksmithd: HTTP relay unavailable ({e})"),
+        Err(e) => return log::line(log::Level::Warn, "HTTP relay unavailable", &[("error", &e)]),
     };
     let Ok(port) = l.local_addr().map(|a| a.port()) else {
         return;
@@ -802,7 +844,7 @@ fn start_http_relay(d: &Arc<Daemon>) {
 fn start_aws_relay(d: &Arc<Daemon>) {
     let l = match std::net::TcpListener::bind(("127.0.0.1", 0)) {
         Ok(l) => l,
-        Err(e) => return eprintln!("locksmithd: AWS relay unavailable ({e})"),
+        Err(e) => return log::line(log::Level::Warn, "AWS relay unavailable", &[("error", &e)]),
     };
     let Ok(port) = l.local_addr().map(|a| a.port()) else {
         return;
@@ -894,10 +936,21 @@ fn main() {
     std::thread::spawn(move || watch(w));
     let s = d.clone();
     if let Err(e) = ls_platform::screen::watch(move |r| s.lock_now(r)) {
-        eprintln!(
-            "locksmithd: screen-lock watcher unavailable ({e}); idle and sleep auto-lock still apply"
+        log::line(
+            log::Level::Warn,
+            "screen-lock watcher unavailable; idle and sleep auto-lock still apply",
+            &[("error", &e)],
         );
     }
+    log::line(
+        log::Level::Info,
+        "ready",
+        &[
+            ("version", &VERSION),
+            ("pid", &std::process::id()),
+            ("idle_lock_secs", &idle),
+        ],
+    );
     loop {
         // A failed accept (e.g. a Windows peer of another user, closed by the transport) only
         // drops that client. Blocking accept on the main thread: never inside a tokio runtime.

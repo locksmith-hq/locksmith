@@ -167,7 +167,7 @@ async fn send_code(
         }
         Sent::Mail(mail, code) => {
             if let Err(e) = mailer.send(&mail).await {
-                tracing::warn!(code = e.code.as_str(), "sign-in code email not sent");
+                tracing::warn!(error.type = e.code.as_str(), "sign-in code email not sent");
                 return Err(ApiError::new(
                     Kind::Unavailable,
                     "The code could not be sent. Try again in a minute.",
@@ -504,8 +504,8 @@ pub async fn give_pass(
     // The member hears of it too, so a pass they did not ask for does not go unnoticed.
     if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email) {
         let mail = second_step::pass_mail(&to, member);
-        if mailer.send(&mail).await.is_err() {
-            tracing::warn!("sign-in pass email not sent");
+        if let Err(e) = mailer.send(&mail).await {
+            tracing::warn!(error.type = e.code.as_str(), "sign-in pass email not sent");
         }
     }
     Ok((StatusCode::CREATED, Json(SignInPass { expires_at })))

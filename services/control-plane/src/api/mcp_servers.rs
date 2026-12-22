@@ -1004,7 +1004,7 @@ pub async fn create(
         })
         .await?;
     let outcome = checker.run(org.org_id, check_id).await.map_err(|e| {
-        tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server check failed");
+        tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server check failed");
         ApiError::new(
             Kind::Unavailable,
             "the gateway did not answer, so the server could not be checked: try again",
@@ -1258,7 +1258,7 @@ pub async fn check_saved(
             Ok(mcp_check::Outcome::Tools(tools)) => ("ok".to_owned(), seen_tools(tools)),
             Ok(mcp_check::Outcome::Failed(reason)) => (outcome_slug(&reason), Vec::new()),
             Err(e) => {
-                tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server re-check failed");
+                tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server re-check failed");
                 db.with_org(org_id, move |c| {
                     Box::pin(async move {
                         sql::query("UPDATE mcp_server_checks SET outcome = 'gateway_unavailable' WHERE id = $1")
@@ -1650,7 +1650,7 @@ async fn check_patch(
             Err(ApiError::unprocessable(check_failed(&reason)))
         }
         Err(e) => {
-            tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server check failed");
+            tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server check failed");
             note_check(state, &org, check_id, secret_id, "gateway_unavailable").await?;
             Err(ApiError::new(
                 Kind::Unavailable,
@@ -3744,7 +3744,7 @@ pub async fn check_spec(
             })
         })
         .await?;
-    tracing::info!(check.id = %check_id, "mcp server check served");
+    tracing::info!(check_id = %check_id, "mcp server check served");
     Ok(Json(spec))
 }
 

@@ -782,7 +782,7 @@ async fn decide(
             })
         })
         .await?;
-    tracing::info!(approval.id = %approval_id, state = approval.state.as_str(), "agent approval decided");
+    tracing::info!(approval_id = %approval_id, state = approval.state.as_str(), "agent approval decided");
     Ok(Json(approval))
 }
 

@@ -12,6 +12,8 @@ rs=$(rs_files <<<"$files")
 if [ -n "$rs" ]; then
   # shellcheck disable=SC2086
   rustfmt --check $rs
+  # shellcheck disable=SC2086
+  python3 scripts/log-check.py $rs
   # Clippy only the crates that own a changed file, in one run so deps build once; the desktop crate is separate.
   ws=""
   while read -r arg; do

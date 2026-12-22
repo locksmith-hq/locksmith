@@ -144,7 +144,7 @@ pub async fn restore(
 
         // 2. The gateway opens the old version and stores the new one (it reads the request back from us).
         if let Err(e) = reseal.reseal(org_id, restore_id).await {
-            tracing::warn!(reason = e.reason(), secret.id = %secret_id, "version restore failed");
+            tracing::warn!(reason = e.reason(), secret_id = %secret_id, "version restore failed");
             return Err(match e {
                 ResealError::Conflict => ApiError::conflict(
                     "The secret changed while this version was restored. Nothing was restored; try again.",
@@ -176,8 +176,8 @@ pub async fn restore(
             })
             .await?;
         tracing::info!(
-            secret.id = %secret_id,
-            secret.version = to_version,
+            secret_id = %secret_id,
+            version = to_version,
             restored_from = version,
             "secret version restored"
         );
@@ -263,7 +263,7 @@ pub async fn target(
             })
         })
         .await?;
-    tracing::info!(restore.id = %restore_id, "version restore target served");
+    tracing::info!(restore_id = %restore_id, "version restore target served");
     Ok(Json(target))
 }
 
@@ -421,9 +421,9 @@ pub async fn store(
         .await?;
     // Ids and numbers only: never the material.
     tracing::info!(
-        restore.id = %restore_id,
-        secret.id = %secret_id,
-        secret.version = to_version,
+        restore_id = %restore_id,
+        secret_id = %secret_id,
+        version = to_version,
         "restored secret version stored"
     );
     Ok(StatusCode::NO_CONTENT)

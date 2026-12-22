@@ -274,7 +274,7 @@ impl Call<'_> {
     /// answer with its slug.
     async fn refuse(&self, f: Failure) -> Response {
         tracing::info!(
-            agent.id = %self.agent.agent_id,
+            agent_id = %self.agent.agent_id,
             aws.role_arn = %self.binding.role_arn,
             aws.region = %self.binding.region,
             outcome = f.outcome.as_str(),
@@ -287,8 +287,8 @@ impl Call<'_> {
             self.binding,
             self.duration,
         );
-        if self.relay.audit().append_aws(ev).await.is_err() {
-            tracing::error!("aws denied event not appended");
+        if let Err(e) = self.relay.audit().append_aws(ev).await {
+            tracing::error!(agent_id = %self.agent.agent_id, error.message = %e, "aws denied event not appended");
         }
         error(f.status, f.slug, self.request_id)
     }
@@ -315,7 +315,7 @@ impl Call<'_> {
                 }
             }
         }
-        tracing::error!("aws issued event not appended; credentials withheld");
+        tracing::error!(agent_id = %self.agent.agent_id, "aws issued event not appended; credentials withheld");
         false
     }
 }
@@ -353,7 +353,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         Ok(b) => b,
         Err(f) => {
             // No single binding to name in the ledger: logs only.
-            tracing::info!(agent.id = %agent.agent_id, reason = f.slug, "aws credentials refused");
+            tracing::info!(agent_id = %agent.agent_id, reason = f.slug, "aws credentials refused");
             return error(f.status, f.slug, &request_id);
         }
     };
@@ -469,7 +469,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         );
     }
     tracing::info!(
-        agent.id = %agent.agent_id,
+        agent_id = %agent.agent_id,
         aws.role_arn = %binding.role_arn,
         aws.region = %binding.region,
         aws.duration_secs = duration,

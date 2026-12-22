@@ -214,6 +214,12 @@ fn page(items: Vec<Value>, next: Option<String>) -> Value {
 /// A failed read as a tool error: the REST status and problem slug, the REST detail (which never
 /// carries request data other than a field name), nothing else.
 fn tool_error(e: ApiError) -> CallToolResult {
+    // The HTTP answer is a 200, so the request's closing line cannot say why.
+    tracing::info!(
+        error.type = e.error_type(),
+        error.source = e.source_line(),
+        "mcp tool answered with an error"
+    );
     let detail = match e.kind {
         Kind::Internal | Kind::Unavailable => None,
         _ => e.detail,

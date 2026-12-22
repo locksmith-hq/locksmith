@@ -114,7 +114,7 @@ async fn checkpoint_span_has_org_seq_and_outcome_only() {
     let sig_hex: String = SIG.iter().map(|b| format!("{b:02x}")).collect();
     for s in &cps {
         assert_eq!(
-            attr(s, "org.id").map(Value::as_str).as_deref(),
+            attr(s, "org_id").map(Value::as_str).as_deref(),
             Some(org.to_string().as_str())
         );
         assert_eq!(attr(s, "audit.seq"), Some(&Value::I64(2)));

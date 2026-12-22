@@ -61,8 +61,10 @@ impl Recheck {
             let (org_id, servers) = match self.claim().await {
                 Ok(Some(c)) => c,
                 Ok(None) => break,
-                Err(_) => {
+                Err(e) => {
                     tracing::warn!(
+                        error.type = e.error_type(),
+                        error.source = e.source_line(),
                         "mcp.recheck: could not claim a due org; trying again next tick"
                     );
                     break;
@@ -82,7 +84,16 @@ impl Recheck {
                 .await
                 {
                     Ok(_) => pass.checked += 1,
-                    Err(_) => pass.failed += 1,
+                    Err(e) => {
+                        tracing::warn!(
+                            org_id = %org_id,
+                            server_id = %server_id,
+                            error.type = e.error_type(),
+                            error.source = e.source_line(),
+                            "mcp.recheck: one server could not be checked"
+                        );
+                        pass.failed += 1;
+                    }
                 }
             }
         }

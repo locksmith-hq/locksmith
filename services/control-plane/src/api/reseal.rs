@@ -330,8 +330,8 @@ pub async fn store(
         .await?;
     // Ids only: never the material.
     tracing::info!(
-        secret.id = %secret_id,
-        secret.version = version,
+        secret_id = %secret_id,
+        version = version,
         "secret version data key re-sealed to X-Wing"
     );
     Ok(StatusCode::NO_CONTENT)

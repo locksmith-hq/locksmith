@@ -60,7 +60,7 @@ pub async fn append(
 ) -> Result<Appended, sql::Error> {
     let span = tracing::info_span!(
         "audit.append",
-        org.id = %org_id,
+        org_id = %org_id,
         audit.kind = event.kind.as_str(),
         audit.outcome = event.outcome.as_str(),
         audit.seq = tracing::field::Empty,

@@ -415,8 +415,8 @@ impl PgListener {
             Err(e) => {
                 // Fail closed: the ledger could not record the session, so it does not start.
                 tracing::warn!(
-                    agent.id = %agent_id,
-                    secret.id = %secret_id,
+                    agent_id = %agent_id,
+                    secret_id = %secret_id,
                     error = %e,
                     "pg: db.session.opened not recorded, session refused"
                 );
@@ -436,8 +436,8 @@ impl PgListener {
             bytes_out: stats.bytes_out.load(Ordering::Relaxed),
         };
         tracing::info!(
-            agent.id = %agent_id,
-            secret.id = %secret_id,
+            agent_id = %agent_id,
+            secret_id = %secret_id,
             reason = reason.as_str(),
             duration_ms = closed.duration_ms,
             "pg: session closed"
@@ -452,7 +452,7 @@ impl PgListener {
                 Err(AuditError::Unavailable) => {}
             }
         }
-        tracing::warn!(agent.id = %agent_id, "pg: db.session.closed event not recorded");
+        tracing::warn!(agent_id = %agent_id, "pg: db.session.closed event not recorded");
     }
 
     /// Returns when the session must end: the token or the credential expired, the org's agents were paused or
@@ -479,7 +479,7 @@ impl PgListener {
                 Ok(()) => {}
                 // Paused, revoked, blocked, or the state is unreadable: fail closed at once.
                 Err(e) => {
-                    tracing::info!(agent.id = %agent_id, reason = e.as_str(), "pg: session stopped");
+                    tracing::info!(agent_id = %agent_id, reason = e.as_str(), "pg: session stopped");
                     return CloseReason::Revoked;
                 }
             }
@@ -695,8 +695,8 @@ async fn check(
 /// Log and append one `db.session.denied` event. The host is the binding's (configuration).
 async fn deny(relay: &Relay, agent: AgentIdentity, binding: &PgBinding, why: Outcome) {
     tracing::info!(
-        agent.id = %agent.agent_id,
-        secret.id = %binding.secret_id,
+        agent_id = %agent.agent_id,
+        secret_id = %binding.secret_id,
         reason = why.as_str(),
         "pg: session refused"
     );
@@ -745,7 +745,7 @@ async fn find<'a>(
             ("lookup_unavailable", UNREACHABLE)
         }
     };
-    tracing::info!(agent.id = %agent.agent_id, reason, "pg: session refused");
+    tracing::info!(agent_id = %agent.agent_id, reason, "pg: session refused");
     Err(answer)
 }
 

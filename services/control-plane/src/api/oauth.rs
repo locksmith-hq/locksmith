@@ -533,7 +533,7 @@ pub async fn authorize(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, granted, "MCP client approved");
+    tracing::info!(agent_id = %agent_id, granted, "MCP client approved");
     let result = AuthorizeResult {
         redirect_to: redirect_back(redirect, &code, state_param.as_deref(), &issuer),
         agent: ConnectedAgent { id: agent_id, name },
@@ -777,7 +777,7 @@ async fn exchange(
                     minted.expires_at,
                 )
                 .await?;
-                tracing::info!(agent.id = %agent_id, "MCP client signed its agent in");
+                tracing::info!(agent_id = %agent_id, "MCP client signed its agent in");
                 Ok::<_, TokenError>((minted, secret))
             })
         })

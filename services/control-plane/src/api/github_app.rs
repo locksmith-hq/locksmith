@@ -144,7 +144,7 @@ pub async fn start_setup(
             })
         })
         .await?;
-    tracing::info!(org.id = %org_id, "github app setup started");
+    tracing::info!(org_id = %org_id, "github app setup started");
     Ok((
         axum::http::StatusCode::CREATED,
         Json(GithubAppSetupStarted { start_url, binding }),

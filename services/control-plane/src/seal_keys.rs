@@ -170,15 +170,30 @@ impl SealKeySource for CoreSealKeys {
             for (k, v) in ls_service::telemetry::inject_headers() {
                 req = req.header(k, v);
             }
-            let resp = req
-                .body(body.to_string())
-                .send()
-                .await
-                .map_err(|_| SealKeyError::Unavailable)?;
+            let resp = req.body(body.to_string()).send().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "core",
+                    "seal_key_provision",
+                    ls_http::error_type(&e),
+                );
+                SealKeyError::Unavailable
+            })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused(
+                    "core",
+                    "seal_key_provision",
+                    resp.status().as_u16(),
+                );
                 return Err(SealKeyError::Unavailable);
             }
-            let bytes = resp.bytes().await.map_err(|_| SealKeyError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "core",
+                    "seal_key_provision",
+                    ls_http::error_type(&e),
+                );
+                SealKeyError::Unavailable
+            })?;
             if bytes.len() > 16 * 1024 {
                 return Err(SealKeyError::Malformed);
             }

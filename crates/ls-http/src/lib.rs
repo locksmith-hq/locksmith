@@ -56,6 +56,21 @@ pub fn blocking_builder() -> Result<reqwest::blocking::ClientBuilder, BuildError
         .no_proxy())
 }
 
+/// The class of a failed request, for a log line. Never log the error itself: its text can hold the whole URL.
+pub fn error_type(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "connect"
+    } else if e.is_body() || e.is_decode() {
+        "body"
+    } else if e.is_builder() {
+        "request_not_built"
+    } else {
+        "transport"
+    }
+}
+
 /// Why [`read_capped`] stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapError {

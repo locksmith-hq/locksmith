@@ -345,8 +345,14 @@ pub async fn remember_last_org(db: &Database, user_id: Uuid, org_id: Uuid) {
             })
         })
         .await;
-    if result.is_err() {
-        tracing::warn!("could not remember the last workspace");
+    if let Err(e) = result {
+        tracing::warn!(
+            org_id = %org_id,
+            user_id = %user_id,
+            error.type = e.error_type(),
+            error.source = e.source_line(),
+            "could not remember the last workspace"
+        );
     }
 }
 
@@ -373,8 +379,12 @@ async fn record_unverified(db: &Database, identity: &HumanIdentity) {
             })
         })
         .await;
-    if result.is_err() {
-        tracing::warn!("could not record auth.verify_failed");
+    if let Err(e) = result {
+        tracing::warn!(
+            error.type = e.error_type(),
+            error.source = e.source_line(),
+            "could not record auth.verify_failed"
+        );
     }
 }
 

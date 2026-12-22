@@ -155,18 +155,29 @@ fn url(base: &Url, segments: &[&str]) -> Result<Url, PkiError> {
     Ok(url)
 }
 
-async fn body(resp: reqwest::Response) -> Result<Vec<u8>, PkiError> {
+/// The answer's bytes; `peer` and `call` name who was asked for what, for the log line of a failure.
+async fn body(
+    peer: &'static str,
+    call: &'static str,
+    resp: reqwest::Response,
+) -> Result<Vec<u8>, PkiError> {
     match resp.status() {
         StatusCode::OK => {}
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             return Err(PkiError::Refused);
         }
-        _ => return Err(PkiError::Unavailable),
+        other => {
+            ls_service::telemetry::call_refused(peer, call, other.as_u16());
+            return Err(PkiError::Unavailable);
+        }
     }
     if resp.content_length().is_some_and(|n| n > MAX_ANSWER as u64) {
         return Err(PkiError::Malformed);
     }
-    let bytes = resp.bytes().await.map_err(|_| PkiError::Unavailable)?;
+    let bytes = resp.bytes().await.map_err(|e| {
+        ls_service::telemetry::call_unanswered(peer, call, ls_http::error_type(&e));
+        PkiError::Unavailable
+    })?;
     if bytes.len() > MAX_ANSWER {
         return Err(PkiError::Malformed);
     }
@@ -201,8 +212,15 @@ impl CaKeySource for CoreCaKeys {
                 .json(&request)
                 .send()
                 .await
-                .map_err(|_| PkiError::Unavailable)?;
-            let bytes = body(resp).await?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "core",
+                        "ca_key_provision",
+                        ls_http::error_type(&e),
+                    );
+                    PkiError::Unavailable
+                })?;
+            let bytes = body("core", "ca_key_provision", resp).await?;
             serde_json::from_slice(&bytes).map_err(|_| PkiError::Malformed)
         })
     }
@@ -250,8 +268,15 @@ impl CaSigner for GatewayCaSigner {
                 .header(ORG_HEADER, org_id.to_string())
                 .send()
                 .await
-                .map_err(|_| PkiError::Unavailable)?;
-            let bytes = body(resp).await?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "certificate_sign",
+                        ls_http::error_type(&e),
+                    );
+                    PkiError::Unavailable
+                })?;
+            let bytes = body("gateway", "certificate_sign", resp).await?;
             parse_signed(&bytes, issuance_id)
         })
     }

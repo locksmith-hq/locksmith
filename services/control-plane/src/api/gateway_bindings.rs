@@ -842,7 +842,7 @@ pub async fn pin(
         })
         .await?;
     if decoy {
-        tracing::warn!(secret.id = %secret_id, "decoy pin refused");
+        tracing::warn!(secret_id = %secret_id, "decoy pin refused");
         // `409`, which the gateway answers as a plain refusal, like any secret it cannot bind.
         return Err(ApiError::conflict("this secret cannot be bound"));
     }

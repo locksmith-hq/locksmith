@@ -261,7 +261,7 @@ impl OrgBinding {
             }
             Err(_) => return Err(ApiError::unauthenticated()),
         };
-        tracing::Span::current().record("org.id", tracing::field::display(org_id));
+        tracing::Span::current().record("org_id", tracing::field::display(org_id));
         Ok(Self::dev(org_id))
     }
 }
@@ -334,7 +334,9 @@ pub(crate) async fn bind_human(
         return Err(ApiError::not_found());
     }
     sign_in_gate(state, identity, user, org_id, access.rules).await?;
-    tracing::Span::current().record("org.id", tracing::field::display(org_id));
+    let span = tracing::Span::current();
+    span.record("org_id", tracing::field::display(org_id));
+    span.record("user_id", tracing::field::display(user.user_id));
     // This first check answers early and reads the role; each tenant transaction of
     // the request repeats it, so a removal in between cannot slip through.
     let member = Some(user.user_id);
@@ -598,7 +600,7 @@ impl ServiceOrgBinding {
         {
             return Err(Unauthenticated);
         }
-        tracing::Span::current().record("org.id", tracing::field::display(org_id));
+        tracing::Span::current().record("org_id", tracing::field::display(org_id));
         Ok(Self { org_id })
     }
 }

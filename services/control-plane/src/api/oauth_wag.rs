@@ -141,9 +141,9 @@ pub async fn token(
 ) -> Result<Response, ApiError> {
     let span = tracing::info_span!(
         "wag_grant",
-        org.id = tracing::field::Empty,
-        policy.id = tracing::field::Empty,
-        agent.id = tracing::field::Empty,
+        org_id = tracing::field::Empty,
+        policy_id = tracing::field::Empty,
+        agent_id = tracing::field::Empty,
         outcome = tracing::field::Empty,
         reason = tracing::field::Empty,
     );
@@ -246,7 +246,7 @@ async fn run(
 
     let org_id = workspace(state, &candidates, &claims).await?;
     let span = tracing::Span::current();
-    span.record("org.id", tracing::field::display(org_id));
+    span.record("org_id", tracing::field::display(org_id));
 
     let registrations = load(state, org_id, issuer.clone()).await?;
     let as_value = Value::Object(claims.clone());
@@ -273,7 +273,7 @@ async fn run(
         }
         return Err(grant(reason, description).into());
     };
-    span.record("policy.id", tracing::field::display(reg.id));
+    span.record("policy_id", tracing::field::display(reg.id));
 
     let pairs = recorded(&claims);
     if is_replay(state, &issuer, &claims) {
@@ -285,7 +285,7 @@ async fn run(
         .into());
     }
     let agent_id = platform_agent(state, org_id, reg, &issuer, &claims).await?;
-    span.record("agent.id", tracing::field::display(agent_id));
+    span.record("agent_id", tracing::field::display(agent_id));
     // Past the agent's absolute end no token is minted (agent data model v2).
     // ... and while its `platform` credential is live (agent data model v2).
     let (expired, revoked): (bool, bool) = state
@@ -590,7 +590,7 @@ async fn platform_agent(
                 .bind(&nickname)
                 .execute(&mut *c)
                 .await?;
-                tracing::info!(agent.id = %new_id, "platform agent added");
+                tracing::info!(agent_id = %new_id, "platform agent added");
                 Ok::<_, Failure>(new_id)
             })
         })
@@ -617,8 +617,8 @@ async fn denied(
             })
         })
         .await;
-    if result.is_err() {
-        tracing::warn!("workload_identity.denied event could not be recorded");
+    if let Err(e) = result {
+        tracing::warn!(org_id = %org_id, error.type = e.error_type(), error.source = e.source_line(), "workload_identity.denied event could not be recorded");
     }
 }
 

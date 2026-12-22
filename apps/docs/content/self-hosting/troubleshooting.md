@@ -24,6 +24,10 @@ logs a secret value, and email and IP addresses are redacted too unless `LOCKSMI
   `LOCKSMITH_LOG_FORMAT=json` for JSON on stdout. See [Settings](settings.md#logs-and-telemetry).
 - **In your own tools:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to your OpenTelemetry collector, or start the bundled one
   with `docker compose --profile observability up -d` and set it to `http://lgtm:4318`.
+- **To follow one request:** every request ends with one `request finished` line: its route, status, `duration_ms`
+  and, when it was refused or failed, `error.type`, `error.message` and `error.source` (the line of code). The answer's
+  `x-request-id` header is the line's `request_id`, so search for it to find the rest. Failures of background work name
+  the workspace in `org_id`.
 - **For a support request:** `smith support-bundle --server https://locksmith.example.com` writes a `.tar.gz` with
   recent logs, the `smith doctor` report, versions and settings with every secret removed. Nothing is uploaded: look
   through it, then send it yourself.

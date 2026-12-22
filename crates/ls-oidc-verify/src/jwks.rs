@@ -145,7 +145,7 @@ impl JwksCache {
     async fn refresh(&self) {
         match self.fetch().await {
             Ok(keys) => {
-                tracing::debug!(keys = keys.len(), "jwks refreshed");
+                tracing::debug!(count = keys.len(), "jwks refreshed");
                 let mut snap = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
                 snap.keys = keys;
                 snap.loaded_at = Some(Instant::now());

@@ -334,7 +334,7 @@ pub async fn give(
             })
         })
         .await?;
-    tracing::info!(grant.id = %given.id, project.id = %given.project_id, "access grant given");
+    tracing::info!(grant_id = %given.id, project_id = %given.project_id, "access grant given");
     Ok(created(format!("/v1/access-grants/{}", given.id), given))
 }
 
@@ -690,6 +690,6 @@ async fn restrict(
             })
         })
         .await?;
-    tracing::info!(project.id = %project_id, restricted, "restriction changed");
+    tracing::info!(project_id = %project_id, restricted, "restriction changed");
     Ok(Json(Restriction { restricted }))
 }

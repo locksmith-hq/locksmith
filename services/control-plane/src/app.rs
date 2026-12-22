@@ -8,6 +8,7 @@ use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
+use ls_service::telemetry::Refusal;
 use tower::ServiceBuilder;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
@@ -65,6 +66,12 @@ async fn timeout(req: Request, next: axum::middleware::Next) -> Response {
         Err(_) => {
             let mut res = Response::new(axum::body::Body::empty());
             *res.status_mut() = StatusCode::REQUEST_TIMEOUT;
+            Refusal {
+                error_type: "timeout",
+                message: Some("the handler took longer than the request may"),
+                at: None,
+            }
+            .note(&mut res);
             res
         }
     }
@@ -856,7 +863,9 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             .layer(
                 TraceLayer::new_for_http()
                     .make_span_with(request_span)
-                    .on_response(record_response),
+                    .on_response(record_response)
+                    // The closing line already carries a failure, at its own level.
+                    .on_failure(()),
             )
             .layer(PropagateRequestIdLayer::new(id_header))
             .layer(axum::middleware::from_fn(timeout))
@@ -926,9 +935,9 @@ async fn readyz(State(state): State<AppState>) -> (axum::Extension<Probe>, Statu
 struct Probe;
 
 /// Server span named by route template (`GET /v1/projects/{id}`), never by the raw path.
-/// Records only method and route; status and org id are filled in later. No headers or bodies,
-/// apart from the W3C `traceparent` and `baggage` it continues (a valid `ls.session_id` becomes
-/// `session_id`).
+/// Records only method, route and the request id; the status and who asked are filled in later. No headers or bodies,
+/// apart from a UUID `x-request-id` and the W3C `traceparent` and `baggage` it continues (a valid `ls.session_id`
+/// becomes `session_id`).
 fn request_span(req: &Request) -> tracing::Span {
     let method = req.method().as_str();
     let route = req
@@ -942,7 +951,9 @@ fn request_span(req: &Request) -> tracing::Span {
         http.request.method = method,
         http.route = route,
         http.response.status_code = tracing::field::Empty,
-        org.id = tracing::field::Empty,
+        request_id = ls_service::telemetry::requests::request_id(req.headers()),
+        org_id = tracing::field::Empty,
+        user_id = tracing::field::Empty,
         session_id = tracing::field::Empty,
     );
     ls_service::telemetry::continue_trace(&span, req.headers());
@@ -950,15 +961,8 @@ fn request_span(req: &Request) -> tracing::Span {
 }
 
 fn record_response<B>(res: &Response<B>, latency: Duration, span: &tracing::Span) {
-    let status = res.status().as_u16();
-    // As i64: tracing-opentelemetry exports u64 fields as strings, OTel wants an int.
-    span.record("http.response.status_code", i64::from(status));
-    let latency_ms = latency.as_millis() as u64;
-    if res.extensions().get::<Probe>().is_some() {
-        tracing::debug!(status, latency_ms, "request finished");
-    } else {
-        tracing::info!(status, latency_ms, "request finished");
-    }
+    let probe = res.extensions().get::<Probe>().is_some();
+    ls_service::telemetry::request_finished(span, res, latency, probe);
 }
 
 /// Whether `url`'s host is `localhost` or a loopback address.

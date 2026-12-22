@@ -158,12 +158,27 @@ impl SyncRunner for GatewaySyncRunner {
                 .header(ORG_HEADER, org_id.to_string())
                 .send()
                 .await
-                .map_err(|_| RunError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "sync_run",
+                        ls_http::error_type(&e),
+                    );
+                    RunError::Unavailable
+                })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused("gateway", "sync_run", resp.status().as_u16());
                 return Err(RunError::Unavailable);
             }
             let mut body = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(|_| RunError::Unavailable)? {
+            while let Some(chunk) = resp.chunk().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "sync_run",
+                    ls_http::error_type(&e),
+                );
+                RunError::Unavailable
+            })? {
                 if body.len() + chunk.len() > MAX_ANSWER {
                     return Err(RunError::Malformed);
                 }

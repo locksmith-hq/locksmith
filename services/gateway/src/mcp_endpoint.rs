@@ -596,11 +596,11 @@ async fn agent_revoked(
         for id in first_seen {
             match relay.short_lived().drop_agent(id).await {
                 Ok(dropped) => {
-                    tracing::info!(agent.id = %id, dropped, "revoked MCP agent: short-lived credentials dropped")
+                    tracing::info!(agent_id = %id, dropped, "revoked MCP agent: short-lived credentials dropped")
                 }
                 // Still refused: the relay checks the registry before honouring one.
                 Err(e) => {
-                    tracing::warn!(agent.id = %id, ?e, "revoked MCP agent: short-lived credentials not dropped")
+                    tracing::warn!(agent_id = %id, ?e, "revoked MCP agent: short-lived credentials not dropped")
                 }
             }
         }

@@ -1,6 +1,6 @@
 set positional-arguments
 
-ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check public-check migration-guard dev-stack-check workflow-lint
+ci: fmt lint test-rust test-web npm-audit tree-check diagram-check docs-check public-check migration-guard dev-stack-check log-check workflow-lint
 
 # Fast local check: fmt + lint only for files committed on this branch since `base`.
 # The full `just ci` runs in GitHub Actions on every PR.
@@ -122,6 +122,11 @@ docs-check:
 public-check:
     scripts/public-check.test.sh
     scripts/public-check.sh
+
+# Every `tracing` call names its fields so a reader can use them and none can print a secret (writing-logs skill).
+log-check:
+    python3 scripts/log-check.py --self-test
+    python3 scripts/log-check.py
 
 # The dev-stack engine without Docker: preset discovery, the private-preset seam, port and single-stack refusals.
 dev-stack-check:

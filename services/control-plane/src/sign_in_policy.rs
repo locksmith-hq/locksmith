@@ -226,12 +226,9 @@ pub async fn resolve(
     // A new way into the account must not go unnoticed: tell the person at the address it was linked by.
     if user.linked
         && let (Some(mailer), Some(to)) = (state.mailer(), identity.email.as_deref())
-        && mailer
-            .send(&linked_mail(to, user.user_id, identity))
-            .await
-            .is_err()
+        && let Err(e) = mailer.send(&linked_mail(to, user.user_id, identity)).await
     {
-        tracing::warn!("sign-in method added email not sent");
+        tracing::warn!(user_id = %user.user_id, error.type = e.code.as_str(), "sign-in method added email not sent");
     }
     Ok(user)
 }

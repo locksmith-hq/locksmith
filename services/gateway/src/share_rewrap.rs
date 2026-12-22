@@ -75,7 +75,7 @@ async fn rewrap(
     };
     match seal_for_link(&state, org, share_id).await {
         Ok(wrapped) => {
-            tracing::info!(org.id = %org, share.id = %share_id, "share data key sealed to its link");
+            tracing::info!(org_id = %org, share_id = %share_id, "share data key sealed to its link");
             Json(Rewrapped {
                 share_id,
                 wrapped_dek: B64.encode(wrapped),
@@ -83,7 +83,7 @@ async fn rewrap(
             .into_response()
         }
         Err(status) => {
-            tracing::warn!(org.id = %org, share.id = %share_id, status = status.as_u16(), "share rewrap refused");
+            tracing::warn!(org_id = %org, share_id = %share_id, status = status.as_u16(), "share rewrap refused");
             status.into_response()
         }
     }

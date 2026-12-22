@@ -564,7 +564,7 @@ pub async fn create(
     let wrapped = match sealed {
         Ok(w) => w,
         Err(e) => {
-            tracing::warn!(reason = e.reason(), share.id = %id, "share rewrap failed");
+            tracing::warn!(reason = e.reason(), share_id = %id, "share rewrap failed");
             state
                 .db()
                 .with_org(org_id, move |c| {
@@ -806,7 +806,7 @@ pub async fn rewrap_target(
             })
         })
         .await?;
-    tracing::info!(share.id = %share_id, "share rewrap target served");
+    tracing::info!(share_id = %share_id, "share rewrap target served");
     Ok(Json(target))
 }
 

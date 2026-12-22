@@ -12,7 +12,9 @@
 //! * `busy`: the agent has too many approvals open already.
 //!
 //! The people who may decide are the people who may change the agent's limits: workspace owners and admins, and the
-//! agent's own people (whoever can take a limit off can let one call through). A user's agent asks its person; a
+//! agent's own people (whoever can take a limit off can let one call through). Where an owner or admin set a limit
+//! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
+//! somebody else put on them. A user's agent asks its person, and owners and admins too when the limit is theirs; an
 //! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
 //! method, host and path, never a header or the body.
 
@@ -26,7 +28,7 @@ use uuid::Uuid;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{InternalWriteErrors, ListErrors, WriteErrors};
 use super::{Page, PageParams, Paged};
-use crate::agent_rights;
+use crate::agent_rights::{self, AgentPeople};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
@@ -439,6 +441,9 @@ pub struct AgentApproval {
     #[schema(value_type = Option<String>, format = DateTime)]
     pub decided_at: Option<OffsetDateTime>,
     pub decision_note: String,
+    /// Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+    /// asks first; they may still refuse.
+    pub can_approve: bool,
     /// An approval lets calls through until then; one call is used once (`spent_at`).
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -455,14 +460,87 @@ pub struct AgentApproval {
     pub created_at: OffsetDateTime,
 }
 
+/// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
+/// the agent or on a grant that opens this key. Any such limit counts, not only the one that held the call: an agent's
+/// own people could otherwise put a wider limit of their own in front of it and approve that.
+macro_rules! asked_by_admin {
+    () => {
+        r#"((a.limits_by_admin AND coalesce(a.limits @> '{"rules": [{"effect": "approve"}]}', false))
+        OR EXISTS (SELECT 1 FROM agent_grants g
+           WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin
+             AND g.limits @> '{"rules": [{"effect": "approve"}]}'
+             AND (g.expires_at IS NULL OR g.expires_at > now())
+             AND (g.secret_id = k.id OR (g.secret_id IS NULL AND g.project_id = k.project_id
+               AND (g.environment_id IS NULL OR g.environment_id = k.environment_id)))))"#
+    };
+}
+
+/// Whether an owner or admin set a limit that asks first for what this approval is about. Runs in the workspace's
+/// transaction.
+pub(crate) async fn is_asked_by_admin(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    approval_id: Uuid,
+) -> Result<bool, sql::Error> {
+    let asked: Option<bool> = sql::query_scalar(concat!(
+        "SELECT ",
+        asked_by_admin!(),
+        " FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
+         LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id \
+         WHERE p.org_id = $1 AND p.id = $2"
+    ))
+    .bind(org_id)
+    .bind(approval_id)
+    .fetch_optional(c)
+    .await?;
+    Ok(asked.unwrap_or(false))
+}
+
+/// Whether the caller may let a held call of this agent through: whoever may change every limit, the agent's own
+/// people while no owner or admin asked for the approval, and a member with `agents.approve` for other agents.
+fn may_approve(org: &OrgBinding, people: &AgentPeople, asked_by_admin: bool) -> bool {
+    org.has(Permission::AgentsOthers)
+        || if agent_rights::owns(org, people) {
+            !asked_by_admin
+        } else {
+            org.has(Permission::AgentsApprove)
+        }
+}
+
+/// Ends the approvals the agent's own people gave, except the caller's: an owner or admin has just set limits on it,
+/// and what was let through before does not get past them. Waits for a decision under way.
+pub(crate) async fn end_own_passes(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+    people: &AgentPeople,
+    me: Option<Uuid>,
+) -> Result<(), ApiError> {
+    sql::query("SELECT 1 FROM agents WHERE id = $1 FOR UPDATE")
+        .bind(agent_id)
+        .fetch_optional(&mut *c)
+        .await?;
+    sql::query(
+        "UPDATE agent_approvals SET pass_until = now() \
+         WHERE agent_id = $1 AND state = 'approved' AND pass_until > now() \
+           AND decided_by IN ($2, $3) AND decided_by IS DISTINCT FROM $4",
+    )
+    .bind(agent_id)
+    .bind(people.person)
+    .bind(people.registered_by)
+    .bind(me)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
 /// The columns of an approval, its agent and key, then `FROM` and the joins (aliases `p`, `a`, `k`).
 macro_rules! cols {
     () => {
-        "p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
-     k.name AS secret_name, p.preview::text AS preview, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+        concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.state, p.approve_scope, p.decided_by, p.decided_at, \
      p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
      FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
-     LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id"
+     LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
     };
 }
 
@@ -470,7 +548,7 @@ fn utc(t: OffsetDateTime) -> OffsetDateTime {
     t.to_offset(time::UtcOffset::UTC)
 }
 
-fn approval_from_row(r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
+fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
     let preview: String = r.try_get("preview")?;
     let preview: CallPreview = serde_json::from_str(&preview).unwrap_or(CallPreview {
         method: String::new(),
@@ -478,6 +556,10 @@ fn approval_from_row(r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
         path: String::new(),
     });
     let scope: Option<String> = r.try_get("approve_scope")?;
+    let people = AgentPeople {
+        person: r.try_get("owner_user_id")?,
+        registered_by: r.try_get("created_by")?,
+    };
     Ok(AgentApproval {
         id: r.try_get("id")?,
         agent_id: r.try_get("agent_id")?,
@@ -500,6 +582,7 @@ fn approval_from_row(r: &sql::PgRow) -> Result<AgentApproval, sql::Error> {
             .try_get::<Option<OffsetDateTime>, _>("decided_at")?
             .map(utc),
         decision_note: r.try_get("decision_note")?,
+        can_approve: may_approve(org, &people, r.try_get("asked_by_admin")?),
         pass_until: r
             .try_get::<Option<OffsetDateTime>, _>("pass_until")?
             .map(utc),
@@ -578,7 +661,7 @@ pub async fn list(
                 .fetch_all(&mut *c)
                 .await?;
                 rows.iter()
-                    .map(approval_from_row)
+                    .map(|r| approval_from_row(&org, r))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(ApiError::from)
             })
@@ -639,7 +722,23 @@ async fn decide(
                 .fetch_optional(&mut *c)
                 .await?;
                 let (agent_id, current) = found.ok_or_else(ApiError::not_found)?;
-                agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove).await?;
+                let people =
+                    agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove)
+                        .await?;
+                if scope.is_some() {
+                    // Limits being set right now count: see `end_own_passes`.
+                    sql::query("SELECT 1 FROM agents WHERE id = $1 FOR SHARE")
+                        .bind(agent_id)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                    let asked = is_asked_by_admin(c, org.org_id, approval_id).await?;
+                    if !may_approve(&org, &people, asked) {
+                        return Err(ApiError::new(
+                            crate::problem::Kind::Forbidden,
+                            "A workspace owner or admin set a limit that asks first on this agent, so someone other than its own user approves this call.",
+                        ));
+                    }
+                }
                 if current != "open" {
                     return Err(ApiError::new(
                         crate::problem::Kind::Conflict,
@@ -674,7 +773,7 @@ async fn decide(
                     .bind(approval_id)
                     .fetch_one(&mut *c)
                     .await?;
-                Ok::<_, ApiError>(approval_from_row(&row)?)
+                Ok::<_, ApiError>(approval_from_row(&org, &row)?)
             })
         })
         .await?;
@@ -688,7 +787,7 @@ async fn decide(
     operation_id = "approve_agent_approval",
     tag = "agents",
     summary = "Let an agent's held call through",
-    description = "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.",
+    description = "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
     params(("approval_id" = Uuid, Path, description = "Approval id")),
     request_body = ApproveInput,
     responses(
@@ -728,7 +827,7 @@ pub async fn approve(
     operation_id = "deny_agent_approval",
     tag = "agents",
     summary = "Refuse an agent's held call",
-    description = "The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.",
+    description = "The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.",
     params(("approval_id" = Uuid, Path, description = "Approval id")),
     request_body = DenyInput,
     responses(

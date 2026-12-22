@@ -898,7 +898,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -918,7 +918,7 @@ export interface paths {
         put?: never;
         /**
          * Refuse an agent's held call
-         * @description The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.
+         * @description The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.
          */
         post: operations["deny_agent_approval"];
         delete?: never;
@@ -4280,6 +4280,11 @@ export interface components {
             agent_id: string;
             agent_name: string;
             approve_scope?: components["schemas"]["ApproveScope"] | null;
+            /**
+             * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+             *     asks first; they may still refuse.
+             */
+            can_approve: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -7572,6 +7577,11 @@ export interface components {
                 agent_id: string;
                 agent_name: string;
                 approve_scope?: components["schemas"]["ApproveScope"] | null;
+                /**
+                 * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+                 *     asks first; they may still refuse.
+                 */
+                can_approve: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */

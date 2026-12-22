@@ -1169,6 +1169,9 @@ pub async fn set_agent_limits(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
+                if admin && rules.is_some() {
+                    super::agent_approvals::end_own_passes(c, agent_id, &people, org.user).await?;
+                }
                 let agent = agent_from_row(&row)?;
                 audit::append(c, org.org_id, &audit::agent_limited(org.actor(), agent_id, rules))
                     .await?;
@@ -1239,6 +1242,9 @@ pub async fn set_grant_limits(
                 .bind(admin && rules.is_some())
                 .execute(&mut *c)
                 .await?;
+                if admin && rules.is_some() {
+                    super::agent_approvals::end_own_passes(c, agent_id, &people, org.user).await?;
+                }
                 audit::append(
                     c,
                     org.org_id,

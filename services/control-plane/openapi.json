@@ -606,6 +606,10 @@
               }
             ]
           },
+          "can_approve": {
+            "description": "Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that\nasks first; they may still refuse.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -690,6 +694,7 @@
           "preview",
           "state",
           "decision_note",
+          "can_approve",
           "expires_at",
           "created_at"
         ],
@@ -9583,6 +9588,10 @@
                     }
                   ]
                 },
+                "can_approve": {
+                  "description": "Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that\nasks first; they may still refuse.",
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -9667,6 +9676,7 @@
                 "preview",
                 "state",
                 "decision_note",
+                "can_approve",
                 "expires_at",
                 "created_at"
               ],
@@ -18759,7 +18769,7 @@
     },
     "/v1/agent-approvals/{approval_id}/approve": {
       "post": {
-        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.",
+        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
         "operationId": "approve_agent_approval",
         "parameters": [
           {
@@ -18880,7 +18890,7 @@
     },
     "/v1/agent-approvals/{approval_id}/deny": {
       "post": {
-        "description": "The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.",
+        "description": "The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.",
         "operationId": "deny_agent_approval",
         "parameters": [
           {

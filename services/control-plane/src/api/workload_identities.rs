@@ -259,7 +259,7 @@ pub async fn create(
                         .await?
                         .ok_or_else(ApiError::not_found)?;
                     if !agent_rights::manages_agent(&org, &people) {
-                        return Err(Permission::AgentsOthers.refusal());
+                        return Err(org.refuse(Permission::AgentsOthers));
                     }
                     agent_rights::require_may_sign_in_as(c, &org, &trust, agent_id).await?;
                 }
@@ -451,7 +451,7 @@ pub async fn delete(
                     Some(id) => {
                         let people = agent_rights::agent_people(c, id).await?;
                         if people.is_some_and(|p| !agent_rights::manages_agent(&org, &p)) {
-                            return Err(Permission::AgentsOthers.refusal());
+                            return Err(org.refuse(Permission::AgentsOthers));
                         }
                     }
                 }

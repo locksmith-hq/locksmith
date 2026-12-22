@@ -1051,7 +1051,7 @@ pub async fn revoke_grant_as(
                         .await?
                         .is_some_and(|p| agent_rights::owns(&org, &p));
                     if !could && !own {
-                        return Err(ApiError::forbidden());
+                        return Err(org.refused(Permission::AgentsStop, ApiError::forbidden()));
                     }
                 }
                 let status = if own.is_some() {

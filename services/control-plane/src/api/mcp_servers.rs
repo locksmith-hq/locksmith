@@ -1362,7 +1362,7 @@ pub async fn check_connection(
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 if power(c, &org, server.steward_group_id).await? == Power::Member {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::McpRules, ApiError::forbidden()));
                 }
                 Ok(())
             })
@@ -1442,7 +1442,12 @@ pub async fn update(
                     Power::Member => false,
                 };
                 if !allowed {
-                    return Err(ApiError::forbidden());
+                    let lacks = if admin_only {
+                        Permission::McpServers
+                    } else {
+                        Permission::McpRules
+                    };
+                    return Err(org.refused(lacks, ApiError::forbidden()));
                 }
                 if let Some(new) = &input.default_access
                     && rules_by_permission_only(c, &org, current.steward_group_id).await?
@@ -1597,7 +1602,7 @@ async fn check_patch(
             Box::pin(async move {
                 let current = load_server(c, server_id, false).await?;
                 if power(c, &org, current.steward_group_id).await? != Power::Admin {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::McpServers, ApiError::forbidden()));
                 }
                 if let Some(url) = &url {
                     if current.catalog_key.is_some() {
@@ -1878,7 +1883,7 @@ pub async fn review(
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 if power(c, &org, server.steward_group_id).await? == Power::Member {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::McpRules, ApiError::forbidden()));
                 }
                 let row = sql::query(
                     "UPDATE mcp_server_tools SET risk = $3, \
@@ -3063,7 +3068,7 @@ pub async fn preview(
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
                 if power(c, &org, server.steward_group_id).await? == Power::Member {
-                    return Err(ApiError::forbidden());
+                    return Err(org.refused(Permission::McpRules, ApiError::forbidden()));
                 }
                 let before_rules = eval_rules(c, &server).await?;
                 let mut after_rules = before_rules.clone();

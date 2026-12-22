@@ -114,6 +114,25 @@ fn org(kind: Code, user: Uuid, org_id: Uuid) -> Event {
     admin(kind, Actor::User(user), Target::Org(org_id), Attrs::new())
 }
 
+/// `member.permission_refused`: `user` asked for a change that needs a permission they do not hold. The permission's key
+/// and nothing of the request.
+pub fn permission_refused(user: Uuid, org_id: Uuid, permission: crate::authz::Permission) -> Event {
+    let attrs = match Code::try_new(permission.key()) {
+        Ok(key) => Attrs::new().code(attr::PERMISSION, key),
+        // Every key has the shape of a code (tested); one that has not is left out, not the event.
+        Err(_) => Attrs::new(),
+    };
+    Event {
+        outcome: outcome::DENIED,
+        ..admin(
+            kind::MEMBER_PERMISSION_REFUSED,
+            Actor::User(user),
+            Target::Org(org_id),
+            attrs,
+        )
+    }
+}
+
 /// `org.created`: a signed-in person created a team org and owns it.
 pub fn org_created(user: Uuid, org_id: Uuid) -> Event {
     org(kind::ORG_CREATED, user, org_id)

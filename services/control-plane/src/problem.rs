@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::authz::refusals::Refused;
 use crate::db::sql;
 
 /// Media type of every error body.
@@ -156,6 +157,8 @@ pub struct Problem {
 pub struct ApiError {
     pub kind: Kind,
     pub detail: Option<String>,
+    /// The permission check that refused the request, for the audit log. Never in the response's body.
+    refused: Option<Refused>,
 }
 
 impl ApiError {
@@ -163,11 +166,24 @@ impl ApiError {
         Self {
             kind,
             detail: Some(detail.into()),
+            refused: None,
         }
     }
 
     pub fn bare(kind: Kind) -> Self {
-        Self { kind, detail: None }
+        Self {
+            kind,
+            detail: None,
+            refused: None,
+        }
+    }
+
+    /// The same error, naming the permission check it comes from.
+    pub(crate) fn with_refused(self, refused: Refused) -> Self {
+        Self {
+            refused: Some(refused),
+            ..self
+        }
     }
 
     /// Whether the request was refused, rather than the server failing to answer it.
@@ -295,6 +311,9 @@ impl IntoResponse for ApiError {
             detail: self.detail,
         };
         let mut response = (status, Json(body)).into_response();
+        if let Some(refused) = self.refused {
+            response.extensions_mut().insert(refused);
+        }
         response
             .headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));

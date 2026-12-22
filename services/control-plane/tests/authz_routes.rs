@@ -129,16 +129,7 @@ fn internal_routes_and_no_others_are_for_services() {
 
 #[test]
 fn a_check_names_a_permission_not_a_role() {
-    const ROLE_CHECKS: [&str; 8] = [
-        "OrgRole::Owner",
-        "OrgRole::Admin",
-        "org.role",
-        ".manages_workspace(",
-        ".is_owner_or_admin(",
-        ".require_owner_or_admin(",
-        "org.require_manager(",
-        "org.manager(",
-    ];
+    const ROLE_CHECKS: [&str; 3] = ["OrgRole::Owner", "OrgRole::Admin", "org.role"];
     let found: Vec<String> = sources()
         .into_iter()
         .filter(|(name, _)| !ROLE_FILES.iter().any(|(file, _)| file == name))

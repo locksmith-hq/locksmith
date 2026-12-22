@@ -32,11 +32,28 @@ pub fn when(unix: i64) -> String {
     )
 }
 
-/// Text from a server, safe on a terminal: control characters could rewrite what is shown.
+/// Text from a server, safe on a terminal: control characters could rewrite what is shown,
+/// direction marks could reorder it, and invisible ones could make two names look the same.
+/// Joiners (U+200C, U+200D) stay: some scripts and emoji need them.
 pub fn plain(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .map(|c| if hides(c) { '\u{fffd}' } else { c })
         .collect()
+}
+
+fn hides(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
 }
 
 /// Run a system tool. What it prints goes to stderr, so stdout holds only smith's own answer.
@@ -56,6 +73,19 @@ pub fn sh(prog: &str, args: &[&str]) -> Result<(), Fail> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn server_text_cannot_rewrite_or_reorder_the_screen() {
+        assert_eq!(super::plain("a\u{1b}[2Jb\nc"), "a\u{fffd}[2Jb\u{fffd}c");
+        assert_eq!(
+            super::plain("x\u{202e}y\u{2066}z\u{200b}"),
+            "x\u{fffd}y\u{fffd}z\u{fffd}"
+        );
+        assert_eq!(
+            super::plain("Zoë שלום 👩\u{200d}💻"),
+            "Zoë שלום 👩\u{200d}💻"
+        );
+    }
+
     #[test]
     fn times_are_readable() {
         assert_eq!(super::when(0), "1970-01-01 00:00 UTC");

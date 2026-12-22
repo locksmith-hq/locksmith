@@ -53,7 +53,7 @@ pub enum ServerCmd {
     },
     /// List the workspace's live agent sessions.
     Sessions {
-        /// Also the expired and revoked ones.
+        /// Also the ones that expired or were revoked in the last day.
         #[arg(long)]
         all: bool,
     },
@@ -264,6 +264,10 @@ fn show(json: bool, lines: &[String], none: &str, doc: Value) {
 }
 
 pub fn run(json: bool, a: ServerArgs) -> Result<ExitCode, Fail> {
+    let session = user_login::session()?
+        .ok_or_else(|| fail("sign in first with smith login --user --control-plane-url <url>"))?;
+    let mut api = Api::signed_in(&session)?;
+    api.choose_workspace(a.org.as_deref())?;
     if let ServerCmd::Revoke {
         all: true,
         yes: false,
@@ -277,10 +281,6 @@ pub fn run(json: bool, a: ServerArgs) -> Result<ExitCode, Fail> {
             "not confirmed; nothing revoked (use --yes in scripts)".into(),
         ));
     }
-    let session = user_login::session()?
-        .ok_or_else(|| fail("sign in first with smith login --user --control-plane-url <url>"))?;
-    let mut api = Api::signed_in(&session)?;
-    api.choose_workspace(a.org.as_deref())?;
     command(json, &api, a.cmd)
 }
 

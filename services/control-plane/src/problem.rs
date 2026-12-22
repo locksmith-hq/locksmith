@@ -170,6 +170,11 @@ impl ApiError {
         Self { kind, detail: None }
     }
 
+    /// Whether the request was refused, rather than the server failing to answer it.
+    pub fn is_refusal(&self) -> bool {
+        self.kind.status().is_client_error()
+    }
+
     pub fn validation(detail: impl Into<String>) -> Self {
         Self::new(Kind::Validation, detail)
     }

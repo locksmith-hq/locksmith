@@ -32,7 +32,7 @@ notifications.manage (Grantable)
 holds.manage (Reserved)
   route lift_workspace_hold
   route place_workspace_hold
-  check api/agent_control.rs 4
+  check api/agent_control.rs 6
   check api/holds.rs 2
 
 members.view (Grantable)
@@ -52,7 +52,7 @@ members.remove (Grantable)
 
 members.roles (Reserved)
   route set_member_role
-  check api/members.rs 2
+  check api/members.rs 4
 
 owners.manage (OwnerOnly)
   check api/members.rs 1
@@ -112,7 +112,7 @@ agents.manage (Grantable)
   route set_agent_sign_in
   check agent_rights.rs 2
   check api/agent_sign_in.rs 1
-  check api/agents.rs 4
+  check api/mcp_servers.rs 2
   check api/workload_identities.rs 2
 
 agents.approve (Grantable)
@@ -124,7 +124,11 @@ agents.grant (Reserved)
   check agent_rights.rs 1
 
 agents.trust (Reserved)
-  check api/workload_identities.rs 1
+  check api/workload_identities.rs 2
+
+agents.others (Reserved)
+  check agent_rights.rs 3
+  check api/workload_identities.rs 2
 
 mcp.rules (Grantable)
   route update_mcp_tool_setting

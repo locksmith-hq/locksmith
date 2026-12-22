@@ -293,6 +293,18 @@ impl TierDefaults {
         }
     }
 
+    /// Whether some risk gets more here than with `other`.
+    pub fn opens_more_than(self, other: Self) -> bool {
+        // From the most open to the least, as the enum lists them.
+        [
+            (self.read, other.read),
+            (self.write, other.write),
+            (self.destructive, other.destructive),
+        ]
+        .iter()
+        .any(|(mine, theirs)| (*mine as u8) < *theirs as u8)
+    }
+
     pub fn opens_anything(self) -> bool {
         [self.read, self.write, self.destructive]
             .iter()

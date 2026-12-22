@@ -18,8 +18,9 @@ use uuid::Uuid;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors};
 use super::{Page, PageParams, Paged, all, created, deleted_or_404, exists_or_404, one, utc};
+use crate::agent_rights;
 use crate::app::AppState;
-use crate::audit::{self, DEV_AUTH_ACTOR};
+use crate::audit;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
 use crate::db::sql::{self, Row};
@@ -248,16 +249,19 @@ pub async fn create(
     let stored =
         serde_json::to_string(&policy.conditions).map_err(|_| ApiError::bare(Kind::Internal))?;
     let (name, id) = (input.name, Uuid::now_v7());
+    let trust = state.access(org);
     let created_row = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 if let Some(agent_id) = agent_id {
-                    exists_or_404(
-                        &mut *c,
-                        sql::query_scalar("SELECT 1 FROM agents WHERE id = $1").bind(agent_id),
-                    )
-                    .await?;
+                    let people = agent_rights::agent_people(c, agent_id)
+                        .await?
+                        .ok_or_else(ApiError::not_found)?;
+                    if !agent_rights::manages_agent(&org, &people) {
+                        return Err(Permission::AgentsOthers.refusal());
+                    }
+                    agent_rights::require_may_sign_in_as(c, &org, &trust, agent_id).await?;
                 }
                 plans::room(c, org.org_id, Counted::WorkloadIdentities).await?;
                 let row = sql::query(concat!(
@@ -315,7 +319,7 @@ pub async fn create(
                 audit::append(
                     c,
                     org.org_id,
-                    &audit::workload_identity_created(DEV_AUTH_ACTOR, id, agent_id, &policy.issuer),
+                    &audit::workload_identity_created(org.actor(), id, agent_id, &policy.issuer),
                 )
                 .await?;
                 Ok::<_, ApiError>(out)
@@ -441,10 +445,20 @@ pub async fn delete(
                     None => return Err(ApiError::not_found()),
                 };
                 let status = deleted_or_404(1)?;
+                // Ending an outside platform's trust takes what giving it took; ending an agent's, managing it.
+                match agent_id {
+                    None => org.require(Permission::AgentsTrust)?,
+                    Some(id) => {
+                        let people = agent_rights::agent_people(c, id).await?;
+                        if people.is_some_and(|p| !agent_rights::manages_agent(&org, &p)) {
+                            return Err(Permission::AgentsOthers.refusal());
+                        }
+                    }
+                }
                 audit::append(
                     c,
                     org.org_id,
-                    &audit::workload_identity_deleted(DEV_AUTH_ACTOR, id, agent_id),
+                    &audit::workload_identity_deleted(org.actor(), id, agent_id),
                 )
                 .await?;
                 Ok::<_, ApiError>(status)

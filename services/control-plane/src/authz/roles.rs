@@ -63,6 +63,10 @@ impl PermissionSet {
         self.0 & permission.bit() != 0
     }
 
+    pub fn contains_all(self, other: Self) -> bool {
+        other.0 & !self.0 == 0
+    }
+
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -130,6 +134,11 @@ impl Held {
         role.is_some_and(|r| {
             permission.granted_to(r) || (r == OrgRole::Member && self.extra.contains(permission))
         })
+    }
+
+    /// Whether everything `other`'s role adds is also in this one.
+    pub fn covers(&self, other: &Self) -> bool {
+        self.extra.contains_all(other.extra)
     }
 
     /// Whether the token allows `permission`.

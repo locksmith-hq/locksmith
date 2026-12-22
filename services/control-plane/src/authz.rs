@@ -49,6 +49,7 @@ pub enum Permission {
     AgentsApprove,
     AgentsGrant,
     AgentsTrust,
+    AgentsOthers,
     McpRules,
     McpServers,
     BindingsManage,
@@ -143,7 +144,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -164,6 +165,7 @@ impl Permission {
         Self::AgentsApprove,
         Self::AgentsGrant,
         Self::AgentsTrust,
+        Self::AgentsOthers,
         Self::McpRules,
         Self::McpServers,
         Self::BindingsManage,
@@ -259,7 +261,7 @@ impl Permission {
             Self::AgentsManage => grantable(
                 "agents.manage",
                 Area::AGENTS,
-                "enroll and remove agents, and set their limits and how long they stay signed in",
+                "enroll and remove agent identities, set their limits, and set how long agents stay signed in",
             )
             .sensitive()
             .with(&[Self::AgentsView]),
@@ -279,6 +281,11 @@ impl Permission {
                 "agents.trust",
                 Area::AGENTS,
                 "trust an outside agent platform",
+            ),
+            Self::AgentsOthers => reserved(
+                "agents.others",
+                Area::AGENTS,
+                "remove and limit the agents other users connected, and change limits an owner or admin set",
             ),
             Self::McpRules => grantable(
                 "mcp.rules",

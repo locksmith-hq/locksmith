@@ -41,15 +41,23 @@ const HOST: &str = "hub.test";
 /// The stored secret value of every seeded version. No tool result may contain it.
 const SENTINEL: &str = "SENTINEL-7c1f0e9a-secret-value-do-not-echo";
 /// Every hub tool, sorted: all on by default (an app gets only what the person authorizes on the Authorize page).
-const HUB_TOOLS: [&str; 12] = [
+const HUB_TOOLS: [&str; 20] = [
+    "create_agent",
+    "create_binding",
     "create_environment",
+    "create_grant",
+    "create_invite",
+    "create_mcp_server",
     "create_project",
     "create_secret",
     "explain_block",
     "list_agents",
+    "list_bindings",
     "list_grants",
+    "list_mcp_servers",
     "list_projects",
     "list_secrets",
+    "list_users",
     "read_activity",
     "revoke_grant",
     "update_environment",
@@ -172,7 +180,8 @@ async fn start_with(admin: bool) -> Fixture {
     )
     .with_kms(Arc::new(FakeKms(AtomicU32::new(0))))
     .with_human_auth(HumanAuth::new(&cfg).unwrap())
-    .with_mcp(McpEndpoint::new(&cfg, RESOURCE).unwrap());
+    .with_mcp(McpEndpoint::new(&cfg, RESOURCE).unwrap())
+    .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()));
     if admin {
         let admin_cfg = IssuerAdminConfig {
             url: server.uri(),
@@ -554,7 +563,12 @@ async fn mcp_tools_list_has_every_hub_tool_with_real_schemas() {
                 .as_object()
                 .is_some_and(|p| !p.is_empty())
         );
-        assert_eq!(t["annotations"]["readOnlyHint"], true, "{t}");
+        // A client runs a read-only tool without asking its user.
+        let name = t["name"].as_str().unwrap();
+        let reads = ["list_", "read_", "explain_"]
+            .iter()
+            .any(|p| name.starts_with(p));
+        assert_eq!(t["annotations"]["readOnlyHint"], reads, "{t}");
     }
 }
 
@@ -1452,4 +1466,150 @@ async fn mcp_a_wrong_argument_is_named_and_names_follow_the_consoles_rules() {
     assert_eq!(bad["error"]["code"], "validation");
     let (err, good) = p.call("create_secret", secret("API_KEY")).await;
     assert!(!err, "{good}");
+}
+
+/// An agent set up end to end from an AI tool: added, given a secret, the secret bound to a site. Nothing it answers
+/// signs anyone in, and a production secret stays with the console.
+#[tokio::test]
+async fn mcp_an_agent_is_set_up_without_its_key_and_never_with_a_production_secret() {
+    let (f, mut alice, mut bob, a, _b) = two_people().await;
+    let tools = alice.list_tools().await;
+    let schema =
+        |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["outputSchema"].clone();
+    let (err, agent) = alice.call("create_agent", json!({"name": "nightly"})).await;
+    assert!(!err, "{agent}");
+    conforms(&schema("create_agent"), &agent, "create_agent");
+    assert!(!agent.to_string().contains("lse_"), "{agent}");
+
+    let place = json!({"project_id": a.project, "environment_id": a.env, "secret_id": a.secret});
+    let with = |extra: Value| {
+        let mut v = place.clone();
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+    let give = with(json!({"agent_id": agent["agent_id"]}));
+    let (err, grant) = alice.call("create_grant", give.clone()).await;
+    assert!(!err, "{grant}");
+    conforms(&schema("create_grant"), &grant, "create_grant");
+    let bind = with(json!({"name": "example", "origin": "https://api.example.com"}));
+    let (err, binding) = alice.call("create_binding", bind.clone()).await;
+    assert!(!err, "{binding}");
+    conforms(&schema("create_binding"), &binding, "create_binding");
+    assert_eq!(binding["header"], "Authorization");
+    let (_, list) = alice.call("list_bindings", json!({})).await;
+    conforms(&schema("list_bindings"), &list, "list_bindings");
+    assert_eq!(list["items"][0], binding);
+
+    // Out of range, and another workspace's secret.
+    let long = with(json!({"agent_id": agent["agent_id"], "expires_in_days": 366}));
+    let (err, out) = alice.call("create_grant", long).await;
+    assert!(err && out["error"]["status"] == 400, "{out}");
+    let (err, out) = bob.call("create_binding", bind.clone()).await;
+    assert!(err && out["error"]["status"] == 404, "{out}");
+
+    // Production and restricted secrets, even for the workspace's owner.
+    for guard in [
+        "UPDATE environments SET production = true WHERE id = $1",
+        "UPDATE environments SET production = false, restricted = true WHERE id = $1",
+    ] {
+        let mut c = f.pg.admin().await;
+        query(guard).bind(a.env).execute(&mut c).await.unwrap();
+        c.close().await.unwrap();
+        for (tool, args) in [
+            ("create_grant", give.clone()),
+            ("create_binding", bind.clone()),
+            (
+                "create_mcp_server",
+                with(
+                    json!({"slug": "tools", "name": "Tools", "url": "https://mcp.example.com/mcp"}),
+                ),
+            ),
+        ] {
+            let (err, out) = alice.call(tool, args).await;
+            assert!(err && out["error"]["status"] == 403, "{tool} {out}");
+        }
+    }
+
+    let (_, users) = alice.call("list_users", json!({})).await;
+    conforms(&schema("list_users"), &users, "list_users");
+    assert_eq!(users["items"][0]["email"], "alice@example.com");
+    let (_, servers) = alice.call("list_mcp_servers", json!({})).await;
+    conforms(&schema("list_mcp_servers"), &servers, "list_mcp_servers");
+    // No email leaves this server, so there is no link to pass on: nothing is made.
+    let (err, out) = alice
+        .call("create_invite", json!({"email": "new@example.com"}))
+        .await;
+    assert!(err && out["error"]["status"] == 409, "{out}");
+    let count: i64 = {
+        let mut c = f.pg.admin().await;
+        let n = query_scalar("SELECT count(*) FROM invites")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+        n
+    };
+    assert_eq!(count, 0);
+}
+
+/// The app that may not touch a production secret may not take the production mark off first either.
+#[tokio::test]
+async fn mcp_an_app_never_unmarks_production() {
+    let (_f, mut alice, _bob, a, _b) = two_people().await;
+    let env = |extra: Value| {
+        let mut v = json!({"project_id": a.project, "environment_id": a.env});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        v
+    };
+    // Not production yet: saying so changes nothing.
+    let (err, out) = alice
+        .call(
+            "update_environment",
+            env(json!({"name": "stage", "production": false})),
+        )
+        .await;
+    assert!(!err && out["production"] == false, "{out}");
+    let (err, out) = alice
+        .call("update_environment", env(json!({"production": true})))
+        .await;
+    assert!(!err && out["production"] == true, "{out}");
+    let (err, out) = alice
+        .call(
+            "update_environment",
+            env(json!({"name": "live", "production": false})),
+        )
+        .await;
+    assert!(err && out["error"]["status"] == 403, "{out}");
+    let (err, out) = alice
+        .call("update_environment", env(json!({"name": "live"})))
+        .await;
+    assert!(!err && out["production"] == true, "{out}");
+    let give = env(json!({"secret_id": a.secret, "agent_id": a.agent}));
+    let (err, out) = alice.call("create_grant", give).await;
+    assert!(err && out["error"]["status"] == 403, "{out}");
+}
+
+#[tokio::test]
+async fn mcp_a_server_connects_with_the_secrets_latest_version() {
+    let (f, mut alice, _bob, a, _b) = two_people().await;
+    let (err, out) = alice
+        .call(
+            "create_mcp_server",
+            json!({"slug": "tools", "name": "Tools", "url": "https://mcp.example.com/mcp",
+                   "project_id": a.project, "environment_id": a.env, "secret_id": a.secret}),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let mut c = f.pg.admin().await;
+    let version: i32 = query_scalar("SELECT secret_version FROM mcp_servers WHERE secret_id = $1")
+        .bind(a.secret)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    assert_eq!(version, 2);
 }

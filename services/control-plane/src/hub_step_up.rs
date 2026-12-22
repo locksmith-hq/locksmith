@@ -231,7 +231,7 @@ mod tests {
     fn an_app_may_use_only_the_permissions_of_its_levels() {
         use crate::authz::Permission as P;
         type Case<'a> = (&'a [(Area, Level)], &'a [P]);
-        let cases: [Case<'_>; 8] = [
+        let cases: [Case<'_>; 11] = [
             (&[], &[]),
             (&[(Area::AuditLog, Level::None)], &[]),
             (&[(Area::Projects, Level::View)], &[P::ProjectsAll]),
@@ -241,6 +241,25 @@ mod tests {
             (
                 &[(Area::AgentAccess, Level::Change)],
                 &[P::AgentsView, P::AgentsStop],
+            ),
+            (&[(Area::AgentSetup, Level::View)], &[P::ProjectsAll]),
+            (
+                &[(Area::AgentSetup, Level::Change)],
+                &[
+                    P::ProjectsAll,
+                    P::AgentsManage,
+                    // Comes with managing agents; the tools that list them still need `agent_access`.
+                    P::AgentsView,
+                    P::BindingsManage,
+                    P::McpServers,
+                    // Comes with managing servers; no tool of the hub uses it.
+                    P::McpRules,
+                ],
+            ),
+            (
+                // Seeing the users comes with inviting them.
+                &[(Area::Users, Level::Change)],
+                &[P::MembersInvite, P::MembersView],
             ),
             (
                 &[

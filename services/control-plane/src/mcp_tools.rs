@@ -1,4 +1,4 @@
-//! Hub MCP read tools (change m1-remote-mcp, task 2.2).
+//! Hub MCP tools (change m1-remote-mcp, task 2.2).
 //!
 //! Each tool is the console's own handler called as the person: the verified identity of the
 //! `/mcp` request is resolved to its org exactly as a console sign-in does
@@ -27,10 +27,13 @@ use uuid::Uuid;
 use crate::api::agents::{self, AgentGrant};
 use crate::api::audit::{self, AuditEventParams};
 use crate::api::extract::{ApiPath, ApiQuery};
-use crate::api::{PageParams, environments, projects, secrets, versions};
+use crate::api::{
+    PageParams, environments, gateway_bindings, mcp_servers, members, projects, secrets, versions,
+};
 use crate::app::AppState;
 use crate::audit as ledger;
 use crate::auth::OrgBinding;
+use crate::auth::OrgRole;
 use crate::db::sql::{self, Row};
 use crate::hub_connections::{self as connections, HubConnection, Place};
 use crate::mcp_endpoint::McpPrincipal;
@@ -118,6 +121,60 @@ struct NewSecretArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAgentArgs {
+    name: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewGrantArgs {
+    agent_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+    expires_in_days: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewBindingArgs {
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+    name: String,
+    origin: String,
+    header: Option<String>,
+    template: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewServerArgs {
+    slug: String,
+    name: String,
+    catalog_id: Option<String>,
+    url: Option<String>,
+    project_id: Option<Uuid>,
+    environment_id: Option<Uuid>,
+    secret_id: Option<Uuid>,
+    header: Option<String>,
+    template: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewInviteArgs {
+    email: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExplainArgs {
     // Looked up in the static table, never stored or echoed.
     reason: String,
@@ -132,6 +189,7 @@ fn parse<T: DeserializeOwned>(args: Option<JsonObject>) -> Result<T, McpError> {
         ("environment_id", "env", "list_projects"),
         ("agent_id", "agt", "list_agents"),
         ("grant_id", "grt", "list_grants"),
+        ("secret_id", "sec", "list_secrets"),
     ] {
         let wrong = args
             .get(key)
@@ -220,7 +278,7 @@ async fn answer(state: &AppState, r: Result<Value, ApiError>) -> CallToolResult 
     result(r)
 }
 
-/// Run hub read tool `name` as `principal`. `Err` is a protocol error (bad arguments, unknown
+/// Run hub tool `name` as `principal`. `Err` is a protocol error (bad arguments, unknown
 /// tool); a failed read is an `Ok` tool error, like the REST handlers' problem responses.
 pub async fn call(
     state: &AppState,
@@ -265,6 +323,38 @@ pub async fn call(
         "revoke_grant" => {
             let a: RevokeGrantArgs = parse(args)?;
             Ok(answer(state, revoke_grant(state, principal, a).await).await)
+        }
+        "create_agent" => {
+            let a: NewAgentArgs = parse(args)?;
+            Ok(answer(state, create_agent(state, principal, a).await).await)
+        }
+        "create_grant" => {
+            let a: NewGrantArgs = parse(args)?;
+            Ok(answer(state, create_grant(state, principal, a).await).await)
+        }
+        "list_bindings" => {
+            let NoArgs {} = parse(args)?;
+            Ok(answer(state, list_bindings(state, principal).await).await)
+        }
+        "create_binding" => {
+            let a: NewBindingArgs = parse(args)?;
+            Ok(answer(state, create_binding(state, principal, a).await).await)
+        }
+        "list_mcp_servers" => {
+            let NoArgs {} = parse(args)?;
+            Ok(answer(state, list_mcp_servers(state, principal).await).await)
+        }
+        "create_mcp_server" => {
+            let a: NewServerArgs = parse(args)?;
+            Ok(answer(state, create_mcp_server(state, principal, a).await).await)
+        }
+        "list_users" => {
+            let a: PageArgs = parse(args)?;
+            Ok(answer(state, list_users(state, principal, a).await).await)
+        }
+        "create_invite" => {
+            let a: NewInviteArgs = parse(args)?;
+            Ok(answer(state, create_invite(state, principal, a).await).await)
         }
         "explain_block" => {
             let a: ExplainArgs = parse(args)?;
@@ -778,6 +868,14 @@ async fn update_environment(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
+    // Else an app could unmark production, hand a secret on, and mark it again (see `may_hand_on`). A `false` that
+    // changes nothing is not passed on, so one that races with a user marking it does not undo that.
+    if a.production == Some(false) && is_production(state, org, a.environment_id).await? {
+        return Err(ApiError::new(
+            Kind::Forbidden,
+            "an app may mark an environment as production, never unmark it: a user does that in the Locksmith console",
+        ));
+    }
     let Json(e) = environments::patch(
         State(state.clone()),
         org,
@@ -785,7 +883,7 @@ async fn update_environment(
         crate::api::extract::ApiJson(environments::EnvironmentPatch {
             name: a.name,
             description: a.description,
-            production: a.production,
+            production: a.production.filter(|p| *p),
         }),
     )
     .await?;
@@ -794,6 +892,23 @@ async fn update_environment(
               "description": e.description, "production": e.production,
               "updated_at": ts(e.updated_at)}),
     )
+}
+
+async fn is_production(state: &AppState, org: OrgBinding, id: Uuid) -> Result<bool, ApiError> {
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                Ok::<_, ApiError>(
+                    sql::query_scalar("SELECT production FROM environments WHERE id = $1")
+                        .bind(id)
+                        .fetch_optional(&mut *c)
+                        .await?
+                        .unwrap_or(false),
+                )
+            })
+        })
+        .await
 }
 
 /// Create a secret's metadata as the person: its name and description. The value is set by a person in the console.
@@ -819,6 +934,324 @@ async fn create_secret(
         json!({"secret_id": str_field(&v, "id"), "project_id": str_field(&v, "project_id"),
               "environment_id": str_field(&v, "environment_id"), "name": str_field(&v, "name"),
               "description": str_field(&v, "description"), "created_at": str_field(&v, "created_at")}),
+    )
+}
+
+/// Days a grant made by an app lasts when it names none.
+const GRANT_DAYS: u16 = 30;
+const MAX_GRANT_DAYS: u16 = 365;
+
+/// Refuses a secret an app may not hand on: one outside its places, and any in production or restricted, whoever the
+/// user is. Those are given and bound by a user in the console, so text an app was misled by never sends them anywhere.
+/// Answers the secret's latest version, if it has a value.
+async fn may_hand_on(
+    state: &AppState,
+    principal: &McpPrincipal,
+    org: OrgBinding,
+    (project_id, environment_id, secret_id): (Uuid, Uuid, Uuid),
+) -> Result<Option<i32>, ApiError> {
+    covers_environment(principal, project_id, environment_id)?;
+    let found: Option<(bool, Option<i32>)> = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                Ok::<_, ApiError>(
+                    sql::query_as(
+                        "SELECT e.production OR e.restricted OR s.restricted, \
+                         (SELECT max(v.version) FROM secret_versions v WHERE v.secret_id = s.id) FROM secrets s \
+                         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+                         WHERE s.id = $1 AND s.project_id = $2 AND s.environment_id = $3",
+                    )
+                    .bind(secret_id)
+                    .bind(project_id)
+                    .bind(environment_id)
+                    .fetch_optional(&mut *c)
+                    .await?,
+                )
+            })
+        })
+        .await?;
+    match found {
+        None => Err(ApiError::not_found()),
+        Some((true, _)) => Err(ApiError::new(
+            Kind::Forbidden,
+            "secrets in production and restricted secrets are given and bound by a user in the Locksmith console, \
+             never by an app",
+        )),
+        Some((false, version)) => Ok(version),
+    }
+}
+
+/// Register an agent identity as the person. Its enrollment secret is dropped here: a user makes a new one in the
+/// console.
+async fn create_agent(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: NewAgentArgs,
+) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    let (agent, _dropped) = agents::register(
+        state,
+        org,
+        agents::NewAgent {
+            name: a.name,
+            description: a.description,
+            expires_at: None,
+            allowed_cidrs: Vec::new(),
+        },
+    )
+    .await?;
+    Ok(
+        json!({"agent_id": agent.id, "name": agent.name, "description": agent.description,
+              "created_at": ts(agent.created_at),
+              "next_step": "Ask a user to open this agent in the Locksmith console and choose Reset access key: \
+                            the key it shows is what the agent signs in with."}),
+    )
+}
+
+/// Give an agent relay use of one secret, for a limited time, as the person.
+async fn create_grant(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: NewGrantArgs,
+) -> Result<Value, ApiError> {
+    let days = a.expires_in_days.unwrap_or(GRANT_DAYS);
+    if !(1..=MAX_GRANT_DAYS).contains(&days) {
+        return Err(ApiError::validation(
+            "`expires_in_days` must be between 1 and 365",
+        ));
+    }
+    let org = org_of(state, principal).await?;
+    may_hand_on(
+        state,
+        principal,
+        org,
+        (a.project_id, a.environment_id, a.secret_id),
+    )
+    .await?;
+    let response = agents::create_grant(
+        State(state.clone()),
+        org,
+        ApiPath(a.agent_id),
+        crate::api::extract::ApiJson(agents::NewAgentGrant {
+            secret_id: a.secret_id,
+            mode: agents::GrantMode::Relay,
+            scope: None,
+            expires_at: Some(OffsetDateTime::now_utc() + time::Duration::days(days.into())),
+        }),
+    )
+    .await?;
+    let v = created_body(response).await?;
+    Ok(
+        json!({"grant_id": str_field(&v, "id"), "agent_id": str_field(&v, "agent_id"),
+              "secret_id": str_field(&v, "secret_id"), "mode": str_field(&v, "mode"),
+              "expires_at": str_field(&v, "expires_at"), "created_at": str_field(&v, "created_at")}),
+    )
+}
+
+fn binding_result(v: &Value) -> Value {
+    let spec = |name: &str| v.pointer(&format!("/spec/{name}")).cloned();
+    json!({"binding_id": str_field(v, "id"), "name": str_field(v, "name"), "kind": str_field(v, "kind"),
+           "secret_id": spec("secret_id"), "origin": spec("origin"), "header": spec("header")})
+}
+
+/// The workspace's bindings; an authorized app sees only those of secrets in the places it may work in.
+async fn list_bindings(state: &AppState, principal: &McpPrincipal) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    let Json(list) = gateway_bindings::list(State(state.clone()), org).await?;
+    let mut items: Vec<Value> = Vec::new();
+    for b in &list.items {
+        let v = serde_json::to_value(b).map_err(|_| ApiError::bare(Kind::Internal))?;
+        items.push(binding_result(&v));
+    }
+    let of = |v: &Value| {
+        v["secret_id"]
+            .as_str()
+            .and_then(|s| Uuid::try_parse(s).ok())
+    };
+    // A binding whose secret is gone sends nothing.
+    items.retain(|v| of(v).is_some());
+    if let Some(conn) = principal.connection() {
+        let ids: Vec<Uuid> = items.iter().filter_map(of).collect();
+        let places: HashMap<Uuid, (Uuid, Uuid)> = state
+            .db()
+            .with_org(org, move |c| {
+                Box::pin(async move {
+                    let rows: Vec<(Uuid, Uuid, Uuid)> = sql::query_as(
+                        "SELECT id, project_id, environment_id FROM secrets WHERE id = ANY($1)",
+                    )
+                    .bind(ids)
+                    .fetch_all(&mut *c)
+                    .await?;
+                    Ok::<_, ApiError>(rows.into_iter().map(|(id, p, e)| (id, (p, e))).collect())
+                })
+            })
+            .await?;
+        items.retain(|v| {
+            of(v)
+                .and_then(|id| places.get(&id))
+                .is_some_and(|(p, e)| conn.covers_environment(*p, *e))
+        });
+    }
+    Ok(page(items, None))
+}
+
+/// Bind a secret to one origin as the person.
+async fn create_binding(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: NewBindingArgs,
+) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    may_hand_on(
+        state,
+        principal,
+        org,
+        (a.project_id, a.environment_id, a.secret_id),
+    )
+    .await?;
+    let spec = [
+        ("secret_id", a.secret_id.to_string()),
+        ("origin", a.origin),
+        ("header", a.header.unwrap_or_else(|| "Authorization".into())),
+        (
+            "template",
+            a.template.unwrap_or_else(|| "Bearer {secret}".into()),
+        ),
+    ];
+    let response = gateway_bindings::create(
+        State(state.clone()),
+        org,
+        crate::api::extract::ApiJson(gateway_bindings::NewGatewayBinding {
+            kind: crate::gateway_binding_spec::BindingKind::Http,
+            name: a.name,
+            spec: spec
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), Value::String(v)))
+                .collect(),
+        }),
+    )
+    .await?;
+    Ok(binding_result(&created_body(response).await?))
+}
+
+fn server_result(v: &Value) -> Value {
+    json!({"server_id": str_field(v, "id"), "slug": str_field(v, "slug"),
+           "name": str_field(v, "display_name"), "url": str_field(v, "url"),
+           "enabled": str_field(v, "enabled"), "status": str_field(v, "status")})
+}
+
+async fn list_mcp_servers(state: &AppState, principal: &McpPrincipal) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    let Json(list) = mcp_servers::list(State(state.clone()), org).await?;
+    let items = list
+        .items
+        .iter()
+        .map(|s| serde_json::to_value(s).map(|v| server_result(&v)))
+        .collect::<Result<_, _>>()
+        .map_err(|_| ApiError::bare(Kind::Internal))?;
+    Ok(page(items, None))
+}
+
+/// Connect an MCP server as the person. Its tools stay hidden from every agent (the API's default) until a user opens
+/// them.
+async fn create_mcp_server(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: NewServerArgs,
+) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    let (auth, secret_version) = match (a.secret_id, a.project_id, a.environment_id) {
+        (Some(secret), Some(project), Some(environment)) => {
+            let version =
+                may_hand_on(state, principal, org, (project, environment, secret)).await?;
+            (mcp_servers::ServerAuth::SecretHeader, version)
+        }
+        (Some(_), _, _) => {
+            return Err(ApiError::validation(
+                "`secret_id` takes its `project_id` and `environment_id` too",
+            ));
+        }
+        (None, _, _) => (mcp_servers::ServerAuth::None, None),
+    };
+    let response = mcp_servers::create(
+        State(state.clone()),
+        org,
+        crate::api::extract::ApiJson(mcp_servers::NewMcpServer {
+            slug: a.slug,
+            display_name: a.name,
+            catalog_key: a.catalog_id,
+            url: a.url,
+            credential: mcp_servers::ServerCredential {
+                auth,
+                secret_id: a.secret_id,
+                secret_version,
+                header: a.header,
+                template: a.template,
+            },
+            enabled: None,
+            project_grant_max: None,
+            default_access: None,
+            icon: None,
+        }),
+    )
+    .await?;
+    Ok(server_result(&created_body(response).await?))
+}
+
+async fn list_users(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: PageArgs,
+) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    let q: PageParams = paging(a.cursor, a.limit)?;
+    let Json(p) = members::list(State(state.clone()), org, ApiQuery(q)).await?;
+    let items = p
+        .items
+        .into_iter()
+        .map(|m| {
+            json!({"user_id": m.user_id, "name": m.display_name, "email": m.email, "role": m.role,
+                   "created_at": ts(m.created_at)})
+        })
+        .collect();
+    Ok(page(items, p.next))
+}
+
+/// Invite someone as a member, as the person. The link's token is dropped here: it is mailed, or a user copies a link
+/// from the console.
+async fn create_invite(
+    state: &AppState,
+    principal: &McpPrincipal,
+    a: NewInviteArgs,
+) -> Result<Value, ApiError> {
+    let org = org_of(state, principal).await?;
+    if state.mailer().is_none() || state.emailed_console_url().is_none() {
+        return Err(ApiError::conflict(
+            "this server sends no email, so a user invites in the Locksmith console and passes the link on",
+        ));
+    }
+    let made = members::make_invite(
+        state,
+        org,
+        None,
+        members::NewInvite {
+            email: a.email,
+            role: OrgRole::Member,
+            groups: Vec::new(),
+            projects: Vec::new(),
+        },
+    )
+    .await?;
+    let next_step = if made.emailed {
+        "The invite was emailed. It ends in 7 days."
+    } else {
+        "The email could not be sent. Ask an owner or admin to revoke this invite in the Locksmith console and \
+         invite the address there, which shows a link to pass on."
+    };
+    Ok(
+        json!({"invite_id": made.invite.id, "email": made.invite.email, "role": made.invite.role,
+              "expires_at": ts(made.invite.expires_at), "emailed": made.emailed, "next_step": next_step}),
     )
 }
 

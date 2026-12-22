@@ -751,6 +751,18 @@ pub async fn invite(
     session: HumanSession,
     ApiJson(input): ApiJson<NewInvite>,
 ) -> Result<Response, ApiError> {
+    let body = make_invite(&state, org, Some(&session), input).await?;
+    Ok(no_store((StatusCode::CREATED, Json(body)).into_response()))
+}
+
+/// Makes the invite and mails its link where the server sends email. A role above member takes a fresh second step in
+/// the console's `session`: with none (an app), the invite can only be a member's.
+pub(crate) async fn make_invite(
+    state: &AppState,
+    org: OrgBinding,
+    session: Option<&HumanSession>,
+    input: NewInvite,
+) -> Result<InviteCreated, ApiError> {
     let email = input.email.trim().to_lowercase();
     if email.chars().count() > MAX_EMAIL_CHARS || !is_email(&email) {
         return Err(ApiError::validation("invalid field: email"));
@@ -763,7 +775,7 @@ pub async fn invite(
         OrgRole::Member => {}
     }
     if input.role != OrgRole::Member {
-        second_step::require_step_up(&state, &session).await?;
+        second_step::require_step_up(state, session.ok_or_else(ApiError::forbidden)?).await?;
     }
     let (token, token_hash) =
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
@@ -909,12 +921,11 @@ pub async fn invite(
             }
         }
     }
-    let body = InviteCreated {
+    Ok(InviteCreated {
         invite,
         token,
         emailed,
-    };
-    Ok(no_store((StatusCode::CREATED, Json(body)).into_response()))
+    })
 }
 
 /// `GET /v1/orgs/current/invites`: every invite of the org, pending or not, ordered by id, for

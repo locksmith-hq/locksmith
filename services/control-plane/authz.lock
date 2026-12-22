@@ -45,6 +45,7 @@ members.invite (Grantable)
   route create_invite
   route revoke_invite
   check api/members.rs 2
+  check hub_connections.rs 1
 
 members.remove (Grantable)
   includes members.view
@@ -114,6 +115,7 @@ agents.manage (Grantable)
   check api/agent_sign_in.rs 1
   check api/mcp_servers.rs 2
   check api/workload_identities.rs 2
+  check hub_connections.rs 1
 
 agents.approve (Grantable)
   includes agents.view
@@ -145,12 +147,14 @@ mcp.servers (Reserved)
   route set_mcp_server_icon
   check api/mcp_probe.rs 1
   check api/mcp_servers.rs 6
+  check hub_connections.rs 1
 
 bindings.manage (Reserved)
   route create_gateway_binding
   route delete_gateway_binding
   route replace_gateway_binding
   check api/gateway_bindings.rs 2
+  check hub_connections.rs 1
 
 connections.manage (Reserved)
   route create_workspace_integration_credential

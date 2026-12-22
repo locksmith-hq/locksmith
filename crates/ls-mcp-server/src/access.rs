@@ -14,6 +14,9 @@ pub enum Area {
     Projects,
     Secrets,
     AgentAccess,
+    /// What an agent needs to work: the agent itself, its secrets, where they are sent, and MCP servers.
+    AgentSetup,
+    Users,
     AuditLog,
 }
 
@@ -101,10 +104,12 @@ impl Level {
 
 impl Area {
     /// Every area, in the order the Authorize page shows them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Projects,
         Self::Secrets,
         Self::AgentAccess,
+        Self::AgentSetup,
+        Self::Users,
         Self::AuditLog,
     ];
 
@@ -114,6 +119,8 @@ impl Area {
             Self::Projects => "projects",
             Self::Secrets => "secrets",
             Self::AgentAccess => "agent_access",
+            Self::AgentSetup => "agent_setup",
+            Self::Users => "users",
             Self::AuditLog => "audit_log",
         }
     }
@@ -129,6 +136,8 @@ impl Area {
             Self::Projects => "Projects and environments",
             Self::Secrets => "Secrets",
             Self::AgentAccess => "Agent access",
+            Self::AgentSetup => "Agent setup",
+            Self::Users => "Users",
             Self::AuditLog => "Audit log",
         }
     }
@@ -139,13 +148,18 @@ impl Area {
             Self::Projects => "Create projects, add or rename environments.",
             Self::Secrets => "Names, versions and new secrets. Values are never shared.",
             Self::AgentAccess => "Which agents reach which secrets, and for how long.",
+            Self::AgentSetup => {
+                "Add agents, give them secrets, choose the sites secrets go to, connect MCP servers. \
+                 Never in production."
+            }
+            Self::Users => "Who is in the workspace, and inviting members.",
             Self::AuditLog => "Who did what, and when.",
         }
     }
 
     /// Whether the area's changes give an app more reach than the area itself: the page marks it.
     pub const fn sensitive(self) -> bool {
-        matches!(self, Self::AgentAccess)
+        matches!(self, Self::AgentAccess | Self::AgentSetup | Self::Users)
     }
 
     /// Whether "Change only" is offered: an app may add to the area without reading it.
@@ -163,8 +177,8 @@ impl Area {
     pub const fn max_for(self, role: Role) -> Level {
         match (self, role) {
             (Self::AuditLog, _) => Level::View,
-            // Taking away an agent's access is for the people who manage the workspace.
-            (Self::AgentAccess, Role::Member) => Level::View,
+            // Changing agents' access, the agents themselves and who is in the workspace is for the people who manage it.
+            (Self::AgentAccess | Self::AgentSetup | Self::Users, Role::Member) => Level::View,
             _ => Level::Change,
         }
     }
@@ -194,6 +208,14 @@ pub const HUB_TOOL_ACCESS: &[(&str, Area, Need)] = &[
     ("list_agents", Area::AgentAccess, Need::View),
     ("list_grants", Area::AgentAccess, Need::View),
     ("revoke_grant", Area::AgentAccess, Need::Change),
+    ("list_bindings", Area::AgentSetup, Need::View),
+    ("list_mcp_servers", Area::AgentSetup, Need::View),
+    ("create_agent", Area::AgentSetup, Need::Change),
+    ("create_grant", Area::AgentSetup, Need::Change),
+    ("create_binding", Area::AgentSetup, Need::Change),
+    ("create_mcp_server", Area::AgentSetup, Need::Change),
+    ("list_users", Area::Users, Need::View),
+    ("create_invite", Area::Users, Need::Change),
     ("read_activity", Area::AuditLog, Need::View),
 ];
 
@@ -236,6 +258,16 @@ mod tests {
             Area::AgentAccess.levels_for(Role::Member),
             vec![Level::None, Level::View]
         );
+        for area in [Area::AgentSetup, Area::Users] {
+            assert_eq!(
+                area.levels_for(Role::Member),
+                vec![Level::None, Level::View]
+            );
+            assert_eq!(
+                area.levels_for(Role::Admin),
+                vec![Level::None, Level::View, Level::Change]
+            );
+        }
         assert_eq!(
             Area::AuditLog.levels_for(Role::Owner),
             vec![Level::None, Level::View]

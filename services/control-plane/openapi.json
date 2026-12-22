@@ -3050,7 +3050,7 @@
       "ConsentArea": {
         "properties": {
           "area": {
-            "description": "`projects`, `secrets`, `agent_access` or `audit_log`.",
+            "description": "`projects`, `secrets`, `agent_access`, `agent_setup`, `users` or `audit_log`.",
             "type": "string"
           },
           "levels": {

@@ -1,4 +1,5 @@
-// Settings > Holds: what is stopped in the workspace and why, and the admin's own holds placed and lifted. A hold
+// Settings > Workspace controls: what is paused in the workspace and why, and the admin's own pause. In the code and
+// the API a pause is a hold (services/control-plane/src/holds.rs); the page says pause and resume, never hold. A hold
 // stops changes, agents or relayed requests until it is lifted; it never stops signing in, reading, export or unlock.
 // Agents are stopped from one control, Pause all agents on Agent Gateway > Policies; its hold is listed here.
 // Only `admin.*` holds are the admins' to lift: a billing suspension or a security quarantine belongs to the service
@@ -79,25 +80,25 @@ export function HoldsCard({
           placed_by: "user",
         },
       ],
-      mine ? "Hold changed" : "Hold placed",
+      mine ? "Pause changed" : "Activity paused",
     );
   const lift = (key: string) =>
     run(
       (r) => r.liftHold(key),
       () => holds.filter((h) => h.key !== key),
-      key === ADMIN_PAUSE ? "Agents resumed" : "Hold lifted",
+      key === ADMIN_PAUSE ? "Agents resumed" : "Activity resumed",
     );
 
   return (
-    <Card variant="panel" className="panel block" role="region" aria-label="Holds">
+    <Card variant="panel" className="panel block" role="region" aria-label="Workspace controls">
       {holds.length === 0 ? (
-        <SettingRow title="Nothing is held" about="Everything in this workspace is running." />
+        <SettingRow title="Nothing is paused" about="Everything in this workspace is running." />
       ) : (
         holds.map((h) => (
           <SettingRow
             key={h.key}
             title={h.reason}
-            about={`Placed ${localDateTime(h.placed_at, { zone: true })}`}
+            about={`Paused since ${localDateTime(h.placed_at, { zone: true })}`}
             badge={
               <span className="inline-flex flex-wrap gap-1">
                 {h.stops.map((s) => (
@@ -110,11 +111,11 @@ export function HoldsCard({
           >
             {canManage && adminHold(h.key) ? (
               <Button variant="outline" size="sm" type="button" disabled={busy} onClick={() => lift(h.key)}>
-                {h.key === ADMIN_PAUSE ? "Resume agents" : "Lift"}
+                {h.key === ADMIN_PAUSE ? "Resume agents" : "Resume"}
               </Button>
             ) : (
               <span className="text-muted-foreground text-sm">
-                {adminHold(h.key) ? "Owners and admins lift it" : "Lifted by Locksmith"}
+                {adminHold(h.key) ? "Owners and admins can resume it" : "Resumed by Locksmith"}
               </span>
             )}
           </SettingRow>
@@ -122,16 +123,16 @@ export function HoldsCard({
       )}
       {canManage && (
         <SettingRow
-          title={mine ? "Change your hold" : "Place a hold"}
-          about="Stop changes or relayed requests until it is lifted. Everyone in the workspace sees the reason. To stop agents, use Pause all agents in Agent Gateway policies."
+          title={mine ? "Change what is paused" : "Pause activity"}
+          about="Stop changes or relayed requests until someone resumes them. Everyone in the workspace sees the reason. To stop agents, use Pause all agents in Agent Gateway policies."
         >
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={open}>
-            {mine ? "Change hold" : "Place a hold"}
+            {mine ? "Change" : "Pause activity"}
           </Button>
         </SettingRow>
       )}
       {editing && (
-        <Modal onClose={() => setEditing(false)} label={mine ? "Change your hold" : "Place a hold"}>
+        <Modal onClose={() => setEditing(false)} label={mine ? "Change what is paused" : "Pause activity"}>
           <form
             className="contents"
             onSubmit={(e) => {
@@ -140,15 +141,15 @@ export function HoldsCard({
             }}
           >
             <ModalHeader>
-              <ModalTitle>{mine ? "Change your hold" : "Place a hold"}</ModalTitle>
+              <ModalTitle>{mine ? "Change what is paused" : "Pause activity"}</ModalTitle>
               <ModalDescription>
-                Choose what it stops. Everyone in the workspace sees the reason. Signing in, reading, export and unlock
+                Choose what to pause. Everyone in the workspace sees the reason. Signing in, reading, export and unlock
                 keep working.
               </ModalDescription>
             </ModalHeader>
             <ModalBody className="grid content-start gap-5">
               <fieldset className="m-0 grid gap-3 border-0 p-0">
-                <legend className="mb-2 p-0 text-sm font-medium">What it stops</legend>
+                <legend className="mb-2 p-0 text-sm font-medium">What to pause</legend>
                 {offered.map((s) => (
                   <label key={s.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-0.5">
                     <Checkbox
@@ -173,7 +174,7 @@ export function HoldsCard({
               <Label className="grid gap-1.5">
                 Reason
                 <Input
-                  placeholder="Reason for the hold"
+                  placeholder="Reason for the pause"
                   value={reason}
                   maxLength={REASON_MAX}
                   onChange={(e) => setReason(e.target.value)}
@@ -187,7 +188,7 @@ export function HoldsCard({
                 Cancel
               </Button>
               <Button type="submit" disabled={!ready}>
-                {mine ? "Change hold" : "Place hold"}
+                {mine ? "Save changes" : "Pause"}
               </Button>
             </ModalFooter>
           </form>

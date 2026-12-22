@@ -775,7 +775,7 @@ export function Console() {
   // Pages that read the shared list (Smith MCP's rule and check forms) see an agent created or removed here.
   useEffect(() => void seed.agents.splice(0, seed.agents.length, ...agents), [agents]);
   const [paused, setPaused] = useState(seed.agentPause.on);
-  // The workspace's live holds: the notice under the top bar, the agents pill and Settings > Holds read them.
+  // The workspace's live holds: the notice under the top bar, the agents pill and Settings > Workspace controls read them.
   const [holds, setHolds] = useState(seed.holds.items);
   const heldAgents = (items: WorkspaceHold[]) => items.some((h) => h.stops.includes("agents"));
   const changeHolds = (items: WorkspaceHold[]) => {
@@ -1105,7 +1105,7 @@ export function Console() {
         setPaused(now.paused);
         if (!now.paused) return say("Agents resumed");
         const by = now.holds.find((h) => h.stops.includes("agents"));
-        warn(by ? `Agents are still stopped by a hold: ${by.reason}` : "Agents are still stopped.");
+        warn(by ? `Agents are still paused: ${by.reason}` : "Agents are still stopped.");
       },
       (message) => {
         // pauseAgents read the holds again on a refusal, so a hold that blocks Resume shows up.
@@ -1402,9 +1402,7 @@ export function Console() {
                 {paused && (
                   <span className="text-[13px] text-muted-foreground">
                     <span>
-                      {otherStop
-                        ? "No token is issued until the hold is lifted"
-                        : "No token is issued until you resume"}
+                      {otherStop ? "No token is issued until this pause ends" : "No token is issued until you resume"}
                     </span>
                   </span>
                 )}

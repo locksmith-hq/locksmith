@@ -384,9 +384,9 @@ export function Settings({
         </>
       )}
 
-      {tab === "holds" && (
+      {tab === "controls" && (
         <>
-          <Head title="Holds" />
+          <Head title="Workspace controls" />
           <HoldsCard holds={holds} setHolds={setHolds} canManage={canHold} say={say} />
         </>
       )}

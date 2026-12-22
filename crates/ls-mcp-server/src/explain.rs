@@ -169,8 +169,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ),
     (
         "workspace_held",
-        "This workspace is on hold: an admin or a plan limit has stopped agents for now.",
-        "Stop and tell the human. An admin can see why and lift the hold in the console.",
+        "This workspace is paused: an admin or a plan limit has stopped agents for now.",
+        "Stop and tell the human. An admin can see why and resume it in the console.",
     ),
     (
         "revoked",

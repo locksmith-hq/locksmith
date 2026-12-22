@@ -334,10 +334,10 @@ const PROBLEM_URN: &str = "urn:locksmith:problem:";
 /// The gateway's answer while an admin has paused every agent of the org (T8).
 pub const AGENTS_PAUSED: &str = "agents_paused";
 
-/// What a hold reads as: the hold first, then the code, so `smith relay` says the workspace is on hold instead of
+/// What a hold reads as: the hold first, then the code, so `smith relay` says the workspace is paused instead of
 /// leading with an HTTP status (self-host trial 8).
-const WORKSPACE_HELD: &str = "this workspace is on hold: an admin or a plan limit has stopped agents for \
-     now; an admin can see why and lift it in the console";
+const WORKSPACE_HELD: &str = "this workspace is paused: an admin or a plan limit has stopped agents for \
+     now; an admin can see why and resume it in the console";
 
 fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
     let held =
@@ -870,12 +870,12 @@ mod tests {
         );
         let held = super::http_fail(
             reqwest::StatusCode::LOCKED,
-            br#"{"type":"urn:locksmith:problem:workspace-held","title":"Workspace on hold","detail":"DETAIL_CANARY"}"#,
+            br#"{"type":"urn:locksmith:problem:workspace-held","title":"Workspace activity paused","detail":"DETAIL_CANARY"}"#,
             "login",
         );
         assert!(
             held.message
-                .starts_with("login refused: this workspace is on hold"),
+                .starts_with("login refused: this workspace is paused"),
             "{}",
             held.message
         );

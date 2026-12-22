@@ -774,11 +774,11 @@ async fn a_hold_and_its_release_reach_the_owners_inbox_once() {
         .filter(|i| i["kind"] == "workspace.held")
         .collect();
     assert_eq!(held.len(), 1, "{page}");
-    assert_eq!(held[0]["title"], "This workspace is on hold");
+    assert_eq!(held[0]["title"], "Activity is paused in this workspace");
     let body = held[0]["body"].as_str().unwrap();
     assert!(
         body.starts_with(
-            "Billing put a hold on this workspace: its agents are stopped and nothing in it can be changed."
+            "Billing paused activity in this workspace: its agents are stopped and nothing in it can be changed."
         ),
         "{body}"
     );
@@ -790,7 +790,7 @@ async fn a_hold_and_its_release_reach_the_owners_inbox_once() {
         .expect("the owner is told the hold lifted");
     assert_eq!(
         released["body"],
-        "Billing lifted its hold, so what it stopped works again."
+        "Billing ended the pause, so what it stopped works again."
     );
 }
 

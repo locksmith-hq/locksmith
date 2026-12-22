@@ -1396,7 +1396,7 @@ async fn mint(
 pub(super) fn held_error() -> ApiError {
     ApiError::new(
         Kind::WorkspaceHeld,
-        "This workspace is on hold, so its agents cannot sign in until it is lifted.",
+        "Agents are paused in this workspace, so they cannot sign in until it is resumed.",
     )
 }
 

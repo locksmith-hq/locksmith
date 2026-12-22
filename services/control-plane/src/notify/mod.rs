@@ -511,9 +511,9 @@ pub fn describe(p: &Payload) -> Described {
             };
             let whole = stops.iter().any(|s| s == "changes" || s == "agents");
             words(
-                "This workspace is on hold".into(),
+                "Activity is paused in this workspace".into(),
                 format!(
-                    "{} put a hold on this workspace: {what}. Everything can still be read and exported, and nothing is deleted. The hold lifts when its reason is solved.",
+                    "{} paused activity in this workspace: {what}. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
                     hold_source(p.hold.as_deref(), who)
                 ),
                 if whole { Level::Urgent } else { Level::Action },
@@ -521,9 +521,9 @@ pub fn describe(p: &Payload) -> Described {
             )
         }
         Kind::WorkspaceReleased => words(
-            "The hold on this workspace was lifted".into(),
+            "Activity resumed in this workspace".into(),
             format!(
-                "{} lifted its hold, so what it stopped works again.",
+                "{} ended the pause, so what it stopped works again.",
                 hold_source(p.hold.as_deref(), who)
             ),
             Level::Info,
@@ -1019,7 +1019,7 @@ mod tests {
         let d = describe(&p);
         assert!(
             d.body.starts_with(
-                "Security put a hold on this workspace: the gateway relays no requests."
+                "Security paused activity in this workspace: the gateway relays no requests."
             ),
             "{}",
             d.body
@@ -1029,7 +1029,7 @@ mod tests {
         p.stops = Some(vec!["changes".into(), "agents".into(), "relay".into()]);
         let d = describe(&p);
         assert!(
-            d.body.starts_with("dana@acme.test put a hold on this workspace: nothing in it can be changed, its agents are stopped and the gateway relays no requests."),
+            d.body.starts_with("dana@acme.test paused activity in this workspace: nothing in it can be changed, its agents are stopped and the gateway relays no requests."),
             "{}",
             d.body
         );
@@ -1039,7 +1039,7 @@ mod tests {
         assert!(
             describe(&p)
                 .body
-                .starts_with("Locksmith put a hold on this workspace: part of it is stopped.")
+                .starts_with("Locksmith paused activity in this workspace: part of it is stopped.")
         );
     }
 

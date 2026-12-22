@@ -598,14 +598,14 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
   {
     kind: "workspace.held",
     product: "Organization",
-    label: "Workspace on hold",
+    label: "Workspace activity paused",
     about: "Billing, security or a quota stopped part or all of the workspace.",
   },
   {
     kind: "workspace.released",
     product: "Organization",
-    label: "Workspace hold lifted",
-    about: "What a hold stopped works again.",
+    label: "Workspace activity resumed",
+    about: "What was paused works again.",
   },
   {
     kind: "audit_stream.failing",

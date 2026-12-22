@@ -573,8 +573,8 @@ function EnvironmentProjects({ env, u, action }: { env: string; u: ReturnType<ty
                         actions={[
                           { label: "View secrets", run: () => (location.hash = open) },
                           {
-                            label: "Project settings",
-                            run: () => (location.hash = `#/projects/${part(p.id)}/settings`),
+                            label: "Open project",
+                            run: () => (location.hash = `#/projects/${part(p.id)}`),
                           },
                         ]}
                       />

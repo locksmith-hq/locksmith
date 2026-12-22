@@ -28,7 +28,7 @@ fields = [{ name = "token", label = "GitHub App installation", secret = true }]
 [[auth]]
 method = "api-key"
 label = "Access token"
-fields = [{ name = "token", label = "Fine-grained access token", secret = true, help = "Settings > Developer settings > Fine-grained tokens, with Secrets: Read and write on the repositories (and Environments: Read and write for environment secrets), or Organization secrets: Read and write." }]
+fields = [{ name = "token", label = "Fine-grained access token", secret = true, help = "Create it with Secrets: Read and write. Environment secrets also need Environments: Read and write; organization secrets need Organization secrets: Read and write." }]
 
 [[config]]
 name = "api_url"

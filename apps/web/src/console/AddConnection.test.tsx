@@ -68,6 +68,8 @@ const open = (onConnect = vi.fn(async () => {})) =>
     <AddConnection providers={sampleProviders} projects={["acme-api"]} onClose={() => {}} onConnect={onConnect} />,
   );
 
+/** Fills in the token a form asks for, so it can be sent. */
+const typeToken = (label: RegExp) => fireEvent.change(screen.getByLabelText(label), { target: { value: "token" } });
 const showComing = () => fireEvent.click(screen.getByRole("radio", { name: /Coming/ }));
 /** A system's row in the full list (a most-used one also has a tile above it, which comes first). */
 const system = (name: RegExp) => screen.getAllByRole("button", { name }).at(-1)!;
@@ -131,6 +133,7 @@ it("asks a project's admin which project it is for, and connects the whole works
     />,
   );
   fireEvent.click(system(/Bitbucket/));
+  typeToken(/token/i);
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
@@ -154,6 +157,7 @@ it("asks for the target the sign-in is checked on and sends it", async () => {
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Bitbucket/));
+  typeToken(/token/i);
   fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
   fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
@@ -169,9 +173,50 @@ it("shows the check's answer when the sign-in is refused", async () => {
   });
   open(onConnect);
   fireEvent.click(system(/CircleCI/));
+  typeToken(/API token/);
   fireEvent.submit(screen.getByRole("form", { name: /Connect CircleCI/ }));
   expect(await screen.findByText("CircleCI refused the sign-in")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
+it("says what is missing under the field itself, and takes it back once the field is filled in", async () => {
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/CircleCI/));
+  const form = screen.getByRole("form", { name: /Connect CircleCI/ });
+  // No browser bubble: it floats over the dialog, away from the field.
+  expect((form as HTMLFormElement).noValidate).toBe(true);
+  fireEvent.submit(form);
+  expect(screen.getByRole("alert").textContent).toMatch(/is required/);
+  const token = screen.getByLabelText(/API token/);
+  expect(token.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(token);
+  expect(onConnect).not.toHaveBeenCalled();
+  typeToken(/API token/);
+  expect(screen.queryByText(/is required/)).toBeNull();
+});
+
+it("keeps a setting with a usual value under Advanced settings, and opens it when its value is wrong", async () => {
+  oauth.apps = [];
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/GitHub/));
+  const advanced = screen.getByRole("button", { name: "Advanced settings" });
+  expect(advanced.getAttribute("aria-expanded")).toBe("false");
+  typeToken(/access token/i);
+  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
+  const url = screen.getByLabelText("GitHub API URL");
+  fireEvent.change(url, { target: { value: "not a url" } });
+  const form = screen.getByRole("form", { name: /Connect GitHub/ });
+  fireEvent.submit(form);
+  expect(advanced.getAttribute("aria-expanded")).toBe("true");
+  expect(onConnect).not.toHaveBeenCalled();
+  fireEvent.change(url, { target: { value: "https://git.acme.com/api/v3" } });
+  fireEvent.click(advanced);
+  fireEvent.submit(form);
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { config: Record<string, string> } }];
+  expect(draft.body.config).toEqual({ api_url: "https://git.acme.com/api/v3" });
 });
 
 it("encrypts a typed token in the browser and sends only its ref", async () => {

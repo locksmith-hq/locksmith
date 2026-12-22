@@ -1,12 +1,22 @@
 import { expect, test, vi } from "vitest";
-import { LAZY_SAMPLE_PAGES, pageFor } from "./index";
-import { pages as broker } from "./broker";
-import { pages as security } from "./security";
+import { LAZY_PAGES, pageFor } from "./index";
 
-test("the pages loaded when opened list exactly the keys their modules export", () => {
-  expect([...LAZY_SAMPLE_PAGES.broker].sort()).toEqual(Object.keys(broker).sort());
-  expect([...LAZY_SAMPLE_PAGES.security].sort()).toEqual(Object.keys(security).sort());
-  for (const k of [...LAZY_SAMPLE_PAGES.broker, ...LAZY_SAMPLE_PAGES.security]) expect(pageFor(k)).toBeTruthy();
+test("the pages loaded when opened list exactly the keys their modules export", async () => {
+  const modules = {
+    lobby: await import("./lobby"),
+    bindings: await import("./bindings"),
+    mcpServers: await import("./mcp-servers"),
+    mcpAccess: await import("./mcp-access"),
+    certs: await import("./certs"),
+    kms: await import("./kms"),
+    platform: await import("./platform"),
+    broker: await import("./broker"),
+    security: await import("./security"),
+  };
+  for (const [name, keys] of Object.entries(LAZY_PAGES)) {
+    expect([...keys].sort()).toEqual(Object.keys(modules[name as keyof typeof modules].pages).sort());
+    for (const k of keys) expect(pageFor(k)).toBeTruthy();
+  }
 });
 
 test("on a live workspace a paid page takes the place of an open sample-only page with its key", async () => {

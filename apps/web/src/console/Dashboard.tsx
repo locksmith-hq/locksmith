@@ -1,15 +1,14 @@
 // Home as a dashboard: banners for what needs someone, counts, and charts of what the console already holds
 // (sessions, secrets, grants, agents, users), so it reads the same on sample data and connected.
 import { localDay, localDayStart, localWeekday } from "./time";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { ChevronLeft, ChevronRight, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
 import { useEffect, useState } from "react";
+import { whenShown } from "./lazy";
 import { isLive, remote } from "./live";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
@@ -244,8 +243,11 @@ export function setupOf(i: SetupInput): SetupStep[] {
   return steps;
 }
 
-const axis = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
-const one = (label: string): ChartConfig => ({ count: { label, color: "var(--chart-1)" } });
+// The space a chart takes, so nothing moves when it arrives.
+const space = <div className="h-48 w-full" aria-hidden="true" />;
+const PerDay = whenShown(() => import("./DashboardCharts").then((m) => m.PerDay), space);
+const Ages = whenShown(() => import("./DashboardCharts").then((m) => m.Ages), space);
+const Ranked = whenShown(() => import("./DashboardCharts").then((m) => m.Ranked), space);
 
 function Panel({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
   return (
@@ -258,27 +260,6 @@ function Panel({ title, note, children }: { title: string; note: string; childre
         {children}
       </figure>
     </Card>
-  );
-}
-
-/** A horizontal bar per name, longest first: one series, so no legend; the panel title names it. */
-function Ranked({ rows, label }: { rows: { name: string; count: number }[]; label: string }) {
-  return (
-    <ChartContainer config={one(label)} className="w-full" style={{ height: Math.max(120, rows.length * 34 + 24) }}>
-      <BarChart data={rows} layout="vertical" margin={{ left: 0, right: 12 }}>
-        <CartesianGrid horizontal={false} />
-        <XAxis type="number" allowDecimals={false} {...axis} />
-        <YAxis
-          type="category"
-          dataKey="name"
-          // Wide enough for the longest name in the mono axis font (about 7.5px a letter), up to 180px.
-          width={Math.min(180, 16 + 7.5 * Math.max(0, ...rows.map((r) => r.name.length)))}
-          {...axis}
-        />
-        <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-        <Bar dataKey="count" fill="var(--color-count)" radius={4} maxBarSize={20} />
-      </BarChart>
-    </ChartContainer>
   );
 }
 
@@ -452,22 +433,7 @@ export function Dashboard(props: DashboardProps) {
         <div className="dash-charts">
           {charts.sessions && (
             <Panel title="Sessions per day" note="Last 14 days">
-              <ChartContainer config={one("Sessions")} className="h-48 w-full">
-                <LineChart data={d.perDay} margin={{ left: 0, right: 28, top: 8 }}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="day" {...axis} minTickGap={32} padding={{ right: 12 }} />
-                  <YAxis allowDecimals={false} width={28} {...axis} />
-                  <ChartTooltip content={<ChartTooltipContent indicator="line" />} />
-                  <Line
-                    dataKey="count"
-                    type="monotone"
-                    stroke="var(--color-count)"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                  />
-                </LineChart>
-              </ChartContainer>
+              <PerDay rows={d.perDay} />
             </Panel>
           )}
           {charts.sessions && (
@@ -477,15 +443,7 @@ export function Dashboard(props: DashboardProps) {
           )}
           {charts.ages && (
             <Panel title="Secret age" note="Time since each secret last changed">
-              <ChartContainer config={one("Secrets")} className="h-48 w-full">
-                <BarChart data={d.ages} margin={{ left: 0, right: 8, top: 8 }}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="name" {...axis} interval={0} />
-                  <YAxis allowDecimals={false} width={28} {...axis} />
-                  <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator />} />
-                  <Bar dataKey="count" fill="var(--color-count)" radius={[4, 4, 0, 0]} maxBarSize={56} />
-                </BarChart>
-              </ChartContainer>
+              <Ages rows={d.ages} />
             </Panel>
           )}
           {charts.agents && (

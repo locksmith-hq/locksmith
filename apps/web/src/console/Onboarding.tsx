@@ -6,7 +6,8 @@ import { Check, X } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ProgressRing } from "@locksmith-hq/ui/progress";
-import { Tour, type TourStep } from "@locksmith-hq/ui/tour";
+import type { TourStep } from "@locksmith-hq/ui/tour";
+import { whenShown } from "./lazy";
 import { useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import { setupOf, type SetupStep } from "./Dashboard";
 import { useClients } from "./pages/platform-store";
@@ -263,6 +264,7 @@ const ACT = 'main [data-tour="actions"]';
 const REQUIRE_2FA = 'main [role="switch"][aria-label="Require 2FA"]';
 /** The targets that are the button to press. The others are whole areas, whose filters and row actions are not it. */
 const PRESSED = new Set([ACT, REQUIRE_2FA]);
+const Tour = whenShown(() => import("@locksmith-hq/ui/tour").then((m) => m.Tour), null);
 const at = (target: string, title: string, body: string): TourStep => ({ target, title, body });
 
 /** What each step's tour points at on its page, in a few words each. */
@@ -467,14 +469,14 @@ export function Onboarding({
     return () => document.removeEventListener("click", pressed, true);
   }, [touring]);
 
-  const tour = (
+  const tour = touring && (
     <Tour
-      key={touring?.id ?? "none"}
-      open={touring !== null}
-      steps={touring?.steps ?? []}
+      key={touring.id}
+      open
+      steps={touring.steps}
       onClose={(finished) => {
         // Only a tour played to the end counts as watched.
-        if (finished && touring) saveSetup({ tours: [touring.id] });
+        if (finished) saveSetup({ tours: [touring.id] });
         setTouring(null);
       }}
     />

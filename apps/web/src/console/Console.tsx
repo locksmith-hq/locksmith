@@ -1,7 +1,5 @@
-import { AccountActivity } from "./AccountActivity";
 import { DocsLink } from "./docs";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
-import { ImportSecrets } from "./ImportSecrets";
 import {
   SidebarGroupLabel,
   SidebarMenu,
@@ -45,22 +43,11 @@ import { Dropdown, Option } from "../Dropdown";
 import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import {
-  Fragment,
-  Suspense,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowRight, Bell, ChevronRight, KeyRound, Menu as MenuIcon, Search, Trash2 } from "lucide-react";
 import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { SYNC_CATALOG } from "@locksmith/integrations";
-import { AddConnection } from "./AddConnection";
-import { InviteUsers, type InviteAccess } from "./InviteUsers";
+import type { InviteAccess } from "./InviteUsers";
 import { sampleProviders } from "./sampleProviders";
 import { cn } from "cn";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
@@ -73,7 +60,6 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
-import { GroupPage } from "./GroupPage";
 import {
   current,
   menuOf,
@@ -99,7 +85,6 @@ import {
   type PageSecrets,
   ScopeNote,
 } from "./kit";
-import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Pill } from "@locksmith-hq/ui/pill";
 import * as seed from "./data";
@@ -125,22 +110,15 @@ import { can, opensPaid, type PermissionKey } from "./permissions";
 import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
-import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
-import { ProjectOverview } from "./ProjectOverview";
-import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
-import { Settings } from "./Settings";
 import { StepUpDialog } from "./stepUp";
 import { PageSearch } from "./PageSearch";
 import { searchEntries } from "./page-search";
 import { Activity, ActivityLog, WorkspaceActivity } from "./Activity";
-import { Diagnostics } from "./Diagnostics";
-import { GiveAccess, Grants, keepGiven, type GrantsDb } from "./Grants";
-import { AgentKey, NewAgent } from "./NewAgent";
-import { AgentPlatforms } from "./AgentPlatforms";
+import type { GrantsDb } from "./Grants";
+import { keepGiven } from "./grants-given";
 import { ShareSheet, Sharing } from "./Sharing";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
-import { GatewaySettings } from "./GatewaySettings";
 import { PaidAction } from "./PaidAction";
 import { PictureTile, WorkspaceIcon } from "./WorkspaceIcon";
 import { GitHubMark, GoogleG } from "./SignIn";
@@ -155,8 +133,6 @@ import {
 } from "@locksmith-hq/ui/dialog";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { AppearanceToggle, type Appearance, useAppearance } from "@locksmith-hq/ui/appearance";
-import { Upgrade } from "./Upgrade";
-import { SessionPage } from "./SessionPage";
 import { UserPage, userHref, userRouteEmail } from "./UserPage";
 import { KIND as SESSION_KIND, Sessions, inProjectScope, personOf } from "./Sessions";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
@@ -173,8 +149,6 @@ import {
   type Block,
   type BlockEnd,
 } from "./AgentBlock";
-import { AgentLimits } from "./AgentLimits";
-import { Approvals } from "./Approvals";
 import { KebabButton } from "@locksmith-hq/ui/kebab-button";
 import {
   DropdownMenu,
@@ -188,8 +162,7 @@ import {
 } from "@locksmith-hq/ui/dropdown-menu";
 import type { AgentProfile, WorkspaceHold } from "@locksmith/control-plane-client";
 import { liveReady, pageFor, withoutSampleOnly } from "./pages";
-import { ConnectionMark, LiveIntegrations } from "./pages/integrations";
-import { AgentMcpAccessSection } from "./pages/mcp-access";
+import { ConnectionMark } from "./pages/integrations";
 import { useSecrets } from "./pages/gateway-data";
 import { useNotices } from "./pages/platform-store";
 import { AnnouncementMenu } from "./Announcements";
@@ -206,10 +179,36 @@ import {
   type PlanId,
 } from "./plans";
 import { PRODUCT_ICON } from "./pages/platformNotify";
+import { loadWhenIdle, whenShown } from "./lazy";
 import "./settings.css";
 import { NOW, ago, days } from "./kit";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { type Agent, type Secret, type Session } from "./data";
+
+// Pages and dialogs whose code loads when they first show (./lazy.tsx). What the shell itself draws stays above.
+const AccountActivity = whenShown(() => import("./AccountActivity").then((m) => m.AccountActivity));
+const ImportSecrets = whenShown(() => import("./ImportSecrets").then((m) => m.ImportSecrets), null);
+const AddConnection = whenShown(() => import("./AddConnection").then((m) => m.AddConnection), null);
+const InviteUsers = whenShown(() => import("./InviteUsers").then((m) => m.InviteUsers), null);
+const GroupPage = whenShown(() => import("./GroupPage").then((m) => m.GroupPage));
+const ProjectEnvironments = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectEnvironments));
+const ProjectProductionAccess = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectProductionAccess));
+const ProjectOverview = whenShown(() => import("./ProjectOverview").then((m) => m.ProjectOverview));
+const Environments = whenShown(() => import("./Environments").then((m) => m.Environments));
+const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
+const Diagnostics = whenShown(() => import("./Diagnostics").then((m) => m.Diagnostics));
+const AgentKey = whenShown(() => import("./NewAgent").then((m) => m.AgentKey));
+const NewAgent = whenShown(() => import("./NewAgent").then((m) => m.NewAgent));
+const AgentPlatforms = whenShown(() => import("./AgentPlatforms").then((m) => m.AgentPlatforms));
+const GatewaySettings = whenShown(() => import("./GatewaySettings").then((m) => m.GatewaySettings));
+const Upgrade = whenShown(() => import("./Upgrade").then((m) => m.Upgrade));
+const SessionPage = whenShown(() => import("./SessionPage").then((m) => m.SessionPage));
+const AgentLimits = whenShown(() => import("./AgentLimits").then((m) => m.AgentLimits), null);
+const Approvals = whenShown(() => import("./Approvals").then((m) => m.Approvals));
+const AgentMcpAccessSection = whenShown(() => import("./pages/mcp-access").then((m) => m.AgentMcpAccessSection), null);
+const LiveIntegrations = whenShown(() => import("./pages/integrations").then((m) => m.LiveIntegrations));
+const GiveAccess = whenShown(() => import("./Grants").then((m) => m.GiveAccess), null);
+const Grants = whenShown(() => import("./Grants").then((m) => m.Grants));
 
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
 const until = (ts: number | null) =>
@@ -664,19 +663,6 @@ const built = (p: seed.Product) => {
 const Word = () => <Wordmark size={18} />;
 
 /** Loading state: the small mark, its dial turning one notch at a time while the bolts draw in and out (all CSS). */
-// While a page's data loads: the page's shape in grey (UX review M7), under the title and tabs the shell already drew.
-const Loader = () => (
-  <div className="page-skeleton grid gap-3" role="status" aria-label="Loading">
-    <Skeleton className="h-8 w-56" />
-    <Skeleton className="h-4 w-96 max-w-full" />
-    <div className="mt-3 grid gap-2 rounded-[14px] border border-border p-3">
-      {[0, 1, 2, 3, 4].map((i) => (
-        <Skeleton key={i} className="h-10 w-full" />
-      ))}
-    </div>
-  </div>
-);
-
 /** Picks who the console is working for: one person, or an organization with members and teams. */
 /**
  * Shown on the Create a workspace page (opened by its address) once the user has created as many as one user may
@@ -772,6 +758,7 @@ interface Db {
 }
 
 export function Console() {
+  useEffect(loadWhenIdle, []);
   // A project page's address names its project by its public id or its name, encoded or not ("Web%20App").
   const address = useRoute();
   const route = useMemo(() => projectRoute(address, projectNameOf), [address]);
@@ -1873,13 +1860,7 @@ function Soon({
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
-  // Some sample pages load when opened (./pages/index.ts): the spinner shows while their code arrives.
-  if (Page && !offline)
-    return (
-      <Suspense fallback={<Loader />}>
-        <Page project={project} sub={sub} say={say} secrets={secrets} />
-      </Suspense>
-    );
+  if (Page && !offline) return <Page project={project} sub={sub} say={say} secrets={secrets} />;
   const item = seed.spaces[key]?.find(([t]) => t === tab);
   if (tab && !item && !Page) return <NotFound />;
   const what = item ? `${item[1]} in ${p.name}` : p.name;

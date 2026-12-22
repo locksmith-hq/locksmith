@@ -74,7 +74,16 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { Dashboard } from "./Dashboard";
 import { GroupPage } from "./GroupPage";
-import { current, menuOf, movedSetting, navModel, pageRedirect, scopeHref, topIsCurrent } from "./nav";
+import {
+  current,
+  menuOf,
+  movedProjectPage,
+  movedSetting,
+  navModel,
+  pageRedirect,
+  scopeHref,
+  topIsCurrent,
+} from "./nav";
 import { ScopeContext, useScope, type Scope } from "./scope";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
 import {
@@ -117,6 +126,7 @@ import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
 import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
+import { ProjectOverview } from "./ProjectOverview";
 import { Environments } from "./Environments";
 import { PlanAndBilling } from "./PlanAndBilling";
 import { Settings } from "./Settings";
@@ -893,14 +903,14 @@ export function Console() {
       return "all";
     }
   });
-  // A project's own settings live under Projects: #/projects/<project>/<environments|settings>, for its admins.
-  const settingsOf =
+  // A project's own page lives under Projects: #/projects/<project>/<integrations|settings>, for its admins.
+  const pageOf =
     page === "projects" && route[1] && route[1] !== "new"
       ? seed.projects.find((p) => p.id === route[1] && acl.roleIn(p.id) === "Admin")
       : undefined;
-  const scope = only ?? proj?.id ?? settingsOf?.id ?? (visible.some((p) => p.id === saved) ? saved : "all");
+  const scope = only ?? proj?.id ?? pageOf?.id ?? (visible.some((p) => p.id === saved) ? saved : "all");
   // Opening a project (a link, a bookmark) makes it the remembered scope, as picking it in the switcher does.
-  const opened = proj?.id ?? settingsOf?.id;
+  const opened = proj?.id ?? pageOf?.id;
   useEffect(() => {
     if (!opened || opened === saved) return;
     try {
@@ -918,15 +928,11 @@ export function Console() {
   useEffect(() => {
     if (page === "secrets" && !route[1] && scope !== "all") location.replace(`#/secrets/${part(scope)}`);
   }, [page, route[1], scope]);
-  // Old addresses of a project's settings (#/secrets/<project>/environments|settings, #/projects/<project>/environments)
-  // move to its one Project Settings page under Projects.
+  // Old addresses of a project's settings, environments and syncs open the project's page (see movedProjectPage).
+  const movedTo = movedProjectPage(route);
   useEffect(() => {
-    if (
-      (page === "secrets" && route[1] && (route[2] === "environments" || route[2] === "settings")) ||
-      (page === "projects" && route[1] && route[1] !== "new" && route[2] !== "settings")
-    )
-      location.replace(`#/projects/${part(route[1])}/settings`);
-  }, [page, route[1], route[2]]);
+    if (movedTo) location.replace(movedTo);
+  }, [movedTo]);
   // Settings that moved onto the page they act on (see movedSetting): an old address opens the new place, and the card
   // it named is brought into view there.
   const [settingsFocus, setSettingsFocus] = useState<string>();
@@ -955,6 +961,7 @@ export function Console() {
     // The all-projects pages (Secrets, Overview, Activity, Secret sharing) show their own menu whatever the scope.
     project: scope === "all" || lobby ? undefined : scope,
     projectAdmin: scope !== "all" && acl.roleIn(scope) === "Admin",
+    managesProjects: visible.some((p) => acl.roleIn(p.id) === "Admin"),
     can: acl.can,
     // A self-hosted install has no bill: its billing page is the licence page, when the build has one.
     billing: isAdmin && (!selfHosted() || !!paid.billing),
@@ -962,12 +969,12 @@ export function Console() {
     mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
-  // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's own
-  // settings), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
+  // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's
+  // own page), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
   // Broker, Security), and creating or switching a workspace.
   const workspaceWide =
     here?.product?.id === "workspace" ||
-    ["integrations", "projects"].includes(here?.section.id ?? "") ||
+    ["integrations", "projects"].includes(here?.page.id ?? "") ||
     (here?.product?.id === "access" && here.page.id === "settings") ||
     ["certs", "broker", "scan"].includes(here?.product?.id ?? "") ||
     ["welcome", "switch"].includes(route[0] ?? "");
@@ -1366,7 +1373,10 @@ export function Console() {
                             {here.page.label}
                           </a>
                         ) : (
-                          <span aria-current="page">{here.page.label}</span>
+                          // The project switcher already names the project, so its page adds the open tab.
+                          <span aria-current="page">
+                            {here.page === nav.projectPage ? here.section.label : here.page.label}
+                          </span>
                         )}
                       </>
                     )}
@@ -1546,7 +1556,7 @@ export function Console() {
                         }}
                       />
                     ) : page === "projects" && route[1] && route[1] !== "new" ? (
-                      !settingsOf ? (
+                      !pageOf ? (
                         <EmptyState
                           kind="no-access"
                           title={`There is no project named ${route[1]}, or you do not manage it`}
@@ -1556,8 +1566,18 @@ export function Console() {
                             </Button>
                           }
                         />
+                      ) : route[2] === "settings" ? (
+                        <ProjectSettings p={pageOf} db={db} />
+                      ) : route[2] === "integrations" ? (
+                        <ProjectTab key={pageOf.id} db={db} project={pageOf.id} tab="syncs" />
+                      ) : route[2] ? (
+                        <NotFound />
                       ) : (
-                        <ProjectSettings p={settingsOf} db={db} />
+                        <ProjectOverview
+                          p={pageOf}
+                          secrets={db.secrets}
+                          sessions={live.filter((s) => s.project === pageOf.id).length}
+                        />
                       )
                     ) : page === "projects" ? (
                       <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
@@ -3004,7 +3024,7 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
   return (
     // As wide as the workspace's Settings page: a name field the width of the screen reads as a paragraph.
     <section className="max-w-[860px]">
-      <Head title="Project settings" />
+      <Head title="Settings" />
       <Card variant="panel" className="panel form mb-4">
         <form className="contents" onSubmit={save}>
           <h2>Name and description</h2>
@@ -3424,8 +3444,8 @@ function Projects({
               <a
                 key={p.id}
                 className="row proj-row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
-                // The Projects list opens a project's settings; Secret Management opens its secrets.
-                href={all ? `#/projects/${part(p.id)}/settings` : `#/secrets/${part(p.id)}`}
+                // The Projects list opens a project's page, for those who manage it; anyone else gets its secrets.
+                href={all && acl.roleIn(p.id) === "Admin" ? `#/projects/${part(p.id)}` : `#/secrets/${part(p.id)}`}
               >
                 <PictureAvatar name={p.id} src={p.avatar} shape="square" />
                 <span>

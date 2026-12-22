@@ -133,6 +133,8 @@ impl PublicSettings {
 /// One console file, in memory.
 struct File {
     body: bytes::Bytes,
+    /// The same, gzipped by the console's build (`<name>.gz` beside the file), for a browser that takes it.
+    gzip: Option<bytes::Bytes>,
     content_type: &'static str,
     /// Vite's hashed assets never change under one name; everything else is checked on every load.
     immutable: bool,
@@ -186,6 +188,7 @@ impl Console {
     pub fn load(dir: &Path, settings: &PublicSettings) -> Result<Self, LoadError> {
         let mut files = HashMap::new();
         walk(dir, dir, &mut files)?;
+        pair_gzip(&mut files);
         if !files.contains_key("/index.html") {
             return Err(LoadError::NoIndex);
         }
@@ -237,6 +240,7 @@ fn walk(root: &Path, dir: &Path, files: &mut HashMap<String, File>) -> Result<()
                 key.clone(),
                 File {
                     body: body.into(),
+                    gzip: None,
                     content_type: content_type(&key),
                     immutable: key.starts_with("/assets/"),
                 },
@@ -245,6 +249,42 @@ fn walk(root: &Path, dir: &Path, files: &mut HashMap<String, File>) -> Result<()
         // Links and anything else are skipped: only plain files of the build are served.
     }
     Ok(())
+}
+
+/// Move each `<name>.gz` onto its file, so it is an encoding of that file and not a path of its own.
+fn pair_gzip(files: &mut HashMap<String, File>) {
+    let packed: Vec<String> = files
+        .keys()
+        .filter(|k| {
+            k.strip_suffix(".gz")
+                .is_some_and(|plain| files.contains_key(plain))
+        })
+        .cloned()
+        .collect();
+    for key in packed {
+        let body = files.remove(&key).map(|f| f.body);
+        if let Some(f) = files.get_mut(key.trim_end_matches(".gz")) {
+            f.gzip = body;
+        }
+    }
+}
+
+/// Whether the browser takes a gzipped answer (`Accept-Encoding`, with `;q=0` meaning no).
+fn takes_gzip(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| {
+            let mut parts = v.split(';').map(str::trim);
+            parts.next().is_some_and(|n| n.eq_ignore_ascii_case("gzip"))
+                && !parts.any(|q| {
+                    q.strip_prefix("q=")
+                        .and_then(|q| q.parse::<f32>().ok())
+                        .is_some_and(|q| q <= 0.0)
+                })
+        })
 }
 
 fn content_type(path: &str) -> &'static str {
@@ -361,7 +401,21 @@ pub async fn serve(State(console): State<Console>, req: Request, next: Next) -> 
     } else {
         match console.file_for(path) {
             Some(f) => {
-                let mut res = respond(f.body.clone(), f.content_type, f.immutable);
+                let packed = f.gzip.clone().filter(|_| takes_gzip(req.headers()));
+                let gzipped = packed.is_some();
+                let mut res = respond(
+                    packed.unwrap_or_else(|| f.body.clone()),
+                    f.content_type,
+                    f.immutable,
+                );
+                if f.gzip.is_some() {
+                    res.headers_mut()
+                        .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+                }
+                if gzipped {
+                    res.headers_mut()
+                        .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                }
                 res.headers_mut()
                     .insert(header::CONTENT_SECURITY_POLICY, console.csp.clone());
                 res
@@ -536,6 +590,44 @@ mod tests {
             serde_json::to_value(&set).unwrap()["hubMcpUrl"],
             "https://locksmith.example.com/mcp"
         );
+    }
+
+    #[tokio::test]
+    async fn answers_with_the_gzipped_file_only_to_a_browser_that_takes_it() {
+        let dir = build_dir();
+        std::fs::write(dir.path().join("assets/app-1234.js.gz"), "packed").unwrap();
+        // A .gz with no file of its own beside it is a file like any other.
+        std::fs::write(dir.path().join("assets/lone.gz"), "lone").unwrap();
+        let app = app(Console::load(dir.path(), &PublicSettings::default()).unwrap());
+        let ask = async |path: &str, accepts: Option<&str>| {
+            let mut req = Request::get(path);
+            if let Some(v) = accepts {
+                req = req.header(header::ACCEPT_ENCODING, v);
+            }
+            let res = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let h = res.headers().clone();
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            (h, String::from_utf8(body.to_vec()).unwrap())
+        };
+        let js = "/assets/app-1234.js";
+        let (h, body) = ask(js, Some("br, gzip;q=0.8")).await;
+        assert_eq!(body, "packed");
+        assert_eq!(h[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(h[header::VARY], "accept-encoding");
+        assert_eq!(h[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
+        assert!(h.contains_key(header::CONTENT_SECURITY_POLICY));
+        for plain in [None, Some("br"), Some("gzip;q=0"), Some("gzip; q=0.0, br")] {
+            let (h, body) = ask(js, plain).await;
+            assert_eq!(body, "console.log(1)", "{plain:?}");
+            assert!(!h.contains_key(header::CONTENT_ENCODING));
+            assert_eq!(h[header::VARY], "accept-encoding");
+        }
+        assert_eq!(ask("/assets/app-1234.js.gz", None).await.1, "api 404");
+        assert_eq!(ask("/assets/lone.gz", None).await.1, "lone");
     }
 
     #[tokio::test]

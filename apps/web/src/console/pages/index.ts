@@ -1,44 +1,41 @@
 // Every console page that is not built into Console.tsx, keyed "<space>/<tab>" (see `spaces` in ../data.ts).
-import { lazy } from "react";
 import type { Pages } from "../kit";
-import { pages as lobby } from "./lobby";
-import { pages as lifecycle } from "./lifecycle";
 import { pages as access } from "./access";
-import { pages as bindings } from "./bindings";
-import { pages as mcpServers } from "./mcp-servers";
-import { pages as mcpAccess } from "./mcp-access";
-import { pages as certs } from "./certs";
-import { pages as kms } from "./kms";
-import { pages as platform } from "./platform";
+import { pages as lifecycle } from "./lifecycle";
+import { whenShown } from "../lazy";
 import { paid } from "../paid";
 import { isLive } from "../live";
 
 /**
- * Pages that run on sample data only and show a product of a paid plan (Access Broker, Security): loaded when one is
- * opened, so the free console's first load does not carry them. Their keys are listed here so the menu knows them
- * without loading the code; a test checks the list against the modules.
+ * Pages loaded when one is opened, so the console's first load does not carry them. Their keys are listed here so the
+ * menu knows them without loading the code; a test checks the list against the modules.
  */
-export const LAZY_SAMPLE_PAGES = {
+export const LAZY_PAGES = {
+  lobby: ["secrets-lobby/overview"],
+  bindings: ["access/bindings", "access/hosts"],
+  mcpServers: ["access/mcp-servers", "access/mcp-requests"],
+  mcpAccess: ["access/mcp-access", "access/mcp-mine", "access/mcp-activity", "secrets/mcp"],
+  certs: ["certs/overview", "certs/certificates", "certs/authorities"],
+  kms: ["keys/keys", "keys/clients", "keys/activity", "keys/settings"],
+  platform: ["hub/notifications", "hub/mcp"],
   broker: ["broker/resources", "broker/accounts", "broker/sessions", "broker/recordings", "broker/settings"],
   security: ["scan/findings", "scan/sources", "scan/rules", "scan/settings"],
 } as const;
 const lazyPages = (keys: readonly string[], load: () => Promise<{ pages: Pages }>): Pages =>
-  Object.fromEntries(keys.map((k) => [k, lazy(() => load().then((m) => ({ default: m.pages[k]! })))]));
-const broker = lazyPages(LAZY_SAMPLE_PAGES.broker, () => import("./broker"));
-const security = lazyPages(LAZY_SAMPLE_PAGES.security, () => import("./security"));
+  Object.fromEntries(keys.map((k) => [k, whenShown(() => load().then((m) => m.pages[k]!))]));
 
 const PAGES: Pages = {
-  ...lobby,
+  ...lazyPages(LAZY_PAGES.lobby, () => import("./lobby")),
   ...lifecycle,
   ...access,
-  ...bindings,
-  ...mcpServers,
-  ...mcpAccess,
-  ...certs,
-  ...kms,
-  ...broker,
-  ...security,
-  ...platform,
+  ...lazyPages(LAZY_PAGES.bindings, () => import("./bindings")),
+  ...lazyPages(LAZY_PAGES.mcpServers, () => import("./mcp-servers")),
+  ...lazyPages(LAZY_PAGES.mcpAccess, () => import("./mcp-access")),
+  ...lazyPages(LAZY_PAGES.certs, () => import("./certs")),
+  ...lazyPages(LAZY_PAGES.kms, () => import("./kms")),
+  ...lazyPages(LAZY_PAGES.broker, () => import("./broker")),
+  ...lazyPages(LAZY_PAGES.security, () => import("./security")),
+  ...lazyPages(LAZY_PAGES.platform, () => import("./platform")),
 };
 
 /**
@@ -56,12 +53,12 @@ export const pageFor = (key: string) =>
 // The KMS pages switch to the API's keys, grants and KMS audit events (./kms-live.tsx).
 const LIVE: ReadonlySet<string> = new Set([
   ...Object.keys(access),
-  ...Object.keys(bindings),
-  ...Object.keys(kms),
-  ...Object.keys(mcpServers),
-  ...Object.keys(mcpAccess),
-  ...Object.keys(certs),
-  ...Object.keys(lobby),
+  ...LAZY_PAGES.bindings,
+  ...LAZY_PAGES.kms,
+  ...LAZY_PAGES.mcpServers,
+  ...LAZY_PAGES.mcpAccess,
+  ...LAZY_PAGES.certs,
+  ...LAZY_PAGES.lobby,
   "hub/notifications",
   "secrets/syncs",
 ]);

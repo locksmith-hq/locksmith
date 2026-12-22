@@ -3,10 +3,8 @@
 // the per-day usage chart; the activity log; and the grid of who may do what with a key. Filtering and paging rules
 // are in ./kms-view.ts.
 import { useState, type ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@locksmith-hq/ui/chart";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { DataTable, type DataTableRow } from "@locksmith-hq/ui/data-table";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -19,6 +17,7 @@ import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Dropdown, Option } from "../../Dropdown";
 import { Icon, ago, inTime, localDay, plural } from "../kit";
+import { whenShown } from "../lazy";
 import { timeTitle } from "../time";
 import { USAGE_LABEL, opLabel, specInfo, type LogRow } from "./kms-live-data";
 import {
@@ -341,11 +340,10 @@ export function KmsStats({
   );
 }
 
-const USAGE_CHART: ChartConfig = {
-  ok: { label: "Succeeded", color: "var(--chart-1)" },
-  refused: { label: "Refused", color: "var(--chart-5)" },
-};
-const axis = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
+const UsageBars = whenShown(
+  () => import("./kms-chart").then((m) => m.UsageBars),
+  <div className="h-44 w-full" aria-hidden="true" />,
+);
 
 /** Operations per day, succeeded and refused stacked, from the log rows read. */
 export function UsageChart({
@@ -390,16 +388,7 @@ export function UsageChart({
       {total === 0 ? (
         <p className="kms-sub py-6 text-center">No operations in the last {span} days.</p>
       ) : (
-        <ChartContainer config={USAGE_CHART} className="h-44 w-full">
-          <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
-            <CartesianGrid vertical={false} />
-            <XAxis dataKey="label" {...axis} minTickGap={24} />
-            <YAxis allowDecimals={false} width={28} {...axis} />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-            <Bar dataKey="ok" stackId="a" fill="var(--color-ok)" maxBarSize={18} />
-            <Bar dataKey="refused" stackId="a" fill="var(--color-refused)" radius={[3, 3, 0, 0]} maxBarSize={18} />
-          </BarChart>
-        </ChartContainer>
+        <UsageBars data={data} />
       )}
     </figure>
   );

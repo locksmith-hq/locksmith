@@ -156,6 +156,29 @@ async fn exchange(w: &World, client: &str, code: &str, verifier: &str) -> Reply 
         .await
 }
 
+/// `grant_type=refresh_token` as `client`.
+async fn refresh_with(w: &World, refresh: &str, client: &str) -> Reply {
+    w.anonymous()
+        .post_form(
+            "/v1/oauth/token",
+            form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh),
+                ("client_id", client),
+            ]),
+        )
+        .await
+}
+
+/// The access and refresh token of a token response that worked.
+fn tokens(r: &Reply) -> (String, String) {
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let text = |k: &str| r.body[k].as_str().unwrap().to_owned();
+    let (access, refresh) = (text("access_token"), text("refresh_token"));
+    assert!(access.starts_with("lsh_") && refresh.starts_with("lshr_"));
+    (access, refresh)
+}
+
 /// One JSON-RPC request to the hub with `token`: status, `WWW-Authenticate`, and the message.
 async fn mcp(
     w: &World,
@@ -419,17 +442,8 @@ async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up
     assert_eq!(m["result"]["isError"], false, "{m}");
     assert_eq!(m["result"]["structuredContent"]["name"], "NEW_KEY");
 
-    // The refresh token gives a new access token while the connection lasts.
-    let r = w
-        .anonymous()
-        .post_form(
-            "/v1/oauth/token",
-            form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]),
-        )
-        .await
-        .expect(StatusCode::OK);
-    assert!(r.body["access_token"].as_str().unwrap().starts_with("lsh_"));
-    assert!(r.body.get("refresh_token").is_none());
+    // The refresh token gives a new access token, and a new refresh token in its place, while the connection lasts.
+    let (_, refresh) = tokens(&refresh_with(&w, &refresh, &client).await);
 
     // The ledger names the connection, never a token.
     let ledger = w.ledger(alice.org).await;
@@ -457,14 +471,126 @@ async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up
         .expect(StatusCode::NO_CONTENT);
     let (st, _, _, _) = mcp(&w, &access, Some(&s), call("list_projects", json!({}))).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
-    let r = w
-        .anonymous()
-        .post_form(
-            "/v1/oauth/token",
-            form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]),
-        )
-        .await;
+    let r = refresh_with(&w, &refresh, &client).await;
     assert_eq!(r.body["error"], "invalid_grant");
+}
+
+/// Two authorizations of one app by alice (two machines, one connection) and nothing refreshed yet: the client id,
+/// then each authorization's access and refresh token.
+async fn authorized_twice(w: &World, org: Uuid) -> (String, [(String, String); 2]) {
+    let a = place(w, org, "alpha").await;
+    let client = register(w).await;
+    let mut out = Vec::new();
+    for _ in 0..2 {
+        let (_, code) =
+            authorize(w, "alice", org, &client, json!({"projects": "view"}), &[&a]).await;
+        let (code, verifier) = code.unwrap();
+        out.push(tokens(&exchange(w, &client, &code, &verifier).await));
+    }
+    (client, out.try_into().unwrap())
+}
+
+/// Moves every replaced refresh token's replacement past the time a repeat is still answered.
+async fn after_the_repeat_window(w: &World) {
+    sql::query("UPDATE hub_connection_tokens SET replaced_at = replaced_at - interval '2 minutes' WHERE replaced_at IS NOT NULL")
+        .execute(&mut w.pg.admin().await)
+        .await
+        .unwrap();
+}
+
+async fn works(w: &World, access: &str) -> bool {
+    let (st, _, _, _) = mcp(
+        w,
+        access,
+        None,
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "any", "version": "1.0"}}}),
+    )
+    .await;
+    st == StatusCode::OK
+}
+
+#[tokio::test]
+async fn a_replaced_refresh_token_used_again_ends_that_sign_in_and_no_other() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let (client, [(access, first), (other_access, other)]) = authorized_twice(&w, alice.org).await;
+
+    let (access_2, second) = tokens(&refresh_with(&w, &first, &client).await);
+    assert_ne!(first, second);
+    after_the_repeat_window(&w).await;
+
+    // The old one again: refused, and everything that sign-in was given stops, its newest token too.
+    let r = refresh_with(&w, &first, &client).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_grant");
+    let r = refresh_with(&w, &second, &client).await;
+    assert_eq!(r.body["error"], "invalid_grant");
+    assert!(!works(&w, &access).await);
+    assert!(!works(&w, &access_2).await);
+
+    // The same app's other sign-in goes on.
+    assert!(works(&w, &other_access).await);
+    tokens(&refresh_with(&w, &other, &client).await);
+
+    // Recorded once, without a token.
+    let ledger = w.ledger(alice.org).await;
+    let reused = ledger
+        .iter()
+        .filter(|r| r.0 == "mcp.connection_token_reused")
+        .count();
+    assert_eq!(reused, 1);
+    let all = format!("{ledger:?}");
+    assert!(!all.contains(&first) && !all.contains(&second));
+}
+
+#[tokio::test]
+async fn a_repeated_refresh_within_a_minute_is_answered() {
+    // A client that lost the answer, or two processes of one app refreshing together.
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let (client, [(_, first), _]) = authorized_twice(&w, alice.org).await;
+    let (a, b) = tokio::join!(
+        refresh_with(&w, &first, &client),
+        refresh_with(&w, &first, &client)
+    );
+    let ((access_a, a), (access_b, b)) = (tokens(&a), tokens(&b));
+    assert_ne!(a, b);
+    assert!(works(&w, &access_a).await && works(&w, &access_b).await);
+    tokens(&refresh_with(&w, &a, &client).await);
+    tokens(&refresh_with(&w, &b, &client).await);
+}
+
+#[tokio::test]
+async fn a_refresh_token_works_only_for_the_app_it_was_given_to() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let (client, [(_, first), _]) = authorized_twice(&w, alice.org).await;
+    let r = refresh_with(&w, &first, "another-app").await;
+    assert_eq!(r.body["error"], "invalid_grant");
+    // The refusal used nothing up.
+    tokens(&refresh_with(&w, &first, &client).await);
+}
+
+#[tokio::test]
+async fn a_refresh_token_from_before_replacement_is_replaced_like_any_other() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let (client, [(_, first), (other_access, _)]) = authorized_twice(&w, alice.org).await;
+    // As an earlier version stored them.
+    sql::query("UPDATE hub_connection_tokens SET sign_in_id = NULL")
+        .execute(&mut w.pg.admin().await)
+        .await
+        .unwrap();
+    let (access, second) = tokens(&refresh_with(&w, &first, &client).await);
+    after_the_repeat_window(&w).await;
+    let r = refresh_with(&w, &first, &client).await;
+    assert_eq!(r.body["error"], "invalid_grant");
+    let r = refresh_with(&w, &second, &client).await;
+    assert_eq!(r.body["error"], "invalid_grant");
+    assert!(!works(&w, &access).await);
+    assert!(works(&w, &other_access).await);
 }
 
 #[tokio::test]

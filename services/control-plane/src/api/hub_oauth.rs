@@ -38,7 +38,7 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
 use crate::db::sql::{self, PgConnection, Row};
-use crate::hub_connections::{self as connections, Place};
+use crate::hub_connections::{self as connections, Place, Rotation};
 use crate::oauth_clients::{self as clients, sha256_hex};
 use crate::problem::{ApiError, Kind, Problem};
 
@@ -554,25 +554,24 @@ fn redirect_back(mut back: Url, code: &SecretString, state: Option<&str>, issuer
     back.into()
 }
 
-/// A hub token response (RFC 6749): an access token for an hour, a refresh token until the connection ends, and the
+/// A hub token response (RFC 6749): an access token for an hour, a refresh token for the next one, and the
 /// connection's grants as `scope`.
 #[derive(Serialize)]
 struct HubToken {
     access_token: String,
     token_type: &'static str,
     expires_in: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    refresh_token: Option<String>,
+    refresh_token: String,
     scope: String,
 }
 
-fn token_response(access: SecretString, refresh: Option<SecretString>, scope: String) -> Response {
+fn token_response(access: SecretString, refresh: SecretString, scope: String) -> Response {
     no_store(
         Json(HubToken {
             access_token: access.expose_secret().to_owned(),
             token_type: "Bearer",
             expires_in: connections::ACCESS_SECONDS,
-            refresh_token: refresh.map(|r| r.expose_secret().to_owned()),
+            refresh_token: refresh.expose_secret().to_owned(),
             scope,
         })
         .into_response(),
@@ -645,7 +644,7 @@ pub(super) async fn exchange(
                 let Some((conn, true)) = connections::load(c, id).await? else {
                     return Err(Refused::Grant(BAD_CODE));
                 };
-                let (access, refresh) = connections::issue_tokens(c, org_id, id, true).await?;
+                let (access, refresh) = connections::issue_tokens(c, org_id, id, Uuid::now_v7()).await?;
                 Ok::<_, Refused>((access, refresh, conn.scopes().join(" ")))
             })
         })
@@ -653,33 +652,45 @@ pub(super) async fn exchange(
     Ok(token_response(access, refresh, scope))
 }
 
-/// `grant_type=refresh_token` with an `lshr_` token: a new access token while the connection lasts. The refresh
-/// token is kept (the client keeps using it); it stops with the connection.
-pub(super) async fn refresh(state: &AppState, token: &str) -> Result<Response, Refused> {
+/// `grant_type=refresh_token` with an `lshr_` token: a new access token and the refresh token that replaces the one
+/// presented, while the connection lasts. A token already replaced ends its whole sign-in ([`connections::rotate`]).
+pub(super) async fn refresh(
+    state: &AppState,
+    token: &str,
+    client_id: Option<String>,
+) -> Result<Response, Refused> {
     let org_id = connections::org_of(connections::REFRESH_PREFIX, token)
         .ok_or(Refused::Grant(BAD_REFRESH))?;
     let hash = sha256_hex(token);
-    let (access, scope) = state
+    let rotation = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let id: Uuid = sql::query_scalar(
-                    "SELECT connection_id FROM hub_connection_tokens \
-                     WHERE token_hash = $1 AND kind = 'refresh' AND revoked_at IS NULL AND expires_at > now()",
-                )
-                .bind(hash)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or(Refused::Grant(BAD_REFRESH))?;
-                let Some((conn, true)) = connections::load(c, id).await? else {
-                    return Err(Refused::Grant(BAD_REFRESH));
-                };
-                let (access, _) = connections::issue_tokens(c, org_id, id, false).await?;
-                Ok::<_, Refused>((access, conn.scopes().join(" ")))
+                let rotation = connections::rotate(c, org_id, &hash, client_id.as_deref()).await?;
+                if let Rotation::Reused(conn) = &rotation {
+                    let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+                    let event = audit::mcp_connection(
+                        kind::MCP_CONNECTION_TOKEN_REUSED,
+                        actor,
+                        org_id,
+                        conn.id,
+                    );
+                    audit::append(c, org_id, &event).await?;
+                }
+                Ok::<_, Refused>(rotation)
             })
         })
         .await?;
-    Ok(token_response(access, None, scope))
+    match rotation {
+        Rotation::Next(conn, access, refresh) => {
+            Ok(token_response(access, refresh, conn.scopes().join(" ")))
+        }
+        Rotation::Refused => Err(Refused::Grant(BAD_REFRESH)),
+        Rotation::Reused(conn) => {
+            tracing::warn!(org_id = %org_id, connection_id = %conn.id, "replaced hub refresh token used again");
+            Err(Refused::Grant(BAD_REFRESH))
+        }
+    }
 }
 
 /// An app a person authorized on the hub MCP. Never carries a token.

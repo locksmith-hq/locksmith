@@ -7,7 +7,7 @@
 //! covers, and every tool still runs as the person, so their role at that moment applies too.
 //!
 //! Tokens are opaque: a code (`lshc_`), an access token (`lsh_`, one hour) and a refresh token (`lshr_`, until the
-//! connection ends). Each is the org id and 32 random bytes in base64url, so a lookup finds its workspace without a
+//! connection ends, replaced each time it is used: [`rotate`]). Each is the org id and 32 random bytes in base64url, so a lookup finds its workspace without a
 //! scan; only its SHA-256 is stored. A connection lasts [`LASTS_DAYS`] days from the person's last authorization.
 
 use std::collections::BTreeMap;
@@ -30,6 +30,9 @@ use crate::problem::ApiError;
 pub const LASTS_DAYS: i64 = 60;
 /// How long an access token lasts, in seconds.
 pub const ACCESS_SECONDS: i64 = 3600;
+/// How long, in seconds, a replaced refresh token is still answered: a client that lost the answer tries again, and
+/// two processes of one app may refresh together. After that its return means a copy is in someone else's hands.
+pub const REPEAT_SECONDS: i64 = 60;
 
 /// The prefix of an authorization code for a hub connection.
 pub const CODE_PREFIX: &str = "lshc_";
@@ -299,42 +302,113 @@ pub async fn by_access_token(
         .await
 }
 
-/// A new access token and refresh token for connection `id`: the refresh token lasts until the connection ends.
-/// Earlier refresh tokens stay good, as each client keeps only its newest.
+/// A new access token and refresh token for connection `id`, in the sign-in `sign_in` (one code exchange and every
+/// token that follows from it). The refresh token lasts until the connection ends or it is used.
 pub async fn issue_tokens(
     c: &mut PgConnection,
     org_id: Uuid,
     id: Uuid,
-    with_refresh: bool,
-) -> Result<(SecretString, Option<SecretString>), ApiError> {
+    sign_in: Uuid,
+) -> Result<(SecretString, SecretString), ApiError> {
     let (access, access_hash) = mint(ACCESS_PREFIX, org_id)
         .ok_or_else(|| ApiError::bare(crate::problem::Kind::Internal))?;
     sql::query(
-        "INSERT INTO hub_connection_tokens (org_id, connection_id, kind, token_hash, expires_at) \
-         SELECT $1, $2, 'access', $3, least(now() + make_interval(secs => $4), expires_at) \
+        "INSERT INTO hub_connection_tokens (org_id, connection_id, kind, token_hash, sign_in_id, expires_at) \
+         SELECT $1, $2, 'access', $3, $4, least(now() + make_interval(secs => $5), expires_at) \
          FROM hub_connections WHERE id = $2",
     )
     .bind(org_id)
     .bind(id)
     .bind(access_hash)
+    .bind(sign_in)
     .bind(ACCESS_SECONDS as f64)
     .execute(&mut *c)
     .await?;
-    if !with_refresh {
-        return Ok((access, None));
-    }
     let (refresh, refresh_hash) = mint(REFRESH_PREFIX, org_id)
         .ok_or_else(|| ApiError::bare(crate::problem::Kind::Internal))?;
     sql::query(
-        "INSERT INTO hub_connection_tokens (org_id, connection_id, kind, token_hash, expires_at) \
-         SELECT $1, $2, 'refresh', $3, expires_at FROM hub_connections WHERE id = $2",
+        "INSERT INTO hub_connection_tokens (org_id, connection_id, kind, token_hash, sign_in_id, expires_at) \
+         SELECT $1, $2, 'refresh', $3, $4, expires_at FROM hub_connections WHERE id = $2",
     )
     .bind(org_id)
     .bind(id)
     .bind(refresh_hash)
+    .bind(sign_in)
     .execute(&mut *c)
     .await?;
-    Ok((access, Some(refresh)))
+    Ok((access, refresh))
+}
+
+/// What a presented refresh token came to.
+pub enum Rotation {
+    /// The next access and refresh token. The one presented is replaced.
+    Next(HubConnection, SecretString, SecretString),
+    /// Unknown, expired, revoked, of an ended connection, or given to another client.
+    Refused,
+    /// It was replaced more than [`REPEAT_SECONDS`] ago, so every token of its sign-in was just revoked. The caller
+    /// must commit.
+    Reused(HubConnection),
+}
+
+/// Exchange the refresh token with `hash` for the next ones. The connection's row is locked first, so of two uses of
+/// one token the second sees the first, and nothing is issued past a revocation.
+pub async fn rotate(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    hash: &str,
+    client_id: Option<&str>,
+) -> Result<Rotation, ApiError> {
+    let id: Option<Uuid> = sql::query_scalar(
+        "SELECT id FROM hub_connections WHERE id = \
+           (SELECT connection_id FROM hub_connection_tokens WHERE token_hash = $1 AND kind = 'refresh') \
+         FOR UPDATE",
+    )
+    .bind(hash)
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some(id) = id else {
+        return Ok(Rotation::Refused);
+    };
+    let Some((conn, true)) = load(c, id).await? else {
+        return Ok(Rotation::Refused);
+    };
+    if client_id.is_some_and(|presented| presented != conn.client_id) {
+        return Ok(Rotation::Refused);
+    }
+    let row = sql::query(
+        "SELECT id, coalesce(sign_in_id, id) AS sign_in, \
+                coalesce(replaced_at < now() - make_interval(secs => $2), false) AS reused \
+         FROM hub_connection_tokens \
+         WHERE token_hash = $1 AND kind = 'refresh' AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(hash)
+    .bind(REPEAT_SECONDS as f64)
+    .fetch_optional(&mut *c)
+    .await?;
+    let Some(row) = row else {
+        return Ok(Rotation::Refused);
+    };
+    let token: Uuid = row.try_get("id")?;
+    let sign_in: Uuid = row.try_get("sign_in")?;
+    if row.try_get("reused")? {
+        sql::query(
+            "UPDATE hub_connection_tokens SET revoked_at = now() \
+             WHERE connection_id = $1 AND coalesce(sign_in_id, id) = $2 AND revoked_at IS NULL",
+        )
+        .bind(id)
+        .bind(sign_in)
+        .execute(&mut *c)
+        .await?;
+        return Ok(Rotation::Reused(conn));
+    }
+    sql::query(
+        "UPDATE hub_connection_tokens SET replaced_at = coalesce(replaced_at, now()) WHERE id = $1",
+    )
+    .bind(token)
+    .execute(&mut *c)
+    .await?;
+    let (access, refresh) = issue_tokens(c, org_id, id, sign_in).await?;
+    Ok(Rotation::Next(conn, access, refresh))
 }
 
 /// End connection `id` now: its tokens stop working on their next use.

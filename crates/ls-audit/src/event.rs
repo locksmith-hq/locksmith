@@ -375,6 +375,10 @@ pub mod kind {
     pub const MCP_CONNECTION_AUTHORIZED: Code = Code::new("mcp.connection_authorized");
     pub const MCP_CONNECTION_CHANGED: Code = Code::new("mcp.connection_changed");
     pub const MCP_CONNECTION_REMOVED: Code = Code::new("mcp.connection_removed");
+    /// A hub app's refresh token was used again after it was replaced, so a copy may be in someone else's hands: every
+    /// token of that sign-in was revoked, and the app must be authorized again. Targets the org and records
+    /// `connection_id`; never a token.
+    pub const MCP_CONNECTION_TOKEN_REUSED: Code = Code::new("mcp.connection_token_reused");
     /// An owner or admin changed the workspace's limits on what authorized hub apps may have (paid
     /// `mcp_app_limits`). Targets the org; the limits themselves are on the page, not in the event.
     pub const MCP_LIMITS_CHANGED: Code = Code::new("mcp.limits_changed");
@@ -608,6 +612,7 @@ pub mod kind {
         MCP_CONNECTION_AUTHORIZED,
         MCP_CONNECTION_CHANGED,
         MCP_CONNECTION_REMOVED,
+        MCP_CONNECTION_TOKEN_REUSED,
         MCP_LIMITS_CHANGED,
         MCP_CALL_HELD,
         MCP_CALL_APPROVED,

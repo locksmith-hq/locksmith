@@ -548,7 +548,7 @@ pub fn mcp_server_secret_deleted(
     }
 }
 
-/// An authorized hub app (`mcp.connection_authorized`, `mcp.connection_changed`, `mcp.connection_removed`): the
+/// An authorized hub app (`mcp.connection_authorized`, `_changed`, `_removed`, `_token_reused`): the
 /// org and the connection's id. Never a token, code or the app's redirect.
 pub fn mcp_connection(kind: Code, actor: Actor, org_id: Uuid, connection_id: Uuid) -> Event {
     admin(

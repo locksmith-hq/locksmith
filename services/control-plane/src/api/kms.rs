@@ -265,9 +265,8 @@ pub struct KmsGrantUpdate {
 
 fn spec_of(s: &str) -> Result<KeySpec, ApiError> {
     KeySpec::parse(s).ok_or_else(|| {
-        ApiError::validation(
-            "`spec` must be one of aes-256-gcm, hmac-sha-256, x-wing, ml-dsa-65, ml-dsa-87, ed25519+ml-dsa-65, ed25519",
-        )
+        let names = KeySpec::ALL.map(KeySpec::as_str).join(", ");
+        ApiError::validation(format!("`spec` must be one of {names}"))
     })
 }
 

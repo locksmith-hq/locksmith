@@ -781,6 +781,24 @@ async fn who_sees_and_who_manages() {
     assert_eq!(bare.w.count("kms_keys", bare.org, "true").await, 0);
 }
 
+#[tokio::test]
+async fn an_unknown_spec_is_answered_with_every_spec_there_is() {
+    let t = start().await;
+    let refused =
+        t.w.anonymous()
+            .dev(t.org)
+            .post(
+                "/v1/kms/keys",
+                json!({ "project_id": t.project, "name": "k", "spec": "rsa-2048" }),
+            )
+            .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let detail = refused.body["detail"].as_str().unwrap();
+    for spec in KeySpec::ALL {
+        assert!(detail.contains(spec.as_str()), "{detail}");
+    }
+}
+
 /// A plan may cap how many keys a workspace keeps; a key past its deletion date no longer counts. Every spec is on
 /// every plan.
 #[tokio::test]

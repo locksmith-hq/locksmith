@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::{OrgBinding, OrgRole};
+use crate::authz::Permission;
 use crate::problem::ApiError;
 
 /// A role on one project. `admin` manages the project, its environments and secrets;
@@ -36,6 +37,15 @@ pub struct Caller {
     pub org_id: Uuid,
     pub user: Option<Uuid>,
     pub org_role: Option<OrgRole>,
+    /// The development caller ([`OrgBinding::dev`]).
+    pub dev: bool,
+}
+
+impl Caller {
+    /// Whether they hold a workspace permission: the rule of [`OrgBinding::has`], for a caller checked as someone else.
+    pub fn has(&self, permission: Permission) -> bool {
+        self.dev || (self.user.is_some() && self.org_role.is_some_and(|r| permission.granted_to(r)))
+    }
 }
 
 impl From<OrgBinding> for Caller {
@@ -44,6 +54,7 @@ impl From<OrgBinding> for Caller {
             org_id: org.org_id,
             user: org.user,
             org_role: org.role,
+            dev: org.dev,
         }
     }
 }

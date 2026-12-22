@@ -37,6 +37,7 @@ use super::responses::{ListErrors, ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::hub_connections::{self as connections, Place, Rotation};
 use crate::oauth_clients::{self as clients, sha256_hex};
@@ -745,7 +746,7 @@ async fn view(c: &mut PgConnection, id: Uuid) -> Result<Option<HubConnectionView
     }))
 }
 
-/// `404` unless the caller may see connection `id`: their own, or anyone's for an owner or admin. Returns whether it
+/// `404` unless the caller may change connection `id`: their own, or anyone's with `agents.stop`. Returns whether it
 /// is their own.
 async fn may_manage(c: &mut PgConnection, org: &OrgBinding, id: Uuid) -> Result<bool, ApiError> {
     let owner: Option<Uuid> = sql::query_scalar(
@@ -756,7 +757,7 @@ async fn may_manage(c: &mut PgConnection, org: &OrgBinding, id: Uuid) -> Result<
     .await?;
     let owner = owner.ok_or_else(ApiError::not_found)?;
     let own = org.user == Some(owner);
-    if own || org.manages_workspace() {
+    if own || org.has(Permission::AgentsStop) {
         Ok(own)
     } else {
         Err(ApiError::not_found())
@@ -843,7 +844,7 @@ pub async fn list_connections(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let everyone = org.manages_workspace();
+                let everyone = org.has(Permission::AgentsView);
                 let ids: Vec<Uuid> = sql::query_scalar(
                     "SELECT id FROM hub_connections WHERE revoked_at IS NULL AND expires_at > now() \
                        AND ($1 OR user_id = $2) ORDER BY authorized_at DESC LIMIT 500",

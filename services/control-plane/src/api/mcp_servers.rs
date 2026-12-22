@@ -38,6 +38,7 @@ use super::utc;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec as spec;
 use crate::mcp_access::{
@@ -606,14 +607,21 @@ pub(crate) async fn is_server_secret(
 pub enum Power {
     /// No more than any member.
     Member,
-    /// A member of the server's steward group.
+    /// A member of the server's steward group, or a holder of `mcp.rules`.
     Steward,
     /// A workspace owner or admin, or the dev org with no person.
     Admin,
 }
 
-pub fn is_admin(org: &OrgBinding) -> bool {
-    org.is_owner_or_admin()
+/// The power the caller's workspace permissions give on every server, before any steward group.
+fn workspace_power(org: &OrgBinding) -> Power {
+    if org.has(Permission::McpServers) {
+        Power::Admin
+    } else if org.has(Permission::McpRules) {
+        Power::Steward
+    } else {
+        Power::Member
+    }
 }
 
 /// The caller's power on a server whose steward group is `steward_group`.
@@ -622,8 +630,9 @@ pub async fn power(
     org: &OrgBinding,
     steward_group: Option<Uuid>,
 ) -> Result<Power, ApiError> {
-    if is_admin(org) {
-        return Ok(Power::Admin);
+    let everywhere = workspace_power(org);
+    if everywhere > Power::Member {
+        return Ok(everywhere);
     }
     let (Some(user), Some(group)) = (org.user, steward_group) else {
         return Ok(Power::Member);
@@ -748,7 +757,8 @@ pub async fn list(
                 .bind(MAX_SERVERS)
                 .fetch_all(&mut *c)
                 .await?;
-                let groups = if is_admin(&org) {
+                let everywhere = workspace_power(&org);
+                let groups = if everywhere > Power::Member {
                     Vec::new()
                 } else {
                     my_groups(c, &org).await?
@@ -756,8 +766,8 @@ pub async fn list(
                 rows.iter()
                     .map(|r| {
                         let s = server_from_row(r)?;
-                        let power = if is_admin(&org) {
-                            Power::Admin
+                        let power = if everywhere > Power::Member {
+                            everywhere
                         } else if s.steward_group_id.is_some_and(|g| groups.contains(&g)) {
                             Power::Steward
                         } else {
@@ -822,9 +832,7 @@ pub async fn create(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewMcpServer>,
 ) -> Result<Response, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     spec::name(&input.slug).map_err(|_| {
         ApiError::validation(
             "`slug` must be 1 to 32 lowercase letters, digits or hyphens, not starting with a hyphen",
@@ -1579,9 +1587,7 @@ pub async fn delete(
     org: OrgBinding,
     ApiPath(server_id): ApiPath<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     state
         .db()
         .with_org(org, move |c| {
@@ -2827,7 +2833,7 @@ pub async fn check(
                 let server = load_server(c, server_id, false).await?;
                 // An agent that does not exist answers as one the caller may not see: a `404`, so the answer does
                 // not tell a member which agent ids exist. Managers get `caller_of`'s plain validation error.
-                if !org.manages_workspace()
+                if !org.has(Permission::AgentsView)
                     && crate::agent_rights::agent_people(c, q.agent_id)
                         .await?
                         .is_none()
@@ -3815,7 +3821,7 @@ async fn may_see_agent(
     agent_id: Uuid,
     caller: &mcp_access::Caller,
 ) -> Result<(), ApiError> {
-    if org.manages_workspace() {
+    if org.has(Permission::AgentsView) {
         return Ok(());
     }
     let people = crate::agent_rights::agent_people(c, agent_id)
@@ -3853,9 +3859,7 @@ pub async fn set_icon(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<McpServerIcon>,
 ) -> Result<Json<McpServer>, ApiError> {
-    if !is_admin(&org) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::McpServers)?;
     if let Some(icon) = &input.icon {
         server_icon(icon)?;
     }
@@ -4062,7 +4066,7 @@ async fn map_agents(
             .await?
         }
         (Some(project), false) => {
-            if !org.manages_workspace() {
+            if !org.has(Permission::AgentsView) {
                 access
                     .scope(c)
                     .await?
@@ -4082,7 +4086,7 @@ async fn map_agents(
             .await?
         }
         (None, false) => {
-            org.require_manager()?;
+            org.require(Permission::AgentsView)?;
             sql::query_as(agents_where!("ORDER BY a.name LIMIT $1"))
                 .bind(MAX_MAP_AGENTS + 1)
                 .fetch_all(&mut *c)
@@ -4205,7 +4209,7 @@ pub async fn rules_across(
             Box::pin(async move {
                 let rows = match (q.project_id, q.mine.unwrap_or(false)) {
                     (Some(project), false) => {
-                        if !org.manages_workspace() {
+                        if !org.has(Permission::AgentsView) {
                             access.scope(c).await?.require(
                                 project,
                                 crate::project_access::ProjectRole::Viewer,

@@ -15,6 +15,7 @@ use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::authz::Permission;
 use crate::holds::{self, Hold};
 use crate::problem::ApiError;
 
@@ -97,7 +98,7 @@ pub async fn place(
     ApiPath(key): ApiPath<String>,
     ApiJson(input): ApiJson<NewHold>,
 ) -> Result<Json<WorkspaceHolds>, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::HoldsManage)?;
     admin_key(&key)?;
     let org_id = org.org_id;
     let actor = org.actor();
@@ -133,7 +134,7 @@ pub async fn lift(
     org: OrgBinding,
     ApiPath(key): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    org.require_manager()?;
+    org.require(Permission::HoldsManage)?;
     admin_key(&key)?;
     let org_id = org.org_id;
     let actor = org.actor();

@@ -323,7 +323,7 @@ async fn members_act_on_their_own_agents_and_owners_on_every_agent() {
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
         assert_eq!(
             r.body["detail"],
-            "Only workspace owners and admins enroll and remove agent identities."
+            "Only an owner or admin of this workspace can do this."
         );
     }
     // A block with a bad body on someone else's agent is refused for who asks first.

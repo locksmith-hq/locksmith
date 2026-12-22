@@ -20,6 +20,7 @@ use super::{
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::policy;
 use crate::problem::ApiError;
@@ -80,7 +81,7 @@ macro_rules! version_count_col {
 
 /// The secret as the caller may see it: `decoy` only for those who manage the workspace.
 fn for_caller(mut secret: Secret, org: &OrgBinding) -> Secret {
-    if !org.manages_workspace() {
+    if !org.has(Permission::DecoysView) {
         secret.decoy = false;
     }
     secret

@@ -27,7 +27,7 @@ use super::responses::WriteErrors;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
-use crate::auth::OrgRole;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row as _};
 use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
 use crate::issuer_admin::IssuerAdminError;
@@ -149,7 +149,7 @@ pub async fn make_link(
     org: OrgBinding,
     ApiPath(target): ApiPath<String>,
 ) -> Result<(StatusCode, Json<PasswordResetLink>), ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::SignInRecover)?;
     let Some(admin) = state.issuer_admin() else {
         return Err(ApiError::conflict(NOT_AVAILABLE));
     };
@@ -165,7 +165,6 @@ pub async fn make_link(
     }
     let (token, hash) = InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
     let org_id = org.org_id;
-    let caller_role = org.role;
     let principal_prefix_ok = |issuer: &str, subject: &str| admin.owns(&principal(issuer, subject));
     let row = state
         .db()
@@ -192,7 +191,7 @@ pub async fn make_link(
         })
         .await?;
     let (role, issuer, subject) = row;
-    if role == "owner" && caller_role != Some(OrgRole::Owner) {
+    if role == "owner" && !org.has(Permission::OwnersManage) {
         return Err(ApiError::forbidden());
     }
     if !principal_prefix_ok(&issuer, &subject) {

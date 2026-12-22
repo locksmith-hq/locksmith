@@ -20,7 +20,8 @@ use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, Write
 use super::{all, created, deleted_or_404, utc};
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole};
+use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::policy::{self, PolicyKey};
 use crate::problem::ApiError;
@@ -102,9 +103,7 @@ pub async fn set(
     ApiJson(input): ApiJson<PolicyChange>,
 ) -> Result<Json<Policy>, ApiError> {
     let key = PolicyKey::parse(&key).ok_or_else(ApiError::not_found)?;
-    if org.user.is_some() && !matches!(org.role, Some(OrgRole::Owner) | None) {
-        return Err(ApiError::forbidden());
-    }
+    org.require(Permission::PoliciesManage)?;
     let enabled = input.enabled;
     let source = state.project_access();
     state

@@ -283,6 +283,7 @@ async fn connection_caller(
             role: Some(role),
             member: Some(conn.user_id),
             user: Some(conn.user_id),
+            dev: false,
         },
     ))
 }

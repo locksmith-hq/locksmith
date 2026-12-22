@@ -21,6 +21,7 @@ use super::responses::{CreateErrors, ReadErrors};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::oauth_apps::{GithubAppStatus, SetupError};
 use crate::problem::{ApiError, Kind};
 
@@ -40,7 +41,7 @@ pub async fn github_app(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<GithubAppStatus>, ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::GithubAppManage)?;
     let Some(apps) = state.oauth_apps() else {
         return Ok(Json(GithubAppStatus {
             app: None,
@@ -95,7 +96,7 @@ pub async fn start_setup(
     org: OrgBinding,
     ApiJson(body): ApiJson<NewGithubAppSetup>,
 ) -> Result<(axum::http::StatusCode, Json<GithubAppSetupStarted>), ApiError> {
-    org.require_owner_or_admin()?;
+    org.require(Permission::GithubAppManage)?;
     let organization = body
         .organization
         .map(|o| o.trim().to_owned())

@@ -27,6 +27,7 @@ use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole};
+use crate::authz::Permission;
 use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite};
@@ -351,6 +352,13 @@ struct Locked {
     theirs: Option<OrgRole>,
 }
 
+impl Locked {
+    /// Whether the caller holds `permission` by the role read under the lock.
+    fn holds(&self, permission: Permission) -> bool {
+        self.mine.is_some_and(|role| permission.granted_to(role))
+    }
+}
+
 /// Locks the org's owner rows (T6 decision 5), in a fixed order so two requests cannot deadlock,
 /// then reads the caller's and the target's roles. Every role change and removal takes this lock
 /// first, so two owners acting on each other run one after the other; the one that waited finds
@@ -455,7 +463,7 @@ pub async fn read(
     ApiPath(target): ApiPath<String>,
 ) -> Result<Json<MemberDetail>, ApiError> {
     let target = resolve(&state, org, PublicKind::User, &target).await?;
-    if org.user.is_some_and(|me| me != target) && !org.is_owner_or_admin() {
+    if org.user != Some(target) && !org.has(Permission::MembersView) {
         return Err(ApiError::forbidden());
     }
     let org_id = org.org_id;
@@ -482,6 +490,7 @@ pub async fn read(
                     org_id,
                     user: Some(target),
                     org_role: Some(member.role),
+                    dev: false,
                 };
                 let reach = Access::for_caller(source, them).reach(c).await?;
                 let all_projects: Vec<(Uuid, String)> =
@@ -535,7 +544,7 @@ pub async fn set_role(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let l = locked(c, org_id, me, target).await?;
-                if !matches!(l.mine, Some(OrgRole::Owner | OrgRole::Admin)) {
+                if !l.holds(Permission::MembersRoles) {
                     return Err(ApiError::forbidden());
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
@@ -607,7 +616,7 @@ pub async fn remove(
             Box::pin(async move {
                 let l = locked(c, org_id, me, target).await?;
                 let leaving = target == me;
-                if !leaving && !matches!(l.mine, Some(OrgRole::Owner | OrgRole::Admin)) {
+                if !leaving && !l.holds(Permission::MembersRemove) {
                     return Err(ApiError::forbidden());
                 }
                 let theirs = l.theirs.ok_or_else(ApiError::not_found)?;
@@ -666,9 +675,12 @@ pub async fn invite(
     if email.chars().count() > MAX_EMAIL_CHARS || !is_email(&email) {
         return Err(ApiError::validation("invalid field: email"));
     }
-    let me = org.manager(true)?;
-    if input.role == OrgRole::Owner && org.role != Some(OrgRole::Owner) {
-        return Err(ApiError::forbidden());
+    let me = org.require_user(Permission::MembersInvite)?;
+    // Inviting someone into a role above member gives that role, so it takes the permission to give it.
+    match input.role {
+        OrgRole::Owner => org.require(Permission::OwnersManage)?,
+        OrgRole::Admin => org.require(Permission::MembersRoles)?,
+        OrgRole::Member => {}
     }
     let (token, token_hash) =
         InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
@@ -839,7 +851,7 @@ pub async fn invites(
     ApiQuery(page): ApiQuery<PageParams>,
 ) -> Result<Json<Paged<Invite>>, ApiError> {
     let page = page.resolve()?;
-    org.manager(true)?;
+    org.require_user(Permission::MembersView)?;
     let org_id = org.org_id;
     let rows = state
         .db()
@@ -910,7 +922,7 @@ pub async fn invite_candidates(
     org: OrgBinding,
     ApiQuery(query): ApiQuery<CandidateQuery>,
 ) -> Result<Json<Vec<InviteCandidate>>, ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::MembersView)?;
     let q = query.q.trim().to_lowercase();
     if q.chars().count() > MAX_CANDIDATE_QUERY {
         return Err(ApiError::validation("invalid field: q"));
@@ -978,7 +990,7 @@ pub async fn revoke(
     org: OrgBinding,
     ApiPath(invite_id): ApiPath<String>,
 ) -> Result<StatusCode, ApiError> {
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::MembersInvite)?;
     let invite_id = resolve(&state, org, PublicKind::Invite, &invite_id).await?;
     let org_id = org.org_id;
     state

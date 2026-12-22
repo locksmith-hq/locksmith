@@ -2,7 +2,7 @@
 //! 0040), for the Agents and Sessions pages. Read in the request's tenant transaction, so
 //! row-level security keeps it to the workspace. Any member may read it; addresses and
 //! User-Agents are personal data, shown only to an owner or admin
-//! ([`OrgBinding::sees_network`]). Never a token or a secret value.
+//! (a holder of `agents.view`). Never a token or a secret value.
 //!
 //! An agent connected before profiles existed has no row: its person comes from its sign-in
 //! code (`created_by`).
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::client_product::client_product;
 use crate::db::sql::{self, PgRow, Row};
 use crate::problem::ApiError;
@@ -313,7 +314,7 @@ pub async fn list(
     State(state): State<AppState>,
     org: OrgBinding,
 ) -> Result<Json<AgentProfileList>, ApiError> {
-    let network = org.sees_network();
+    let network = org.has(Permission::AgentsView);
     let items = state
         .db()
         .with_org(org, move |c| {

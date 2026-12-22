@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::hub_connections::HubConnection;
 use crate::problem::{ApiError, Kind};
@@ -316,7 +317,7 @@ pub async fn list(
         "WHERE ($1 OR a.user_id = $2) AND a.created_at > now() - interval '30 days' \
          ORDER BY a.created_at DESC LIMIT 200"
     ))
-    .bind(org.manages_workspace())
+    .bind(org.has(Permission::AgentsView))
     .bind(org.user)
     .fetch_all(&mut *c)
     .await?;
@@ -342,7 +343,7 @@ pub async fn decide(
     let id: Uuid = row.try_get("id")?;
     let owner: Uuid = row.try_get("user_id")?;
     // Someone else's: only an owner or admin sees it at all.
-    if org.user != Some(owner) && !org.manages_workspace() {
+    if org.user != Some(owner) && !org.has(Permission::AgentsApprove) {
         return Err(ApiError::not_found());
     }
     let state: String = row.try_get("state")?;

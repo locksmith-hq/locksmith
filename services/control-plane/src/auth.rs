@@ -68,31 +68,6 @@ impl OrgRole {
     }
 }
 
-/// Something a role lets a person do in a workspace. The built-in roles grant each permission
-/// by [`Permission::granted_to`]; the console's Roles table lists the same keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Permission {
-    /// Search the install's diagnostics logs and export them (`diagnostics.export`). Owners and
-    /// admins.
-    DiagnosticsExport,
-}
-
-impl Permission {
-    /// The key the console and the docs name the permission by.
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::DiagnosticsExport => "diagnostics.export",
-        }
-    }
-
-    /// Whether the built-in `role` grants this permission.
-    pub const fn granted_to(self, role: OrgRole) -> bool {
-        match self {
-            Self::DiagnosticsExport => matches!(role, OrgRole::Owner | OrgRole::Admin),
-        }
-    }
-}
-
 /// The org a request is bound to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgBinding {
@@ -106,8 +81,33 @@ pub struct OrgBinding {
     /// The signed-in person, in whichever org they act. `None` with the dev header, which names
     /// an org but nobody to hold accountable.
     pub user: Option<Uuid>,
+    /// The development caller: a request with the dev header, honoured only when dev auth is on. It may do everything.
+    /// Set only where that header is read, so a user missing by mistake is refused, never let through.
+    pub dev: bool,
 }
 
+impl OrgBinding {
+    /// The development caller, bound to `org_id`.
+    pub fn dev(org_id: Uuid) -> Self {
+        Self {
+            org_id,
+            role: None,
+            member: None,
+            user: None,
+            dev: true,
+        }
+    }
+
+    /// Who the ledger names for this request: the signed-in person, or the dev-auth service with
+    /// the dev header, which names no person.
+    pub fn actor(&self) -> ls_audit::Actor {
+        self.user
+            .map_or(crate::audit::DEV_AUTH_ACTOR, ls_audit::Actor::User)
+    }
+}
+
+/// Role checks for builds that have not moved to [`crate::authz::Permission`] yet. Nothing in this repository calls
+/// them; use [`OrgBinding::require`].
 impl OrgBinding {
     /// The signed-in person acting as an owner of the bound org, or as an admin too when `admin`
     /// is set: `401` with the dev header (no person), `403` for any lower role.
@@ -119,29 +119,10 @@ impl OrgBinding {
             _ => Err(ApiError::forbidden()),
         }
     }
-}
-
-impl OrgBinding {
-    /// Who the ledger names for this request: the signed-in person, or the dev-auth service with
-    /// the dev header, which names no person.
-    pub fn actor(&self) -> ls_audit::Actor {
-        self.user
-            .map_or(crate::audit::DEV_AUTH_ACTOR, ls_audit::Actor::User)
-    }
-
-    /// Whether the reader may see addresses and User-Agents (personal data): a workspace owner or
-    /// admin, or the dev-only service under the dev org header (no person).
-    pub fn sees_network(&self) -> bool {
-        self.is_owner_or_admin()
-    }
 
     /// Whether the caller manages the whole workspace: an owner or admin, or the dev org header.
     pub fn manages_workspace(&self) -> bool {
-        match (self.user, self.role) {
-            (None, _) => true,
-            (Some(_), Some(OrgRole::Owner | OrgRole::Admin)) => true,
-            (Some(_), None | Some(OrgRole::Member)) => false,
-        }
+        self.is_owner_or_admin()
     }
 
     /// `403` unless the caller [manages the workspace](Self::manages_workspace).
@@ -155,26 +136,8 @@ impl OrgBinding {
 
     /// An owner or admin of the workspace, or the dev org header.
     pub fn is_owner_or_admin(&self) -> bool {
-        self.user.is_none() || matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin))
-    }
-
-    /// Whether the caller holds `permission`: a signed-in person whose role grants it, or the dev
-    /// org header (no person; development only).
-    pub fn has(&self, permission: Permission) -> bool {
-        match (self.user, self.role) {
-            (None, _) => true,
-            (Some(_), Some(role)) => permission.granted_to(role),
-            (Some(_), None) => false,
-        }
-    }
-
-    /// `403` unless the caller [holds](Self::has) `permission`.
-    pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
-        if self.has(permission) {
-            Ok(())
-        } else {
-            Err(ApiError::owner_or_admin_only())
-        }
+        self.dev
+            || (self.user.is_some() && matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin)))
     }
 
     /// `403` unless the caller [is an owner or admin](Self::is_owner_or_admin).
@@ -231,13 +194,17 @@ impl IntoResponse for Unauthenticated {
 impl FromRequestParts<AppState> for OrgBinding {
     type Rejection = ApiError;
 
-    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does.
+    /// The org, then the workspace-hold check ([`crate::holds::gate`]) for what the request does, then the permission the
+    /// route declares ([`crate::authz::routes`]), before the handler reads the rest of the request.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let org = Self::resolve(parts, state).await?;
         crate::holds::gate(state, org.org_id, &parts.method, request_path(parts)).await?;
+        if let Some(crate::authz::routes::Need::Permission(p)) = parts.extensions.get() {
+            org.require(*p)?;
+        }
         Ok(org)
     }
 }
@@ -291,12 +258,7 @@ impl OrgBinding {
             Err(_) => return Err(ApiError::unauthenticated()),
         };
         tracing::Span::current().record("org.id", tracing::field::display(org_id));
-        Ok(Self {
-            org_id,
-            role: None,
-            member: None,
-            user: None,
-        })
+        Ok(Self::dev(org_id))
     }
 }
 
@@ -379,6 +341,7 @@ pub(crate) async fn bind_human(
         role,
         member,
         user: Some(user.user_id),
+        dev: false,
     })
 }
 
@@ -642,6 +605,22 @@ pub use ls_service::auth::{bearer, bearer_challenge};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_binding_with_no_user_or_no_role_manages_nothing() {
+        let of = |user: bool, role| OrgBinding {
+            org_id: Uuid::now_v7(),
+            role,
+            member: None,
+            user: user.then(Uuid::now_v7),
+            dev: false,
+        };
+        assert!(OrgBinding::dev(Uuid::now_v7()).manages_workspace());
+        assert!(of(true, Some(OrgRole::Admin)).is_owner_or_admin());
+        assert!(!of(true, Some(OrgRole::Member)).is_owner_or_admin());
+        assert!(!of(true, None).is_owner_or_admin());
+        assert!(!of(false, Some(OrgRole::Owner)).is_owner_or_admin());
+    }
 
     #[test]
     fn service_token_matches_only_the_exact_value() {

@@ -846,12 +846,7 @@ async fn expiring_certificates_are_listed_soonest_first() {
 async fn a_pending_outside_root_authority_issues_nothing_until_it_is_activated() {
     use ls_control_plane::api::pki;
     let s = setup("pki-external").await;
-    let org = OrgBinding {
-        org_id: s.org,
-        role: None,
-        member: None,
-        user: None,
-    };
+    let org = OrgBinding::dev(s.org);
     let ca_id = Uuid::now_v7();
     let request = ProvisionRequest {
         org_id: s.org,

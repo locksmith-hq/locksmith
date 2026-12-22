@@ -23,6 +23,7 @@ use super::{PageParams, Paged, created, one, utc, validate_name};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, OrgRole, Person};
+use crate::authz::Permission;
 use crate::db::sql::{self, Row};
 use crate::problem::ApiError;
 use crate::public_id::Kind;
@@ -394,7 +395,7 @@ pub async fn rename(
     ApiJson(input): ApiJson<NewOrg>,
 ) -> Result<Json<Org>, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
-    let me = org.manager(true)?;
+    let me = org.require_user(Permission::WorkspaceSettings)?;
     validate_name(&input.name)?;
     let renamed = state
         .db()
@@ -445,7 +446,7 @@ pub async fn delete(
     ApiPath(path): ApiPath<OrgPath>,
 ) -> Result<StatusCode, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
-    let me = org.manager(false)?;
+    let me = org.require_user(Permission::WorkspaceDelete)?;
     let single = state.single_workspace().is_some();
     state
         .db()
@@ -582,7 +583,7 @@ pub async fn set_icon(
     org: OrgBinding,
     ApiJson(input): ApiJson<NewOrgIcon>,
 ) -> Result<Json<OrgIcon>, ApiError> {
-    org.manager(true)?;
+    org.require_user(Permission::WorkspaceSettings)?;
     if input.icon.as_deref().is_some_and(|i| !is_icon_data_url(i)) {
         return Err(ApiError::validation(
             "`icon` must be a base64 PNG, JPEG, WebP or SVG data URL of at most 64 KB",

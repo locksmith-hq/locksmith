@@ -31,13 +31,41 @@ pub fn load(path: &Path) -> Result<(Binding, Vec<u8>), Fail> {
     Ok((b, bytes))
 }
 
-/// `smith init --binding-only`: writes a binding for `dir` using the vault's default project.
-pub const DEFAULT_BODY: &str = "# Names only. Never put secret values in this file.\n\
-                project = \"default\"\nenv = \"development\"\nkeys = []\n";
+/// The binding of the current directory, if there is one, with the file's bytes.
+pub fn bound() -> Result<Option<(Binding, Vec<u8>)>, Fail> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| Fail(ExitCode::Failure, format!("no current dir: {e}")))?;
+    find(&cwd).map(|p| load(&p)).transpose()
+}
 
+/// A new binding for the vault's default project that lets `smith run` inject `keys`.
+pub fn body(keys: &[String]) -> String {
+    let new = "# Names only. Never put secret values in this file.\n\
+               # `smith run` injects these keys.\n\
+               project = \"default\"\nenv = \"development\"\nkeys = []\n";
+    with_keys(new, keys).unwrap_or_else(|_| new.to_owned())
+}
+
+/// `text` with every one of `names` in its `keys` list; comments and the rest stay as they are.
+pub fn with_keys(text: &str, names: &[String]) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML".to_owned())?;
+    let keys = doc
+        .entry("keys")
+        .or_insert(toml_edit::value(toml_edit::Array::new()))
+        .as_array_mut()
+        .ok_or("`keys` is not a list")?;
+    for n in names {
+        if !keys.iter().any(|k| k.as_str() == Some(n)) {
+            keys.push(n.as_str());
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// `smith init --binding-only`: writes a binding for `dir` using the vault's default project.
 pub fn init(dir: &Path) -> Result<PathBuf, Fail> {
     let f = dir.join(FILE);
-    let body = DEFAULT_BODY;
+    let body = body(&[]);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -56,6 +84,21 @@ pub fn init(dir: &Path) -> Result<PathBuf, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_added_once_and_the_file_is_kept() {
+        let names = ["A".to_owned(), "B.C".to_owned()];
+        assert_eq!(parse(body(&names).as_bytes()).unwrap().keys, names);
+        let old = "# mine\nkeys = [\"A\"] # note\n\n[git]\nrepos = []\n";
+        assert_eq!(
+            with_keys(old, &names).unwrap(),
+            "# mine\nkeys = [\"A\", \"B.C\"] # note\n\n[git]\nrepos = []\n"
+        );
+        // No `keys` yet: it must land above the tables, not inside one.
+        let b = parse(with_keys("[git]\nrepos = []\n", &names).unwrap().as_bytes()).unwrap();
+        assert_eq!(b.keys, names);
+        assert!(with_keys("keys = 1\n", &names).is_err());
+    }
 
     #[test]
     fn finds_up_to_git_root_only() {

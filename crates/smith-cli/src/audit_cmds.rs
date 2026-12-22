@@ -86,7 +86,7 @@ pub fn run(o: &Opts, cmd: AuditCmd) -> Result<ExitCode, Fail> {
                 println!(
                     "{:>5}  {}  {:<13} {:<5} {}  {}  pid {}",
                     e.seq,
-                    e.ts,
+                    crate::util::when(e.ts),
                     e.action,
                     e.decision,
                     e.target.as_deref().unwrap_or("-"),

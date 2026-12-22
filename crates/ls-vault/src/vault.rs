@@ -545,6 +545,19 @@ impl Vault {
         Ok(())
     }
 
+    /// Removes an environment with its secrets and their versions.
+    pub fn remove_env(&mut self, project: &str, env: &str) -> Result<()> {
+        let pid = Self::project_id(&self.conn, project)?;
+        let n = self.conn.execute(
+            "DELETE FROM environments WHERE project_id=?1 AND name=?2",
+            params![&pid[..], env],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("environment '{project}/{env}'")));
+        }
+        Ok(())
+    }
+
     fn project_id(conn: &Connection, project: &str) -> Result<[u8; 16]> {
         conn.query_row("SELECT id FROM projects WHERE name=?1", [project], |r| {
             id16(r.get(0)?)

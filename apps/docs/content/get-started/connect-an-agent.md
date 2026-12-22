@@ -22,7 +22,7 @@ smith doctor         # shows each agent's protection
 ```
 
 `smith init` also writes `.locksmith.toml` (which project and environment this repository uses), imports a `.env`
-file into the vault, adds `.env` to `.gitignore` and installs a pre-commit scanner.
+file into the vault and lists its keys for `smith run`, adds `.env` to `.gitignore` and installs a pre-commit scanner.
 
 ## Claude Code plugin
 

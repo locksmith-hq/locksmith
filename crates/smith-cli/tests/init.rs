@@ -493,3 +493,48 @@ fn init_hub_writes_remote_mcp_idempotently() {
     let o = h.smith_in(&r.0, &["init", "--hub", "http://hub.example", "--yes"]);
     assert!(!o.status.success(), "plain http hub must be refused");
 }
+
+/// The keys of an imported `.env` reach the command at once: the file is gone, so a binding that
+/// lists none of them would leave the project with nothing.
+#[test]
+fn imported_keys_are_the_ones_run_injects() {
+    let h = Home::new();
+    h.ready();
+    let r = Repo::new();
+    r.write(".env", "FIRST=one-value\nSECOND=two-value\n");
+    let o = h.smith_in(&r.0, &["--json", "init", "--yes"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {} {}", s(&o.stdout), s(&o.stderr)));
+    assert_eq!(v["import"]["entries"], 2);
+    assert!(!r.0.join(".env").exists());
+    let t = h.smith_in(&r.0, &["env-template"]);
+    assert_eq!(s(&t.stdout), "FIRST=\nSECOND=\n");
+    let o = h.smith_in(
+        &r.0,
+        &["run", "--", "sh", "-c", "echo ${#FIRST} ${#SECOND}"],
+    );
+    assert_eq!(s(&o.stdout), "9 9\n", "{}", s(&o.stderr));
+}
+
+/// `smith init` before `smith vault init`: the second run adds the names to the binding it wrote.
+#[test]
+fn a_later_import_adds_its_keys_to_the_binding() {
+    let h = Home::new();
+    let r = Repo::new();
+    r.write(".locksmith.toml", "# mine\nkeys = [\"OLD\"]\n");
+    r.write(".env", "NEW=v\n");
+    init_yes(&h, &r);
+    assert_eq!(
+        std::fs::read_to_string(r.0.join(".locksmith.toml")).unwrap(),
+        "# mine\nkeys = [\"OLD\", \"NEW\"]\n"
+    );
+}
+
+#[test]
+fn an_empty_binding_is_said_out_loud() {
+    let h = Home::new();
+    let r = Repo::new();
+    init_yes(&h, &r);
+    let o = h.smith_in(&r.0, &["env-template"]);
+    assert!(s(&o.stderr).contains("lists no `keys`"), "{}", s(&o.stderr));
+}

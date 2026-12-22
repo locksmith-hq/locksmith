@@ -4,8 +4,9 @@
 use crate::input::{self, Opts};
 use crate::precommit::{self, Change};
 use crate::vault_cmds::{self, Target};
-use crate::{Fail, agents, binding, dotenv};
+use crate::{Fail, agents, binding, dotenv, util};
 use ls_core::ExitCode;
+use serde_json::json;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -59,13 +60,30 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
         notes: vec![],
     };
 
-    // 1. binding
+    // 1. binding, with the names of the `.env` it replaces: `smith run` injects only listed keys.
+    let env = root.join(".env");
+    let entries = env.is_file().then(|| {
+        std::fs::read_to_string(&env)
+            .map_err(|e| e.to_string())
+            .and_then(|s| dotenv::parse(&s))
+    });
+    let names: Vec<String> = match &entries {
+        Some(Ok(items)) => items.iter().map(|(k, _)| k.clone()).collect(),
+        _ => vec![],
+    };
     let bind = root.join(binding::FILE);
-    if !bind.exists() {
+    let before = read(&bind);
+    let after = match &before {
+        Some(old) if names.is_empty() => old.clone(),
+        Some(old) => binding::with_keys(old, &names)
+            .map_err(|e| usage(format!("invalid {}: {e}", bind.display())))?,
+        None => binding::body(&names),
+    };
+    if before.as_deref() != Some(after.as_str()) {
         p.changes.push(Change {
             path: binding::FILE.into(),
-            before: None,
-            after: binding::DEFAULT_BODY.into(),
+            before,
+            after,
             exec: false,
         });
     }
@@ -81,15 +99,11 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
 
     // 2. .env import. Only `.env` itself: one unlock, one target. Other secret-bearing
     // `.env.*` files stay put and are listed.
-    let env = root.join(".env");
-    if env.is_file() {
+    if let Some(entries) = entries {
         if !ls_vault::exists(&vault_cmds::dir()) {
             p.notes.push(".env left in place: no vault yet (run `smith vault init`, then re-run `smith init`)".into());
         } else {
-            match std::fs::read_to_string(&env)
-                .map_err(|e| e.to_string())
-                .and_then(|s| dotenv::parse(&s))
-            {
+            match entries {
                 Ok(items) if !items.is_empty() => {
                     p.import = Some(Import {
                         file: env,
@@ -342,7 +356,15 @@ pub fn run(
     dry_run: bool,
 ) -> Result<ExitCode, Fail> {
     if binding_only {
-        return crate::run_cmd::init(true);
+        let cwd = std::env::current_dir()
+            .map_err(|e| Fail(ExitCode::Failure, format!("no current dir: {e}")))?;
+        let f = binding::init(&cwd)?;
+        util::answer(
+            o.json,
+            &format!("wrote {}", f.display()),
+            json!({ "status": "done", "changed": [f] }),
+        );
+        return Ok(ExitCode::Ok);
     }
     let root = repo_root()?;
     let upstreams = if mcp_gateway {
@@ -353,15 +375,29 @@ pub fn run(
         None
     };
     let plan = build(&root, hub, upstreams.as_deref())?;
-    if plan.import.is_none() && plan.changes.is_empty() {
+    let done = |status: &str, text: &str| {
+        let changed: Vec<&Path> = plan.changes.iter().map(|c| c.path.as_path()).collect();
+        let import = plan.import.as_ref().map(
+            |i| json!({ "entries": i.count, "project": i.target.0, "environment": i.target.1 }),
+        );
+        util::answer(
+            o.json,
+            text,
+            json!({ "status": status, "changed": changed, "import": import, "notes": plan.notes }),
+        );
+        Ok(ExitCode::Ok)
+    };
+    // With --json the plan is still shown to whoever is asked to confirm it, on stderr.
+    if !o.json {
         print!("{}", preview(&plan));
-        println!("already set up");
-        return Ok(ExitCode::Ok);
+    } else if !yes && !dry_run {
+        eprint!("{}", preview(&plan));
     }
-    print!("{}", preview(&plan));
+    if plan.import.is_none() && plan.changes.is_empty() {
+        return done("already_set_up", "already set up");
+    }
     if dry_run {
-        println!("dry run: nothing changed");
-        return Ok(ExitCode::Ok);
+        return done("dry_run", "dry run: nothing changed");
     }
     if !yes {
         if !std::io::stdin().is_terminal() {
@@ -384,7 +420,10 @@ pub fn run(
             project: i.target.0.clone(),
             env: i.target.1.clone(),
         };
-        vault_cmds::import_dotenv(o, &i.file, &t, true, false)?;
+        let (names, deleted) = vault_cmds::import_dotenv(o, &i.file, &t, true, false)?;
+        if !o.json {
+            println!("{}", vault_cmds::imported_text(names.len(), &t, deleted));
+        }
     }
     for c in &plan.changes {
         precommit::apply(&root, c).map_err(|e| {
@@ -394,6 +433,5 @@ pub fn run(
             )
         })?;
     }
-    println!("smith init done");
-    Ok(ExitCode::Ok)
+    done("done", "smith init done")
 }

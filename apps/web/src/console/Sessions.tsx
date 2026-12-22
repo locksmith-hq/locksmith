@@ -168,6 +168,8 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             <span className="inline-flex items-center gap-1.5 text-muted-foreground" title="Token expires in">
               <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
             </span>
+          ) : r.s.state === "blocked" ? (
+            "Blocked"
           ) : (
             `${capital(r.s.state)} ${clock(r.s.endedAt ?? r.s.expires)}`
           )
@@ -384,7 +386,11 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
   add(
     r.live ? "Token expires" : "Ended",
-    r.live ? clock(s.expires) : `${capital(s.state)} ${clock(s.endedAt ?? s.expires)}`,
+    r.live
+      ? clock(s.expires)
+      : s.state === "blocked"
+        ? "Blocked for now"
+        : `${capital(s.state)} ${clock(s.endedAt ?? s.expires)}`,
   );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);

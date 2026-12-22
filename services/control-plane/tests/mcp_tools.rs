@@ -519,6 +519,11 @@ async fn seed(f: &Fixture, org: Uuid, tag: &str) -> Seed {
     }
 }
 
+/// The id a tool names a row by.
+async fn pid(f: &Fixture, table: &str, id: Uuid) -> String {
+    f.pg.public_id(table, id).await
+}
+
 /// Two people, each with their own seeded org.
 async fn two_people() -> (Fixture, Person, Person, Seed, Seed) {
     let f = start().await;
@@ -555,7 +560,7 @@ async fn mcp_tools_list_has_every_hub_tool_with_real_schemas() {
 
 #[tokio::test]
 async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_schema() {
-    let (_f, mut alice, _bob, a, _b) = two_people().await;
+    let (f, mut alice, _bob, a, _b) = two_people().await;
     let tools = alice.list_tools().await;
     let schema = |name: &str| -> Value {
         tools.iter().find(|t| t["name"] == name).unwrap()["outputSchema"].clone()
@@ -566,7 +571,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     conforms(&schema("list_projects"), &out, "list_projects");
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
     let project = &out["items"][0];
-    assert_eq!(project["id"], a.project.to_string());
+    assert_eq!(project["id"], pid(&f, "projects", a.project).await);
     assert_eq!(project["name"], "proj-a");
     // The three a project starts with, then the one this person made.
     let environments = project["environments"].as_array().unwrap();
@@ -577,7 +582,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert_eq!(names, ["development", "staging", "production", "prod"]);
     assert_eq!(
         environments[3],
-        json!({"id": a.env.to_string(), "name": "prod", "production": false, "authorized": true})
+        json!({"id": pid(&f, "environments", a.env).await, "name": "prod", "production": false, "authorized": true})
     );
 
     let args = json!({"project_id": a.project, "environment_id": a.env});
@@ -585,7 +590,7 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert!(!err, "{out}");
     conforms(&schema("list_secrets"), &out, "list_secrets");
     let s = &out["items"][0];
-    assert_eq!(s["secret_id"], a.secret.to_string());
+    assert_eq!(s["secret_id"], pid(&f, "secrets", a.secret).await);
     assert_eq!(s["name"], "API_KEY_a");
     assert_eq!(s["latest_version"], 2);
     let versions: Vec<i64> = s["versions"]
@@ -596,10 +601,19 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
         .collect();
     assert_eq!(versions, [1, 2]);
 
+    // The ids the tools answer with are the ones they take.
+    let args = json!({"project_id": project["id"], "environment_id": environments[3]["id"]});
+    let (err, again) = alice.call("list_secrets", args).await;
+    assert!(!err, "{again}");
+    assert_eq!(again, out);
+
     let (err, out) = alice.call("list_agents", json!({})).await;
     assert!(!err, "{out}");
     conforms(&schema("list_agents"), &out, "list_agents");
-    assert_eq!(out["items"][0]["agent_id"], a.agent.to_string());
+    assert_eq!(
+        out["items"][0]["agent_id"],
+        pid(&f, "agents", a.agent).await
+    );
     assert_eq!(out["items"][0]["name"], "agent-a");
 
     let (err, out) = alice
@@ -608,8 +622,8 @@ async fn mcp_each_read_tool_returns_the_persons_metadata_and_conforms_to_its_sch
     assert!(!err, "{out}");
     conforms(&schema("list_grants"), &out, "list_grants");
     let g = &out["items"][0];
-    assert_eq!(g["grant_id"], a.grant.to_string());
-    assert_eq!(g["secret_id"], a.secret.to_string());
+    assert_eq!(g["grant_id"], pid(&f, "agent_grants", a.grant).await);
+    assert_eq!(g["secret_id"], pid(&f, "secrets", a.secret).await);
     assert_eq!(g["secret_name"], "API_KEY_a");
     assert_eq!(g["mode"], "relay");
 
@@ -668,10 +682,13 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     // Lists show only the caller's own org.
     let (_, out) = bob.call("list_projects", json!({})).await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
-    assert_eq!(out["items"][0]["id"], b.project.to_string());
+    assert_eq!(out["items"][0]["id"], pid(&f, "projects", b.project).await);
     let (_, out) = bob.call("list_agents", json!({})).await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
-    assert_eq!(out["items"][0]["agent_id"], b.agent.to_string());
+    assert_eq!(
+        out["items"][0]["agent_id"],
+        pid(&f, "agents", b.agent).await
+    );
 
     // A's ids are not found for B (the same 404 the console gives), never a leak or a hint.
     let (err, out) = bob
@@ -685,6 +702,17 @@ async fn mcp_a_person_in_org_a_cannot_see_org_b() {
     let (err, out) = bob.call("list_grants", json!({"agent_id": a.agent})).await;
     assert!(err);
     assert_eq!(out["error"]["code"], "not-found");
+    // A's public ids get the same answer as one that names nothing.
+    for project in [
+        pid(&f, "projects", a.project).await,
+        "prj_AAAAAAAAAAAAAA".to_owned(),
+    ] {
+        let args =
+            json!({"project_id": project, "environment_id": pid(&f, "environments", a.env).await});
+        let (err, out) = bob.call("list_secrets", args).await;
+        assert!(err);
+        assert_eq!(out["error"]["code"], "not-found");
+    }
     // B's own ids work for B and fail for A.
     let (err, _) = alice
         .call(
@@ -940,16 +968,15 @@ async fn mcp_mutating_tools_work_only_when_switched_on_and_stay_in_the_callers_o
         .await;
     assert_eq!(out["items"].as_array().unwrap().len(), 1);
 
+    let grant = pid(&f, "agent_grants", a.grant).await;
     // The owner revokes it; the result matches the registered output schema.
-    let (err, out) = alice
-        .call("revoke_grant", json!({"grant_id": a.grant}))
-        .await;
+    let (err, out) = alice.call("revoke_grant", json!({"grant_id": grant})).await;
     assert!(!err, "{out}");
     let tools = alice.list_tools().await;
     let schema =
         tools.iter().find(|t| t["name"] == "revoke_grant").unwrap()["outputSchema"].clone();
     conforms(&schema, &out, "revoke_grant");
-    assert_eq!(out["grant_id"], a.grant.to_string());
+    assert_eq!(out["grant_id"], grant);
     let (_, out) = alice
         .call("list_grants", json!({"agent_id": a.agent}))
         .await;
@@ -1376,4 +1403,53 @@ async fn mcp_a_user_who_asks_for_an_email_code_is_sent_to_the_console_first() {
     c.close().await.unwrap();
     let (err, _) = alice.call("list_projects", json!({})).await;
     assert!(!err);
+}
+
+#[tokio::test]
+async fn mcp_a_wrong_argument_is_named_and_names_follow_the_consoles_rules() {
+    let f = start().await;
+    let mut p = Person::connect(&f, "alice").await;
+    for (tool, args, says) in [
+        (
+            "list_grants",
+            json!({"agent_id": "prj_AAAAAAAAAAAAAA"}),
+            "`agent_id` takes an id (agt_...)",
+        ),
+        ("list_grants", json!({}), "missing field `agent_id`"),
+        (
+            "create_project",
+            json!({"title": "x", "name": "x"}),
+            "unknown argument, expected",
+        ),
+    ] {
+        let r = p
+            .rpc("tools/call", json!({"name": tool, "arguments": args}))
+            .await;
+        let message = r["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(says), "{r}");
+        assert!(
+            !message.contains("prj_A") && !message.contains("title"),
+            "{r}"
+        );
+    }
+    p.call("list_projects", json!({})).await;
+    let org = first_org(&f, "alice").await;
+    for tool in ["create_project", "create_secret"] {
+        let path = format!("/v1/mcp/tools/hub/{tool}");
+        rest(&f, "PUT", &path, org, json!({"enabled": true})).await;
+    }
+    let (err, out) = p.call("create_project", json!({"name": "My App"})).await;
+    assert!(err);
+    assert_eq!(out["error"]["code"], "validation");
+    let (err, out) = p.call("create_project", json!({"name": "my-app"})).await;
+    assert!(!err, "{out}");
+    let (_, list) = p.call("list_projects", json!({})).await;
+    let env = &list["items"][0]["environments"][0]["id"];
+    let secret =
+        |name: &str| json!({"project_id": out["project_id"], "environment_id": env, "name": name});
+    let (err, bad) = p.call("create_secret", secret("api key")).await;
+    assert!(err);
+    assert_eq!(bad["error"]["code"], "validation");
+    let (err, good) = p.call("create_secret", secret("API_KEY")).await;
+    assert!(!err, "{good}");
 }

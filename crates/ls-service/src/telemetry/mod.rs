@@ -78,7 +78,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
-pub use propagation::{continue_trace, inject_headers, trace_requests};
+pub use propagation::{continue_trace, inject_headers, note_route, trace_requests};
 pub use record::{LogRecord, Severity};
 pub use redact::{REDACTED, Redactor};
 pub use settings::{LogFormat, LogSettings, stdout_filter};

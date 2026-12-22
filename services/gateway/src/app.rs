@@ -123,6 +123,8 @@ pub fn build(state: AppState) -> Router {
         .merge(mcp)
         // OAuth discovery for MCP clients (c1-connect-agent): `404` unless configured.
         .merge(discovery)
+        // The shared gateway calls this router as a fallback: its request span learns the route from here.
+        .route_layer(axum::middleware::from_fn(ls_service::telemetry::note_route))
         .with_state(state)
 }
 

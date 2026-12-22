@@ -156,12 +156,33 @@ pub fn request_span(req: &Request) -> tracing::Span {
     span
 }
 
+/// Axum middleware for the routes of a router another router calls as its fallback: tells [`trace_requests`] around the
+/// outer one, which matched no route itself, which template answered.
+pub async fn note_route(
+    route: Option<axum::Extension<MatchedPath>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let mut res = next.run(req).await;
+    if let Some(axum::Extension(route)) = route {
+        res.extensions_mut().insert(route);
+    }
+    res
+}
+
 /// Axum middleware: run the request inside [`request_span`] and record the status code. For a
 /// service with no request span of its own (the gateway); the control plane's `TraceLayer` calls
 /// [`continue_trace`] instead.
 pub async fn trace_requests(req: Request, next: Next) -> Response {
+    let routed = req.extensions().get::<MatchedPath>().cloned();
+    let method = req.method().clone();
     let span = request_span(&req);
     let res = next.run(req).instrument(span.clone()).await;
+    if let (None, Some(route)) = (&routed, res.extensions().get::<MatchedPath>()) {
+        let route = route.as_str();
+        span.record("otel.name", format!("{method} {route}"));
+        span.record("http.route", route);
+    }
     // As i64: tracing-opentelemetry exports u64 fields as strings, OTel wants an int.
     span.record(
         "http.response.status_code",

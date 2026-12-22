@@ -380,7 +380,7 @@ async fn pausing_and_resuming_every_agent_is_recorded_once_per_change() {
 }
 
 #[tokio::test]
-async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() {
+async fn blocking_an_agent_holds_its_live_sessions_and_each_change_is_recorded() {
     let w = World::start().await;
     let x = org_with_agent(&w, "block-x").await;
     let y = org_with_agent(&w, "block-y").await;
@@ -395,7 +395,13 @@ async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() 
     assert_eq!(hour.body["blocked"], true);
     let ends = (time(&hour.body["until"]) - OffsetDateTime::now_utc()).whole_minutes();
     assert!((55..=65).contains(&ends), "{ends}");
-    assert_eq!(ids(&listed(&w, x.0).await, "revoked"), sorted(&[live]));
+    // Refused, not ended: its token is on no revoked list, so it works again when the block ends.
+    assert_eq!(ids(&listed(&w, x.0).await, "blocked"), sorted(&[live]));
+    assert_eq!(
+        w.count("agent_sessions", x.0, "revoked_at IS NOT NULL")
+            .await,
+        0
+    );
     assert_eq!(ids(&listed(&w, y.0).await, "live"), sorted(&[other]));
 
     let ever = put(json!({ "duration": "indefinite" })).await;
@@ -415,6 +421,7 @@ async fn blocking_an_agent_ends_its_live_sessions_and_each_change_is_recorded() 
             json!({ "blocked": false, "until": null })
         );
     }
+    assert_eq!(ids(&listed(&w, x.0).await, "live"), sorted(&[live]));
     assert_eq!(
         events(&w, x.0).await,
         ["agent.blocked", "agent.blocked", "agent.unblocked"].map(|kind| (

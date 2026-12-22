@@ -149,8 +149,7 @@ pub enum HopError {
     SecretInSkill,
     /// The exchange took longer than [`TIMEOUT`].
     Timeout,
-    /// The answer could not be scanned (too large, not serializable, or the value is too short
-    /// for its encoded forms to be matched) or still held the credential after redaction; it is
+    /// The answer could not be scanned (too large or not serializable) or still held the credential after redaction; it is
     /// withheld (design decision 11).
     RedactionFailed,
     /// The client could not be built.
@@ -318,7 +317,7 @@ async fn run(
             // could not be caught: refuse rather than forward unscannable (fail closed, as the
             // relay).
             if value.expose().len() < MIN_ENCODED_LEN {
-                return Err(HopError::RedactionFailed);
+                return Err(HopError::SecretUnusable);
             }
             let redactor =
                 Redactor::new(&[Secret::new(crate::relay::REDACTION_LABEL, value.expose())]);

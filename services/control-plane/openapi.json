@@ -1163,7 +1163,7 @@
             ]
           },
           "ended_at": {
-            "description": "When it was revoked, or when its token expired; `null` while live.",
+            "description": "When it was revoked, or when its token expired; `null` while live or blocked.",
             "format": "date-time",
             "type": [
               "string",
@@ -12527,7 +12527,8 @@
         "enum": [
           "live",
           "expired",
-          "revoked"
+          "revoked",
+          "blocked"
         ],
         "type": "string"
       },

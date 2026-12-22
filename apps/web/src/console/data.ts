@@ -150,7 +150,8 @@ export interface Session {
   secrets: string[];
   started: number;
   expires: number;
-  state: "active" | "revoked" | "expired";
+  /** `blocked`: its agent is blocked for now, so it is refused until the block ends. */
+  state: "active" | "revoked" | "expired" | "blocked";
   endedAt?: number;
   /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`): its first use; unset on sample rows. */
   kind?: string;

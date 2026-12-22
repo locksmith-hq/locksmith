@@ -1040,7 +1040,7 @@ export function Console() {
       warn,
     );
   };
-  // A block lives on the agent (its profile when connected) and ends its live sessions; the agent keeps its sign-in
+  // A block lives on the agent (its profile when connected) and holds its live sessions; the agent keeps its sign-in
   // and connection, and the gateway refuses each call it makes until the block ends.
   const setBlock = (name: string, b: Block) =>
     setAgents((as) =>
@@ -1054,7 +1054,9 @@ export function Console() {
       (answer) => {
         const b = { until: answer ? answer.until : endOf(d) };
         setBlock(name, b);
-        setSessions((ss) => ss.map(ended(live.filter((s) => s.agent === name).map((s) => s.id))));
+        setSessions((ss) =>
+          ss.map((s) => (s.agent === name && s.state === "active" ? { ...s, state: "blocked" as const } : s)),
+        );
         say(`Blocked ${agentLabel(name).name} ${blockedUntil(b)}. The gateway refuses it within 10 seconds.`);
       },
       warn,
@@ -1064,6 +1066,11 @@ export function Console() {
       (r) => r.unblockAgent(name),
       () => {
         setBlock(name, null);
+        setSessions((ss) =>
+          ss.map((s) =>
+            s.agent === name && s.state === "blocked" ? { ...s, state: s.expires > NOW ? "active" : "expired" } : s,
+          ),
+        );
         say(`Unblocked ${agentLabel(name).name}`);
       },
       warn,

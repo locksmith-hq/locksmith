@@ -1163,7 +1163,7 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
             "that address is private or internal, and this gateway may not reach it"
         }
         "secret_unavailable" | "secret_unusable" => {
-            "the gateway could not open the credential's secret: check that it has a value"
+            "the gateway could not use the credential's secret: check that it has a value of at least 8 characters"
         }
         "spec" => "that URL or credential cannot be used by the gateway",
         _ => "the gateway could not connect to the server",

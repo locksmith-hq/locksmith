@@ -574,6 +574,10 @@ impl ServerHandler for UpstreamMcp {
                 .enable_skills()
                 .build(),
         )
+        .with_server_info(rmcp::model::Implementation::new(
+            "locksmith-smith-mcp",
+            env!("CARGO_PKG_VERSION"),
+        ))
         .with_instructions(
             "Locksmith gateway proxy for an upstream MCP server. The upstream credential stays in the gateway.",
         )

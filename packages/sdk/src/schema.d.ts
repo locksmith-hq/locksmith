@@ -4485,7 +4485,7 @@ export interface components {
             credential_kind: string | null;
             /**
              * Format: date-time
-             * @description When it was revoked, or when its token expired; `null` while live.
+             * @description When it was revoked, or when its token expired; `null` while live or blocked.
              */
             ended_at: string | null;
             /**
@@ -8609,7 +8609,7 @@ export interface components {
             items: components["schemas"]["ReportedSession"][];
         };
         /** @enum {string} */
-        SessionState: "live" | "expired" | "revoked";
+        SessionState: "live" | "expired" | "revoked" | "blocked";
         /** @description One thing a session used. */
         SessionUsed: {
             /** @description `http`, `git`, `aws`, `pg` or `mcp`. */

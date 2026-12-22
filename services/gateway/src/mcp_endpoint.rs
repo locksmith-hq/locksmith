@@ -325,6 +325,10 @@ impl ServerHandler for GatewayMcp {
                 .enable_skills()
                 .build(),
         )
+        .with_server_info(rmcp::model::Implementation::new(
+            "locksmith-gateway",
+            env!("CARGO_PKG_VERSION"),
+        ))
         .with_instructions(
             "Locksmith gateway. Tools return ids, names and relay results, never secret values. Its skills say how \
              to use a secret through the relay, ask for access and handle a held or refused call.",

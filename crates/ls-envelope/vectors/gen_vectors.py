@@ -31,7 +31,7 @@ def aad(hdr, org_id, secret_id, version, purpose):
 
 
 CASES = [
-    # Same inputs as the A0-7 spike KAT (crates/a0-spikes/src/header.rs).
+    # The inputs of the first (A0-7) known-answer test.
     dict(name="a0-spike-payload", key=bytes(range(32)), key_id=b"\x11" * 16,
          nonce=bytes(range(0xA0, 0xAC)), org_id=b"\x01" * 16, secret_id=b"\x02" * 16,
          version=7, purpose="secret-payload", plaintext=b"kat-not-a-secret"),

@@ -1,4 +1,4 @@
-//! Task 2.3: fails if a session-level `SET app.*` or `set_config(..., false)` appears in
+//! Fails if a session-level `SET app.*` or `set_config(..., false)` appears in
 //! non-test Rust code anywhere in the repository.
 
 use std::path::Path;
@@ -11,7 +11,7 @@ fn no_session_level_tenant_settings_in_non_test_code() {
         root.join("AGENTS.md").is_file(),
         "not the repo root: {root:?}"
     );
-    let findings = a0_spikes::tenant_lint::scan_tree(&root).expect("scan repository");
+    let findings = ls_tenant_lint::scan_tree(&root).expect("scan repository");
     let report: Vec<String> = findings
         .iter()
         .map(|f| format!("{}:{}: {}", f.path.display(), f.line, f.rule))

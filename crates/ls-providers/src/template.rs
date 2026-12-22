@@ -89,14 +89,6 @@ impl Template {
         })
     }
 
-    /// The template is a single placeholder and nothing else.
-    pub fn single_var(&self) -> Option<&Var> {
-        match self.parts.as_slice() {
-            [Part::Var(v)] => Some(v),
-            _ => None,
-        }
-    }
-
     /// Check every placeholder is declared and allowed in `place`. `per_key` says whether `key` / `remote_id` exist.
     pub fn check(
         &self,

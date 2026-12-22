@@ -1,6 +1,6 @@
 [package]
 name = "ls-core-service"
-description = "Locksmith core service: audit, token, enrollment-secret and DEK operations for the NestJS API (internal only)."
+description = "Locksmith core service: audit, token, enrollment-secret and DEK operations for the API (internal only)."
 edition.workspace = true
 version.workspace = true
 license = "AGPL-3.0-only"
@@ -55,8 +55,6 @@ sqlx-core = { version = "0.9.0", default-features = false, features = ["_rt-toki
 sqlx-postgres = { version = "0.9.0", default-features = false, features = ["uuid"] }
 # Key seeds are wiped on drop (same version the control plane uses).
 zeroize = "1.9.1"
-# Signs environment seal keys (t7 design decision 2); the same version ls-envelope verifies with.
-ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
 
 [dev-dependencies]
 der = "0.8"

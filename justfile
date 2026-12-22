@@ -42,7 +42,6 @@ lint:
 npm-audit:
     npm audit --package-lock-only --audit-level=high
 
-# a0-spikes' rls tests need `just up` (like ls-e2e); its header and lint tests run here.
 test-rust:
     just test-rust-part all
 
@@ -72,7 +71,7 @@ test-rust-part part *args:
     set -euo pipefail
     part=$1; shift
     if [ "$part" != doc ]; then
-        cargo nextest run --workspace --exclude ls-e2e -E 'not (package(a0-spikes) & binary(rls))' "$@"
+        cargo nextest run --workspace --exclude ls-e2e "$@"
     fi
     if [ "$part" != nextest ]; then cargo test --workspace --exclude ls-e2e --doc; fi
 
@@ -87,7 +86,7 @@ test-rust-affected base="origin/main" part="all" *args:
     if [ "$pkgs" = --workspace ]; then exec just test-rust-part "$part" "$@"; fi
     [ -n "$pkgs" ] || { echo "test-rust-affected: no workspace crate changed"; exit 0; }
     if [ "$part" != doc ]; then
-        cargo nextest run $pkgs -E 'not (package(a0-spikes) & binary(rls))' "$@"
+        cargo nextest run $pkgs "$@"
     fi
     if [ "$part" != nextest ]; then
         libs=$(python3 -I scripts/affected-crates.py --libs "$base")
@@ -167,11 +166,6 @@ release-verify:
     scripts/install.test.sh
     scripts/next-version.test.sh
     scripts/conventional.test.sh
-
-# Install a git pre-push hook that runs the denylist check (see docs/public-private-boundary.md).
-install-hooks:
-    printf '#!/usr/bin/env bash\nexec "$(git rev-parse --show-toplevel)/scripts/public-check.sh" denylist\n' > "$(git rev-parse --git-path hooks)/pre-push"
-    chmod +x "$(git rev-parse --git-path hooks)/pre-push"
 
 dev app:
     npm run build -w apps/{{app}}

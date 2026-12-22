@@ -328,7 +328,7 @@ pub struct Revocation {
     pub reason: Option<String>,
 }
 
-/// [`OrgBinding::manages_workspace`], answered with this API's own refusal.
+/// Refuses a caller without [`Permission::CertificatesManage`], with this API's own message.
 fn require_manager(org: &OrgBinding) -> Result<(), ApiError> {
     if org.has(Permission::CertificatesManage) {
         Ok(())

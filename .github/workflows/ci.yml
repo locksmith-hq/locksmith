@@ -226,22 +226,6 @@ jobs:
         run: npx playwright install --with-deps chromium
       - run: just e2e-docs --trace off
 
-  # Python agent adapters (integrations/*/pyproject.toml): uv-managed pytest per project.
-  python:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: just
-      # Skipped until the first Python adapter lands (p6-python-adapters), so main stays green.
-      - if: hashFiles('integrations/*/pyproject.toml') != ''
-        run: just test-python
-
   # The desktop app is paused until the repository variable DESKTOP_CI is true; the api-types check still runs
   # (packages/sdk reads them). The job name stays, because it is a required check.
   desktop:

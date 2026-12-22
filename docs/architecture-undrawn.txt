@@ -1,7 +1,6 @@
 # Code units that are deliberately not drawn in docs/architecture*.html, one per line: <path> <reason>.
 # scripts/diagram-check.sh fails on a unit that is neither drawn nor listed here, and on a listed path that is gone.
 # Prefer drawing: list a unit here only when no diagram reader needs it to understand how Locksmith works.
-crates/a0-spikes            A0 spikes kept as evidence for the tenancy and ciphertext decisions; not shipped
 crates/ls-pg-test           test support: a throwaway Postgres container for integration tests
 crates/ls-tenant-lint       build-time lint that the tenant context is set per transaction; not a runtime part
 crates/ls-flows             critical-flow registry and alert-rule generator; observability plumbing linked into the services, on no request path

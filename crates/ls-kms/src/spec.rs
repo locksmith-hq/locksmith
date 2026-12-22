@@ -88,12 +88,6 @@ impl Operation {
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|o| o.as_str() == s)
     }
-
-    /// Whether this operation needs the key's secret. The others need only its public key,
-    /// so the API can run them without asking the gateway.
-    pub fn needs_secret(self) -> bool {
-        !matches!(self, Operation::Verify)
-    }
 }
 
 impl KeySpec {
@@ -158,11 +152,6 @@ impl KeySpec {
             KeySpec::MlDsa65 | KeySpec::MlDsa87 => QuantumSafety::PostQuantum,
             KeySpec::Ed25519 => QuantumSafety::Classical,
         }
-    }
-
-    /// Whether the key has a public half that can be shown to anyone.
-    pub fn is_asymmetric(self) -> bool {
-        !matches!(self, KeySpec::Aes256Gcm | KeySpec::HmacSha256)
     }
 
     /// The operations a key of this spec can do.

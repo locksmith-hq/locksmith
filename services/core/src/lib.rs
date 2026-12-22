@@ -1,4 +1,4 @@
-//! Locksmith core service (change b2-rust-core): the internal Rust service the NestJS API
+//! Locksmith core service (change b2-rust-core): the internal Rust service the API
 //! calls for audit, token, seal-key and CA-key operations. Never exposed publicly and never
 //! returns plaintext vault secrets or key bytes.
 

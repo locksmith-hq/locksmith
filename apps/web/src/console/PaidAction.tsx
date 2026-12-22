@@ -3,11 +3,14 @@
 // with the plan's badge beside it, so the action is still found where people look for it.
 import { Button } from "@locksmith-hq/ui/button";
 import { paid } from "./paid";
+import { opensPaid } from "./permissions";
 import { GateBadge, offersUpgrade, salesLink, useLocked, FEATURES, type Feature } from "./plans";
 import { selfHosted } from "./runtimeSettings";
 
 export function PaidAction({ feature, label }: { feature: Feature; label: string }) {
   const locked = useLocked(feature);
+  // Not for a viewer whose role does not open it, whatever the plan.
+  if (opensPaid(`settings/${feature}`) === false) return null;
   if (!locked) {
     const Setup = paid.pages[`settings/${feature}`];
     return Setup ? <Setup action={label} /> : null;

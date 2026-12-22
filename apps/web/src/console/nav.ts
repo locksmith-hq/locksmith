@@ -48,6 +48,8 @@ export interface NavInput {
   managesProjects?: boolean;
   /** Whether the viewer holds a workspace permission (permissions.ts): each page shows for whoever can use it. */
   can: (permission: PermissionKey) => boolean;
+  /** Whether the viewer opens a paid page, by its key; `undefined` when the build names no permission for it. */
+  opensPaid?: (page: string) => boolean | undefined;
   /**
    * Whether Administration has a Plan and billing page: for owners and admins, and not on a self-hosted install, which
    * has no bill.
@@ -128,6 +130,7 @@ export function navModel({
   projectAdmin,
   managesProjects = false,
   can,
+  opensPaid = () => undefined,
   selfHosted = false,
   billing = true,
   mcpRequests = false,
@@ -170,12 +173,15 @@ export function navModel({
     sections: [{ id, label, href: `#/${id}` }],
   });
   // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
-  const settings = SETTINGS_TABS.filter(([id, , needs]) => can(needs) && (selfHosted || id !== "github-app")).map(
+  const opens = (id: string, needs: PermissionKey) =>
+    // Single sign-on and SCIM provisioning sit on Authentication, so whoever opens their setup gets the tab.
+    can(needs) || (id === "sign-in" && (opensPaid("settings/sso") || opensPaid("settings/scim")));
+  const settings = SETTINGS_TABS.filter(([id, , needs]) => opens(id, needs) && (selfHosted || id !== "github-app")).map(
     ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
   );
   const wsPages = [
     ws("mcp", "Connect AI tools", "s_terminal"),
-    ...(can("members.view") ? [ws("members", "User Management", "sessions")] : []),
+    ...(can("members.view") || opensPaid("members/groups") ? [ws("members", "User Management", "sessions")] : []),
     ...(can("workspace.settings") ? [ws("environments", "Environments", "s_layers")] : []),
     ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
     ...(can("audit.view") ? [ws("activity", "Activity", "doc")] : []),
@@ -189,8 +195,8 @@ export function navModel({
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
       { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
-      // The list of projects, for whoever manages one or all of them (its address is unchanged).
-      ...(can("projects.all") || managesProjects
+      // The list of projects, for whoever manages one or all of them, or restores deleted ones (its address is unchanged).
+      ...(can("projects.all") || managesProjects || opensPaid("settings/recovery")
         ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }]
         : []),
       // Connections every product uses, so not under Administration (its address is unchanged).

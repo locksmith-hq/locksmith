@@ -156,13 +156,16 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
                   <span className="truncate font-mono text-[13px]">{callLine(a)}</span>
                   <span className="text-[13px] text-muted-foreground">
                     {a.secret_name ? `With ${a.secret_name}, ` : ""}asked {ago(Date.parse(a.created_at) / 1000)}
+                    {a.state === "open" && !a.can_approve && ". An owner or admin set this limit and approves it."}
                   </span>
                 </button>
                 {a.state === "open" && (
                   <span className="flex gap-2">
-                    <Button size="sm" type="button" onClick={() => setDeciding({ a, approve: true })}>
-                      Approve
-                    </Button>
+                    {a.can_approve && (
+                      <Button size="sm" type="button" onClick={() => setDeciding({ a, approve: true })}>
+                        Approve
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"

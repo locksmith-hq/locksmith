@@ -43,8 +43,9 @@ pub struct Reached {
     pub mode: GrantMode,
     pub scope: Option<GrantScope>,
     pub expires_at: Option<OffsetDateTime>,
-    /// The grant's own limits (agent data model v2, V5); none for a key computed from its user's access.
-    pub limits: Option<ls_agent_token::limits::Limits>,
+    /// The limits a call through it must pass, each with the grant it is on: the grant's own (agent data model v2,
+    /// V5), then those of [`admin_scope_limits`]. None for a key computed from its user's access.
+    pub limits: Vec<(Uuid, ls_agent_token::limits::Limits)>,
 }
 
 /// An agent's use of one secret through the gateway, now.
@@ -97,8 +98,50 @@ pub async fn relay_use(
         limited: agent_limited
             || held
                 .iter()
-                .any(|g| g.limits.as_ref().is_some_and(|l| !l.rules.is_empty())),
+                .any(|g| g.limits.iter().any(|(_, l)| !l.rules.is_empty())),
     }))
+}
+
+/// SQL that is true when an owner's or admin's limits on a grant of a whole environment or project (`g`) apply to the
+/// relay use of the secret `s`, which is in the environment `e`: the grant covers the secret, and no owner or admin
+/// set other limits on the agent's own grant of that key. Another grant alone does not take them off, because the
+/// agent's own people can give one.
+macro_rules! admin_scope_limit_applies {
+    () => {
+        "(g.secret_id IS NULL AND g.limits_by_admin AND g.limits IS NOT NULL \
+          AND g.project_id = s.project_id \
+          AND (g.environment_id IS NULL OR g.environment_id = s.environment_id) \
+          AND (g.expires_at IS NULL OR g.expires_at > now()) \
+          AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
+          AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
+            AND d.secret_id = s.id AND d.limits_by_admin AND (d.expires_at IS NULL OR d.expires_at > now())))"
+    };
+}
+pub(super) use admin_scope_limit_applies;
+
+/// The limits [`admin_scope_limit_applies`] speaks of: the grant, a secret it covers, and its limits.
+async fn admin_scope_limits(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+) -> Result<Vec<(Uuid, Uuid, ls_agent_token::limits::Limits)>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT g.id, s.id AS secret_id, g.limits::text AS limits FROM agent_grants g \
+         JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         WHERE g.agent_id = $1 AND ",
+        admin_scope_limit_applies!(),
+        " ORDER BY g.id"
+    ))
+    .bind(agent_id)
+    .fetch_all(c)
+    .await?;
+    let mut out = Vec::new();
+    for r in &rows {
+        if let Some(limits) = limits_from_row(r)? {
+            out.push((r.try_get("id")?, r.try_get("secret_id")?, limits));
+        }
+    }
+    Ok(out)
 }
 
 /// The agent's unexpired uses, one per secret and mode, ordered by grant then secret. Runs in the caller's tenant
@@ -136,16 +179,27 @@ pub async fn reached(
     let mut out = rows
         .iter()
         .map(|r| {
+            let grant_id = r.try_get("id")?;
             Ok(Reached {
-                grant_id: r.try_get("id")?,
+                grant_id,
                 secret_id: r.try_get("secret_id")?,
                 mode: GrantMode::parse(r.try_get::<&str, _>("mode")?)?,
                 scope: scope_from_row(r)?,
                 expires_at: optional_utc(r, "expires_at")?,
-                limits: limits_from_row(r)?,
+                limits: limits_from_row(r)?
+                    .map(|l| (grant_id, l))
+                    .into_iter()
+                    .collect(),
             })
         })
         .collect::<sql::Result<Vec<_>>>()?;
+    for (grant_id, secret_id, limits) in admin_scope_limits(c, agent_id).await? {
+        for g in &mut out {
+            if g.secret_id == secret_id && g.mode == GrantMode::Relay && g.grant_id != grant_id {
+                g.limits.push((grant_id, limits.clone()));
+            }
+        }
+    }
     if let Some((reach, follows)) = policy::person_reach(c, source, org_id, agent_id).await? {
         let usable: BTreeSet<Uuid> = reach.iter().copied().collect();
         out.retain(|g| usable.contains(&g.secret_id));
@@ -176,7 +230,7 @@ pub async fn reached(
                         mode: GrantMode::Relay,
                         scope: None,
                         expires_at: None,
-                        limits: None,
+                        limits: Vec::new(),
                     }),
             );
         }

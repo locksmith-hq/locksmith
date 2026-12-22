@@ -216,7 +216,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
 ///   server its stewards, but none of the people who asked.
 /// * `mcp.request_decided`: the people who asked (the requester and everyone who joined).
 /// * `agent.sign_in_ending`: the person who connected the agent.
-/// * `agent.approval_requested`: a user's agent's person; for an agent identity, owners and admins.
+/// * `agent.approval_requested`: a user's agent's person, and owners and admins when one of them set the limit that
+///   asks; for an agent identity, owners and admins.
 /// * `agent.approval_decided`: a user's agent's person.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -278,7 +279,17 @@ async fn scoped_audience(
                 .flatten(),
                 None => None,
             };
+            let asked_by_admin = match id_attr(ev.try_get("attrs")?, "request_id") {
+                Some(approval) if kind == Kind::AgentApprovalRequested => {
+                    crate::api::agent_approvals::is_asked_by_admin(c, org_id, approval).await?
+                }
+                _ => false,
+            };
             match (kind, person) {
+                // The agent's own person may refuse the call, and only they can say what the agent is doing.
+                (_, Some(person)) if asked_by_admin => {
+                    owners_and_admins.iter().copied().chain([person]).collect()
+                }
                 (_, Some(person)) => vec![person],
                 // An agent identity's ask goes to the people who manage the workspace.
                 (Kind::AgentApprovalRequested, None) => owners_and_admins.to_vec(),

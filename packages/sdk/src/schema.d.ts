@@ -898,7 +898,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own people: the people who may change its limits. `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -918,7 +918,7 @@ export interface paths {
         put?: never;
         /**
          * Refuse an agent's held call
-         * @description The same call is refused for an hour without a new approval. The same people as approving. `409` when it is no longer open.
+         * @description The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.
          */
         post: operations["deny_agent_approval"];
         delete?: never;
@@ -1200,7 +1200,7 @@ export interface paths {
         get?: never;
         /**
          * Limit what an agent can do with one grant
-         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
+         * @description The same rules as an agent's limits, on one grant: a key, or a whole environment or project. Both the agent's and the grant's limits must allow a call. Limits an owner or admin set on a whole environment or project also hold for a key in it that the agent has a grant of its own on, unless an owner or admin set limits on that grant too. A key an agent gets from its person is no grant of its own: limit the agent instead (`404`). Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`).
          */
         put: operations["set_agent_grant_limits"];
         post?: never;
@@ -4210,6 +4210,11 @@ export interface components {
             /** Format: uuid */
             grant_id: string;
             /**
+             * @description The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
+             *     environment or project also hold for a key in it that the agent has a grant of its own on.
+             */
+            limit_grants: string[];
+            /**
              * @description Limits every call through this grant must pass (agent data model v2, V5): the agent's own, then the
              *     grant's, each present only when set. The gateway checks each and the strictest decides.
              */
@@ -4280,6 +4285,11 @@ export interface components {
             agent_id: string;
             agent_name: string;
             approve_scope?: components["schemas"]["ApproveScope"] | null;
+            /**
+             * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+             *     asks first; they may still refuse.
+             */
+            can_approve: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -7572,6 +7582,11 @@ export interface components {
                 agent_id: string;
                 agent_name: string;
                 approve_scope?: components["schemas"]["ApproveScope"] | null;
+                /**
+                 * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
+                 *     asks first; they may still refuse.
+                 */
+                can_approve: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */

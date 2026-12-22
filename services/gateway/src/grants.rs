@@ -61,6 +61,10 @@ pub struct Grant {
     /// by grant.
     #[serde(default)]
     pub agent_docs: usize,
+    /// The grant each of the other `limits` is on, in the same order: this one, or one on the whole environment or
+    /// project whose limits hold here too. Empty from a control plane that does not report them: this grant's.
+    #[serde(default)]
+    pub limit_grants: Vec<Uuid>,
 }
 
 impl Grant {
@@ -217,10 +221,14 @@ pub fn limit_refusal(
             }
             Combined::Allow { rates: allowed } => {
                 for (doc, rule, rate) in allowed {
-                    let owner = if doc < grant.agent_docs {
-                        Uuid::nil()
-                    } else {
-                        grant.grant_id
+                    // A grant's rate is one budget across every key it holds for, so its place in this key's list
+                    // is no part of the counter's name.
+                    let (owner, doc) = match doc.checked_sub(grant.agent_docs) {
+                        None => (Uuid::nil(), doc),
+                        Some(i) => match grant.limit_grants.get(i) {
+                            Some(on) => (*on, 0),
+                            None => (grant.grant_id, i),
+                        },
                     };
                     let key = (agent_id, owner, doc, rule);
                     if !rates.iter().any(|(k, _)| *k == key) {
@@ -683,6 +691,7 @@ mod tests {
             current_version: None,
             limits: Vec::new(),
             agent_docs: 0,
+            limit_grants: Vec::new(),
         }
     }
 
@@ -727,6 +736,25 @@ mod tests {
             Some(LimitRefusal::RateLimited),
             "shared across keys"
         );
+    }
+
+    /// A project's rate, set by an admin, holds for a key with a grant of its own out of the same budget.
+    #[test]
+    fn a_scope_grants_rate_is_shared_with_a_key_granted_on_its_own() {
+        let counter = LimitCounter::default();
+        let agent = Uuid::now_v7();
+        let (a, b, project) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let own = serde_json::json!({"v": 1, "rules": [{"effect": "allow"}]});
+        let rate = serde_json::json!({"v": 1, "rules": [{"effect": "allow", "rate": {"max": 1, "per": "hour"}}]});
+        let mut through_project = limited_grant(a, serde_json::json!([rate.clone()]), 0);
+        through_project.limit_grants = vec![project];
+        let mut on_its_own = limited_grant(b, serde_json::json!([own, rate]), 0);
+        on_its_own.limit_grants = vec![on_its_own.grant_id, project];
+        let grants = vec![through_project, on_its_own];
+        let now = OffsetDateTime::now_utc();
+        let take = |id: Uuid| limit_refusal(&counter, agent, &grants, &[id], now, get("/x"));
+        assert_eq!(take(a), None);
+        assert_eq!(take(b), Some(LimitRefusal::RateLimited));
     }
 
     #[test]

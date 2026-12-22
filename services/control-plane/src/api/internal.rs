@@ -230,6 +230,9 @@ pub struct ActiveGrant {
     /// How many of `limits`, from the front, are the agent's own (0 or 1). The gateway counts their rates by
     /// agent, whichever key the agent reaches, and the grant's by grant.
     pub agent_docs: usize,
+    /// The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
+    /// environment or project also hold for a key in it that the agent has a grant of its own on.
+    pub limit_grants: Vec<Uuid>,
 }
 
 /// An agent's unexpired grants at the time of the request.
@@ -316,6 +319,8 @@ pub async fn agent_grants(
                         .filter_map(|g| {
                             let (public_id, name, project, environment, version) =
                                 facts.get(&g.secret_id)?.clone();
+                            let (limit_grants, limits): (Vec<Uuid>, Vec<_>) =
+                                g.limits.into_iter().unzip();
                             Some(ActiveGrant {
                                 grant_id: g.grant_id,
                                 secret_id: g.secret_id,
@@ -327,8 +332,9 @@ pub async fn agent_grants(
                                 scope: g.scope,
                                 expires_at: g.expires_at,
                                 current_version: version,
-                                limits: agent_limits.iter().cloned().chain(g.limits).collect(),
+                                limits: agent_limits.iter().cloned().chain(limits).collect(),
                                 agent_docs: usize::from(agent_limits.is_some()),
+                                limit_grants,
                             })
                         })
                         .collect::<Vec<_>>(),

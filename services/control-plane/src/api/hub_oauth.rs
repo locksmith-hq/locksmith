@@ -528,7 +528,7 @@ pub async fn authorize(
             })
         })
         .await?;
-    tracing::info!(hub.connection = %connection_id, "hub app authorized");
+    tracing::info!(hub_connection_id = %connection_id, "hub app authorized");
     let result = HubAuthorizeResult {
         redirect_to: redirect_back(redirect, &code, state_param.as_deref(), &issuer),
         connection_id,
@@ -1006,7 +1006,7 @@ pub async fn revoke_connection(
             })
         })
         .await?;
-    tracing::info!(hub.connection = %id, "hub app removed");
+    tracing::info!(hub_connection_id = %id, "hub app removed");
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

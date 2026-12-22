@@ -61,7 +61,7 @@ async fn sign(
     };
     match sign_issuance(&state, org, issuance_id).await {
         Ok(der) => {
-            tracing::info!(org.id = %org, issuance.id = %issuance_id, "certificate authority signed");
+            tracing::info!(org_id = %org, issuance_id = %issuance_id, "certificate authority signed");
             Json(Signed {
                 issuance_id,
                 der: wire::b64(&der),
@@ -69,7 +69,7 @@ async fn sign(
             .into_response()
         }
         Err(status) => {
-            tracing::warn!(org.id = %org, issuance.id = %issuance_id, status = status.as_u16(), "certificate authority signing refused");
+            tracing::warn!(org_id = %org, issuance_id = %issuance_id, status = status.as_u16(), "certificate authority signing refused");
             status.into_response()
         }
     }

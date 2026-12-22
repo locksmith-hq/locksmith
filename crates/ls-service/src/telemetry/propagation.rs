@@ -150,6 +150,7 @@ pub fn request_span(req: &Request) -> tracing::Span {
         http.request.method = method,
         http.route = route,
         http.response.status_code = tracing::field::Empty,
+        request_id = tracing::field::Empty,
         session_id = tracing::field::Empty,
     );
     continue_trace(&span, req.headers());
@@ -170,24 +171,27 @@ pub async fn note_route(
     res
 }
 
-/// Axum middleware: run the request inside [`request_span`] and record the status code. For a
+/// Axum middleware: run the request inside [`request_span`] and log its closing line
+/// ([`super::request_finished`]). For a
 /// service with no request span of its own (the gateway); the control plane's `TraceLayer` calls
 /// [`continue_trace`] instead.
 pub async fn trace_requests(req: Request, next: Next) -> Response {
     let routed = req.extensions().get::<MatchedPath>().cloned();
     let method = req.method().clone();
     let span = request_span(&req);
+    let probe = matches!(req.uri().path(), "/healthz" | "/readyz");
+    let started = std::time::Instant::now();
     let res = next.run(req).instrument(span.clone()).await;
     if let (None, Some(route)) = (&routed, res.extensions().get::<MatchedPath>()) {
         let route = route.as_str();
         span.record("otel.name", format!("{method} {route}"));
         span.record("http.route", route);
     }
-    // As i64: tracing-opentelemetry exports u64 fields as strings, OTel wants an int.
-    span.record(
-        "http.response.status_code",
-        i64::from(res.status().as_u16()),
-    );
+    // The id a handler answered with, which the caller may quote.
+    if let Some(id) = super::requests::request_id(res.headers()) {
+        span.record("request_id", id);
+    }
+    super::request_finished(&span, &res, started.elapsed(), probe);
     // On Lambda, push this request's metrics before the function is frozen (no-op elsewhere).
     super::flush_metrics().await;
     res

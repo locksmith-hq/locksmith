@@ -9,7 +9,7 @@
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 
-use crate::{Result, State, client, fail, http_fail, read_body, redact_str, transport};
+use crate::{Result, State, client, fail, http_fail, read_body, redact_str, send};
 
 /// Methods the bridge forwards.
 pub const FORWARDED: &[&str] = &["initialize", "ping", "tools/list", "tools/call"];
@@ -24,11 +24,12 @@ pub fn valid_upstream_name(name: &str) -> bool {
 
 /// `GET /v1/mcp/upstreams`: the names the agent holds a relay grant for, sorted, nothing else.
 pub fn upstreams(st: &State) -> Result<Vec<String>> {
-    let resp = client()?
-        .get(format!("{}/v1/mcp/upstreams", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "mcp_upstreams",
+        client()?
+            .get(format!("{}/v1/mcp/upstreams", st.gateway_url))
+            .bearer_auth(st.token.expose_secret()),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {
@@ -91,10 +92,7 @@ impl Bridge {
                 .header("mcp-session-id", s.as_str())
                 .header("mcp-protocol-version", "2025-06-18");
         }
-        let resp = req
-            .body(message.to_string())
-            .send()
-            .map_err(|e| transport(&e))?;
+        let resp = send("mcp_upstream", req.body(message.to_string()))?;
         let status = resp.status();
         if let Some(s) = resp
             .headers()

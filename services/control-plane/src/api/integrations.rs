@@ -1536,7 +1536,7 @@ async fn store_credential(
         .await?;
     // The project only: the ref names a token, and the log never needs it.
     tracing::info!(
-        project.id = home.map(|(p, _)| tracing::field::display(p)),
+        project_id = home.map(|(p, _)| tracing::field::display(p)),
         "integration credential stored"
     );
     Ok(IntegrationCredential { credential_ref })
@@ -2824,7 +2824,7 @@ pub async fn import_sync(
                 )
             }
             Err(e) => {
-                tracing::warn!(reason = e.reason(), sync.id = %sync_id, "sync import failed");
+                tracing::warn!(reason = e.reason(), sync_id = %sync_id, "sync import failed");
                 (
                     ImportResult {
                         created: 0,
@@ -3046,7 +3046,7 @@ pub async fn store_imported(
         })
         .await?;
     // Counts only: never a name or the material.
-    tracing::info!(sync.id = %sync_id, stored, "imported values stored");
+    tracing::info!(sync_id = %sync_id, stored, "imported values stored");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -3125,7 +3125,7 @@ pub(crate) async fn finish_run(
                         r.error.is_none().then(|| serde_json::json!(r.managed).to_string()),
                     ),
                     Err(e) => {
-                        tracing::warn!(reason = e.reason(), sync.id = %sync_id, "sync run failed");
+                        tracing::warn!(reason = e.reason(), sync_id = %sync_id, "sync run failed");
                         ("failed", Some(e.reason().to_owned()), None, None)
                     }
                 };
@@ -3541,7 +3541,7 @@ pub async fn sync_spec(
         })
         .await?;
     tracing::info!(
-        sync.id = %spec.sync_public_id,
+        sync_id = %spec.sync_public_id,
         entries = spec.entries.len(),
         "sync spec served"
     );

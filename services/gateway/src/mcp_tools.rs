@@ -412,8 +412,8 @@ async fn issue_short_lived_credential(
         token_jti: agent.jti,
         internal: false,
     };
-    if relay.audit().append(event).await.is_err() {
-        tracing::error!("credential.issued event not appended; nothing issued");
+    if let Err(e) = relay.audit().append(event).await {
+        tracing::error!(agent_id = %agent.agent_id, secret_id = %secret_id, error.message = %e, "credential.issued event not appended; nothing issued");
         return Ok(tool_error("audit_unavailable", 503));
     }
     if let Err(e) = relay.short_lived().insert(&minted, now).await {
@@ -430,8 +430,8 @@ async fn issue_short_lived_credential(
         return Ok(tool_error("internal", 500));
     };
     tracing::info!(
-        credential.id = %scope.credential_id,
-        secret.id = %secret_id,
+        credential_id = %scope.credential_id,
+        secret_id = %secret_id,
         expires_at = expires_at.unix_timestamp(),
         "short-lived credential issued"
     );

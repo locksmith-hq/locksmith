@@ -182,7 +182,7 @@ async fn append_spans_ms(c: &Client, org: &str, start: u64, end: u64) -> Result<
         )
     });
     let q =
-        format!("{{ span.http.route = \"/internal/v1/audit/events\" && span.org.id = \"{org}\" }}");
+        format!("{{ span.http.route = \"/internal/v1/audit/events\" && span.org_id = \"{org}\" }}");
     let mut out = Vec::new();
     // One search over the load window (the limit is above 2 appends x 200/s x the default 20 s).
     let url = format!(

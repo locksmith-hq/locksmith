@@ -404,7 +404,7 @@ async fn start(
         let Ok(location) = app.install_url(&open.state) else {
             return StatusCode::CONFLICT.into_response();
         };
-        tracing::info!(org.id = %org, flow.id = %flow.flow_id, provider = %flow.provider, "github app install sent to github");
+        tracing::info!(org_id = %org, flow_id = %flow.flow_id, provider = %flow.provider, "github app install sent to github");
         let mut resp = Json(Location { location }).into_response();
         no_store(resp.headers_mut());
         return resp;
@@ -413,7 +413,7 @@ async fn start(
         state.apps.get(&flow.provider),
         (state.manifests)(&flow.provider),
     ) else {
-        tracing::warn!(org.id = %org, provider = %flow.provider, "oauth sign-in for a provider with no app");
+        tracing::warn!(org_id = %org, provider = %flow.provider, "oauth sign-in for a provider with no app");
         return StatusCode::CONFLICT.into_response();
     };
     let Some(ep) = endpoints(&m) else {
@@ -431,7 +431,7 @@ async fn start(
         .append_pair("code_challenge", &flow.code_challenge)
         .append_pair("code_challenge_method", "S256");
     let location = url.to_string();
-    tracing::info!(org.id = %org, flow.id = %flow.flow_id, provider = %flow.provider, "oauth sign-in sent to the provider");
+    tracing::info!(org_id = %org, flow_id = %flow.flow_id, provider = %flow.provider, "oauth sign-in sent to the provider");
     let mut resp = Json(Location { location }).into_response();
     no_store(resp.headers_mut());
     resp
@@ -486,8 +486,8 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         (Err(r), _) => Err(r),
     };
     tracing::info!(
-        org.id = %org,
-        flow.id = %flow.flow_id,
+        org_id = %org,
+        flow_id = %flow.flow_id,
         provider = %flow.provider,
         outcome = result.err().unwrap_or("ok"),
         "oauth sign-in finished"
@@ -988,7 +988,7 @@ async fn store_fresh(
             .await
         {
             Ok((204, _)) => {
-                tracing::info!(connection.id = %connection_id, "oauth access token refreshed");
+                tracing::info!(connection_id = %connection_id, "oauth access token refreshed");
                 return;
             }
             // The connection signs in with another token set now (changed or removed): nothing to keep.
@@ -996,7 +996,7 @@ async fn store_fresh(
             _ => {}
         }
     }
-    tracing::warn!(connection.id = %connection_id, "refreshed oauth token set not stored");
+    tracing::warn!(connection_id = %connection_id, "refreshed oauth token set not stored");
 }
 
 fn no_store(h: &mut HeaderMap) {

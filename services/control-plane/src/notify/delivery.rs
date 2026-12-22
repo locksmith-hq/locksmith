@@ -15,6 +15,7 @@ use super::mailer::{MailError, MailErrorCode, Mailer, OutboundMail};
 use crate::audit;
 use crate::db::Database;
 use crate::db::sql::{self, Row};
+use crate::problem::db_error_type;
 
 /// Final failure after this many tries (N1 decision 7).
 pub const MAX_ATTEMPTS: i32 = 5;
@@ -58,14 +59,12 @@ pub async fn deliver_org(
     console_url: Option<&str>,
 ) -> Outcome {
     let mut out = Outcome::default();
-    if run(db, org_id, mailer, console_url, &mut out)
-        .await
-        .is_err()
-    {
-        tracing::error!("notify.deliver failed for one org");
+    if let Err(e) = run(db, org_id, mailer, console_url, &mut out).await {
+        tracing::error!(org_id = %org_id, error.type = %db_error_type(&e), "notify.deliver failed for one org");
     }
     if out != Outcome::default() {
         tracing::info!(
+            org_id = %org_id,
             channel = "email",
             sent = out.sent,
             retried = out.retried,

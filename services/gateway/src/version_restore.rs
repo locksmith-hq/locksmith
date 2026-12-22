@@ -97,11 +97,11 @@ async fn reseal(
     let cp = state.control_plane.for_org(org);
     match restore(&cp, state.unwrapper.as_ref(), org, restore_id).await {
         Ok(()) => {
-            tracing::info!(org.id = %org, restore.id = %restore_id, "older secret version re-sealed as the newest");
+            tracing::info!(org_id = %org, restore_id = %restore_id, "older secret version re-sealed as the newest");
             StatusCode::NO_CONTENT.into_response()
         }
         Err(status) => {
-            tracing::warn!(org.id = %org, restore.id = %restore_id, status = status.as_u16(), "version restore refused");
+            tracing::warn!(org_id = %org, restore_id = %restore_id, status = status.as_u16(), "version restore refused");
             status.into_response()
         }
     }

@@ -166,8 +166,16 @@ impl HttpJwks {
                 req = req.header(k, v);
             }
         }
-        let resp = req.send().await.map_err(|_| JwksError)?;
+        let resp = req.send().await.map_err(|e| {
+            ls_service::telemetry::call_unanswered(
+                "control_plane",
+                "jwks",
+                ls_http::error_type(&e),
+            );
+            JwksError
+        })?;
         if !resp.status().is_success() {
+            ls_service::telemetry::call_refused("control_plane", "jwks", resp.status().as_u16());
             return Err(JwksError);
         }
         let body = ls_http::read_capped(resp, MAX_JWKS_RESPONSE)
@@ -514,7 +522,7 @@ impl AgentAuth {
             Ok(set) => {
                 let mut s = self.lock();
                 s.merge(set, Instant::now(), self.settings.retain_retired);
-                tracing::debug!(keys = s.keys.len(), "agent-token JWKS refreshed");
+                tracing::debug!(count = s.keys.len(), "agent-token JWKS refreshed");
             }
             Err(JwksError) => tracing::warn!("agent-token JWKS could not be fetched"),
         }

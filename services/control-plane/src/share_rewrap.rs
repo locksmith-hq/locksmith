@@ -122,11 +122,30 @@ impl ShareRewrap for GatewayRewrap {
                 .header(ORG_HEADER, org_id.to_string())
                 .send()
                 .await
-                .map_err(|_| RewrapError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "share_rewrap",
+                        ls_http::error_type(&e),
+                    );
+                    RewrapError::Unavailable
+                })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused(
+                    "gateway",
+                    "share_rewrap",
+                    resp.status().as_u16(),
+                );
                 return Err(RewrapError::Unavailable);
             }
-            let bytes = resp.bytes().await.map_err(|_| RewrapError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "share_rewrap",
+                    ls_http::error_type(&e),
+                );
+                RewrapError::Unavailable
+            })?;
             if bytes.len() > 4 * 1024 {
                 return Err(RewrapError::Malformed);
             }

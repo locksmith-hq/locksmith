@@ -287,7 +287,7 @@ async fn check(
     };
     let org_ref = org_ref.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
-        org.id = %org_ref,
+        org_id = %org_ref,
         outcome = error.unwrap_or("ok"),
         picker = choices.is_some(),
         "integration connection checked"
@@ -412,8 +412,8 @@ async fn run(
     };
     let (org_ref, sync_ref) = ids.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
-        org.id = %org_ref,
-        sync.id = %sync_ref,
+        org_id = %org_ref,
+        sync_id = %sync_ref,
         error = report.error.unwrap_or("none"),
         created = report.created,
         updated = report.updated,

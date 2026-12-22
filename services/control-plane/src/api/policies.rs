@@ -331,7 +331,7 @@ pub async fn give(
             })
         })
         .await?;
-    tracing::info!(project.id = %project_id, "production access given");
+    tracing::info!(project_id = %project_id, "production access given");
     Ok(created(
         format!("/v1/projects/{project_id}/production-access/{}", given.id),
         given,

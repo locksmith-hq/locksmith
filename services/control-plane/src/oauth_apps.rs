@@ -197,11 +197,30 @@ impl OAuthApps for GatewayOAuthApps {
                 .bearer_auth(self.token.expose_secret())
                 .send()
                 .await
-                .map_err(|_| AppsError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "oauth_apps",
+                        ls_http::error_type(&e),
+                    );
+                    AppsError::Unavailable
+                })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused(
+                    "gateway",
+                    "oauth_apps",
+                    resp.status().as_u16(),
+                );
                 return Err(AppsError::Unavailable);
             }
-            let bytes = resp.bytes().await.map_err(|_| AppsError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "oauth_apps",
+                    ls_http::error_type(&e),
+                );
+                AppsError::Unavailable
+            })?;
             if bytes.len() > MAX_ANSWER {
                 return Err(AppsError::Malformed);
             }
@@ -231,11 +250,30 @@ impl OAuthApps for GatewayOAuthApps {
                 .bearer_auth(self.token.expose_secret())
                 .send()
                 .await
-                .map_err(|_| AppsError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "oauth_apps",
+                        ls_http::error_type(&e),
+                    );
+                    AppsError::Unavailable
+                })?;
             if resp.status() != StatusCode::OK {
+                ls_service::telemetry::call_refused(
+                    "gateway",
+                    "oauth_apps",
+                    resp.status().as_u16(),
+                );
                 return Err(AppsError::Unavailable);
             }
-            let bytes = resp.bytes().await.map_err(|_| AppsError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "oauth_apps",
+                    ls_http::error_type(&e),
+                );
+                AppsError::Unavailable
+            })?;
             if bytes.len() > MAX_ANSWER {
                 return Err(AppsError::Malformed);
             }
@@ -276,7 +314,14 @@ impl OAuthApps for GatewayOAuthApps {
                 )
                 .send()
                 .await
-                .map_err(|_| SetupError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "oauth_apps",
+                        ls_http::error_type(&e),
+                    );
+                    SetupError::Unavailable
+                })?;
             match resp.status() {
                 StatusCode::OK => {}
                 StatusCode::CONFLICT => return Err(SetupError::NotAvailable),
@@ -284,7 +329,14 @@ impl OAuthApps for GatewayOAuthApps {
                 StatusCode::TOO_MANY_REQUESTS => return Err(SetupError::Busy),
                 _ => return Err(SetupError::Unavailable),
             }
-            let bytes = resp.bytes().await.map_err(|_| SetupError::Unavailable)?;
+            let bytes = resp.bytes().await.map_err(|e| {
+                ls_service::telemetry::call_unanswered(
+                    "gateway",
+                    "oauth_apps",
+                    ls_http::error_type(&e),
+                );
+                SetupError::Unavailable
+            })?;
             #[derive(Deserialize)]
             struct Made {
                 state: String,

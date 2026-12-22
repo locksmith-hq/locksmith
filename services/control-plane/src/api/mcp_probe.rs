@@ -213,7 +213,7 @@ pub async fn probe(
             }
         }
         Err(e) => {
-            tracing::warn!(check.id = %check_id, reason = e.reason(), "mcp server probe failed");
+            tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server probe failed");
             note_check(&state, &org, check_id, None, "gateway_unavailable").await?;
             return Err(ApiError::new(
                 Kind::Unavailable,

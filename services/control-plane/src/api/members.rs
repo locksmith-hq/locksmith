@@ -902,9 +902,11 @@ pub async fn invite(
     let mut emailed = false;
     if let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.emailed_console_url()) {
         let mail = invite_mail(&invite.email, console, token.link_text(), invite.key, &from);
-        emailed = mailer.send(&mail).await.is_ok();
-        if !emailed {
-            tracing::warn!("invite email not sent");
+        match mailer.send(&mail).await {
+            Ok(()) => emailed = true,
+            Err(e) => {
+                tracing::warn!(error.type = e.code.as_str(), "invite email not sent");
+            }
         }
     }
     let body = InviteCreated {

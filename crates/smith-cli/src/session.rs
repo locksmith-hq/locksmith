@@ -112,8 +112,8 @@ pub fn connect(start: bool) -> Result<Client, Fail> {
     }
 }
 
-/// Where a daemon started on demand writes its few startup messages (it holds no secrets),
-/// emptied at each start. None: the folder is not writable, and the daemon starts without it.
+/// Where a daemon started on demand writes its log (`locksmithd`'s `log.rs`: it holds no secrets), emptied at each
+/// start. None: the folder is not writable, and the daemon starts without it.
 fn start_log() -> Option<(PathBuf, std::fs::File)> {
     let dir = ls_core::config_dir();
     ls_platform::fs::ensure_private_dir(&dir).ok()?;

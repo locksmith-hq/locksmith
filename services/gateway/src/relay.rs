@@ -242,11 +242,11 @@ impl Relay {
             Ok(set) if set.contains(&agent_id) => {
                 match self.short_lived.drop_agent(agent_id).await {
                     Ok(dropped) => {
-                        tracing::info!(agent.id = %agent_id, dropped, "revoked MCP agent: short-lived credentials dropped")
+                        tracing::info!(agent_id = %agent_id, dropped, "revoked MCP agent: short-lived credentials dropped")
                     }
                     // Still refused: every use checks the registry first.
                     Err(e) => {
-                        tracing::warn!(agent.id = %agent_id, ?e, "revoked MCP agent: short-lived credentials not dropped")
+                        tracing::warn!(agent_id = %agent_id, error.type = ?e, "revoked MCP agent: short-lived credentials not dropped")
                     }
                 }
                 true
@@ -421,10 +421,12 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
     }
 }
 
+#[track_caller]
 pub(crate) fn error(status: StatusCode, slug: &'static str, request_id: &str) -> Response {
     error_with(status, slug, None, request_id)
 }
 
+#[track_caller]
 fn error_with(
     status: StatusCode,
     slug: &'static str,
@@ -441,6 +443,13 @@ fn error_with(
         }),
     )
         .into_response();
+    // Why, for the request's closing log line.
+    ls_service::telemetry::Refusal {
+        error_type: slug,
+        message: reason,
+        at: Some(std::panic::Location::caller()),
+    }
+    .note(&mut r);
     if let Ok(v) = HeaderValue::from_str(request_id) {
         r.headers_mut().insert("x-request-id", v);
     }
@@ -816,17 +825,17 @@ async fn handle_scoped(
     let span = tracing::info_span!(
         "relay",
         request_id = %request_id,
-        agent.id = %agent.agent_id,
-        secret.id = %req.secret_id,
-        secret.version = req.version,
+        agent_id = %agent.agent_id,
+        secret_id = %req.secret_id,
+        version = req.version,
         upstream.host = %host,
         http.request.method = %req.method,
         outcome = tracing::field::Empty,
         upstream.status = tracing::field::Empty,
-        credential.id = tracing::field::Empty,
+        credential_id = tracing::field::Empty,
     );
     if let Some(o) = only {
-        span.record("credential.id", tracing::field::display(o.credential_id));
+        span.record("credential_id", tracing::field::display(o.credential_id));
     }
     relay.auth.touch(&agent, "http", req.secret_id.to_string());
     let call = CallAudit {
@@ -871,13 +880,12 @@ async fn handle_scoped(
             }
             None if outcome.is_denial() => {
                 // One try: the call is refused whether or not the event lands.
-                if relay
+                if let Err(e) = relay
                     .audit
                     .append(call.event(EventKind::Denied(outcome), None, None))
                     .await
-                    .is_err()
                 {
-                    tracing::error!("relay denied event not appended");
+                    tracing::error!(error.message = %e, "relay denied event not appended");
                 }
                 true
             }
@@ -896,7 +904,9 @@ async fn handle_scoped(
                         )
                         .await;
                     }
-                    Err(_) => tracing::error!("relay attempt event not appended"),
+                    Err(e) => {
+                        tracing::error!(error.message = %e, "relay attempt event not appended");
+                    }
                 }
                 true
             }
@@ -932,9 +942,9 @@ async fn handle_scoped(
             }
             Err(f) => {
                 if f.is_refusal() {
-                    tracing::info!("relay refused");
+                    tracing::info!(reason = f.slug, "relay refused");
                 } else {
-                    tracing::warn!("relay failed");
+                    tracing::warn!(reason = f.slug, "relay failed");
                 }
                 match f.approval_id {
                     Some(id) => {

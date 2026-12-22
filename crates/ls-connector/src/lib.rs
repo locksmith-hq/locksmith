@@ -283,6 +283,39 @@ fn client() -> Result<reqwest::blocking::Client> {
         .map_err(|_| err())
 }
 
+/// Send one request to the control plane or the gateway, under an id both ends log. With `LOCKSMITH_LOG=debug` the
+/// outcome goes to stderr (never stdout, which holds the answer or the MCP protocol): the call's name, the status or
+/// failure, how long it took and the id to look for in the server's log. Never a URL, header or body.
+fn send(
+    call: &'static str,
+    request: reqwest::blocking::RequestBuilder,
+) -> Result<reqwest::blocking::Response> {
+    let id = uuid::Uuid::new_v4();
+    let started = std::time::Instant::now();
+    let sent = request.header("x-request-id", id.to_string()).send();
+    if debug_on() {
+        let outcome = match &sent {
+            Ok(resp) => format!("answered {}", resp.status().as_u16()),
+            Err(e) => format!("failed ({})", ls_http::error_type(e)),
+        };
+        // The gateway numbers some calls itself; its answer then carries the id its log has.
+        let id = sent
+            .as_ref()
+            .ok()
+            .and_then(|r| r.headers().get("x-request-id")?.to_str().ok()?.parse().ok())
+            .unwrap_or(id);
+        eprintln!(
+            "locksmith debug: {call} {outcome} in {} ms, request_id={id}",
+            started.elapsed().as_millis()
+        );
+    }
+    sent.map_err(|e| transport(&e))
+}
+
+fn debug_on() -> bool {
+    std::env::var("LOCKSMITH_LOG").is_ok_and(|v| v.eq_ignore_ascii_case("debug"))
+}
+
 /// Bounded read of a response body into a zeroizing buffer.
 fn read_body(resp: reqwest::blocking::Response) -> Result<Zeroizing<Vec<u8>>> {
     let mut buf = Zeroizing::new(Vec::new());
@@ -447,13 +480,14 @@ pub fn login(
         serde_json::to_vec(&json!({ "enrollment_secret": enrollment_secret.expose_secret() }))
             .map_err(|_| fail("cannot encode the request"))?,
     );
-    let resp = client()?
-        .post(format!("{control_plane}/v1/agent-tokens"))
-        .header("content-type", "application/json")
-        .header("x-amz-content-sha256", body_sha256(&req))
-        .body(std::mem::take(&mut *req))
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "agent_token",
+        client()?
+            .post(format!("{control_plane}/v1/agent-tokens"))
+            .header("content-type", "application/json")
+            .header("x-amz-content-sha256", body_sha256(&req))
+            .body(std::mem::take(&mut *req)),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {
@@ -475,11 +509,12 @@ pub fn login(
 /// server sent, and redacted for the token: `{"agent_id", "grants": [{secret_id, secret_name, mode,
 /// expires_at, allowed_origin, current_version}]}` (`current_version` only when the gateway names it).
 pub fn grants(st: &State) -> Result<Value> {
-    let resp = client()?
-        .get(format!("{}/v1/grants", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "grants",
+        client()?
+            .get(format!("{}/v1/grants", st.gateway_url))
+            .bearer_auth(st.token.expose_secret()),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {
@@ -565,13 +600,14 @@ pub fn kms_call(
         ));
     }
     let mut req = body;
-    let resp = client()?
-        .post(format!("{}/v1/kms/keys/{key}/{operation}", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .header("content-type", "application/json")
-        .body(std::mem::take(&mut *req))
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "kms",
+        client()?
+            .post(format!("{}/v1/kms/keys/{key}/{operation}", st.gateway_url))
+            .bearer_auth(st.token.expose_secret())
+            .header("content-type", "application/json")
+            .body(std::mem::take(&mut *req)),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     if !status.is_success() {
@@ -592,11 +628,12 @@ pub fn kms_call(
 /// What the gateway says to this agent's token, for `smith doctor`: the HTTP status of
 /// `GET /v1/grants` and its error slug (empty on success). Never a body or a token.
 pub fn gateway_access(st: &State) -> Result<(u16, String)> {
-    let resp = client()?
-        .get(format!("{}/v1/grants", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "grants",
+        client()?
+            .get(format!("{}/v1/grants", st.gateway_url))
+            .bearer_auth(st.token.expose_secret()),
+    )?;
     let status = resp.status();
     let body = read_body(resp)?;
     let slug = if status.is_success() {
@@ -690,13 +727,14 @@ pub fn relay(st: &State, req: RelayRequest) -> Result<RelayOutput> {
         },
         None => {}
     }
-    let resp = client()?
-        .post(format!("{}/v1/relay", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .map_err(|e| transport(&e))?;
+    let resp = send(
+        "relay",
+        client()?
+            .post(format!("{}/v1/relay", st.gateway_url))
+            .bearer_auth(st.token.expose_secret())
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )?;
     let status = resp.status();
     let raw = read_body(resp)?;
     if !status.is_success() {
@@ -739,13 +777,15 @@ pub fn aws_credentials(st: &State, duration_secs: Option<u32>) -> Result<Zeroizi
         Some(d) => json!({ "duration_secs": d }),
         None => json!({}),
     };
-    let resp = client()?
-        .post(format!("{}/v1/aws/credentials", st.gateway_url))
-        .bearer_auth(st.token.expose_secret())
-        .header("content-type", "application/json")
-        .body(body.to_string())
-        .send()
-        .map_err(|_| fail(DENIED))?;
+    let resp = send(
+        "aws_credentials",
+        client()?
+            .post(format!("{}/v1/aws/credentials", st.gateway_url))
+            .bearer_auth(st.token.expose_secret())
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )
+    .map_err(|_| fail(DENIED))?;
     if !resp.status().is_success() {
         return Err(fail(DENIED));
     }

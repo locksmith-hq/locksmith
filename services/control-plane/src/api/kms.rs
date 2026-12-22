@@ -657,7 +657,7 @@ pub async fn create_key(
             })
         })
         .await?;
-    tracing::info!(kms.key = %key.id, kms.spec = %key.spec, "kms key created");
+    tracing::info!(kms_key_id = %key.id, kms.spec = %key.spec, "kms key created");
     Ok(created(format!("/v1/kms/keys/{}", key.id), key))
 }
 

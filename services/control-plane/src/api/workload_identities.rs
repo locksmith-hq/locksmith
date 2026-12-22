@@ -326,7 +326,7 @@ pub async fn create(
             })
         })
         .await?;
-    tracing::info!(policy.id = %id, "workload identity created");
+    tracing::info!(policy_id = %id, "workload identity created");
     Ok(created(
         format!("/v1/workload-identities/{id}"),
         created_row,
@@ -465,6 +465,6 @@ pub async fn delete(
             })
         })
         .await?;
-    tracing::info!(policy.id = %id, "workload identity deleted");
+    tracing::info!(policy_id = %id, "workload identity deleted");
     Ok(status)
 }

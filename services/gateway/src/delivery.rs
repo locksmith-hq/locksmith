@@ -180,8 +180,8 @@ async fn send(
     };
     let (org_ref, delivery_ref) = ids.lock().map(|g| g.clone()).unwrap_or_default();
     tracing::info!(
-        org.id = %org_ref,
-        delivery.id = %delivery_ref,
+        org_id = %org_ref,
+        delivery_id = %delivery_ref,
         status = sent.status.unwrap_or(0),
         error = sent.error.as_deref().unwrap_or("none"),
         "delivery sent"

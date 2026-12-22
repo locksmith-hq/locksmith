@@ -537,7 +537,7 @@ async fn list(relay: &Relay, headers: &HeaderMap, request_id: &str) -> Response 
     let span = tracing::info_span!(
         "list_grants",
         request_id = %request_id,
-        agent.id = %agent.agent_id
+        agent_id = %agent.agent_id
     );
     let read = relay
         .grants()

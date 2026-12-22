@@ -205,7 +205,7 @@ impl AccessCheck {
             let sink = sink.clone();
             tokio::spawn(async move {
                 if sink.record(agent_id, Refusal::Paused).await.is_err() {
-                    tracing::warn!(agent.id = %agent_id, "paused refusal could not be recorded");
+                    tracing::warn!(agent_id = %agent_id, "paused refusal could not be recorded");
                 }
             });
         }

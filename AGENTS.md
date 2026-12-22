@@ -3,7 +3,7 @@
 Locksmith is an open-source secrets platform and credential gateway for AI coding agents. Agents perform authenticated operations without ever holding the credential.
 
 ## Build and test
-- `just ci` runs fmt, lint, test-rust, test-web, npm-audit, tree-check, diagram-check, docs-check, public-check, migration-guard, dev-stack-check and workflow-lint. Never run it locally: the PR's required checks run it.
+- `just ci` runs fmt, lint, test-rust, test-web, npm-audit, tree-check, diagram-check, docs-check, public-check, migration-guard, dev-stack-check, log-check and workflow-lint. Never run it locally: the PR's required checks run it.
 - Before every push run `just quick` (fmt and lint of your branch's committed changes) plus the tests you touched (`cargo test -p <crate>`).
 - Local checks catch errors before CI. `npm install` turns on the git hooks (`.githooks`; or `just hooks`): pre-commit checks the staged files (rustfmt, oxfmt, oxlint, typecheck of the owning npm workspaces and their dependents, file names that differ only in case); pre-push runs `just quick`, tree-check and the migration guard. Claude Code also formats and lints each file it edits and typechecks or `cargo check`s uncommitted changes before ending a turn (`.claude/settings.json`, `scripts/hooks/`). Never skip them with `--no-verify`: fix what they report.
 - Load the `dev-loop` skill before a code change: it has the ready-made commands for Rust tests with their Postgres (`just t`), console tests (`just tw`), console screenshots (`just shots`) and pull requests (`just pr`). Write no setup, screenshot or polling script of your own.
@@ -72,7 +72,7 @@ This repository is the free product, and it must build and run with nothing else
 - Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack.
 
 ## Logs, traces and alerts
-- Load the `writing-logs` skill (`.claude/skills/writing-logs`) before adding or changing a `tracing` call, span or error handling that logs.
+- Load the `writing-logs` skill (`.claude/skills/writing-logs`) before adding or changing a `tracing` call, span or error handling that logs. `just log-check` (in `just quick` and CI) refuses a field that would print `[REDACTED]`, a Debug of a request, body or config, and an id under an old dotted name.
 - Load the `no-secrets-in-telemetry` skill before touching secrets, credentials, auth, headers, bodies or Sentry, or any log call near them, and when a secret may have reached a log.
 - Load the `critical-flow-alerts` skill before building a user-critical feature or adding an alert; flows are declared in `crates/ls-flows` and `cargo run -p ls-flows --bin flow-rules` regenerates their Grafana rules.
 

@@ -37,7 +37,7 @@ tracing::warn!(kind = ?ev.kind, attempt = try_no + 1, "outcome event not appende
 tracing::info!("relay for {} refused because {}", request_id, reason);
 ```
 
-`%x` records `Display`, `?x` records `Debug`. Use `?` only on small enums and plain ids. Never on a request, a response, headers, a body, a config, a struct that can hold a secret, or an error type you did not write: `Debug` prints every field. For errors, record `Display` (`error.message = %e`) or, better, a fixed class (see `services/control-plane/src/problem.rs`, which logs a database error's SQLSTATE code and never its message: `tracing::error!(db_error_code = ?code, "database error")`).
+`%x` records `Display`, `?x` records `Debug`. Use `?` only on small enums and plain ids. Never on a request, a response, headers, a body, a config, a struct that can hold a secret, or an error type you did not write: `Debug` prints every field. For errors, record `Display` (`error.message = %e`) or, better, a fixed class (see `services/control-plane/src/problem.rs`, whose `db_error_type` names a database error by its SQLSTATE and never its message: `tracing::error!(error.type = %db_error_type(&e), "database error")`).
 
 ## Shared field names
 
@@ -50,16 +50,32 @@ Use these names in every new or changed call (OTel names where one exists), so o
 | `secret_id` | Secret UUID (never its name or value) |
 | `agent_id` | Agent UUID |
 | `user_id` | Person's internal UUID |
+| `request_id` | The request's UUID, the one the caller got in `x-request-id` |
 | `session_id` | The console's random per-tab `ls.session_id` |
 | `http.route` | Route template (`/v1/projects/{project_id}/...`), never the raw path |
 | `http.response.status_code` | HTTP status |
 | `duration_ms` | Elapsed milliseconds |
 | `error.type` | Error class or type name |
 | `error.message` | The error's `Display`, never its `Debug` |
+| `error.source` | The line of code that made the error (`services/.../relay.rs:120`) |
 | `critical_flow` | Critical flow id; set only by `ls-flows` |
 | `event.name` | Stable dotted event name when one exists (`critical_flow.failed`) |
 
-Older calls use dotted ids (`org.id`, `secret.id`, `agent.id`); rename them when you touch the call, and fix any dashboard or LogQL that names the old field. Emails, names and IP addresses are never fields (an on-premise admin may turn on personal data for investigations; that is their setting, not a default). Metrics take route templates and status classes as labels, never ids.
+`just log-check` (in `just quick` and CI) refuses a dotted id (`org.id`), a name the redaction stage would blank (`keys = 3` prints `[REDACTED]`: say `count`), and a Debug of a request, body or config. Emails, names and IP addresses are never fields (an on-premise admin may turn on personal data for investigations; that is their setting, not a default). Metrics take route templates and status classes as labels, never ids.
+
+## One closing line per request
+
+Every service ends a request with one `request finished` event (`telemetry::request_finished`): route, status, `duration_ms`, `request_id`, and, when it was refused or failed, `error.type`, `error.message` and `error.source`. Do not add a second line that says the same.
+
+- **API:** return an `ApiError`; its constructor remembers the calling line. A literal message is logged (`ApiError::validation("the name is too long")`); one built with `format!` can quote the caller, so only its type and line are.
+- **Gateway:** `relay::error` and `error_with` do the same.
+- **Your own error response:** `telemetry::Refusal { .. }.note(&mut response)`.
+
+A call to another service that fails is logged by the client that made it: `telemetry::call_unanswered(peer, call, ls_http::error_type(&e))` when no answer came, `telemetry::call_refused(peer, call, status)` when the answer was an unexpected status.
+
+A background job that fails names the workspace and the class of the error. `"the job failed"` alone tells the reader nothing: write `tracing::error!(org_id = %org, error.type = %db_error_type(&e), "sync run failed")`.
+
+`locksmithd` and `smith` are not services: the daemon writes plain lines through `crates/locksmithd/src/log.rs`, and `LOCKSMITH_LOG=debug` turns on more in both.
 
 ## Log an error once, where it is handled
 
@@ -70,8 +86,8 @@ Propagate with `?` and let the layer that decides what happens (answers the requ
 // logging; `handle_scoped` records the outcome on the relay span and logs once.
 span.record("outcome", outcome.as_str());
 // ...
-Err(f) => {
-    tracing::warn!("relay refused or failed");
+Err(f) if f.is_refusal() => {
+    tracing::info!(reason = f.slug, "relay refused");
     error(f.status, f.slug, &request_id)
 }
 ```

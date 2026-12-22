@@ -66,8 +66,12 @@ impl AutoSync {
             let claimed = match self.claim().await {
                 Ok(Some(c)) => c,
                 Ok(None) => break,
-                Err(_) => {
-                    tracing::warn!("sync.auto: could not claim due syncs; trying again next tick");
+                Err(e) => {
+                    tracing::warn!(
+                        error.type = e.error_type(),
+                        error.source = e.source_line(),
+                        "sync.auto: could not claim due syncs; trying again next tick"
+                    );
                     break;
                 }
             };
@@ -91,10 +95,17 @@ impl AutoSync {
                     None => break,
                     Some(Ok(Ok(sync))) if sync.state == "ok" => pass.ok += 1,
                     Some(Ok(Ok(_))) => pass.failed += 1,
-                    Some(_) => {
+                    Some(done) => {
                         // The run stays `running` until its lease (the run window) passes; then the job
                         // starts it again.
-                        tracing::warn!("sync.auto: could not record a run");
+                        // A join error is a panic, which the panic hook logged with its source line.
+                        let error = done.as_ref().ok().and_then(|r| r.as_ref().err());
+                        tracing::warn!(
+                            org_id = %org_id,
+                            error.type = error.map_or("panic", ApiError::error_type),
+                            error.source = error.map(ApiError::source_line),
+                            "sync.auto: could not record a run"
+                        );
                         pass.failed += 1;
                     }
                 }

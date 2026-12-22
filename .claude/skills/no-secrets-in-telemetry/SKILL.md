@@ -12,7 +12,7 @@ Load `writing-logs` for levels and field names.
 ## The six layers, and why each exists
 
 1. **Types.** Secret values live only in `secrecy` / `zeroize` types with no `Debug`, `Display`, `Serialize` or `Clone` (AGENTS.md security rules): `SecretString`, `ls_envelope::SecretBytes`, `SecretKey32`. A value that cannot be formatted cannot be logged by accident. A compile-time assertion fails the build if one gains those traits.
-2. **The log-call lint.** Refuses `tracing` fields whose names are on the deny list below and `?` (Debug) formatting of request, response, header and body types. Runs in `just quick` and CI. It catches the careless call; it cannot see a secret inside an innocently named field.
+2. **The log-call lint** (`scripts/log-check.py`, `just log-check`). Refuses `tracing` fields whose names are on the deny list below and `?` (Debug) formatting of request, response, header and body types. Runs in `just quick` and CI. It catches the careless call; it cannot see a secret inside an innocently named field.
 3. **The redaction stage** (`crates/ls-service/src/telemetry/`). Every event and span passes it before any sink (stdout, file, ring buffer, OTLP). It replaces deny-listed field values with `[REDACTED]` and scans every string for secret shapes: bearer and basic auth headers, JWTs, PEM blocks, cloud and Git provider key formats, Locksmith's own token prefixes, URL userinfo and query tokens. It catches known shapes; a random API key has none.
 4. **Value matching where we hold the value.** Code that holds a decrypted secret (relay, sync, MCP gateway) registers it with an `ls-redact` `Redactor`, which also matches its base64, hex, URL and other encodings for as long as the request runs. This is the only layer that catches a shapeless value.
 5. **The collector** (cloud). The OpenTelemetry collector's redaction processor runs the same patterns again before data leaves AWS.
@@ -24,7 +24,7 @@ A field whose name contains any of these is refused by the lint and redacted by 
 
 `password`, `secret`, `token`, `key`, `authorization`, `cookie`, `plaintext`, `value`, `dsn`, `private`, `seed`, `otp`
 
-Name ids for what they are: `secret_id`, not `secret`. An id whose natural name contains a deny-listed word (a KMS `key_id`) may be redacted too: check the lint's match rule in its source before relying on such a name, and prefer the shared names from `writing-logs`.
+Name ids for what they are: `secret_id`, not `secret`. An id whose natural name contains a deny-listed word (a KMS `kms_key_id`) is kept when it ends in `_id`, `_ids` or `.id`; prefer the shared names from `writing-logs`.
 
 ## What may be logged
 
@@ -44,11 +44,11 @@ Real examples:
 // or Clone, and no error carries key material, the value or a KMS / control-plane response body.
 
 // services/control-plane/src/problem.rs: a database error is logged by its SQLSTATE code only
-tracing::error!(db_error_code = ?code, "database error");
+tracing::error!(error.type = %db_error_type(&e), "database error");
 
 // services/gateway/src/relay.rs: the relay span names the secret by id and the upstream by host
-tracing::info_span!("relay", request_id = %request_id, agent.id = %agent.agent_id,
-    secret.id = %req.secret_id, upstream.host = %host, /* ... */);
+tracing::info_span!("relay", request_id = %request_id, agent_id = %agent.agent_id,
+    secret_id = %req.secret_id, upstream.host = %host, /* ... */);
 ```
 
 ## Registering a value you hold with `ls-redact`

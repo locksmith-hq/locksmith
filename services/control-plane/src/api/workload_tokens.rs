@@ -89,9 +89,9 @@ pub async fn exchange(
 ) -> Result<Response, ApiError> {
     let span = tracing::info_span!(
         "exchange_workload_token",
-        policy.id = tracing::field::Empty,
-        agent.id = tracing::field::Empty,
-        org.id = tracing::field::Empty,
+        policy_id = tracing::field::Empty,
+        agent_id = tracing::field::Empty,
+        org_id = tracing::field::Empty,
         outcome = tracing::field::Empty,
         reason = tracing::field::Empty,
     );
@@ -211,8 +211,8 @@ async fn run(
         return Err(Denial::RateLimited("rate_limit_policy"));
     }
     let span = tracing::Span::current();
-    span.record("policy.id", tracing::field::display(policy_id));
-    span.record("org.id", tracing::field::display(org_id));
+    span.record("policy_id", tracing::field::display(policy_id));
+    span.record("org_id", tracing::field::display(org_id));
 
     let policy = load_policy(state, org_id, policy_id).await?;
     let holds = state
@@ -223,7 +223,7 @@ async fn run(
     if holds.stopping(crate::holds::stop::AGENTS).is_some() {
         return Err(Denial::Held);
     }
-    span.record("agent.id", tracing::field::display(policy.agent_id));
+    span.record("agent_id", tracing::field::display(policy.agent_id));
 
     let verified = verifier
         .verify_external(
@@ -394,8 +394,8 @@ async fn record_denied(
             })
         })
         .await;
-    if result.is_err() {
-        tracing::warn!("workload_identity.denied event could not be recorded");
+    if let Err(e) = result {
+        tracing::warn!(org_id = %org_id, error.type = e.error_type(), error.source = e.source_line(), "workload_identity.denied event could not be recorded");
     }
 }
 

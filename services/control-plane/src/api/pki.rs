@@ -1009,8 +1009,8 @@ async fn discard_pending(state: &AppState, org_id: Uuid, ca_id: Uuid, issuance: 
             })
         })
         .await;
-    if done.is_err() {
-        tracing::warn!(ca.id = %ca_id, "a pending certificate authority could not be removed");
+    if let Err(e) = done {
+        tracing::warn!(org_id = %org_id, ca_id = %ca_id, error.type = e.error_type(), error.source = e.source_line(), "a pending certificate authority could not be removed");
     }
 }
 
@@ -1108,7 +1108,7 @@ pub async fn disable_authority(
     if let Some(parent) = parent
         && let Err(e) = sign_crl(&state, org_id, parent).await
     {
-        tracing::warn!(ca.id = %parent, kind = ?e.kind, "the revocation list was not signed again at once");
+        tracing::warn!(ca_id = %parent, kind = ?e.kind, "the revocation list was not signed again at once");
     }
     Ok(Json(a))
 }
@@ -1529,7 +1529,7 @@ pub async fn revoke(
         })
         .await?;
     if let Err(e) = sign_crl(&state, org_id, ca_id).await {
-        tracing::warn!(ca.id = %ca_id, kind = ?e.kind, "the revocation list was not signed again at once");
+        tracing::warn!(ca_id = %ca_id, kind = ?e.kind, "the revocation list was not signed again at once");
     }
     Ok(Json(cert))
 }
@@ -1755,7 +1755,7 @@ pub async fn issuance(
             })
         })
         .await?;
-    tracing::info!(issuance.id = %issuance_id, "certificate issuance served");
+    tracing::info!(issuance_id = %issuance_id, "certificate issuance served");
     Ok(Json(body))
 }
 

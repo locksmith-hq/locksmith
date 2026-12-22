@@ -498,7 +498,7 @@ pub async fn create(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, "agent registered");
+    tracing::info!(agent_id = %agent_id, "agent registered");
     Ok(no_store(created(
         format!("/v1/agents/{agent_id}"),
         AgentEnrollment {
@@ -641,7 +641,7 @@ pub async fn delete(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, "agent deleted");
+    tracing::info!(agent_id = %agent_id, "agent deleted");
     Ok(status)
 }
 
@@ -689,7 +689,7 @@ pub async fn rotate_enrollment(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, "agent enrollment secret rotated");
+    tracing::info!(agent_id = %agent_id, "agent enrollment secret rotated");
     Ok(no_store(
         Json(AgentEnrollment {
             agent,
@@ -794,7 +794,7 @@ pub async fn create_grant(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, secret.id = %grant.secret_id, grant.id = %grant.id, "agent grant created");
+    tracing::info!(agent_id = %agent_id, secret_id = %grant.secret_id, grant_id = %grant.id, "agent grant created");
     Ok(created(
         format!("/v1/agents/{agent_id}/grants/{}", grant.id),
         grant,
@@ -1096,7 +1096,7 @@ pub async fn revoke_grant_as(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, grant.id = %grant_id, "agent grant revoked");
+    tracing::info!(agent_id = %agent_id, grant_id = %grant_id, "agent grant revoked");
     Ok(status)
 }
 
@@ -1179,7 +1179,7 @@ pub async fn set_agent_limits(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, rules = rules.unwrap_or(0), "agent limits set");
+    tracing::info!(agent_id = %agent_id, rules = rules.unwrap_or(0), "agent limits set");
     Ok(Json(agent))
 }
 
@@ -1255,7 +1255,7 @@ pub async fn set_grant_limits(
             })
         })
         .await?;
-    tracing::info!(agent.id = %agent_id, grant.id = %grant_id, rules = rules.unwrap_or(0), "grant limits set");
+    tracing::info!(agent_id = %agent_id, grant_id = %grant_id, rules = rules.unwrap_or(0), "grant limits set");
     Ok(Json(GrantLimits {
         grant_id,
         agent_id,
@@ -1284,8 +1284,8 @@ pub async fn mint_token(
 ) -> Result<Response, ApiError> {
     let span = tracing::info_span!(
         "mint_token",
-        agent.id = tracing::field::Empty,
-        org.id = tracing::field::Empty,
+        agent_id = tracing::field::Empty,
+        org_id = tracing::field::Empty,
         outcome = tracing::field::Empty,
     );
     let minted = mint(&state, input, from.ip)
@@ -1414,8 +1414,8 @@ pub(super) async fn mint_for(
     drop(secret);
     let (org_id, agent_id) = (presented.org_id, presented.agent_id);
     let span = tracing::Span::current();
-    span.record("agent.id", tracing::field::display(agent_id));
-    span.record("org.id", tracing::field::display(org_id));
+    span.record("agent_id", tracing::field::display(agent_id));
+    span.record("org_id", tracing::field::display(org_id));
 
     // The agent's live enrollment secret or sign-in (agent data model v2, `agent_credentials`).
     // Ended: past its end, or an MCP client's sign-in idle past the workspace's limit (`orgs.agent_idle_days`).

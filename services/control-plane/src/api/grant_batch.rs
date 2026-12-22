@@ -412,7 +412,7 @@ pub async fn give(
         .await?;
     tracing::info!(
         users = given.access_grants.len(),
-        agent_keys = given.agent_grants.len(),
+        agent_grants = given.agent_grants.len(),
         agent_scopes = given.scope_grants.len(),
         unchanged = given.unchanged,
         "grants given"

@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::{ActorType, Channel, Kind, Payload, PayloadActor, iso_millis};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::db::{Database, OrgDeleted};
+use crate::problem::db_error_type;
 
 /// Ledger rows read per org and pass.
 const BATCH: i64 = 500;
@@ -33,8 +34,8 @@ pub async fn run_org(db: &Database, org_id: Uuid, email: bool) -> bool {
     match done {
         Ok(_) => true,
         Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => false,
-        Err(_) => {
-            tracing::error!("notify.fanout failed for one org");
+        Err(e) => {
+            tracing::error!(org_id = %org_id, error.type = %db_error_type(&e), "notify.fanout failed for one org");
             true
         }
     }

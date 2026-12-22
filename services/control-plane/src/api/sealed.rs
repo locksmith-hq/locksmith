@@ -484,8 +484,8 @@ pub async fn create(
     crate::flows::end_api(flow, &version);
     let version = version?;
     tracing::info!(
-        secret.id = %secret_id,
-        secret.version = version.version,
+        secret_id = %secret_id,
+        version = version.version,
         "sealed secret version stored"
     );
     Ok(created(

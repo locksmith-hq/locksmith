@@ -391,7 +391,10 @@ impl CheckpointJob {
                             last_failure_event = Some(now);
                             crate::flows::fail_sql(&flow, &e);
                         }
-                        tracing::warn!(error = %e, "audit checkpoint pass failed; retrying next tick");
+                        tracing::warn!(
+                            error.type = %crate::problem::db_error_type(&e),
+                            "audit checkpoint pass failed; retrying next tick"
+                        );
                     }
                 }
                 // On Lambda the instance may freeze before the next request flushes: push the
@@ -429,7 +432,7 @@ async fn claim_and_check(
 
     let span = tracing::info_span!(
         "audit.checkpoint",
-        org.id = %org_id,
+        org_id = %org_id,
         audit.seq = tracing::field::Empty,
         audit.outcome = tracing::field::Empty,
     );
@@ -478,7 +481,7 @@ async fn check_org(
     let signed = match signer.sign(&body.message()).await {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!(org.id = %org_id, error = %e, "audit checkpoint signing failed");
+            tracing::warn!(org_id = %org_id, error = %e, "audit checkpoint signing failed");
             return Ok(Outcome::SignFailed);
         }
     };

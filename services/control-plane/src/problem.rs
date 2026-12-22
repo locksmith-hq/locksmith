@@ -2,9 +2,13 @@
 //! RFC 7807-era and adds an axum-core dependency for a 40-line type. Every error response is
 //! `application/problem+json` with a stable `type` URI, and never echoes a request body.
 
+use std::borrow::Cow;
+use std::panic::Location;
+
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use ls_service::telemetry::Refusal;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -157,25 +161,49 @@ pub struct Problem {
 pub struct ApiError {
     pub kind: Kind,
     pub detail: Option<String>,
+    /// The detail when it is a literal, for the log; one built at run time may name something of the caller's.
+    literal: Option<&'static str>,
+    /// The line that made this error, for the log.
+    at: &'static Location<'static>,
     /// The permission check that refused the request, for the audit log. Never in the response's body.
     refused: Option<Refused>,
 }
 
 impl ApiError {
-    pub fn new(kind: Kind, detail: impl Into<String>) -> Self {
+    #[track_caller]
+    pub fn new(kind: Kind, detail: impl Into<Cow<'static, str>>) -> Self {
+        let detail = detail.into();
         Self {
             kind,
-            detail: Some(detail.into()),
+            literal: match &detail {
+                Cow::Borrowed(text) => Some(text),
+                Cow::Owned(_) => None,
+            },
+            detail: Some(detail.into_owned()),
+            at: Location::caller(),
             refused: None,
         }
     }
 
+    #[track_caller]
     pub fn bare(kind: Kind) -> Self {
         Self {
             kind,
             detail: None,
+            literal: None,
+            at: Location::caller(),
             refused: None,
         }
+    }
+
+    /// The stable class of this error, for the `error.type` of a log line.
+    pub fn error_type(&self) -> &'static str {
+        self.kind.slug()
+    }
+
+    /// `file:line` of what made this error, for the `error.source` of a log line.
+    pub fn source_line(&self) -> String {
+        ls_service::telemetry::requests::source_line(self.at)
     }
 
     /// The same error, naming the permission check it comes from.
@@ -191,31 +219,37 @@ impl ApiError {
         self.kind.status().is_client_error()
     }
 
-    pub fn validation(detail: impl Into<String>) -> Self {
+    #[track_caller]
+    pub fn validation(detail: impl Into<Cow<'static, str>>) -> Self {
         Self::new(Kind::Validation, detail)
     }
 
     /// `422`: the request is well formed but refused on its content (an unpinned workload
     /// policy, a private issuer address).
-    pub fn unprocessable(detail: impl Into<String>) -> Self {
+    #[track_caller]
+    pub fn unprocessable(detail: impl Into<Cow<'static, str>>) -> Self {
         Self::new(Kind::Unprocessable, detail)
     }
 
+    #[track_caller]
     pub fn not_found() -> Self {
         Self::bare(Kind::NotFound)
     }
 
+    #[track_caller]
     pub fn unauthenticated() -> Self {
         Self::bare(Kind::Unauthenticated)
     }
 
     /// `403`: the token is valid but its email is not verified (T1 spec: unverified email).
+    #[track_caller]
     pub fn email_verification_required() -> Self {
         Self::bare(Kind::EmailVerificationRequired)
     }
 
     /// `403`: a self-hosted install that lets in invited people only, and no open invite for this
     /// identity's email (or the install has no owner yet).
+    #[track_caller]
     pub fn not_invited() -> Self {
         Self::new(
             Kind::NotInvited,
@@ -226,6 +260,7 @@ impl ApiError {
     /// `403`, the same type as [`Self::not_invited`]: someone with an account on a self-hosted install who is not a
     /// member of its workspace now, such as a user an admin or the company's directory removed. Not told they were
     /// never invited (self-host trial 16).
+    #[track_caller]
     pub fn not_a_member_now() -> Self {
         Self::new(
             Kind::NotInvited,
@@ -235,6 +270,7 @@ impl ApiError {
 
     /// `409` no-workspace: the request names no workspace and the user is a member of none. They create one
     /// (`POST /v1/orgs`) or accept an invite.
+    #[track_caller]
     pub fn no_workspace() -> Self {
         Self::new(
             Kind::NoWorkspace,
@@ -244,6 +280,7 @@ impl ApiError {
 
     /// `403`: the person is in the org, but their role does not allow this.
     /// `403`: enter the code sent by email first (`POST /v1/me/sign-in-code`).
+    #[track_caller]
     pub fn second_step_required() -> Self {
         Self::new(
             Kind::SecondStepRequired,
@@ -252,6 +289,7 @@ impl ApiError {
     }
 
     /// `403` step-up-required: enter a new code to confirm this change.
+    #[track_caller]
     pub fn step_up_required() -> Self {
         Self::new(
             Kind::StepUpRequired,
@@ -260,6 +298,7 @@ impl ApiError {
     }
 
     /// `403` second-step-required for a client that cannot ask for the code itself (an MCP client).
+    #[track_caller]
     pub fn second_step_required_in_console() -> Self {
         Self::new(
             Kind::SecondStepRequired,
@@ -282,12 +321,14 @@ impl ApiError {
         )
     }
 
+    #[track_caller]
     pub fn forbidden() -> Self {
         Self::bare(Kind::Forbidden)
     }
 
     /// `403` for a change only a workspace owner or admin may make, saying so (self-host trial 8: a member who filled
     /// a whole form got a bare "Forbidden").
+    #[track_caller]
     pub fn owner_or_admin_only() -> Self {
         Self::new(
             Kind::Forbidden,
@@ -296,7 +337,8 @@ impl ApiError {
     }
 
     /// `409` with a fixed reason.
-    pub fn conflict(detail: impl Into<String>) -> Self {
+    #[track_caller]
+    pub fn conflict(detail: impl Into<Cow<'static, str>>) -> Self {
         Self::new(Kind::Conflict, detail)
     }
 }
@@ -317,11 +359,40 @@ impl IntoResponse for ApiError {
         response
             .headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        // Why, for the request's closing log line (`telemetry::requests`).
+        Refusal {
+            error_type: self.kind.slug(),
+            message: self.literal.or_else(|| Some(self.kind.title())),
+            at: Some(self.at),
+        }
+        .note(&mut response);
         response
     }
 }
 
+/// The class of a database error for a log line (`error.type`): its SQLSTATE code, or what kept the database from
+/// answering. Never the message, the statement or its parameters, which can hold what a user typed.
+pub fn db_error_type(e: &sql::Error) -> Cow<'static, str> {
+    if let Some(code) = e.as_database_error().and_then(|d| d.code()) {
+        return Cow::Owned(format!("sqlstate_{code}"));
+    }
+    Cow::Borrowed(match e {
+        sql::Error::PoolTimedOut => "pool_timed_out",
+        sql::Error::PoolClosed => "pool_closed",
+        sql::Error::Io(_) => "io",
+        sql::Error::Tls(_) => "tls",
+        sql::Error::Protocol(_) => "protocol",
+        sql::Error::Configuration(_) => "configuration",
+        sql::Error::RowNotFound => "row_not_found",
+        sql::Error::ColumnNotFound(_) => "column_not_found",
+        sql::Error::ColumnDecode { .. } | sql::Error::Decode(_) => "decode",
+        sql::Error::Encode(_) => "encode",
+        _ => "other",
+    })
+}
+
 impl From<sql::Error> for ApiError {
+    #[track_caller]
     fn from(e: sql::Error) -> Self {
         use sqlx_core::error::ErrorKind;
         // A person removed from the org they chose: the same answer as an org that does not exist.
@@ -347,17 +418,49 @@ impl From<sql::Error> for ApiError {
         }
         match e {
             sql::Error::PoolTimedOut | sql::Error::Io(_) | sql::Error::PoolClosed => {
-                tracing::warn!("database unavailable");
+                tracing::warn!(
+                    error.type = %db_error_type(&e),
+                    error.source = ls_service::telemetry::requests::source_line(Location::caller()),
+                    "database unavailable"
+                );
                 Self::bare(Kind::Unavailable)
             }
             other => {
                 // Log only the error class: never the statement, parameters or message text.
-                let code = other
-                    .as_database_error()
-                    .and_then(|d| d.code().map(|c| c.into_owned()));
-                tracing::error!(db_error_code = ?code, "database error");
+                tracing::error!(
+                    error.type = %db_error_type(&other),
+                    error.source = ls_service::telemetry::requests::source_line(Location::caller()),
+                    "database error"
+                );
                 Self::bare(Kind::Internal)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The closing log line explains a refusal with our own sentence, never with one that quotes the caller.
+    #[test]
+    fn only_a_literal_detail_reaches_the_log() {
+        let refusal = |e: ApiError| {
+            let res = e.into_response();
+            *res.extensions()
+                .get::<ls_service::telemetry::Refusal>()
+                .expect("every problem notes why")
+        };
+        let ours = refusal(ApiError::validation("the name is too long"));
+        assert_eq!(ours.message, Some("the name is too long"));
+        assert!(ours.at.expect("a line").file().ends_with("problem.rs"));
+        let typed = String::from("typed by a person");
+        let theirs = refusal(ApiError::validation(format!("no such field: {typed}")));
+        assert_eq!(
+            theirs.message,
+            Some("Invalid request"),
+            "the title stands in"
+        );
+        assert_eq!(theirs.error_type, ours.error_type);
     }
 }

@@ -141,7 +141,7 @@ async fn spans_carry_route_status_and_org_but_no_request_data() {
         Some(&Value::I64(i64::from(status)))
     );
     assert_eq!(
-        attr(span, "org.id").map(Value::as_str).as_deref(),
+        attr(span, "org_id").map(Value::as_str).as_deref(),
         Some(org.to_string().as_str())
     );
     // The browser's trace continues here, with its session id and nothing else from baggage.

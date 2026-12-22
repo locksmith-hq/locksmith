@@ -437,8 +437,8 @@ async fn deny(
     why: Outcome,
 ) {
     let ev = git_event(EventKind::GitDenied(why), agent, binding, post, None);
-    if relay.audit().append(ev).await.is_err() {
-        tracing::error!("git denied event not appended");
+    if let Err(e) = relay.audit().append(ev).await {
+        tracing::error!(agent_id = %agent.agent_id, error.message = %e, "git denied event not appended");
     }
 }
 
@@ -587,7 +587,7 @@ async fn handle(
     let (binding, target) = match selected {
         Ok(x) => x,
         Err((why, secret)) => {
-            tracing::info!(agent.id = %agent.agent_id, reason = ?why, "git: request denied");
+            tracing::info!(agent_id = %agent.agent_id, reason = ?why, "git: request denied");
             // The ledger names a secret; an agent with no Git grant has none to name.
             if let Some(b) = secret.and_then(|id| relay.bindings().git_for_secret(id)) {
                 deny(&relay, &agent, b, post, Outcome::Denied).await;
@@ -841,8 +841,8 @@ async fn handle(
     };
     let status = resp.status();
     tracing::info!(
-        agent.id = %agent.agent_id,
-        secret.id = %binding.secret_id,
+        agent_id = %agent.agent_id,
+        secret_id = %binding.secret_id,
         git.service = target.service.event(),
         upstream.status = status.as_u16(),
         "git request relayed"

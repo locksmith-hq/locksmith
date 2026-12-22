@@ -347,7 +347,7 @@ pub async fn revoke_client(
             })
         })
         .await?;
-    tracing::info!(mcp.client.row = %row_id, "mcp client revoked");
+    tracing::info!(mcp_client_id = %row_id, "mcp client revoked");
     if client.layer == McpLayer::Hub && !client.principal.starts_with("connection|") {
         revoke_consent_at_issuer(&state, org, &client).await;
     }
@@ -418,7 +418,7 @@ async fn revoke_consent_at_issuer(state: &AppState, org: OrgBinding, client: &Mc
         Ok(()) => (ls_audit::outcome::OK, None),
         Err(e) => {
             tracing::warn!(
-                mcp.client.row = %client.id,
+                mcp_client_id = %client.id,
                 reason = e.reason(),
                 "issuer consent revoke failed; the database revoke stands"
             );
@@ -438,7 +438,7 @@ async fn revoke_consent_at_issuer(state: &AppState, org: OrgBinding, client: &Mc
             })
         })
         .await;
-    if appended.is_err() {
-        tracing::warn!(mcp.client.row = %client.id, "mcp.issuer_revoke event not appended");
+    if let Err(e) = appended {
+        tracing::warn!(mcp_client_id = %client.id, error.type = e.error_type(), error.source = e.source_line(), "mcp.issuer_revoke event not appended");
     }
 }

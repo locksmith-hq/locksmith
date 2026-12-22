@@ -1,4 +1,4 @@
-//! OTLP log records carry the request's `session_id` and `org.id` whatever the local sinks'
+//! OTLP log records carry the request's `session_id` and `org_id` whatever the local sinks'
 //! filters (here: text to stdout at `warn`, no ring, no file, OTLP at `info`), and take them from
 //! the event's own parent span, also when the event names one with `parent:`. Runs in its own
 //! process because it installs the global tracing subscriber.
@@ -45,9 +45,9 @@ async fn log_records_carry_their_own_requests_ids() {
     let a = tracing::info_span!(
         "http.request",
         session_id = "session-a",
-        org.id = tracing::field::Empty
+        org_id = tracing::field::Empty
     );
-    a.record("org.id", tracing::field::display("org-a"));
+    a.record("org_id", tracing::field::display("org-a"));
     let b = tracing::info_span!("http.request", session_id = "session-b");
     {
         let _in_b = b.enter();
@@ -71,10 +71,10 @@ async fn log_records_carry_their_own_requests_ids() {
     };
     let in_b = by_body("in b");
     assert!(attr(in_b, "session_id").unwrap().contains("session-b"));
-    assert_eq!(attr(in_b, "org.id"), None);
+    assert_eq!(attr(in_b, "org_id"), None);
     let in_a = by_body("in a, while b is current");
     assert!(attr(in_a, "session_id").unwrap().contains("session-a"));
-    assert!(attr(in_a, "org.id").unwrap().contains("org-a"));
+    assert!(attr(in_a, "org_id").unwrap().contains("org-a"));
     assert_eq!(attr(by_body("outside"), "session_id"), None);
 
     tokio::task::spawn_blocking(move || telemetry.shutdown())

@@ -101,11 +101,25 @@ impl VersionReseal for GatewayVersionReseal {
                 .header(ORG_HEADER, org_id.to_string())
                 .send()
                 .await
-                .map_err(|_| ResealError::Unavailable)?;
+                .map_err(|e| {
+                    ls_service::telemetry::call_unanswered(
+                        "gateway",
+                        "version_restore",
+                        ls_http::error_type(&e),
+                    );
+                    ResealError::Unavailable
+                })?;
             match resp.status() {
                 StatusCode::NO_CONTENT => Ok(()),
                 StatusCode::CONFLICT => Err(ResealError::Conflict),
-                _ => Err(ResealError::Unavailable),
+                other => {
+                    ls_service::telemetry::call_refused(
+                        "gateway",
+                        "version_restore",
+                        other.as_u16(),
+                    );
+                    Err(ResealError::Unavailable)
+                }
             }
         })
     }

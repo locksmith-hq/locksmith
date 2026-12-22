@@ -223,7 +223,7 @@ impl<P: LogProcessor> LogProcessor for RedactingLogProcessor<P> {
 /// Request fields copied from the event's enclosing spans onto each OTLP log record (when the
 /// event has no field of that name itself), so a session's or an organization's log lines can be
 /// found by those fields directly, not only through their traces.
-const REQUEST_CONTEXT_FIELDS: [&str; 2] = [SESSION_FIELD, "org.id"];
+const REQUEST_CONTEXT_FIELDS: [&str; 2] = [SESSION_FIELD, "org_id"];
 
 /// The request fields a span has recorded, kept in its extensions by [`RequestContextLayer`].
 #[derive(Debug, Default)]

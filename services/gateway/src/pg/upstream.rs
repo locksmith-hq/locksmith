@@ -417,8 +417,8 @@ impl PgRelayUpstream {
             Ok(()) => {}
             Err(fail) => {
                 tracing::info!(
-                    agent.id = %session.agent.agent_id,
-                    secret.id = %session.binding.secret_id,
+                    agent_id = %session.agent.agent_id,
+                    secret_id = %session.binding.secret_id,
                     reason = fail.slug(),
                     "pg: session ended"
                 );

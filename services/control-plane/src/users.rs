@@ -168,33 +168,6 @@ pub async fn resolve_linking(
     .await
 }
 
-/// The role of `user_id` in `org_id`, or `None` without a membership (T6 design decision 7). No
-/// org is bound: the transaction-local `app.login_user` shows exactly that user's own membership
-/// rows, so an org the user is not in cannot be told from one that does not exist.
-pub async fn role_in(
-    db: &Database,
-    user_id: Uuid,
-    org_id: Uuid,
-) -> Result<Option<String>, ApiError> {
-    db.without_org(move |c| {
-        Box::pin(async move {
-            sql::query("SELECT set_config('app.login_user', $1, true)")
-                .bind(user_id.to_string())
-                .execute(&mut *c)
-                .await?;
-            let role = sql::query_scalar(
-                "SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2",
-            )
-            .bind(org_id)
-            .bind(user_id)
-            .fetch_optional(c)
-            .await?;
-            Ok(role)
-        })
-    })
-    .await
-}
-
 /// How a workspace lets people sign in (migration 0060). The default lets everyone in with no code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignInRules {

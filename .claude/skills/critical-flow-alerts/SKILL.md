@@ -5,7 +5,7 @@ description: Declares a critical flow with `ls-flows` so its failures page a per
 
 # Critical-flow alerts
 
-A critical flow is declared once in Rust and that one declaration gives it a span tag, a failure event, a counter and a Grafana alert rule. The crate is `crates/ls-flows`; the free core's flows are in `crates/ls-flows/src/catalog.rs`; the generated rules are `infra/observability/rules/critical-flows.yaml`; the console's list is `apps/web/src/observability/flows.gen.ts`.
+A critical flow is declared once in Rust and that one declaration gives it a span tag, a failure event, a counter and a Grafana alert rule. The crate is `crates/ls-flows`; the free core's flows are in `crates/ls-flows/src/catalog.rs`; the generated rules are `infra/observability/rules/critical-flows.yaml`.
 
 ## When a flow deserves to be critical
 
@@ -80,10 +80,6 @@ match &result {
 The short form for synchronous code: `let v = flow.in_scope(read).map_err(|e| flow.fail(e))?; flow.ok();`. In the control plane, `crate::flows::end_api(flow, &result)` ends a run from an `ApiError` result (5xx a failure, 4xx a refusal) and `crate::flows::fail_sql` fails one with a database error's class and SQLSTATE code only. In async code always instrument with `flow.span()`; never hold `span.enter()` across an `.await`. A handler future dropped because the client went away counts as `cancelled`, not a failure.
 
 Never set `critical = true` or `critical_flow` on an event yourself; only `ls-flows` does.
-
-## Tag console errors for Sentry
-
-The console imports `CRITICAL_FLOWS` from `apps/web/src/observability/flows.gen.ts` and tags a Sentry error with `critical_flow` and `flow.priority` from it, so the console and the backend name a flow the same way. Never put a value in a tag, extra or breadcrumb (load `no-secrets-in-telemetry`).
 
 ## Check it locally
 

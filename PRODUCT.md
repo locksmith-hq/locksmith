@@ -6,48 +6,39 @@
 
 web
 
-(The desktop app is a Tauri v2 webview on macOS and Linux; its UI is web technology inside a native
-window, tray and system dialogs.)
+(The console is a web app; the docs and the landing page are static sites. The desktop app is paused.)
 
 ## Users
 
-- Developers who run AI coding agents (Claude Code, Cursor, Codex and others) on their own macOS or
-  Linux machine. They open the desktop app between agent runs to see what agents did with
-  credentials, revoke sessions, add or rotate keys, and check the audit trail.
-- Security or platform leads on the same team who review audit trails, policy and revocations.
+- Developers who run AI coding agents (Claude Code, Cursor, Codex and others). They store secrets per project and
+  environment, connect their agents, and check what the agents did.
+- Workspace owners and security or platform leads. They decide who and which agents may use a secret, review activity and
+  revoke access.
 
 ## Product Purpose
 
-Locksmith is a credential broker for AI coding agents: agents perform authenticated operations
-(Git, HTTP APIs, databases, AWS) without ever holding the real credential. Success is an agent that
-gets its work done while no secret ever reaches its context, files, shell history or transcript, and
-a human who can see and stop anything at once.
+Locksmith is an open-source secrets platform and credential gateway for AI coding agents: agents perform authenticated
+operations without ever holding the credential. Success is an agent that gets its work done while no secret reaches its
+context, files, shell history or transcript, and a human who can see and stop anything at once.
 
 ## Positioning
 
-Delegation instead of handover: the key never leaves Locksmith. Requests are signed, relayed or
-injected on the agent's behalf, bound to a session the human started, and revocable immediately.
-Every protection is labelled honestly as prevention, containment or detection.
+Agents act, they never hold. The agent asks, and Locksmith signs, relays or injects the credential for it. Every
+protection is labelled honestly as prevention, containment or detection.
 
 ## Operating Context
 
-- Local daemon `locksmithd` holds the unlocked vault; the CLI is `smith`; the desktop app is another
-  attested client of the same daemon.
-- Concepts users meet: vault, project and environment, keys (names only), sessions (leases) with
-  scopes `run`, `git`, `http`, `db`, `aws`, opaque `lsk_` tokens, relays (Git forwarder, HTTP relay,
-  AWS SigV4 relay, DB relay), tamper-evident audit ledger, revoke.
-- Checked between agent runs, often glanced at from the tray; sometimes reviewed in depth after an
-  incident.
+- The console manages workspaces, projects, environments, secrets, grants, agent sessions, keys and the audit log.
+- The gateway makes the calls an agent was granted. It is the one place a sealed value is opened.
+- `smith` is the command line, and `locksmithd` the local daemon.
+- It runs self-hosted from one Docker Compose file or a Helm chart. The hosted service is not open yet.
 
 ## Capabilities and Constraints
 
-- The UI never sees, renders or accepts a secret value. Passphrases and secret values go through a
-  native secure prompt on the Rust side; the webview only learns "submitted" or "cancelled".
-- Content Security Policy `default-src 'self'`: no remote fonts, scripts, images or analytics.
-- Tray and menu-bar icons must work as single-colour template images at 16–22 px (macOS menu bar,
-  Linux app indicators).
-- Not yet available (later milestones): approval center (M9, M10), account and updates (M12, M13),
-  Touch ID onboarding, signed packaging.
+- Values are sealed in the browser or on the user's machine before they are sent. The API and the database hold ciphertext
+  only.
+- Unlock, export, read and write never depend on a plan, a bill or a licence check.
+- Every web UI is built from the design system (`design-system/`). The rules are in [AGENTS.md](AGENTS.md#ui-rules).
 
 ## Brand Commitments
 
@@ -57,14 +48,13 @@ Every protection is labelled honestly as prevention, containment or detection.
 
 ## Evidence on Hand
 
-- No logo, customers, testimonials, benchmarks or press exist yet. Do not invent them.
+- No customers, testimonials or benchmarks exist yet. Do not invent them.
 
 ## Product Principles
 
-1. Show what happened, not what might: every screen answers "what can agents do right now, and what
-   did they do".
-2. Stopping is always one action away: lock and revoke are never buried.
-3. Names, never values: the interface handles key names, prefixes and events only.
+1. Show what happened, not what might: every screen answers "what can agents do right now, and what did they do".
+2. Stopping is always one action away: block and revoke are never buried.
+3. Names, never values: lists, activity and logs carry key names and events, never a secret value.
 4. Honest labels: prevention, containment and detection are named as such.
 
 ## Accessibility & Inclusion

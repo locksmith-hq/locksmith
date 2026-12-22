@@ -11,8 +11,7 @@
 //!   (OTel `FATAL`, text `CRITICAL`); before it does, the event is a plain error with the field;
 //! - the counter `locksmith_critical_flow_total{flow, outcome}` through the global meter (a no-op
 //!   until a service installs a meter provider);
-//! - its Grafana alert rule, written by `cargo run -p ls-flows --bin flow-rules` ([`rules`]), and
-//!   its entry in the console's TypeScript list ([`typescript`]).
+//! - its Grafana alert rule, written by `cargo run -p ls-flows --bin flow-rules` ([`rules`]).
 //!
 //! ```
 //! # #[derive(Debug)] struct ReadError;
@@ -55,7 +54,6 @@ use opentelemetry::KeyValue;
 
 pub mod catalog;
 pub mod rules;
-pub mod typescript;
 
 #[doc(hidden)]
 pub use inventory;

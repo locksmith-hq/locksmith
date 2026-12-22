@@ -129,13 +129,12 @@ fn internal_routes_and_no_others_are_for_services() {
 
 #[test]
 fn a_check_names_a_permission_not_a_role() {
-    const ROLE_CHECKS: [&str; 8] = [
+    const ROLE_CHECKS: [&str; 7] = [
         "OrgRole::Owner",
         "OrgRole::Admin",
         "org.role",
         ".manages_workspace(",
         ".is_owner_or_admin(",
-        ".require_owner_or_admin(",
         "org.require_manager(",
         "org.manager(",
     ];

@@ -3,7 +3,6 @@
 .ct-link:hover { text-decoration: underline; }
 .ct-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-.ct-wide { grid-column: 1 / -1; }
 .ct-issue-off { display: inline-flex; border-radius: var(--radius-md); }
 .ct-issue-off > button { pointer-events: none; }
 .ct-card-h { margin: 0 0 4px; font-size: 15px; line-height: 22px; font-weight: 600; }
@@ -33,8 +32,6 @@
 .ct-more { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
 .ct-name, .ct-ends { display: inline-flex; flex-direction: column; gap: 2px; }
 .ct-name { overflow-wrap: anywhere; }
-.ct-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
-.ct-pager-btns { display: inline-flex; align-items: center; gap: 10px; }
 .ct-pem pre { max-height: 260px; overflow: auto; }
 .ct-chain { margin: 12px 0 0; padding: 0; list-style: none; }
 .ct-chain li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 0 0 18px 28px; font-size: 13px; }

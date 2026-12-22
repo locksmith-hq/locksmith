@@ -1,4 +1,4 @@
-//! The A0-7 versioned ciphertext header, promoted from `a0-spikes` (S2 design decision 1).
+//! The A0-7 versioned ciphertext header (S2 design decision 1).
 //!
 //! ```text
 //! magic(2) "LS" | format_ver(1) | alg_id(1) | key_id(16) | nonce(12) | ciphertext | tag(16)

@@ -394,14 +394,6 @@ impl Decision {
         }
     }
 
-    /// Whether the server's default decided, not a rule: an allow or approve no rule gave, or a hide for want of one.
-    pub fn by_default(self) -> bool {
-        match self {
-            Self::Allow { rule } | Self::Approve { rule } => rule.is_none(),
-            Self::Hide { reason, .. } => reason == HideReason::NoRule,
-        }
-    }
-
     /// Hide is strictest, then approve, then allow.
     fn strictness(self) -> u8 {
         match self {

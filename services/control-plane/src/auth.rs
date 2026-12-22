@@ -143,15 +143,6 @@ impl OrgBinding {
         self.dev
             || (self.user.is_some() && matches!(self.role, Some(OrgRole::Owner | OrgRole::Admin)))
     }
-
-    /// `403` unless the caller [is an owner or admin](Self::is_owner_or_admin).
-    pub fn require_owner_or_admin(&self) -> Result<(), ApiError> {
-        if self.is_owner_or_admin() {
-            Ok(())
-        } else {
-            Err(ApiError::owner_or_admin_only())
-        }
-    }
 }
 
 impl From<OrgBinding> for crate::db::Scope {

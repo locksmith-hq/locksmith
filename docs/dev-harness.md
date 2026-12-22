@@ -21,14 +21,16 @@ Dev credentials are in `infra/compose/.env.example`. They are dev-only and never
 
 ## MCP servers (`.mcp.json`)
 
-Both run through `docker run -i --rm --network host`, so the stack must be up first.
+`postgres` and `grafana` run through `uvx` and read the local stack, so run `just up` first. `design-system` runs with
+Node and needs no stack (see the `design-system-mcp` skill).
 
 | Question | Tool |
 |---|---|
-| What tables and rows are in the DB? | `postgres` MCP (`crystaldba/postgres-mcp:0.3.0`, `--access-mode=restricted`, read-only): `list_schemas`, `list_objects`, `execute_sql` |
-| What did a service log? | `grafana` MCP (`grafana/mcp-grafana:2.3.0`, `--disable-write`): `query_loki_logs`, `list_loki_label_names` |
+| What tables and rows are in the DB? | `postgres` MCP (`postgres-mcp` 0.3.0, `--access-mode=restricted`, read-only): `list_schemas`, `list_objects`, `execute_sql` |
+| What did a service log? | `grafana` MCP (`mcp-grafana` 2.2.0, `--disable-write`): `query_loki_logs`, `list_loki_label_names` |
 | What did a request trace through? | `grafana` MCP Tempo tools |
 | Metrics | `grafana` MCP PromQL tools |
+| What does a UI component look like? | `design-system` MCP |
 | What did the upstream receive? | `curl localhost:8089/__admin/requests` |
 
 Grafana in `otel-lgtm` allows anonymous access on localhost, so the grafana MCP needs no service-account token. If a later change turns auth on, add `GRAFANA_SERVICE_ACCOUNT_TOKEN` to the `grafana` entry.
@@ -39,12 +41,9 @@ The postgres DSN uses `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` fro
 
 - **Docker daemon down:** `sudo service docker start`, or `dockerd &` in a sandbox.
 - **ghcr.io blocked (403):** the compose file uses Docker Hub images. Override with `OPENBAO_IMAGE`.
-- **grafana MCP hangs or prints an SSE banner:** the image defaults to SSE; `.mcp.json` passes `-t stdio`.
+- **grafana MCP hangs or prints an SSE banner:** it defaults to SSE; `.mcp.json` passes `-t stdio`.
 - **Loki labels empty:** nothing has logged yet. Send an OTLP log to `127.0.0.1:4318`.
 - **`just ps` shows unhealthy:** `just logs <svc>`.
-
-## Troubleshooting: MCP servers on macOS
-`.mcp.json` runs the MCP containers with `--network host` so they can reach `127.0.0.1`. On Docker Desktop this needs host networking enabled (Settings, Resources, Network, 4.34 or later). Without it, point `DATABASE_URI` and `GRAFANA_URL` at `host.docker.internal` instead.
 
 ## Control-plane API (`just api`)
 `just up` first, then `just api` (dev auth on, binds 127.0.0.1:8080, exports traces and logs to the LGTM container over OTLP HTTP).

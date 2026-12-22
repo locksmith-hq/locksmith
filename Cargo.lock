@@ -3,21 +3,6 @@
 version = 4
 
 [[package]]
-name = "a0-spikes"
-version = "0.1.1"
-dependencies = [
- "aes-gcm",
- "hex",
- "ls-crypto",
- "ls-tenant-lint",
- "proptest",
- "sqlx-core",
- "sqlx-postgres",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3216,7 +3201,6 @@ version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "inventory",
- "ls-core",
  "ls-diag",
  "ls-ipc",
  "ls-platform",
@@ -3278,15 +3262,12 @@ dependencies = [
  "ls-tenant-lint",
  "moka",
  "opentelemetry",
- "opentelemetry-appender-tracing",
- "opentelemetry-otlp",
  "opentelemetry_sdk",
  "p256",
  "psl",
  "regex",
  "reqwest",
  "rmcp",
- "rustls",
  "secrecy",
  "semver",
  "serde",
@@ -3303,8 +3284,6 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
- "tracing-log",
- "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
  "utoipa",
@@ -3325,7 +3304,6 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "der",
- "ed25519-dalek",
  "getrandom 0.4.4",
  "http",
  "http-body-util",

@@ -27,11 +27,12 @@ to give agents more or less. `locksmith_admin` makes and removes the logins and 
 
 ## Add one
 
-1. Save `locksmith_admin`'s password as a secret, like any other. Only the gateway opens it.
-2. Open the project's **Dynamic secrets** page, choose **Add dynamic secret** and fill in the server, the database, the
-   two roles and the saved password.
-3. **Add and test** makes a login, signs in with it and removes it. The dynamic secret is on once that works.
-4. Give an agent access to it, as to any other secret.
+1. Open the project's **Dynamic secrets** page and choose **Add dynamic secret**. Fill in the server, the database, the
+   two roles and `locksmith_admin`'s password. The password is encrypted in your browser and saved as a secret of its own
+   in the same environment, such as `ORDERS_DB_ADMIN_PASSWORD`. Only the gateway opens it. If you already keep it in
+   Locksmith, choose **Use a saved secret** instead.
+2. **Add and test** makes a login, signs in with it and removes it. The dynamic secret is on once that works.
+3. Choose **Give access** to pick the users and agents that may use it, as for any other secret.
 
 **Lifetime** is how long a login lasts. It is renewed while the agent is connected, up to **Longest use**; after that the
 agent signs in again and gets a new login.

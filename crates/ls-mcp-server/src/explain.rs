@@ -58,6 +58,11 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Retry later, or ask the human to check the key.",
     ),
     (
+        "secret_too_short",
+        "The key's value is shorter than 8 characters, too short for the gateway to keep out of answers, so nothing was sent.",
+        "Do not retry. Ask the human to store the key's full value as a new version.",
+    ),
+    (
         "secret_unusable",
         "The key exists but cannot be used for this request.",
         "Do not retry with other values; ask the human to check the key.",

@@ -751,9 +751,9 @@ async fn handle(
     let Some(redactor) = redactor_for(&token) else {
         return call
             .failed(
-                Outcome::RedactionFailed,
+                Outcome::InjectFailed,
                 StatusCode::BAD_GATEWAY,
-                "secret_unusable",
+                "secret_too_short",
                 &request_id,
             )
             .await;

@@ -1150,6 +1150,10 @@
           "agent_name": {
             "type": "string"
           },
+          "blocked": {
+            "description": "It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block\nends.",
+            "type": "boolean"
+          },
           "calls": {
             "description": "Calls the gateway counted in this session.",
             "format": "int64",
@@ -1219,6 +1223,7 @@
           "used",
           "credential_kind",
           "state",
+          "blocked",
           "started_at",
           "last_seen_at",
           "expires_at",
@@ -6939,6 +6944,7 @@
           "upstream_unreachable",
           "secret_unavailable",
           "secret_unusable",
+          "secret_too_short",
           "upstream_error",
           "upstream_unsupported",
           "upstream_unauthorized",

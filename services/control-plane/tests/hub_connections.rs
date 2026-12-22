@@ -355,12 +355,11 @@ async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up
         .as_array()
         .unwrap()
         .clone();
-    let authorized = |p: Uuid| {
-        projects.iter().find(|x| x["id"] == p.to_string()).unwrap()["environments"][0]["authorized"]
-            .clone()
-    };
-    assert_eq!(authorized(a.project), true);
-    assert_eq!(authorized(b.project), false);
+    for (place, may) in [(&a, true), (&b, false)] {
+        let id = w.public_id("projects", place.project).await;
+        let project = projects.iter().find(|x| x["id"] == id.as_str()).unwrap();
+        assert_eq!(project["environments"][0]["authorized"], may);
+    }
     let (st, _, _, m) = mcp(
         &w,
         &access,
@@ -381,7 +380,9 @@ async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up
         Some(&s),
         call(
             "list_secrets",
-            json!({"project_id": b.project, "environment_id": b.env}),
+            // By public id, as the tools name places: the step-up sees which place it is.
+            json!({"project_id": w.public_id("projects", b.project).await,
+                   "environment_id": w.public_id("environments", b.env).await}),
         ),
     )
     .await;
@@ -771,7 +772,10 @@ async fn grants_outside_the_apps_places_are_neither_listed_nor_revoked() {
         .unwrap()
         .clone();
     assert_eq!(items.len(), 1, "{m}");
-    assert_eq!(items[0]["grant_id"], grants[0].as_str());
+    let first = w
+        .public_id("agent_grants", grants[0].parse().unwrap())
+        .await;
+    assert_eq!(items[0]["grant_id"], first.as_str());
     assert!(!m.to_string().contains("B_KEY"), "{m}");
 
     let (_, _, _, m) = mcp(

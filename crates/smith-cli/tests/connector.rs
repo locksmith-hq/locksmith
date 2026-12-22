@@ -391,6 +391,16 @@ async fn not_logged_in_and_expired_token_are_refused() {
     let out = text(&o);
     assert!(out.contains("expired") && !out.contains(TOKEN), "{out}");
     assert!(gw.received_requests().await.unwrap().is_empty());
+
+    // With the enrollment secret in the environment the token renews itself.
+    let logins = async || cp.received_requests().await.unwrap().len();
+    let before = logins().await;
+    let env = [("LOCKSMITH_ENROLLMENT_SECRET", ENROLLMENT)];
+    let o = smith(&home, &["grants"], "", &env).await;
+    assert!(!text(&o).contains("expired"), "{}", text(&o));
+    assert!(!text(&o).contains(ENROLLMENT));
+    assert_eq!(logins().await, before + 1);
+    assert_eq!(gw.received_requests().await.unwrap().len(), 1);
 }
 
 #[cfg(unix)]

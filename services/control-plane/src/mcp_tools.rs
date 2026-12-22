@@ -123,11 +123,72 @@ struct ExplainArgs {
     reason: String,
 }
 
-/// Arguments must match the tool's input schema. The message names no value.
+/// Arguments must match the tool's input schema. The message names an argument of the schema, never what was sent.
 fn parse<T: DeserializeOwned>(args: Option<JsonObject>) -> Result<T, McpError> {
-    serde_json::from_value(Value::Object(args.unwrap_or_default())).map_err(|_| {
-        McpError::invalid_params("arguments do not match the tool's input schema", None)
+    let args = args.unwrap_or_default();
+    // An id of the wrong kind (a public id of the right one is a uuid by now).
+    for (key, prefix, from) in [
+        ("project_id", "prj", "list_projects"),
+        ("environment_id", "env", "list_projects"),
+        ("agent_id", "agt", "list_agents"),
+        ("grant_id", "grt", "list_grants"),
+    ] {
+        let wrong = args
+            .get(key)
+            .is_some_and(|v| v.as_str().is_none_or(|s| Uuid::try_parse(s).is_err()));
+        if wrong {
+            return Err(McpError::invalid_params(
+                format!("`{key}` takes an id ({prefix}_...) from {from}"),
+                None,
+            ));
+        }
+    }
+    serde_json::from_value(Value::Object(args)).map_err(|e| {
+        let e = e.to_string();
+        let message = if e.starts_with("missing field `") {
+            e
+        } else if let Some((_, known)) = e
+            .starts_with("unknown field `")
+            .then(|| e.rsplit_once(", expected "))
+            .flatten()
+        {
+            // The unknown name is the caller's text: only the known ones are named.
+            format!("unknown argument, expected {known}")
+        } else {
+            "arguments do not match the tool's input schema".to_owned()
+        };
+        McpError::invalid_params(message, None)
     })
+}
+
+/// A project or environment name as the console writes it: it is part of an address there.
+fn slug_name(name: &str) -> Result<(), ApiError> {
+    let ok = !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::validation(
+            "`name` takes lower case letters, digits and dashes, such as `billing-api`",
+        ))
+    }
+}
+
+/// A secret's name as the console writes it: it is the name of an environment variable.
+fn variable_name(name: &str) -> Result<(), ApiError> {
+    if name
+        .bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    {
+        Ok(())
+    } else {
+        Err(ApiError::validation(
+            "`name` takes upper case letters, digits and underscores, such as `STRIPE_API_KEY`",
+        ))
+    }
 }
 
 /// `cursor` and `limit` as the REST query type `T` (`PageParams` or `AuditEventParams`).
@@ -172,6 +233,17 @@ pub fn result(r: Result<Value, ApiError>) -> CallToolResult {
     }
 }
 
+/// The tool result for a handled call, its rows named by public id.
+async fn answer(state: &AppState, r: Result<Value, ApiError>) -> CallToolResult {
+    let r = match r {
+        Ok(mut v) => crate::public_id_layer::answer_to_public(state, &mut v)
+            .await
+            .map(|()| v),
+        Err(e) => Err(e),
+    };
+    result(r)
+}
+
 /// Run hub read tool `name` as `principal`. `Err` is a protocol error (bad arguments, unknown
 /// tool); a failed read is an `Ok` tool error, like the REST handlers' problem responses.
 pub async fn call(
@@ -184,39 +256,39 @@ pub async fn call(
     match name {
         "list_projects" | "read_activity" | "list_agents" => {
             let a: PageArgs = parse(args)?;
-            Ok(result(run_page(state, principal, name, a).await))
+            Ok(answer(state, run_page(state, principal, name, a).await).await)
         }
         "list_secrets" => {
             let a: SecretNamesArgs = parse(args)?;
-            Ok(result(list_secrets(state, principal, a).await))
+            Ok(answer(state, list_secrets(state, principal, a).await).await)
         }
         "create_project" => {
             let a: NewProjectArgs = parse(args)?;
-            Ok(result(create_project(state, principal, a).await))
+            Ok(answer(state, create_project(state, principal, a).await).await)
         }
         "update_project" => {
             let a: ProjectPatchArgs = parse(args)?;
-            Ok(result(update_project(state, principal, a).await))
+            Ok(answer(state, update_project(state, principal, a).await).await)
         }
         "create_environment" => {
             let a: NewEnvironmentArgs = parse(args)?;
-            Ok(result(create_environment(state, principal, a).await))
+            Ok(answer(state, create_environment(state, principal, a).await).await)
         }
         "update_environment" => {
             let a: EnvironmentPatchArgs = parse(args)?;
-            Ok(result(update_environment(state, principal, a).await))
+            Ok(answer(state, update_environment(state, principal, a).await).await)
         }
         "create_secret" => {
             let a: NewSecretArgs = parse(args)?;
-            Ok(result(create_secret(state, principal, a).await))
+            Ok(answer(state, create_secret(state, principal, a).await).await)
         }
         "list_grants" => {
             let a: GrantsArgs = parse(args)?;
-            Ok(result(list_grants(state, principal, a).await))
+            Ok(answer(state, list_grants(state, principal, a).await).await)
         }
         "revoke_grant" => {
             let a: RevokeGrantArgs = parse(args)?;
-            Ok(result(revoke_grant(state, principal, a).await))
+            Ok(answer(state, revoke_grant(state, principal, a).await).await)
         }
         "explain_block" => {
             let a: ExplainArgs = parse(args)?;
@@ -631,6 +703,7 @@ async fn create_project(
     a: NewProjectArgs,
 ) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
+    slug_name(&a.name)?;
     let response = projects::create(
         State(state.clone()),
         org,
@@ -665,6 +738,9 @@ async fn update_project(
 ) -> Result<Value, ApiError> {
     covers_project(principal, a.project_id)?;
     let org = org_of(state, principal).await?;
+    if let Some(name) = &a.name {
+        slug_name(name)?;
+    }
     let Json(p) = projects::patch(
         State(state.clone()),
         org,
@@ -689,6 +765,7 @@ async fn create_environment(
 ) -> Result<Value, ApiError> {
     covers_project(principal, a.project_id)?;
     let org = org_of(state, principal).await?;
+    slug_name(&a.name)?;
     let project_id = a.project_id;
     let response = environments::create(
         State(state.clone()),
@@ -730,6 +807,9 @@ async fn update_environment(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
+    if let Some(name) = &a.name {
+        slug_name(name)?;
+    }
     let Json(e) = environments::patch(
         State(state.clone()),
         org,
@@ -756,6 +836,7 @@ async fn create_secret(
 ) -> Result<Value, ApiError> {
     covers_environment(principal, a.project_id, a.environment_id)?;
     let org = org_of(state, principal).await?;
+    variable_name(&a.name)?;
     let response = secrets::create(
         State(state.clone()),
         org,

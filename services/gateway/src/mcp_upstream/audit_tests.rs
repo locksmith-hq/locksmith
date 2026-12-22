@@ -271,6 +271,7 @@ fn reasons_are_the_closed_codes_the_control_plane_accepts() {
         (R::Hop(HopError::Unreachable), "upstream_unreachable"),
         (R::Hop(HopError::SecretUnavailable), "secret_unavailable"),
         (R::Hop(HopError::SecretUnusable), "secret_unusable"),
+        (R::Hop(HopError::SecretTooShort), "secret_too_short"),
         (R::Hop(HopError::Upstream), "upstream_error"),
         (R::Hop(HopError::Unsupported), "upstream_unsupported"),
         (R::Hop(HopError::Timeout), "upstream_timeout"),

@@ -213,10 +213,9 @@ impl AccessCheck {
     }
 
     /// [`Self::check`], and the agent must not be blocked: the check of a caller that already
-    /// holds an identity (a long-lived Postgres session), never recorded. A block ends the agent's
-    /// sessions, so a blocked agent's token is usually revoked too: it is answered `Blocked`, not
-    /// `Revoked`, so the client is told why and keeps its sign-in (a `401` would send it back to
-    /// sign in). Once the block ends its revoked token is refused and it signs in with its refresh token.
+    /// holds an identity (a long-lived Postgres session), never recorded. A blocked agent's
+    /// revoked token is answered `Blocked`, not `Revoked`, so the client is told why and keeps its
+    /// sign-in (a `401` would send it back to sign in). Once the block ends its other tokens work again.
     pub async fn check_held(&self, agent_id: Uuid, jti: Option<Uuid>) -> Result<(), Refusal> {
         let checked = self.check(jti).await;
         match checked {

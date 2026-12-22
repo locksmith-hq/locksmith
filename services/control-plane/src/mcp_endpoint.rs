@@ -30,9 +30,9 @@ use ls_audit::{Code, outcome};
 use ls_mcp_server::{Layer, Refusal, Registry, ToolDef, hub_tools};
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, InitializeRequestParams, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, Implementation, InitializeRequestParams,
+    InitializeResult, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -231,9 +231,14 @@ fn to_tool(def: &ToolDef) -> Tool {
 
 impl ServerHandler for HubMcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Locksmith hub. Tools return ids, names and metadata, never secret values.",
-        )
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                "locksmith-hub",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(
+                "Locksmith hub. Tools return ids, names and metadata, never secret values.",
+            )
     }
 
     async fn initialize(
@@ -297,7 +302,7 @@ impl ServerHandler for HubMcp {
 
     async fn call_tool(
         &self,
-        request: CallToolRequestParams,
+        mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let principal = Self::principal(&context)?;
@@ -339,6 +344,25 @@ impl ServerHandler for HubMcp {
                 return Err(McpError::invalid_params("unknown tool", None));
             }
         };
+        // Ids arrive as public ids: every check below, and the tool, works with uuids.
+        if let Some(args) = request.arguments.as_mut()
+            && let Err(e) = crate::public_id_layer::arguments_to_uuids(&self.state, args).await
+        {
+            let result = Ok(mcp_tools::result(Err(e)));
+            let (call_outcome, reason) = mcp_tools::call_outcome(&result);
+            mcp_tools::record_call(
+                &self.state,
+                &user,
+                org_id,
+                layer,
+                def.name,
+                call_outcome,
+                reason,
+            )
+            .await
+            .map_err(internal)?;
+            return Ok(result?.into());
+        }
         // An authorized app calls only the tools its levels allow. The step-up check answers before this; this keeps a
         // call it let through from going past the levels the person chose.
         // An approval set aside for this call (its org and id), given back if the call fails.

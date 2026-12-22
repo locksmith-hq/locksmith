@@ -37,4 +37,5 @@ smith lock          # lock the vault
 
 In the console, **Agent sessions** lists every session with what it did. From there you can revoke a session, pause
 an agent, or block every agent of a user. A block also covers agents that reconnect later: connecting is refused
-while the block lasts.
+while the block lasts. When the block ends, the sessions it held carry on without a new sign-in; a revoked session does
+not come back.

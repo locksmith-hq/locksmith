@@ -129,6 +129,8 @@ pub enum HopError {
     SecretUnavailable,
     /// The value does not make a valid header.
     SecretUnusable,
+    /// The value is too short for its encoded forms to be found in an answer.
+    SecretTooShort,
     /// The upstream answered with an error, an unexpected status (a redirect included) or
     /// something that is not the expected MCP message.
     Upstream,
@@ -149,8 +151,7 @@ pub enum HopError {
     SecretInSkill,
     /// The exchange took longer than [`TIMEOUT`].
     Timeout,
-    /// The answer could not be scanned (too large, not serializable, or the value is too short
-    /// for its encoded forms to be matched) or still held the credential after redaction; it is
+    /// The answer could not be scanned (too large or not serializable) or still held the credential after redaction; it is
     /// withheld (design decision 11).
     RedactionFailed,
     /// The client could not be built.
@@ -166,6 +167,7 @@ impl HopError {
             Self::Unreachable => "upstream_unreachable",
             Self::SecretUnavailable => "secret_unavailable",
             Self::SecretUnusable => "secret_unusable",
+            Self::SecretTooShort => "secret_too_short",
             Self::Upstream => "upstream_error",
             Self::Unavailable => "upstream_unavailable",
             Self::Unauthorized => "upstream_unauthorized",
@@ -318,7 +320,7 @@ async fn run(
             // could not be caught: refuse rather than forward unscannable (fail closed, as the
             // relay).
             if value.expose().len() < MIN_ENCODED_LEN {
-                return Err(HopError::RedactionFailed);
+                return Err(HopError::SecretTooShort);
             }
             let redactor =
                 Redactor::new(&[Secret::new(crate::relay::REDACTION_LABEL, value.expose())]);

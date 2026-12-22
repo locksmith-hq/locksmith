@@ -108,6 +108,7 @@ Give a project or an environment by name or id. In more than one workspace, name
 |---|---|---|
 | `LOCKSMITH_CONTROL_PLANE_URL` | `--control-plane-url` | The server: the address you open the console at (`LOCKSMITH_URL` on a self-hosted install). `https`, or `http` on loopback only. For `--agent`, `--workload` and `--user`. |
 | `LOCKSMITH_GATEWAY_URL` | `--gateway-url` | The gateway (`LOCKSMITH_GATEWAY_URL` on a self-hosted install). For `--agent` and `--workload`. |
+| `LOCKSMITH_ENROLLMENT_SECRET` | | For `--agent`: the enrollment secret, in place of standard input. While it is set, smith also renews an expired agent token by itself. It is never stored. |
 | `SMITH_OIDC_ISSUER` | `--issuer` | For `--user`: the sign-in issuer. Unset, smith asks the server for it. |
 | `SMITH_OIDC_CLIENT_ID` | `--client-id` | For `--user`: the sign-in client. On a self-hosted install it is `smith-cli`, the default. |
 

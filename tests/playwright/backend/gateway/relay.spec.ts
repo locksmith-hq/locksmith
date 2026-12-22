@@ -27,3 +27,17 @@ test("an agent cannot send the secret to a host it is not bound to", async ({ bo
   expect(await relay(gateways.a, bound.agent.token, bound.uuid, `https://other.invalid${path}`)).toBe(403);
   expect(upstream.received(path)).toHaveLength(0);
 });
+
+test("a blocked agent is refused, and works again once unblocked without a new sign-in", async ({
+  bound,
+  gateways,
+  workspace,
+}) => {
+  const send = () => relay(gateways.a, bound.agent.token, bound.uuid, bound.url(`/block/${test.info().testId}`));
+  const path = `/v1/agents/${bound.agent.id}/block`;
+  expect(await send(), "before the block").toBe(200);
+  expect((await workspace.call("PUT", path, { duration: "indefinite" })).ok(), "block").toBe(true);
+  await expect.poll(send, { timeout: 20_000 }).toBe(403);
+  expect((await workspace.call("DELETE", path)).ok(), "unblock").toBe(true);
+  await expect.poll(send, { timeout: 20_000 }).toBe(200);
+});

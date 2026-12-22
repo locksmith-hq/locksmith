@@ -290,6 +290,7 @@ pub fn status_of(
         Some(
             "secret_unavailable"
             | "secret_unusable"
+            | "secret_too_short"
             | "upstream_unauthorized"
             | "upstream_oauth_required",
         ) => ServerStatus::NeedsSignIn,
@@ -1162,8 +1163,11 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
         "denied_address" => {
             "that address is private or internal, and this gateway may not reach it"
         }
+        "secret_too_short" => {
+            "the credential's secret is too short: the gateway uses values of at least 8 characters"
+        }
         "secret_unavailable" | "secret_unusable" => {
-            "the gateway could not open the credential's secret: check that it has a value"
+            "the gateway could not use the credential's secret: check its value"
         }
         "spec" => "that URL or credential cannot be used by the gateway",
         _ => "the gateway could not connect to the server",

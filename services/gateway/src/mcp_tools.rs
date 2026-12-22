@@ -187,6 +187,8 @@ fn key_item(g: &GrantView) -> Value {
     json!({
         "secret_id": id,
         "name": g.secret_name,
+        "project": g.project,
+        "environment": g.environment,
         "mode": g.mode,
         "allowed_origin": g.allowed_origin,
         "current_version": g.current_version,

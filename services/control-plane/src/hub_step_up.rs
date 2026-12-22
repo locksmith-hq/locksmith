@@ -151,7 +151,16 @@ pub async fn check(
     if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
         let mut wanted: Vec<String> = Vec::new();
         let mut production = false;
-        for (tool, args) in tool_calls(&json) {
+        for (tool, mut args) in tool_calls(&json) {
+            // An id that names nothing is left as it is: the call itself refuses it.
+            if let Some(args) = args.as_object_mut() {
+                match crate::public_id_layer::arguments_to_uuids(state, args).await {
+                    Err(e) if e.kind != crate::problem::Kind::NotFound => {
+                        return Err(e.into_response());
+                    }
+                    _ => {}
+                }
+            }
             let more = missing(&conn, tool, &args);
             if more.is_empty() {
                 continue;

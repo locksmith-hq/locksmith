@@ -150,7 +150,8 @@ export interface Session {
   secrets: string[];
   started: number;
   expires: number;
-  state: "active" | "revoked" | "expired";
+  /** `blocked`: its agent is blocked for now, so it is refused until the block ends. */
+  state: "active" | "revoked" | "expired" | "blocked";
   endedAt?: number;
   /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`): its first use; unset on sample rows. */
   kind?: string;
@@ -164,6 +165,9 @@ export interface Session {
   userAgent?: string | null;
   lastSeen?: number;
 }
+
+/** Its token still counts: live, or held by a block that ends. Such a session can be revoked. */
+export const isOpen = (s: Pick<Session, "state">): boolean => s.state === "active" || s.state === "blocked";
 type Outcome = "ok" | "pending" | "denied" | "redaction_failed";
 export interface Event {
   seq: number;

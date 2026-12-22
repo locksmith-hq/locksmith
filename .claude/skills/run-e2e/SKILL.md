@@ -198,7 +198,7 @@ unfixed security findings out of it, and out of pull requests.
 
 ## Keep it ready
 
-- A weak spot found by hand becomes a check in `ui/review/flows.spec.ts` in the same change, titled as what should
-  happen. When it is fixed, move the check to the suite it belongs to.
+- A weak spot found by hand becomes a check in `ui/review/flows.spec.ts` (add the file when it is not there) in the same change,
+  titled as what should happen. When it is fixed, move the check to the suite it belongs to.
 - A new sidebar page needs nothing: the walk follows the console's own links. Data a page needs goes in `fill()`
   (`ui/review/review.ts`).

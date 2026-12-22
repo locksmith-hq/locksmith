@@ -19,6 +19,15 @@ use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectAccessSource;
 
+/// SQL that is true for an agent (`a`) someone blocked for now: the agent itself, or its person's agents.
+macro_rules! agent_blocked {
+    () => {
+        "(coalesce(a.blocked_until > now(), false) OR EXISTS (SELECT 1 FROM memberships m \
+            WHERE m.org_id = a.org_id AND m.agents_blocked_until > now() AND m.user_id = a.owner_user_id))"
+    };
+}
+pub(super) use agent_blocked;
+
 /// SQL that is true for an agent (`a`) the gateway refuses whatever its grants: blocked on its own, past its absolute
 /// end (`agents.expires_at`), of a person whose agents are blocked (a reconnected client is a new agent, and the
 /// person's block covers it too), or of a person who is no longer a member.

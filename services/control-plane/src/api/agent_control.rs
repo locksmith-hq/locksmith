@@ -75,6 +75,9 @@ pub struct AgentSession {
     #[schema(required = true)]
     pub credential_kind: Option<String>,
     pub state: SessionState,
+    /// It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
+    /// ends.
+    pub blocked: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub started_at: OffsetDateTime,
@@ -190,7 +193,9 @@ async fn read_sessions(
                        FROM unnest(s.used) WITH ORDINALITY AS x(u, n) ORDER BY n) AS used, \
                      cr.kind AS credential_kind, s.started_at, s.expires_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
-                     s.expires_at > now() AS live \
+                     s.expires_at > now() AS live, ",
+                    super::agent_reach::agent_blocked!(),
+                    " AS blocked \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
                      LEFT JOIN agent_credentials cr ON cr.org_id = s.org_id AND cr.id = s.credential_id \
@@ -243,6 +248,7 @@ async fn read_sessions(
                                 .collect(),
                             credential_kind: r.try_get("credential_kind")?,
                             state,
+                            blocked: state == SessionState::Live && r.try_get("blocked")?,
                             started_at,
                             last_seen_at: utc(r, "last_seen_at")?,
                             expires_at,
@@ -576,9 +582,9 @@ impl NewAgentBlock {
 }
 
 /// Blocks one agent for an hour, a day, until a time of the caller's choice, or until someone
-/// unblocks it. Its live sessions end. The agent keeps its sign-in: while blocked, the gateway
-/// answers its ended tokens "blocked", not "revoked", so an MCP client stays connected; when
-/// the block ends it gets a new token with its refresh token, with nothing to redo. Blocking
+/// unblocks it. The gateway refuses its every call, live sessions included, with "blocked". The agent
+/// keeps its sign-in and its sessions, so it works again when the block ends, with nothing to redo;
+/// revoke a session to end it for good. Blocking
 /// again replaces the end of the block; a block someone else set takes `holds.manage` to shorten, as
 /// it does to lift. An unknown agent is a `404`.
 #[utoipa::path(
@@ -639,14 +645,6 @@ pub async fn block(
                 let until = row
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
-                sql::query(
-                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 \
-                     WHERE agent_id = $1 AND revoked_at IS NULL AND expires_at > now()",
-                )
-                .bind(agent_id)
-                .bind(org.user)
-                .execute(&mut *c)
-                .await?;
                 let event = audit::agent_blocked(org.actor(), agent_id, true);
                 audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(until)
@@ -719,14 +717,6 @@ pub async fn unblock(
     }))
 }
 
-/// The agents a person connected in the bound workspace: every user's agent owned by `$1`
-/// (`agents.owner_user_id`). Service and platform agents are not anyone's.
-macro_rules! person_agents {
-    () => {
-        "SELECT a.id FROM agents a WHERE a.owner_user_id = $1"
-    };
-}
-
 /// `404` unless `member` belongs to the workspace, `403` unless the caller may stop their agents: an
 /// owner or admin (or the dev header), an admin never on an owner, and a member whose role lets them
 /// stop agents only on a member who holds nothing they lack.
@@ -768,7 +758,7 @@ async fn require_manages_member(
 
 /// Blocks a person's agents: every agent they connected now, and any they try to connect while the
 /// block lasts. Connecting the client again, from this machine or another, cannot get around it:
-/// the Connect page refuses to make a new agent for them. Their live sessions end within 10
+/// the Connect page refuses to make a new agent for them. Their live sessions are refused within 10
 /// seconds; their agents keep their sign-in and work again when the block ends. The person keeps
 /// their console access. Only owners and admins block, and an admin never blocks an owner.
 /// Blocking again replaces the end of the block; one someone else set takes `holds.manage` to
@@ -830,15 +820,6 @@ pub async fn block_member(
                 let until = row
                     .try_get::<Option<OffsetDateTime>, _>("until")?
                     .map(|t| t.to_offset(time::UtcOffset::UTC));
-                sql::query(concat!(
-                    "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $2 WHERE agent_id IN (",
-                    person_agents!(),
-                    ") AND revoked_at IS NULL AND expires_at > now()"
-                ))
-                .bind(member)
-                .bind(org.user)
-                .execute(&mut *c)
-                .await?;
                 let event = audit::member_agents_blocked(org.actor(), org.org_id, member, true);
                 audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(until)

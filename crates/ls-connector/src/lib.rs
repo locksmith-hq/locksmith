@@ -175,18 +175,29 @@ impl State {
         })
     }
 
-    /// Load and check the token is still valid.
+    /// Load a token that is still valid. An expired one is renewed at the same control plane when
+    /// the caller's environment holds the enrollment secret ([`ENROLLMENT_ENV`], as `smith login
+    /// --agent` reads it); the secret is never stored, so without it the agent logs in again.
     pub fn load_fresh() -> Result<State> {
         let st = Self::load()?;
-        st.ensure_fresh()?;
-        Ok(st)
+        let Err(expired) = st.ensure_fresh() else {
+            return Ok(st);
+        };
+        match std::env::var(ENROLLMENT_ENV).map(Zeroizing::new) {
+            Ok(secret) if !secret.trim().is_empty() => {
+                let secret = SecretString::from(secret.trim().to_owned());
+                login(&st.control_plane_url, &st.gateway_url, &secret).map(|(st, _)| st)
+            }
+            _ => Err(expired),
+        }
     }
 
     /// Token still valid (30 s margin), else a clear instruction.
     pub fn ensure_fresh(&self) -> Result<()> {
         if now_unix() + 30 >= self.expires_at {
             return Err(fail(
-                "the agent token has expired: run `smith login --agent`",
+                "the agent token has expired: run `smith login --agent`, or set \
+                 LOCKSMITH_ENROLLMENT_SECRET to have it renewed by itself",
             ));
         }
         Ok(())
@@ -353,7 +364,35 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         403 if error_slug(body) == AGENTS_PAUSED => {
             " (an admin paused this workspace's agents; ask them to resume agents)"
         }
-        403 if error_slug(body) == "no_grant" => " (not granted)",
+        403 if error_slug(body) == "no_grant" => {
+            " (not granted: ask an owner or admin to give this agent access to the key; `smith grants` \
+             lists what it may use)"
+        }
+        403 if error_slug(body) == "approval_required" => {
+            " (waiting for a person: this call needs an approval; send it again once it is approved)"
+        }
+        403 if error_slug(body) == "approval_denied" => {
+            " (a person denied this call; ask them before trying anything else)"
+        }
+        403 if error_slug(body) == "limit_denied" => {
+            " (the grant's rules do not allow this method or path; an owner or admin can change them on \
+             the Grants page)"
+        }
+        429 if error_slug(body) == "approvals_busy" => {
+            " (too many calls already wait for an approval; try again once some are answered)"
+        }
+        429 => " (too many calls: wait a moment and try again)",
+        502 if error_slug(body) == "secret_too_short" => {
+            " (nothing was sent: the key's value is shorter than 8 characters, too short to keep out of \
+             answers; store its full value as a new version)"
+        }
+        502 if error_slug(body) == "secret_unusable" => {
+            " (nothing was sent: the key's value does not fit the way it is bound; check its value and \
+             its binding)"
+        }
+        502 if error_slug(body) == "response_withheld" => {
+            " (the service answered, but the answer could not be made safe to show)"
+        }
         403 if error_slug(body) == "denied_address" => {
             " (refused: the URL's host resolves to a private or internal address; on a self-hosted \
              install an owner can list it in LOCKSMITH_INTERNAL_HOSTS and bind the key to it)"
@@ -362,11 +401,9 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (refused: this key is in a production environment and has no binding yet; an owner or \
              admin binds it to its service on the Bindings page)"
         }
-        // The gateway answers every other refusal the same way: a missing grant, or a URL whose
-        // host is not the one bound to the key.
+        // `denied`: the URL's host is not the one bound to the key.
         403 if what == "relay" => {
-            " (refused: check that this key is granted and that the URL's host is the one bound to \
-             it; `smith grants` shows that host. To use the key with another host, such as a \
+            " (refused: check that the URL's host is the one bound to the key; `smith grants` shows that host. To use the key with another host, such as a \
              self-hosted GitLab, a workspace owner or admin binds it to that host on the Bindings \
              page; a self-hosted install also lists an internal host in \
              LOCKSMITH_INTERNAL_HOSTS)"
@@ -783,7 +820,9 @@ mod tests {
         let forbidden = reqwest::StatusCode::FORBIDDEN;
         let no_grant = super::http_fail(forbidden, br#"{"type":"no_grant"}"#, "relay");
         assert!(
-            no_grant.message.ends_with("(not granted)"),
+            no_grant
+                .message
+                .contains("(not granted: ask an owner or admin"),
             "{}",
             no_grant.message
         );

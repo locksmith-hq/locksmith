@@ -228,6 +228,46 @@ async fn uuids_of(
     Ok(rows.into_iter().collect())
 }
 
+/// The arguments of a hub MCP tool call, with the public id in each `*_id` argument turned into its row's uuid; a uuid
+/// stays as it is. Runs before anything reads the arguments (the scope, limit and approval checks included). A public
+/// id that names no row is a `404`, as another org's is; one of the wrong kind stays, and the tool refuses it.
+pub async fn arguments_to_uuids(
+    state: &AppState,
+    args: &mut serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    let named = |key: &str, v: &Value| -> Option<String> {
+        let s = v.as_str()?;
+        Kind::of_attr(key)
+            // A grant on a whole environment or project keeps its own prefix.
+            .is_some_and(|k| k.is(s) || (k == Kind::Grant && Kind::ScopeGrant.is(s)))
+            .then(|| s.to_owned())
+    };
+    let wanted: Vec<String> = args.iter().filter_map(|(k, v)| named(k, v)).collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let found = uuids_of(state, wanted).await?;
+    for (k, v) in args.iter_mut() {
+        if let Some(s) = named(k, v) {
+            let id = found.get(&s).ok_or_else(ApiError::not_found)?;
+            *v = Value::String(id.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// A hub MCP tool's answer with every row named by its public id. A uuid without one stays.
+pub async fn answer_to_public(state: &AppState, v: &mut Value) -> Result<(), ApiError> {
+    let kept = kept("");
+    let mut ids = BTreeSet::new();
+    collect_uuids(v, &kept, &mut ids);
+    if !ids.is_empty() {
+        let found = publics_of(state, ids.into_iter().collect()).await?;
+        swap_uuids(v, &kept, &found, &mut Vec::new(), "$".to_owned());
+    }
+    Ok(())
+}
+
 // ---- responses ----
 
 async fn to_public(state: &AppState, path: &str, resp: Response) -> Result<Response, ApiError> {

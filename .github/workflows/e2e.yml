@@ -5,6 +5,7 @@ name: e2e
 # production is faked (upstream services, MCP servers, agents). One workflow, tiered by trigger:
 #   - main (after every merge), nightly, by hand: every project and every test;
 #   - a pull request with the `e2e` label: the fast tier, the console and the API (no `gateway` project, no `@slow`).
+# A failure on main or in the nightly opens an issue (`report`).
 # The selfhost and upgrade stacks run in the `image` workflow, with the image they test.
 on:
   pull_request:
@@ -73,3 +74,37 @@ jobs:
             tests/playwright/test-results/
             target/e2e-dev/
           retention-days: 7
+
+  # A red run on main or the nightly opens one issue (or adds to the one that is open), so it is seen the same day; the
+  # next green run closes it.
+  report:
+    needs: e2e
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.e2e.result }}
+      TITLE: End-to-end tests fail on main
+      OWNER: tomer555
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          open=$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          case "$RESULT" in
+            failure)
+              body="The \`e2e\` run of ${GITHUB_SHA:0:9} failed: $RUN"
+              if [ -n "$open" ]; then
+                gh issue comment "$open" --body "$body"
+              else
+                gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
+              fi ;;
+            success)
+              if [ -n "$open" ]; then
+                gh issue close "$open" --comment "Green again: $RUN"
+              fi ;;
+          esac

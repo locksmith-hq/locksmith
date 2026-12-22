@@ -366,8 +366,6 @@ fn page_input(required: &[&str], extra: Value) -> Value {
     obj(required, props)
 }
 
-const UUID: &str = "uuid";
-
 fn project_out() -> Value {
     obj(
         &["project_id", "name", "description", "updated_at"],
@@ -392,7 +390,7 @@ fn environment_out() -> Value {
 }
 
 fn id() -> Value {
-    json!({"type": "string", "format": UUID})
+    json!({"type": "string", "minLength": 1, "maxLength": 64})
 }
 
 /// A key as the agent tools name it: its public id (`sec_...`), or the uuid an older gateway
@@ -639,6 +637,8 @@ pub fn agent_tools() -> Vec<ToolDef> {
             page_of(obj(
                 &["secret_id", "name", "mode"],
                 json!({"secret_id": key_id(), "name": {"type": "string"},
+                       "project": {"type": ["string", "null"]},
+                       "environment": {"type": ["string", "null"]},
                        "mode": {"type": "string"},
                        "allowed_origin": {"type": ["string", "null"]},
                        "current_version": {"type": ["integer", "null"]},

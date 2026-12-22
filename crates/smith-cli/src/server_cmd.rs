@@ -376,7 +376,11 @@ fn command(json: bool, api: &Api, cmd: ServerCmd) -> Result<ExitCode, Fail> {
                         "{}  {}  {}  started {}  last seen {}  {} call(s)",
                         plain(text(s, "id")),
                         plain(text(s, "agent_name")),
-                        plain(text(s, "state")),
+                        if s["blocked"] == true {
+                            "blocked".to_owned()
+                        } else {
+                            plain(text(s, "state"))
+                        },
                         at(s, "started_at"),
                         at(s, "last_seen_at"),
                         s["calls"]

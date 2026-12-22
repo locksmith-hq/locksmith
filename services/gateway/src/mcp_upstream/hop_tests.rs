@@ -815,7 +815,7 @@ async fn hop_refuses_a_credential_too_short_to_scan_for() {
     };
     let b = binding(&up.url, "Authorization", "Bearer {secret}", true);
     let e = list_tools(&deps, &b, ME, None).await.unwrap_err();
-    assert_eq!(e, HopError::RedactionFailed);
+    assert_eq!(e, HopError::SecretTooShort);
     assert!(up.seen.hits().is_empty(), "nothing was sent upstream");
 }
 

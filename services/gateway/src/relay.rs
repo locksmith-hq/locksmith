@@ -460,8 +460,16 @@ struct Parsed {
 /// The request, or the fixed slug of the check it failed (`bad_request`'s `reason`).
 fn parse(body: &[u8], max_body: usize) -> Result<Parsed, &'static str> {
     let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| "invalid_json")?;
-    if value.get("version").is_none_or(serde_json::Value::is_null) {
-        return Err("version_required");
+    // The first missing field, in the order the request is written.
+    for (field, missing) in [
+        ("secret_id", "secret_id_required"),
+        ("version", "version_required"),
+        ("method", "method_required"),
+        ("url", "url_required"),
+    ] {
+        if value.get(field).is_none_or(serde_json::Value::is_null) {
+            return Err(missing);
+        }
     }
     let req: RelayRequest = serde_json::from_value(value).map_err(|_| "invalid_arguments")?;
     if req.version == 0 {
@@ -524,6 +532,16 @@ impl Failure {
             upstream_status: None,
             approval_id: None,
         }
+    }
+
+    /// The answer is a refusal, not a broken relay: a denial, or a stored value that cannot be used (or no such
+    /// version), which is the workspace's to fix.
+    fn is_refusal(&self) -> bool {
+        self.outcome.is_denial()
+            || matches!(
+                self.slug,
+                "secret_too_short" | "secret_unusable" | "not_found"
+            )
     }
 
     fn with_approval(mut self, approval_id: Option<String>) -> Self {
@@ -889,6 +907,7 @@ async fn handle_scoped(
             }
             Ok(_) => flow.ok(),
             Err(f) if f.outcome.is_denial() => flow.refused(f.outcome.as_str()),
+            Err(f) if f.is_refusal() => flow.refused(f.slug),
             Err(f) => flow.fail_with(
                 f.outcome.as_str(),
                 &format_args!("relay ended with {} ({})", f.outcome.as_str(), f.slug),
@@ -912,7 +931,11 @@ async fn handle_scoped(
                 r
             }
             Err(f) => {
-                tracing::warn!("relay refused or failed");
+                if f.is_refusal() {
+                    tracing::info!("relay refused");
+                } else {
+                    tracing::warn!("relay failed");
+                }
                 match f.approval_id {
                     Some(id) => {
                         let mut r = (
@@ -1369,9 +1392,9 @@ async fn credential(
     // not be caught: refuse rather than relay unscannable (fail closed).
     if key.len() < MIN_ENCODED_LEN {
         return Err(Failure::new(
-            Outcome::RedactionFailed,
+            Outcome::InjectFailed,
             StatusCode::BAD_GATEWAY,
-            "secret_unusable",
+            "secret_too_short",
         ));
     }
     let mut secrets = vec![Secret::new(REDACTION_LABEL, &key)];
@@ -3608,7 +3631,7 @@ mod tests {
             })))
             .mount(&h.bao)
             .await;
-        let (status, _) = h
+        let (status, raw) = h
             .call(
                 Some(h.token.as_str()),
                 serde_json::json!({ "secret_id": SECRET, "version": 2, "method": "GET", "url": format!("{}/x", h.origin()) }),
@@ -3616,7 +3639,9 @@ mod tests {
             .await;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert_eq!(Harness::hits(&h.upstream).await, 0);
-        assert_eq!(h.outcomes(), ["redaction_failed"]);
+        assert!(String::from_utf8_lossy(&raw).contains("secret_too_short"));
+        // Nothing was sent, so nothing was withheld: not a redaction failure.
+        assert_eq!(h.outcomes(), ["inject_failed"]);
     }
 
     /// Trace-level logs of the success and failure paths (including reqwest/hyper) hold no

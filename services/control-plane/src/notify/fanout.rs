@@ -165,6 +165,19 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
                 }
             }
         }
+        if kind.always_told() {
+            // Every owner, on every channel this deployment has; no rule adds to it or takes from it.
+            recipients = owners
+                .iter()
+                .map(|user| {
+                    let mut channels = vec![Channel::Inbox];
+                    if email {
+                        channels.push(Channel::Email);
+                    }
+                    (*user, channels)
+                })
+                .collect();
+        }
         if recipients.is_empty() {
             continue;
         }
@@ -365,6 +378,9 @@ fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
 const REQUEST_KINDS: &[&str] = &["server", "access", "call"];
 const REQUEST_DECISIONS: &[&str] = &["approved", "denied", "withdrawn", "expired", "connected"];
 
+/// What may happen to a member's custom role; anything else is dropped.
+const ROLE_CHANGES: &[&str] = &["given", "changed", "removed"];
+
 /// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
 const ALERT_RULES: &[&str] = &["denied_burst", "sign_in_failures"];
 
@@ -465,7 +481,7 @@ async fn payload(
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id).await?,
         None => None,
     };
-    let object_name = if kind == Kind::SignInPassGiven {
+    let object_name = if matches!(kind, Kind::SignInPassGiven | Kind::MemberCustomRoleChanged) {
         match id_attr(ev.try_get("attrs")?, "member_id") {
             Some(member) => member_email(&mut *c, member).await?,
             None => None,
@@ -655,6 +671,10 @@ async fn payload(
         let decision = code_attr(ev.try_get("attrs")?, "decision")
             .filter(|d| ["approved", "denied", "expired"].contains(&d.as_str()));
         (None, None, decision)
+    } else if kind == Kind::MemberCustomRoleChanged {
+        let change = code_attr(ev.try_get("attrs")?, "change")
+            .filter(|c| ROLE_CHANGES.contains(&c.as_str()));
+        (None, None, change)
     } else if kind == Kind::SyncFailing {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))

@@ -977,3 +977,112 @@ async fn a_failing_sync_tells_the_owners_and_admins_with_the_connection_and_the_
         "integration.sync_failing"
     ));
 }
+
+#[tokio::test]
+async fn every_owner_hears_of_a_custom_role_change_and_no_rule_turns_it_off() {
+    let Setup { w, outbox, bob, .. } = setup().await;
+    let erin = w.person("erin").await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, erin.id, "owner").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+
+    // A rule cannot name it, and every rule and email alert the workspace has may be off.
+    let refused = w
+        .as_("bob")
+        .put(
+            "/v1/notification-rules",
+            json!({ "rules": [{ "kind": "role.changed", "channel": "email", "enabled": false }] }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    w.exec(
+        "INSERT INTO notification_rules (org_id, kind, channel, audience, enabled) \
+         VALUES ($1, 'role.changed', 'inbox', 'owner', false), ($1, 'role.changed', 'email', 'owner', false)",
+        &[bob.org],
+    )
+    .await;
+    w.exec(
+        "UPDATE notification_rules SET enabled = false WHERE org_id = $1",
+        &[bob.org],
+    )
+    .await;
+    let rules = w
+        .as_("bob")
+        .get("/v1/notification-rules")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert!(!rules.to_string().contains("role.changed"), "{rules}");
+
+    let role = Uuid::now_v7();
+    let event = |kind, attrs| Event {
+        kind,
+        actor: Actor::User(carol.id),
+        target: Some(ls_audit::Target::Org(bob.org)),
+        outcome: ls_audit::outcome::OK,
+        attrs,
+    };
+    let attrs = || ls_audit::Attrs::new().id(ls_audit::attr::ROLE_ID, role);
+    ledger(&w, bob.org, event(ls_audit::kind::ROLE_CHANGED, attrs())).await;
+    for change in ["given", "somehow"] {
+        ledger(
+            &w,
+            bob.org,
+            event(
+                ls_audit::kind::MEMBER_CUSTOM_ROLE_CHANGED,
+                attrs()
+                    .id(ls_audit::attr::MEMBER_ID, dave.id)
+                    .code(ls_audit::attr::CHANGE, ls_audit::Code::new(change)),
+            ),
+        )
+        .await;
+    }
+
+    let titles = async |who: &str| -> Vec<String> {
+        let page = w
+            .as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        items(&page)
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for owner in ["bob", "erin"] {
+        let got = titles(owner).await;
+        assert_eq!(got.len(), 3, "{owner}: {got:?}");
+        assert!(
+            got.contains(&"A custom role was changed".to_owned()),
+            "{got:?}"
+        );
+        assert!(
+            got.iter().any(|t| t.ends_with(" got a custom role")),
+            "{got:?}"
+        );
+        // A change the words do not know is still told, without repeating it.
+        assert!(
+            got.iter().any(|t| t.starts_with("The custom role of ")),
+            "{got:?}"
+        );
+    }
+    for other in ["carol", "dave"] {
+        assert!(titles(other).await.is_empty(), "{other}");
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while outbox
+        .sent()
+        .iter()
+        .filter(|m| m.subject.contains("custom role"))
+        .count()
+        < 6
+    {
+        assert!(std::time::Instant::now() < deadline, "no email");
+        w.as_("bob").get("/v1/notifications").await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}

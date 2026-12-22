@@ -83,5 +83,5 @@ test("whoever decides sees what the call sends, and what was left out of it", as
   render(<Approvals say={vi.fn()} load={async () => [row({ preview: { ...row().preview, body: image } })]} />);
   fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
   expect(screen.queryByLabelText("Request body")).toBeNull();
-  expect(screen.getByText("512 bytes, not text, so it cannot be shown")).toBeTruthy();
+  expect(screen.getByText("512 bytes, not shown: it is not plain text, or holds files or XML")).toBeTruthy();
 });

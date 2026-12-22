@@ -1003,6 +1003,26 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     let r = hold_with(&one, other_key).await;
     assert_eq!(outcome(&r), "waiting", "{}", r.raw);
     assert_ne!(r.body["approval_id"], first.as_str());
+    // Deleting the key takes its open approval along, and the kept copy has no body.
+    let secrets = f.a.secret_uri.rsplit_once('/').unwrap().0;
+    let gone = call(
+        &f.app,
+        "DELETE",
+        &format!("{secrets}/{other_key}"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert!(gone.status.is_success(), "{}", gone.raw);
+    let kept: Vec<String> = ls_control_plane::db::sql::query_scalar(
+        "SELECT row::text FROM deleted_rows WHERE table_name = 'agent_approvals'",
+    )
+    .fetch_all(&mut f.pg.admin().await)
+    .await
+    .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].contains("request_body"), "{}", kept[0]);
+    assert!(!kept[0].contains("4200"), "{}", kept[0]);
     let r = hold(&one).await;
     assert_eq!(
         (outcome(&r), r.body["approval_id"].as_str()),

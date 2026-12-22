@@ -15,7 +15,6 @@
 //! (`POST .../relay-approvals/release`), so the person needn't approve again. Once the call is sent, the pass is
 //! used, whatever the upstream answers.
 
-use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::LazyLock;
@@ -23,7 +22,7 @@ use std::time::Duration;
 
 use ls_redact::shapes::{REDACTED, Redactor};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -148,8 +147,8 @@ static REDACT: LazyLock<Redactor> =
     LazyLock::new(|| Redactor::from_env().0.with_personal_data(true));
 
 /// What `body` says, for the person deciding. A JSON or form body is read by field, so a field named for a credential
-/// loses its whole value; any other text is scanned for credentials by their form. A body that is not text, or a
-/// multipart one (it holds files), gives its size only.
+/// loses its whole value; any other text is scanned for credentials by their form. A body that is not text, a
+/// multipart one (it holds files) or an XML one (a credential in it has no form to know it by) gives its size only.
 pub fn body_preview(content_type: Option<&str>, body: &[u8]) -> Option<BodyPreview> {
     if body.is_empty() {
         return None;
@@ -163,7 +162,9 @@ pub fn body_preview(content_type: Option<&str>, body: &[u8]) -> Option<BodyPrevi
     let text = if kind.starts_with("multipart/") {
         None
     } else {
-        text_of(read, read.len() < body.len()).map(|t| readable(&kind, t))
+        text_of(read, read.len() < body.len())
+            .filter(|t| !is_xml(&kind, t))
+            .map(|t| readable(&kind, t))
     };
     let shown = text.map(|t| {
         let end = t.floor_char_boundary(MAX_BODY_TEXT);
@@ -180,6 +181,13 @@ pub fn body_preview(content_type: Option<&str>, body: &[u8]) -> Option<BodyPrevi
     })
 }
 
+fn is_xml(kind: &str, text: &str) -> bool {
+    kind.contains("xml")
+        || text
+            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .starts_with('<')
+}
+
 /// `bytes` as text without control characters, or nothing. When `cut`, a character split at the end is left out.
 fn text_of(bytes: &[u8], cut: bool) -> Option<&str> {
     let text = match std::str::from_utf8(bytes) {
@@ -194,11 +202,12 @@ fn text_of(bytes: &[u8], cut: bool) -> Option<&str> {
 }
 
 fn readable(kind: &str, text: &str) -> String {
-    if let Ok(mut v) = serde_json::from_str::<Value>(text) {
-        redact_json(&mut v);
-        return serde_json::to_string_pretty(&v).unwrap_or_default();
-    }
-    if kind == "application/x-www-form-urlencoded" {
+    let shown = if let Some(json) = serde_json::from_str(text)
+        .ok()
+        .and_then(|r| shown_json(r, 0))
+    {
+        serde_json::to_string_pretty(&json).unwrap_or_default()
+    } else if kind == "application/x-www-form-urlencoded" {
         let lines: Vec<String> = url::form_urlencoded::parse(text.as_bytes())
             .map(|(name, value)| {
                 let shown = REDACT.redact_field(&name, &value);
@@ -206,31 +215,115 @@ fn readable(kind: &str, text: &str) -> String {
                 format!("{}={}", REDACT.scrub(&name), shown).replace(['\r', '\n'], " ")
             })
             .collect();
-        return lines.join("\n");
-    }
-    REDACT.scrub(text).into_owned()
+        lines.join("\n")
+    } else {
+        REDACT.scrub(text).into_owned()
+    };
+    visible(&shown)
 }
 
-fn redact_json(v: &mut Value) {
-    match v {
-        Value::String(s) => {
-            if let Cow::Owned(clean) = REDACT.scrub(s) {
-                *s = clean;
-            }
+/// `text` with every character that hides or reorders others written out (`\u{202e}`), so what a person reads is what
+/// is sent. Decoding a JSON or form body can bring in such characters, and controls the control plane refuses.
+fn visible(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || matches!(c,
+                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hidden(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
         }
-        Value::Array(items) => items.iter_mut().for_each(redact_json),
-        Value::Object(fields) => {
-            for (name, value) in fields.iter_mut() {
-                match value {
-                    // `null` and `true` say nothing secret, and a person may need them (`"private": true`).
-                    Value::Null | Value::Bool(_) => {}
-                    _ if REDACT.is_denied_name(name) => *value = Value::String(REDACTED.into()),
-                    _ => redact_json(value),
-                }
-            }
-        }
-        _ => {}
     }
+    out
+}
+
+/// Deepest JSON read by field; a deeper body is shown as plain text, scanned for credentials.
+const MAX_JSON_DEPTH: usize = 32;
+
+/// A JSON body as it is shown: every field in its order, one given twice shown twice (which of the two the service
+/// reads is its choice), and numbers digit for digit.
+enum Shown<'a> {
+    Object(Vec<(String, Shown<'a>)>),
+    Array(Vec<Shown<'a>>),
+    Text(String),
+    Other(&'a RawValue),
+}
+
+impl Serialize for Shown<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Object(fields) => s.collect_map(fields.iter().map(|(name, value)| (name, value))),
+            Self::Array(items) => s.collect_seq(items),
+            Self::Text(t) => s.serialize_str(t),
+            Self::Other(raw) => raw.serialize(s),
+        }
+    }
+}
+
+/// The fields of an object, in order and with their repeats.
+struct Fields<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Fields<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> serde::de::Visitor<'de> for Read {
+            type Value = Fields<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                Ok(Fields(fields))
+            }
+        }
+        d.deserialize_map(Read)
+    }
+}
+
+fn shown_json(raw: &RawValue, depth: usize) -> Option<Shown<'_>> {
+    if depth > MAX_JSON_DEPTH {
+        return None;
+    }
+    let json = raw.get();
+    Some(match json.as_bytes().first()? {
+        b'{' => {
+            let Fields(fields) = serde_json::from_str(json).ok()?;
+            let shown = fields.into_iter().map(|(name, value)| {
+                // `null` and `true` say nothing secret, and a person may need them (`"private": true`).
+                let plain = matches!(value.get(), "null" | "true" | "false");
+                let value = if !plain && REDACT.is_denied_name(&name) {
+                    Shown::Text(REDACTED.into())
+                } else {
+                    shown_json(value, depth + 1)?
+                };
+                // A credential can be a name too (`{"<token>": {...}}`).
+                Some((REDACT.scrub(&name).into_owned(), value))
+            });
+            Shown::Object(shown.collect::<Option<_>>()?)
+        }
+        b'[' => {
+            let items: Vec<&RawValue> = serde_json::from_str(json).ok()?;
+            let shown = items.into_iter().map(|v| shown_json(v, depth + 1));
+            Shown::Array(shown.collect::<Option<_>>()?)
+        }
+        b'"' => {
+            let text: String = serde_json::from_str(json).ok()?;
+            Shown::Text(REDACT.scrub(&text).into_owned())
+        }
+        _ => Shown::Other(raw),
+    })
 }
 
 #[derive(Serialize)]
@@ -439,6 +532,56 @@ mod tests {
             assert_eq!((p.text, p.bytes), (None, body.len() as u64));
         }
         assert_eq!(body_preview(JSON, b""), None);
+    }
+
+    fn text(kind: Option<&str>, body: &str) -> String {
+        body_preview(kind, body.as_bytes()).unwrap().text.unwrap()
+    }
+
+    /// The agent writes the body, so nothing in it may read as something else.
+    #[test]
+    fn a_body_cannot_hide_or_disguise_what_it_sends() {
+        let t = text(
+            JSON,
+            r#"{"amount":1000000,"amount":1,"to":12345678901234567891}"#,
+        );
+        assert_eq!(
+            t,
+            "{\n  \"amount\": 1000000,\n  \"amount\": 1,\n  \"to\": 12345678901234567891\n}"
+        );
+        for body in ["{\"to\":\"a\u{202e}b\"}", r#"{"to":"a\u202eb"}"#] {
+            assert!(text(JSON, body).contains(r"a\u{202e}b"));
+        }
+        assert_eq!(text(None, "pay\u{200b}ment"), r"pay\u{200b}ment");
+        // Decoded controls, which the control plane refuses, are written out too, or the call could never be approved.
+        let form = Some("application/x-www-form-urlencoded");
+        assert_eq!(text(form, "memo=a%00b%1b"), r"memo=a\u{0}b\u{1b}");
+        for (escaped, shown) in [(r"\u007f", r"\u{7f}"), (r"\u0085", r"\u{85}")] {
+            assert!(text(JSON, &format!("{{\"m\":\"{escaped}\"}}")).contains(shown));
+        }
+    }
+
+    #[test]
+    fn a_credential_in_a_field_name_or_in_xml_is_not_shown() {
+        let [a, b] = ["a1", "b2"].map(|x| format!("sk_live_{}", x.repeat(12)));
+        let t = text(JSON, &format!(r#"{{"{a}":{{"n":1}},"{b}":{{"n":2}}}}"#));
+        assert!(!t.contains("sk_live_"), "{t}");
+        assert!(t.contains("\"n\": 1") && t.contains("\"n\": 2"), "{t}");
+        let xml = "<Login><Password>canary-xml</Password></Login>";
+        for kind in [
+            Some("application/soap+xml"),
+            Some("text/xml"),
+            Some("text/plain"),
+            None,
+        ] {
+            assert_eq!(body_preview(kind, xml.as_bytes()).unwrap().text, None);
+        }
+    }
+
+    #[test]
+    fn a_very_deep_body_is_shown_as_plain_text() {
+        let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+        assert!(text(JSON, &deep).starts_with("[[["));
     }
 
     #[test]

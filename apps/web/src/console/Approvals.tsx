@@ -272,7 +272,7 @@ const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1
 function CallBody({ body }: { body: NonNullable<AgentApproval["preview"]["body"]> }) {
   const notes = [
     size(body.bytes),
-    body.text == null && "not text, so it cannot be shown",
+    body.text == null && "not shown: it is not plain text, or holds files or XML",
     body.truncated && body.text != null && "only the start is shown",
     body.redacted && "credentials cut out",
   ].filter(Boolean);

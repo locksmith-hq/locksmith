@@ -32,7 +32,12 @@ change it.
 | Projects and environments | List projects and environments | Create projects and environments, rename them, mark one as production |
 | Secrets | List secrets and their versions | Create a secret (its value is set in the console) |
 | Agent access | List agents and their grants | Take a grant away |
+| Agent setup | List bindings and MCP servers | Add an agent, give it a secret for up to a year, bind a secret to a site, connect an MCP server |
+| Users | List users and their roles | Invite a member by email |
 | Audit log | Read recent activity | |
+
+An app never sees a secret's value, an agent's access key or an invite link. It also never gives, binds or connects a
+secret that is restricted or in a production environment: a user does that in the console.
 
 Press **Authorize**. The app gets access until you remove it, for 60 days at most; after that it asks you again.
 

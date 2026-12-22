@@ -389,6 +389,28 @@ fn environment_out() -> Value {
     )
 }
 
+fn slug() -> Value {
+    json!({"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"})
+}
+
+fn binding_out() -> Value {
+    obj(
+        &["binding_id", "name", "kind", "secret_id"],
+        json!({"binding_id": id(), "name": {"type": "string"}, "kind": {"type": "string"},
+               "secret_id": id(), "origin": {"type": ["string", "null"]},
+               "header": {"type": ["string", "null"]}}),
+    )
+}
+
+fn mcp_server_out() -> Value {
+    obj(
+        &["server_id", "slug", "name", "url", "enabled", "status"],
+        json!({"server_id": id(), "slug": {"type": "string"}, "name": {"type": "string"},
+               "url": {"type": "string"}, "enabled": {"type": "boolean"},
+               "status": {"type": "string"}}),
+    )
+}
+
 fn id() -> Value {
     json!({"type": "string", "minLength": 1, "maxLength": 64})
 }
@@ -616,6 +638,157 @@ pub fn hub_tools() -> Vec<ToolDef> {
                 json!({"secret_id": id(), "project_id": id(), "environment_id": id(),
                        "name": {"type": "string"}, "description": {"type": "string"},
                        "created_at": time()}),
+            ),
+        ),
+        schemas(
+            tool(
+                "create_agent",
+                "Add an agent identity (a service or job, not a user's own AI tool). It reaches nothing until it \
+                 is given a secret. A user makes its access key in the console; this app never sees it.",
+                true,
+            ),
+            obj(
+                &["name"],
+                json!({"name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "description": {"type": "string", "maxLength": 500}}),
+            ),
+            obj(
+                &["agent_id", "name", "created_at", "next_step"],
+                json!({"agent_id": id(), "name": {"type": "string"},
+                       "description": {"type": "string"}, "created_at": time(),
+                       "next_step": {"type": "string"}}),
+            ),
+        ),
+        schemas(
+            tool(
+                "create_grant",
+                "Let an agent use one secret through the gateway, for a limited time. The agent never sees \
+                 the value. Not for production or restricted secrets: a user gives those in the console.",
+                true,
+            ),
+            obj(
+                &["agent_id", "project_id", "environment_id", "secret_id"],
+                json!({"agent_id": id(), "project_id": id(), "environment_id": id(),
+                       "secret_id": id(),
+                       "expires_in_days": {"type": "integer", "minimum": 1, "maximum": 365,
+                                           "description": "30 when left out."}}),
+            ),
+            obj(
+                &[
+                    "grant_id",
+                    "agent_id",
+                    "secret_id",
+                    "mode",
+                    "expires_at",
+                    "created_at",
+                ],
+                json!({"grant_id": id(), "agent_id": id(), "secret_id": id(),
+                       "mode": {"type": "string", "enum": ["relay"]},
+                       "expires_at": time(), "created_at": time()}),
+            ),
+        ),
+        schemas(
+            tool(
+                "list_bindings",
+                "Bindings: which site each secret may be sent to. Never values.",
+                true,
+            ),
+            obj(&[], json!({})),
+            page_of(binding_out()),
+        ),
+        schemas(
+            tool(
+                "create_binding",
+                "Bind a secret to one site: the gateway then sends it there, in one header, and nowhere else. \
+                 Not for production or restricted secrets: a user binds those in the console.",
+                true,
+            ),
+            obj(
+                &[
+                    "project_id",
+                    "environment_id",
+                    "secret_id",
+                    "name",
+                    "origin",
+                ],
+                json!({"project_id": id(), "environment_id": id(), "secret_id": id(),
+                       "name": slug(),
+                       "origin": {"type": "string", "maxLength": 300,
+                                  "description": "https://host, with a port if it is not 443."},
+                       "header": {"type": "string", "maxLength": 100,
+                                  "description": "Authorization when left out."},
+                       "template": {"type": "string", "maxLength": 200,
+                                    "description": "The header's text with {secret} once; Bearer {secret} when \
+                                                    left out."}}),
+            ),
+            binding_out(),
+        ),
+        schemas(
+            tool(
+                "list_mcp_servers",
+                "MCP servers the workspace connects through Smith MCP.",
+                true,
+            ),
+            obj(&[], json!({})),
+            page_of(mcp_server_out()),
+        ),
+        schemas(
+            tool(
+                "create_mcp_server",
+                "Connect an MCP server through Smith MCP: one from the catalog by catalog_id, or your own by \
+                 url. Locksmith checks that it answers first. Agents see none of its tools until a user opens \
+                 them in the console. If it needs a sign-in, name the secret, its project and its environment.",
+                true,
+            ),
+            obj(
+                &["slug", "name"],
+                json!({"slug": slug(),
+                       "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                       "catalog_id": {"type": "string", "maxLength": 64},
+                       "url": {"type": "string", "maxLength": 2000},
+                       "project_id": id(), "environment_id": id(), "secret_id": id(),
+                       "header": {"type": "string", "maxLength": 100},
+                       "template": {"type": "string", "maxLength": 200}}),
+            ),
+            mcp_server_out(),
+        ),
+        schemas(
+            tool(
+                "list_users",
+                "Users in the workspace and their roles.",
+                true,
+            ),
+            page_input(&[], json!({})),
+            page_of(obj(
+                &["user_id", "role"],
+                json!({"user_id": id(), "name": {"type": ["string", "null"]},
+                       "email": {"type": ["string", "null"]}, "role": {"type": "string"},
+                       "created_at": time()}),
+            )),
+        ),
+        schemas(
+            tool(
+                "create_invite",
+                "Invite someone to the workspace as a member, by email. The invite link is never shown to this \
+                 app. Other roles are given in the console.",
+                true,
+            ),
+            obj(
+                &["email"],
+                json!({"email": {"type": "string", "minLength": 3, "maxLength": 254}}),
+            ),
+            obj(
+                &[
+                    "invite_id",
+                    "email",
+                    "role",
+                    "expires_at",
+                    "emailed",
+                    "next_step",
+                ],
+                json!({"invite_id": id(), "email": {"type": "string"}, "role": {"type": "string"},
+                       "expires_at": time(), "emailed": {"type": "boolean"},
+                       "next_step": {"type": "string"}}),
             ),
         ),
     ]
@@ -934,14 +1107,22 @@ mod tests {
         assert_eq!(
             on,
             [
+                "create_agent",
+                "create_binding",
                 "create_environment",
+                "create_grant",
+                "create_invite",
+                "create_mcp_server",
                 "create_project",
                 "create_secret",
                 "explain_block",
                 "list_agents",
+                "list_bindings",
                 "list_grants",
+                "list_mcp_servers",
                 "list_projects",
                 "list_secrets",
+                "list_users",
                 "read_activity",
                 "revoke_grant",
                 "update_environment",

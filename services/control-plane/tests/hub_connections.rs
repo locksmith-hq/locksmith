@@ -16,8 +16,10 @@ use ls_control_plane::app::{AgentOAuth, AppState};
 use ls_control_plane::auth::human::HumanAuthConfig;
 use ls_control_plane::db::sql;
 use ls_control_plane::mcp_endpoint::McpEndpoint;
+use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -254,7 +256,17 @@ async fn an_authorized_app_works_only_where_and_as_the_person_chose_and_steps_up
         .iter()
         .map(|a| a["area"].as_str().unwrap())
         .collect();
-    assert_eq!(areas, ["projects", "secrets", "agent_access", "audit_log"]);
+    assert_eq!(
+        areas,
+        [
+            "projects",
+            "secrets",
+            "agent_access",
+            "agent_setup",
+            "users",
+            "audit_log"
+        ]
+    );
     assert_eq!(consent["projects"].as_array().unwrap().len(), 2);
     assert_eq!(consent["requested"]["levels"]["secrets"], "view");
     assert_eq!(
@@ -1212,4 +1224,115 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev3")).await;
     assert_eq!(m["result"]["isError"], true, "{m}");
     assert!(m.to_string().contains("waits for approval"), "{m}");
+}
+
+/// A mailer that takes every email.
+struct Post;
+
+impl Mailer for Post {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, _mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn an_app_sets_agents_up_only_where_it_may_work_and_only_with_that_area() {
+    let w = World::start_with(|s| configure(s).with_mailer(Arc::new(Post))).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let b = place(&w, alice.org, "b").await;
+    let client = register(&w).await;
+    let grant = |p: &Place, agent: &Value| {
+        call(
+            "create_grant",
+            json!({"agent_id": agent, "project_id": p.project, "environment_id": p.env, "secret_id": p.secret}),
+        )
+    };
+
+    // What an app was given before these tools does not reach them: it asks for the new area.
+    let (access, s) = authorized(
+        &w,
+        alice.org,
+        &client,
+        json!({"agent_access": "change"}),
+        &[&a],
+    )
+    .await;
+    let (st, challenge, _, _) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("create_agent", json!({"name": "nightly"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(challenge.unwrap().contains("agent_setup:change"));
+
+    let levels = json!({"agent_setup": "change", "users": "change"});
+    let (access, s) = authorized(&w, alice.org, &client, levels, &[&a]).await;
+    let (_, _, _, m) = mcp(
+        &w,
+        &access,
+        Some(&s),
+        call("create_agent", json!({"name": "nightly"})),
+    )
+    .await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    let agent = m["result"]["structuredContent"]["agent_id"].clone();
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), grant(&a, &agent)).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    let (st, challenge, _, _) = mcp(&w, &access, Some(&s), grant(&b, &agent)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(
+        challenge
+            .unwrap()
+            .contains(&format!("environment:{}", b.env))
+    );
+
+    // A binding of a secret elsewhere is not listed.
+    for (p, name) in [(&a, "one"), (&b, "two")] {
+        w.as_("alice")
+            .org(alice.org)
+            .post(
+                "/v1/gateway-bindings",
+                json!({"kind": "http", "name": name, "spec": {"secret_id": p.secret,
+                       "origin": "https://api.example.com", "header": "Authorization",
+                       "template": "Bearer {secret}"}}),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    }
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), call("list_bindings", json!({}))).await;
+    let items = m["result"]["structuredContent"]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 1, "{m}");
+    assert_eq!(items[0]["name"], "one");
+
+    // An invite is a member's, and its link goes by email only.
+    let invite = call("create_invite", json!({"email": "new@example.com"}));
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), invite).await;
+    assert_eq!(m["result"]["isError"], false, "{m}");
+    assert_eq!(m["result"]["structuredContent"]["role"], "member");
+    assert_eq!(m["result"]["structuredContent"]["emailed"], true);
+    assert!(!m.to_string().contains("#/"), "{m}");
+}
+
+/// An app alice authorized with `levels` on `places`: its access token and MCP session.
+async fn authorized(
+    w: &World,
+    org: Uuid,
+    client: &str,
+    levels: Value,
+    places: &[&Place],
+) -> (String, String) {
+    let (_, code) = authorize(w, "alice", org, client, levels, places).await;
+    let (code, verifier) = code.unwrap();
+    let (access, _) = tokens(&exchange(w, client, &code, &verifier).await);
+    let s = session(w, &access).await;
+    (access, s)
 }

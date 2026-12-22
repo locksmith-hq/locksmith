@@ -224,8 +224,10 @@ fn internal(_: ApiError) -> McpError {
 
 fn to_tool(def: &ToolDef) -> Tool {
     let mut tool = ls_mcp_server::tool_from_def(def);
-    // Read tools are those that ship on; state-changing tools ship off.
-    tool.annotations = Some(ToolAnnotations::new().read_only(def.default_enabled));
+    // Clients run a read-only tool without asking, so every tool that changes something says so.
+    let changes = ls_mcp_server::access::hub_tool_access(def.name)
+        .is_some_and(|(_, need)| need == ls_mcp_server::access::Need::Change);
+    tool.annotations = Some(ToolAnnotations::new().read_only(!changes));
     tool
 }
 

@@ -103,7 +103,10 @@ impl HubConnection {
     pub fn permissions(&self) -> PermissionSet {
         let mut allowed = Vec::new();
         // Owners and admins open every project; which ones the app may touch is `places`.
-        if self.level(Area::Projects) != Level::None || self.level(Area::Secrets) != Level::None {
+        if [Area::Projects, Area::Secrets, Area::AgentSetup]
+            .into_iter()
+            .any(|a| self.level(a) != Level::None)
+        {
             allowed.push(Permission::ProjectsAll);
         }
         if self.allows(Area::AgentAccess, Need::View) {
@@ -111,6 +114,19 @@ impl HubConnection {
         }
         if self.allows(Area::AgentAccess, Need::Change) {
             allowed.push(Permission::AgentsStop);
+        }
+        // Not `AgentsGrant`: an app gives secrets to its user's own agents and to agent identities, never to another
+        // user's agent.
+        if self.allows(Area::AgentSetup, Need::Change) {
+            allowed.extend([
+                Permission::AgentsManage,
+                Permission::BindingsManage,
+                Permission::McpServers,
+            ]);
+        }
+        // Not `MembersRoles`: an app invites members only.
+        if self.allows(Area::Users, Need::Change) {
+            allowed.push(Permission::MembersInvite);
         }
         if self.allows(Area::AuditLog, Need::View) {
             allowed.push(Permission::AuditView);

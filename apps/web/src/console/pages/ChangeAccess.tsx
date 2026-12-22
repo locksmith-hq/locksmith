@@ -20,6 +20,8 @@ const AREAS: { area: string; title: string }[] = [
   { area: "projects", title: "Projects and environments" },
   { area: "secrets", title: "Secrets" },
   { area: "agent_access", title: "Agent access" },
+  { area: "agent_setup", title: "Agent setup" },
+  { area: "users", title: "Users" },
   { area: "audit_log", title: "Audit log" },
 ];
 const LABEL: Record<string, string> = {

@@ -440,6 +440,24 @@ pub async fn create(
 ) -> Result<Response, ApiError> {
     agent_rights::require_enroller(&org)?;
     let ApiJson(input) = input?;
+    let (agent, enrollment_secret) = register(&state, org, input).await?;
+    Ok(no_store(created(
+        format!("/v1/agents/{}", agent.id),
+        AgentEnrollment {
+            agent,
+            enrollment_secret,
+        },
+    )))
+}
+
+/// Registers an agent identity as the caller: the agent, and its enrollment secret, which only the console's answer
+/// ever carries (the hub's `create_agent` drops it).
+pub(crate) async fn register(
+    state: &AppState,
+    org: OrgBinding,
+    input: NewAgent,
+) -> Result<(Agent, EnrollmentSecret), ApiError> {
+    agent_rights::require_enroller(&org)?;
     validate_name(&input.name)?;
     validate_description(&input.description)?;
     if input
@@ -499,13 +517,7 @@ pub async fn create(
         })
         .await?;
     tracing::info!(agent_id = %agent_id, "agent registered");
-    Ok(no_store(created(
-        format!("/v1/agents/{agent_id}"),
-        AgentEnrollment {
-            agent,
-            enrollment_secret: secret,
-        },
-    )))
+    Ok((agent, secret))
 }
 
 #[utoipa::path(

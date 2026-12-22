@@ -18,6 +18,7 @@ while :; do
     *) break ;;
   esac
 done
+if [ "$gen" = 1 ] && [ "$dir" != "$root" ]; then echo "test-rust: --gen works on this checkout only, without --in" >&2; exit 2; fi
 cd "$dir"
 target="${CARGO_TARGET_DIR:-$dir/target}"
 mkdir -p "$target"
@@ -46,7 +47,7 @@ postgres_up() {
 # Each test file is a binary of its own: with debug info a few runs of the API's tests fill a cloud container's disk.
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 free_gb=$(df -Pk "$target" | awk 'NR == 2 { print int($4 / 1048576) }')
-if [ "$free_gb" -lt 12 ]; then
+if [ "$free_gb" -lt "${LS_TEST_MIN_FREE_GB:-12}" ]; then
   say "only ${free_gb} GB free: dropping target/debug/incremental (cargo makes it again)"
   rm -rf "$target/debug/incremental"
 fi
@@ -61,7 +62,11 @@ if [ "$gen" = 1 ]; then
     say "failed; whole output: $log"
     exit 1
   }
-  (cd packages/sdk && npm run gen >>"$log" 2>&1)
+  (cd packages/sdk && npm run gen >>"$log" 2>&1) || {
+    tail -n 20 "$log" >&2
+    say "the SDK types failed; whole output: $log"
+    exit 1
+  }
   git status --short -- services/control-plane packages/sdk
   exit 0
 fi

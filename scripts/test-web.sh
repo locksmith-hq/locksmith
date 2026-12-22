@@ -9,10 +9,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target/test-web
 logs="$PWD/target/test-web"
-if [ ! -x node_modules/.bin/turbo ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+# Newer is not enough: a branch switch touches the lockfile without changing it.
+lock=$(git hash-object package-lock.json)
+if [ ! -x node_modules/.bin/turbo ] ||
+  { [ package-lock.json -nt node_modules/.package-lock.json ] && [ "$(cat node_modules/.locksmith-lock 2>/dev/null)" != "$lock" ]; }; then
   # npm ci, not npm install: it never rewrites package-lock.json.
   npm ci --no-audit --no-fund >"$logs/npm.log" 2>&1 || { tail -n 20 "$logs/npm.log" >&2; exit 1; }
 fi
+echo "$lock" >node_modules/.locksmith-lock
 npx turbo run build --filter=@locksmith/web^... --output-logs=errors-only >"$logs/build.log" 2>&1 || { tail -n 40 "$logs/build.log" >&2; exit 1; }
 case "${1:-}" in
   --ready) exit 0 ;;

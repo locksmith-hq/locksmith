@@ -44,7 +44,7 @@ The console without an API shows sample data, so a page, a dialog or a tooltip n
 steps first, with `page`, `screen`, `shot("name")` and `say(x)` ready:
 
 ```sh
-node scripts/shots.mjs --out /mnt/project-files/pause-form --screens light,dark '#/settings/controls' --do '
+node scripts/shots.mjs --out target/shots/pause-form --screens light,dark '#/settings/controls' --do '
   await page.getByRole("button", { name: "Pause activity" }).click();
   await shot("pause-form")'
 ```

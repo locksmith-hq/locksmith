@@ -2437,7 +2437,12 @@ function MemberActions({
   onNewLink?: () => void;
   onRemove: () => void;
 }) {
-  const block = useAgentBlock({ name: u.name, onBlock, person: true });
+  const block = useAgentBlock({
+    name: u.name,
+    onBlock,
+    icon: <PictureAvatar name={u.name} src={u.avatar} />,
+    person: true,
+  });
   const [removing, setRemoving] = useState(false);
   return (
     <>
@@ -4008,7 +4013,7 @@ function SecretDetail({
             aria-label={`New version of ${s.name}`}
             aria-busy={saving}
           >
-            <ModalHeader>
+            <ModalHeader icon={<Icon name="key" />}>
               <ModalTitle>New version of {s.name}</ModalTitle>
               <ModalDescription>
                 Saved as v{next} in {s.env}, the new current version. v{s.version} and every older version stay in the
@@ -4056,7 +4061,7 @@ function SecretDetail({
 
       {restoring !== null && (
         <Modal onClose={closeRestore}>
-          <ModalHeader>
+          <ModalHeader icon={<Icon name="key" />}>
             <ModalTitle>
               Restore v{restoring} of {s.name}
             </ModalTitle>
@@ -4455,6 +4460,11 @@ const viaOf = (name: string) => {
 /** A user's agent signs in from its MCP client; any other is a service with an access key or a workload identity. */
 const isUserAgent = (a: Agent) => a.profile?.type === "person" || (!a.profile && a.icon === "s_claude");
 
+/** An agent's logo for the title of a window about it. */
+const agentIcon = (a: Agent) => (
+  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "agent_identity"} />
+);
+
 const lineOf = (a: Agent) =>
   [a.machine, viaOf(a.name), a.profile ? null : a.description].filter(Boolean).join(" · ") || a.description;
 
@@ -4680,23 +4690,18 @@ export function Agents({ db }: { db: Db }) {
         >
           {chosen && a !== undefined && (
             <>
-              <SheetHeader className="border-b border-border">
-                <div className="flex min-w-0 items-center gap-3">
-                  <AgentLogo logo={agentLogoOf(a)} name={a.name} type={a.profile?.type ?? "agent_identity"} size={40} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <SheetTitle className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <AgentName name={a.name} agent={a} />
-                      {isLiveAgent(a.name) && <LiveDot label="Has a live session" className="shrink-0" />}
-                      {a.profile && (
-                        <Badge variant="secondary">
-                          {a.profile.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity}
-                        </Badge>
-                      )}
-                      {blockOf(a) && <Badge variant="destructive">Blocked</Badge>}
-                    </SheetTitle>
-                    <SheetDescription className="truncate">{lineOf(a)}</SheetDescription>
-                  </div>
-                </div>
+              <SheetHeader icon={agentIcon(a)} iconTone="plain" className="border-b border-border">
+                <SheetTitle className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <AgentName name={a.name} agent={a} />
+                  {isLiveAgent(a.name) && <LiveDot label="Has a live session" className="shrink-0" />}
+                  {a.profile && (
+                    <Badge variant="secondary">
+                      {a.profile.type === "person" ? AGENT_TYPE.person : AGENT_TYPE.agent_identity}
+                    </Badge>
+                  )}
+                  {blockOf(a) && <Badge variant="destructive">Blocked</Badge>}
+                </SheetTitle>
+                <SheetDescription className="truncate">{lineOf(a)}</SheetDescription>
               </SheetHeader>
               <SheetBody className="px-0 pb-0">
                 {(() => {
@@ -4723,6 +4728,7 @@ export function Agents({ db }: { db: Db }) {
                 <AgentGrants db={db} agent={a.name} />
                 <AgentLimits
                   agent={agentTitle(a.name, a)}
+                  logo={agentIcon(a)}
                   limits={a.limits}
                   onSave={async (limits) => {
                     const now = await send((r) => r.setAgentLimits(a.name, limits));
@@ -4752,6 +4758,7 @@ export function Agents({ db }: { db: Db }) {
                 <AgentBlockButton
                   name={agentTitle(a.name, a)}
                   block={blockOf(a)}
+                  icon={agentIcon(a)}
                   onBlock={(d) => db.block(a.name, d)}
                 />
                 <Button variant="outline" size="sm" type="button" onClick={() => setSigningOut(a.name)}>

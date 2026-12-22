@@ -13,7 +13,7 @@ import {
 } from "@locksmith-hq/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { Lock } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ClientAccess } from "./platform-store";
 
 const AREAS: { area: string; title: string }[] = [
@@ -45,11 +45,14 @@ export function narrower(had: string): string[] {
 
 export function ChangeAccess({
   label,
+  logo,
   access,
   onSave,
   onClose,
 }: {
   label: string;
+  /** The app's logo, for the title. */
+  logo?: ReactNode;
   access: ClientAccess;
   onSave: (levels: Record<string, string>, places: { project: string; environment: string }[]) => Promise<void>;
   onClose: () => void;
@@ -82,7 +85,7 @@ export function ChangeAccess({
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+        <DialogHeader icon={logo}>
           <DialogTitle>Change access for {label}</DialogTitle>
           <DialogDescription>
             {access.mine

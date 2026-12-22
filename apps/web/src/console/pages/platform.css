@@ -85,7 +85,6 @@
 .mc-filter { margin: 4px 0 12px; }
 .mc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
 .mc-sheet { width: min(640px, 100vw); max-width: 100vw; }
-.mc-head { display: flex; align-items: center; gap: 14px; }
 .mc-steps { padding-bottom: 8px; }
 .mc-file { margin: 0 0 6px; font-size: 13px; }
 .mc-more { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 8px; }

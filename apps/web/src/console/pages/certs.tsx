@@ -546,7 +546,7 @@ function RevokeDialog({ cert, onClose, say }: { cert: Certificate | null; onClos
   return (
     <Modal onClose={() => !busy && onClose()}>
       <form className="contents" onSubmit={submit}>
-        <ModalHeader>
+        <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
           <ModalTitle>Revoke {mainName(cert)}?</ModalTitle>
           <ModalDescription>
             It goes on its authority's revocation list, and systems that check the list stop trusting it. This cannot be
@@ -1204,7 +1204,7 @@ function DisableDialog({ a, onClose, say }: { a: Authority | null; onClose: () =
   return (
     <Modal onClose={() => !busy && onClose()}>
       <form className="contents" onSubmit={submit}>
-        <ModalHeader>
+        <ModalHeader icon={<Icon name="alert" />} iconTone="danger">
           <ModalTitle>Turn off {a.name}?</ModalTitle>
           <ModalDescription>
             {root

@@ -2,7 +2,7 @@
 // calls a second, minute or hour), asks for approval first, or denies. The panel shows the rules; the form is a centred
 // modal (AGENTS.md, UI rules). The first rule that matches a call decides; with any rule set, a call that matches
 // none is refused.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { LimitRule, Limits } from "@locksmith/control-plane-client";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -74,10 +74,13 @@ export function ruleLine(r: LimitRule): string {
 /** The Limits part of an agent's panel: the rules it has, and the button to change them. */
 export function AgentLimits({
   agent,
+  logo,
   limits,
   onSave,
 }: {
   agent: string;
+  /** The agent's logo, 32px, for the title of the limits window. */
+  logo?: ReactNode;
   limits: Limits | null | undefined;
   /** Saves new limits, or `null` to take them off; resolves when saved, rejects with the API's words. */
   onSave: (limits: Limits | null) => Promise<void>;
@@ -112,18 +115,22 @@ export function AgentLimits({
           ))}
         </ol>
       )}
-      {open && <LimitsModal agent={agent} limits={limits ?? null} onSave={onSave} onClose={() => setOpen(false)} />}
+      {open && (
+        <LimitsModal agent={agent} logo={logo} limits={limits ?? null} onSave={onSave} onClose={() => setOpen(false)} />
+      )}
     </section>
   );
 }
 
 function LimitsModal({
   agent,
+  logo,
   limits,
   onSave,
   onClose,
 }: {
   agent: string;
+  logo: ReactNode;
   limits: Limits | null;
   onSave: (limits: Limits | null) => Promise<void>;
   onClose: () => void;
@@ -148,7 +155,7 @@ function LimitsModal({
   };
   return (
     <Modal wide onClose={onClose}>
-      <ModalHeader>
+      <ModalHeader icon={logo} iconTone="plain">
         <ModalTitle>Limit what {agent} can do</ModalTitle>
         <ModalDescription>
           Each rule matches calls by method, host and path; leave a field empty to match any. The first rule that

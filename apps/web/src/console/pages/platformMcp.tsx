@@ -718,6 +718,7 @@ function Clients({ say }: { say: PageProps["say"] }) {
       {editing?.access && (
         <ChangeAccess
           label={clientLabel(editing)}
+          logo={<Logo id={integrationFor(editing.app)} size={18} className="text-foreground" />}
           access={editing.access}
           onClose={() => setChanging(undefined)}
           onSave={(levels, places) =>

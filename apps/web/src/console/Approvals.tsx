@@ -4,6 +4,7 @@
 // it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
 import { useEffect, useMemo, useState } from "react";
+import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Search } from "lucide-react";
 import type { AgentApproval } from "@locksmith/control-plane-client";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -186,7 +187,7 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]">
           {chosen && (
             <>
-              <SheetHeader className="border-b border-border">
+              <SheetHeader icon={agentMark(chosen)} iconTone="plain" className="border-b border-border">
                 <SheetTitle className="flex items-center gap-2">
                   {chosen.agent_name}
                   <Badge variant={TONE[chosen.state]}>{STATE[chosen.state]}</Badge>
@@ -251,6 +252,11 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
   );
 }
 
+/** The logo of the agent that asked, as its own panel shows it. An agent identity acts for no user. */
+const agentMark = (a: AgentApproval) => (
+  <AgentLogo name={a.agent_name} type={a.requested_by ? "person" : "agent_identity"} />
+);
+
 function Decide({
   a,
   approve,
@@ -285,7 +291,7 @@ function Decide({
   };
   return (
     <Modal onClose={onClose}>
-      <ModalHeader>
+      <ModalHeader icon={agentMark(a)} iconTone="plain">
         <ModalTitle>{approve ? `Let ${a.agent_name}'s call through?` : `Refuse ${a.agent_name}'s call?`}</ModalTitle>
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>

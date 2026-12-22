@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { AddConnection } from "./AddConnection";
+import { AddConnection, companyIcon } from "./AddConnection";
 import { sampleProviders } from "./sampleProviders";
 
 // A typed token is sealed in the browser (live's `sealConnectionToken`); here the seal answers with a fixed ref. An
@@ -370,4 +370,9 @@ it("offers only the access key when the gateway has no AWS identity", async () =
   expect(await screen.findByLabelText(/Secret access key/)).toBeTruthy();
   await waitFor(() => expect(screen.queryByLabelText("Sign in with")).toBeNull());
   expect(screen.queryByLabelText("Trusted principal")).toBeNull();
+});
+
+it("a company without a mark shows its own initials in a window's header", () => {
+  const { container } = render(companyIcon("aws-secrets-manager"));
+  expect(container.textContent).toBe("AS");
 });

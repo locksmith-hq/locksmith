@@ -444,7 +444,7 @@ function BindingPanel({
   return (
     <Modal onClose={onClose} wide>
       <form className="contents" onSubmit={submit} aria-label={title} noValidate>
-        <ModalHeader>
+        <ModalHeader icon={editing && <KindIcon kind={f.kind} />}>
           <ModalTitle>{title}</ModalTitle>
           <ModalDescription>
             Tell the gateway where a secret may go and how to sign in with it. Agents never see the value.
@@ -862,11 +862,8 @@ function DomainPanel({
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <SheetHeader>
-          <SheetTitle className="mono flex items-center gap-2">
-            <KindIcon kind={d.kinds[0] ?? "http"} className="size-4 shrink-0" />
-            <span className="truncate">{d.label}</span>
-          </SheetTitle>
+        <SheetHeader icon={<KindIcon kind={d.kinds[0] ?? "http"} />}>
+          <SheetTitle className="mono truncate">{d.label}</SheetTitle>
           <SheetDescription>
             {n} {n === 1 ? "secret" : "secrets"}
             {usage ? ` · ${usage.week.toLocaleString("en-US")} calls in 7 days` : ""}

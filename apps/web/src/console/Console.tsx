@@ -4561,8 +4561,17 @@ export function Agents({ db }: { db: Db }) {
   const leaving = db.agents.find((x) => x.name === signingOut);
   // Both replace the agent's enrollment secret, which is also a user's agent's refresh token: a user's agent then has
   // to sign in again, so its live sessions end too and no new key is shown; a service gets its new key once.
-  const signOut = () =>
-    new Promise<void>((done, fail) =>
+  const signOut = async () => {
+    // A service's new key is shown once and its old one stops working, so the code that shows it has to be here first.
+    try {
+      if (leaving && !isUserAgent(leaving)) await AgentKey.fetch();
+    } catch {
+      const m =
+        "The console could not load the page that shows the new key, so nothing was changed. Reload and try again.";
+      warn(m);
+      throw new Error(m);
+    }
+    await new Promise<void>((done, fail) =>
       write(
         (r) => r.rotateEnrollment(signingOut ?? ""),
         (secret) => {
@@ -4587,6 +4596,7 @@ export function Agents({ db }: { db: Db }) {
         },
       ),
     );
+  };
   const grantsOf = (name: string) => db.secrets.filter((s) => s.grants.some((g) => g.agent === name));
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});

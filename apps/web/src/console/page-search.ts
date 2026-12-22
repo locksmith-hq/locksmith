@@ -77,6 +77,9 @@ export function searchEntries(nav: Nav, o: { planned: boolean; canDelete?: boole
       if (pg.id === "settings" && product === nav.workspace) continue; // its tabs are listed as settings below
       for (const s of rest) page(s.label, `${product.name} / ${pg.label}`, s.href, [pg.label]);
     }
+  // The tabs of the project in scope, on its own page. Syncs sit on Integrations.
+  for (const s of nav.projectPage?.sections ?? [])
+    page(s.label, `Projects / ${nav.projectPage!.label}`, s.href, s.id === "integrations" ? ["syncs", "sync"] : []);
   page("User settings", "", "#/account");
   // The settings an owner or admin looks for, on the tabs this workspace has.
   const settings = nav.workspace.pages.find((p) => p.id === "settings");

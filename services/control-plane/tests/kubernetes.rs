@@ -89,7 +89,9 @@ async fn setup(name: &str) -> Setup {
     m.version(api_key, 1).await;
     m.version(api_key, 2).await;
     m.version(db_url, 1).await;
-    // Neither a secret without a value nor another environment's secret is ever handed out.
+    // Neither a decoy, a secret without a value nor another environment's secret is ever handed out.
+    let decoy = m.decoy(place.env, "AWS_ROOT_KEY").await;
+    m.version(decoy, 1).await;
     m.secret(place.env, "EMPTY").await;
     let prod = m.production(place.project, "production").await;
     let far = m.secret(prod, "PROD_KEY").await;
@@ -234,6 +236,34 @@ async fn a_removed_cluster_and_an_unknown_one_get_the_same_answer() {
             .await
             .contains(&"kubernetes.cluster_removed".to_owned())
     );
+}
+
+#[tokio::test]
+async fn only_those_who_manage_the_project_add_list_and_remove() {
+    let s = setup("k8s-managers").await;
+    let made = add(&s, 1).await;
+    let url = format!("/v1/kubernetes-clusters/{}", made["id"].as_str().unwrap());
+    let list = format!("/v1/kubernetes-clusters?project_id={}", s.project);
+    let (mia, ada) = (s.w.person("mia").await, s.w.person("ada").await);
+    s.w.plant(s.org, mia.id, "member").await;
+    s.w.plant(s.org, ada.id, "admin").await;
+    let mia = || s.w.as_("mia").org(s.org);
+    mia()
+        .post("/v1/kubernetes-clusters", new(&s, 2))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    mia().get(&list).await.expect(StatusCode::FORBIDDEN);
+    mia().delete(&url).await.expect(StatusCode::FORBIDDEN);
+    // Nothing was added or removed.
+    pull(&s, 2, None).await.expect(StatusCode::NOT_FOUND);
+    let ada = || s.w.as_("ada").org(s.org);
+    let seen = ada().get(&list).await.expect(StatusCode::OK).body;
+    assert_eq!(seen["items"].as_array().unwrap().len(), 1);
+    ada()
+        .post("/v1/kubernetes-clusters", new(&s, 3))
+        .await
+        .expect(StatusCode::CREATED);
+    ada().delete(&url).await.expect(StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

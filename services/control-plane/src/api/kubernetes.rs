@@ -353,16 +353,26 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Every secret of a cluster's environment that has a value, at its newest version, with the data key sealed to the
-/// cluster if there is one. Decoys are left out: a decoy never leaves Locksmith by a sync.
+/// Every secret of a cluster's environment that has a value, at its newest version, and whether its data key is sealed to
+/// the cluster yet. No ciphertext: most pulls find nothing new. Decoys are left out: a decoy never leaves Locksmith by a
+/// sync.
 const CURRENT: &str = "\
-    SELECT s.name, s.id AS secret_id, v.version, v.ciphertext, w.wrapped_dek \
+    SELECT s.name, s.id AS secret_id, v.version, w.wrapped_dek IS NOT NULL AS sealed \
     FROM kubernetes_clusters k \
     JOIN secrets s ON s.org_id = k.org_id AND s.environment_id = k.environment_id AND s.kind <> 'honey' \
-    JOIN LATERAL (SELECT version, ciphertext FROM secret_versions \
+    JOIN LATERAL (SELECT version FROM secret_versions \
                   WHERE org_id = s.org_id AND secret_id = s.id ORDER BY version DESC LIMIT 1) v ON true \
     LEFT JOIN kubernetes_cluster_keys w ON w.cluster_id = k.id AND w.secret_id = s.id AND w.version = v.version \
     WHERE k.id = $1 AND k.org_id = $2 AND k.removed_at IS NULL ORDER BY s.name";
+
+/// The sealed values of exactly the versions [`CURRENT`] gave, in its order.
+const SEALED: &str = "\
+    SELECT v.ciphertext, w.wrapped_dek \
+    FROM unnest($3::uuid[], $4::int[]) WITH ORDINALITY x (secret_id, version, n) \
+    JOIN secret_versions v ON v.org_id = $2 AND v.secret_id = x.secret_id AND v.version = x.version \
+    JOIN kubernetes_cluster_keys w ON w.org_id = $2 AND w.cluster_id = $1 AND w.secret_id = x.secret_id \
+         AND w.version = x.version AND w.wrapped_dek IS NOT NULL \
+    ORDER BY x.n";
 
 /// The live cluster a lookup names, with its org bound for the rest of the transaction.
 async fn find(c: &mut PgConnection, hash: [u8; 32]) -> Result<(Uuid, Uuid), ApiError> {
@@ -384,8 +394,13 @@ async fn find(c: &mut PgConnection, hash: [u8; 32]) -> Result<(Uuid, Uuid), ApiE
 /// What one look at the database gives: the full answer, or the cluster whose data keys are missing.
 enum Look {
     Unchanged,
+    /// A secret or the cluster was removed while its values were read.
+    Moved,
     Ready(PulledSecrets),
-    Missing { org_id: Uuid, cluster_id: Uuid },
+    Missing {
+        org_id: Uuid,
+        cluster_id: Uuid,
+    },
 }
 
 async fn look(c: &mut PgConnection, hash: [u8; 32], known: Option<&str>) -> Result<Look, ApiError> {
@@ -403,9 +418,13 @@ async fn look(c: &mut PgConnection, hash: [u8; 32], known: Option<&str>) -> Resu
         .fetch_all(&mut *c)
         .await?;
     let mut state = Sha256::new();
-    let mut secrets = Vec::with_capacity(rows.len());
-    let mut missing = false;
+    let mut names: Vec<String> = Vec::with_capacity(rows.len());
+    let mut ids: Vec<Uuid> = Vec::with_capacity(rows.len());
+    let mut versions: Vec<i32> = Vec::with_capacity(rows.len());
     for r in &rows {
+        if !r.try_get::<bool, _>("sealed")? {
+            return Ok(Look::Missing { org_id, cluster_id });
+        }
         let name: String = r.try_get("name")?;
         let secret_id: Uuid = r.try_get("secret_id")?;
         let version: i32 = r.try_get("version")?;
@@ -413,25 +432,40 @@ async fn look(c: &mut PgConnection, hash: [u8; 32], known: Option<&str>) -> Resu
         state.update(version.to_be_bytes());
         state.update((name.len() as u64).to_be_bytes());
         state.update(name.as_bytes());
-        let Some(wrapped) = r.try_get::<Option<Vec<u8>>, _>("wrapped_dek")? else {
-            missing = true;
-            continue;
-        };
-        secrets.push(PulledSecret {
-            name,
-            bind_ref: crate::public_id::to_ref(secret_id),
-            version,
-            ciphertext: B64.encode(r.try_get::<Vec<u8>, _>("ciphertext")?),
-            wrapped_dek: B64.encode(wrapped),
-        });
-    }
-    if missing {
-        return Ok(Look::Missing { org_id, cluster_id });
+        names.push(name);
+        ids.push(secret_id);
+        versions.push(version);
     }
     let state = URL_SAFE_NO_PAD.encode(state.finalize());
     if known == Some(state.as_str()) {
         return Ok(Look::Unchanged);
     }
+    let sealed: Vec<(Vec<u8>, Vec<u8>)> = sql::query_as(SEALED)
+        .bind(cluster_id)
+        .bind(org_id)
+        .bind(&ids)
+        .bind(&versions)
+        .fetch_all(&mut *c)
+        .await?;
+    // `state` names every one of them, so a part of them is no answer: look again.
+    if sealed.len() != ids.len() {
+        return Ok(Look::Moved);
+    }
+    let secrets = names
+        .into_iter()
+        .zip(ids)
+        .zip(versions)
+        .zip(sealed)
+        .map(
+            |(((name, secret_id), version), (ciphertext, wrapped))| PulledSecret {
+                name,
+                bind_ref: crate::public_id::to_ref(secret_id),
+                version,
+                ciphertext: B64.encode(ciphertext),
+                wrapped_dek: B64.encode(wrapped),
+            },
+        )
+        .collect();
     Ok(Look::Ready(PulledSecrets {
         state,
         org_ref: crate::public_id::to_ref(org_id),
@@ -466,6 +500,7 @@ pub async fn pull(
             .await?;
         let (org_id, cluster_id) = match seen {
             Look::Unchanged => return Ok(StatusCode::NO_CONTENT.into_response()),
+            Look::Moved => continue,
             Look::Ready(answer) => return Ok(Json(answer).into_response()),
             Look::Missing { org_id, cluster_id } => (org_id, cluster_id),
         };
@@ -584,7 +619,7 @@ pub async fn rewrap_target(
                     if secrets.len() == MAX_KEYS {
                         break;
                     }
-                    if r.try_get::<Option<Vec<u8>>, _>("wrapped_dek")?.is_none() {
+                    if !r.try_get::<bool, _>("sealed")? {
                         let version: i32 = r.try_get("version")?;
                         secrets.push(ClusterRewrapSecret {
                             secret_id: r.try_get("secret_id")?,

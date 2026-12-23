@@ -427,6 +427,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/workload-identities/*"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),
+        (Method::DELETE, "/v1/kubernetes-clusters/*"),
         (
             Method::POST,
             "/v1/orgs/current/members/*/password-reset-link",
@@ -573,6 +574,7 @@ mod tests {
             (Method::DELETE, "/v1/workload-identities/w1"),
             (Method::DELETE, "/v1/gateway-bindings/b1"),
             (Method::DELETE, "/v1/connections/c1"),
+            (Method::DELETE, "/v1/kubernetes-clusters/k1"),
             (
                 Method::POST,
                 "/v1/orgs/current/members/u1/password-reset-link",
@@ -585,6 +587,7 @@ mod tests {
             );
         }
         assert!(!open(Method::PATCH, "/v1/connections/c1"));
+        assert!(!open(Method::POST, "/v1/kubernetes-clusters"));
         assert!(!open(Method::PUT, "/v1/gateway-bindings/b1"));
         assert!(!open(Method::POST, "/v1/agents/a1/grants"));
         assert!(!open(Method::POST, "/v1/shares"));

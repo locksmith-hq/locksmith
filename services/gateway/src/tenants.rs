@@ -45,7 +45,10 @@ use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::org_app::{self, OrgApp, Shared};
 
 const PATH: &str = "internal/v1/gateway/org-bindings";
-const MAX_BINDINGS_RESPONSE: usize = 256 * 1024;
+/// Most bytes of one page of bindings.
+const MAX_BINDINGS_RESPONSE: usize = 1024 * 1024;
+/// Most pages read for one org; a control plane that never ends its list is not followed for ever.
+const MAX_BINDINGS_PAGES: usize = 100;
 
 /// Why an org's bindings could not be read. Carries no body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,23 +65,70 @@ pub trait BindingsSource: Send + Sync {
 impl BindingsSource for ControlPlane {
     fn bindings(&self, org: Uuid) -> BoxFuture<'_, Result<Bindings, BindingsError>> {
         Box::pin(async move {
-            let body = self
-                .for_org(org)
-                .internal_get(PATH, MAX_BINDINGS_RESPONSE)
-                .await
-                .map_err(|e| match e {
-                    Internal::BadResponse => BindingsError::Invalid,
-                    _ => BindingsError::Unavailable,
-                })?;
-            let bindings =
-                Bindings::from_control_plane(&body).map_err(|_| BindingsError::Invalid)?;
-            // The answer must be the org asked for.
-            if bindings.org_id != org {
-                return Err(BindingsError::Invalid);
+            let control_plane = self.for_org(org);
+            let mut whole: Option<serde_json::Map<String, serde_json::Value>> = None;
+            let mut path = format!("{PATH}?paged=true");
+            for _ in 0..MAX_BINDINGS_PAGES {
+                let body = control_plane
+                    .internal_get(&path, MAX_BINDINGS_RESPONSE)
+                    .await
+                    .map_err(|e| match e {
+                        Internal::BadResponse => BindingsError::Invalid,
+                        _ => BindingsError::Unavailable,
+                    })?;
+                let mut page: serde_json::Map<String, serde_json::Value> =
+                    serde_json::from_slice(&body).map_err(|_| BindingsError::Invalid)?;
+                // Absent on the last page, and from a control plane older than pages.
+                let next = match page.remove("next") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_str()
+                            .and_then(|s| s.parse::<Uuid>().ok())
+                            .ok_or(BindingsError::Invalid)?,
+                    ),
+                };
+                match whole.as_mut() {
+                    None => whole = Some(page),
+                    Some(whole) => add_page(whole, page)?,
+                }
+                match next {
+                    Some(after) => path = format!("{PATH}?paged=true&after={after}"),
+                    None => return parse(whole.unwrap_or_default(), org),
+                }
             }
-            Ok(bindings)
+            Err(BindingsError::Invalid)
         })
     }
+}
+
+/// Adds a further page's lists to the first page. Every page must name the same org.
+fn add_page(
+    whole: &mut serde_json::Map<String, serde_json::Value>,
+    page: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), BindingsError> {
+    for (key, value) in page {
+        match (whole.get_mut(&key), value) {
+            (Some(serde_json::Value::Array(all)), serde_json::Value::Array(more)) => {
+                all.extend(more);
+            }
+            (Some(first), value) if *first == value => {}
+            _ => return Err(BindingsError::Invalid),
+        }
+    }
+    Ok(())
+}
+
+fn parse(
+    document: serde_json::Map<String, serde_json::Value>,
+    org: Uuid,
+) -> Result<Bindings, BindingsError> {
+    let body = serde_json::to_vec(&document).map_err(|_| BindingsError::Invalid)?;
+    let bindings = Bindings::from_control_plane(&body).map_err(|_| BindingsError::Invalid)?;
+    // The answer must be the org asked for.
+    if bindings.org_id != org {
+        return Err(BindingsError::Invalid);
+    }
+    Ok(bindings)
 }
 
 /// Why a connection has no org's app.
@@ -669,6 +719,40 @@ pub(crate) mod tests {
         assert_eq!(t.len(), 2);
         assert!(t.lock().contains_key(&ORG_A));
         assert!(!t.lock().contains_key(&ORG_B));
+    }
+
+    #[tokio::test]
+    async fn every_page_of_an_orgs_bindings_is_read() {
+        use wiremock::matchers::{query_param, query_param_is_missing};
+        let relay = |secret: u128| {
+            serde_json::json!({
+                "secret_id": Uuid::from_u128(secret), "origin": "https://api.example.com",
+                "header": "Authorization", "template": "Bearer {secret}",
+            })
+        };
+        let after = Uuid::from_u128(9);
+        let cp = MockServer::start().await;
+        let first = serde_json::json!({ "org_id": ORG_A, "binding": [relay(1)], "next": after });
+        Mock::given(path("/internal/v1/gateway/org-bindings"))
+            .and(query_param_is_missing("after"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(first))
+            .mount(&cp)
+            .await;
+        let last = serde_json::json!({ "org_id": ORG_A, "binding": [relay(2)] });
+        Mock::given(path("/internal/v1/gateway/org-bindings"))
+            .and(query_param("after", after.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(last))
+            .mount(&cp)
+            .await;
+        let control_plane = ControlPlane::new(
+            cp.uri().parse().unwrap(),
+            Uuid::nil(),
+            "t".repeat(32).into(),
+        )
+        .unwrap();
+        let read = control_plane.bindings(ORG_A).await.unwrap();
+        let secrets: Vec<Uuid> = read.bindings.iter().map(|b| b.secret_id).collect();
+        assert_eq!(secrets, [Uuid::from_u128(1), Uuid::from_u128(2)]);
     }
 
     #[tokio::test]

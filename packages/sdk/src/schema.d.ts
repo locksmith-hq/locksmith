@@ -4247,7 +4247,9 @@ export interface components {
         };
         AccessGrantList: {
             items: components["schemas"]["AccessGrant"][];
-            /** @description More exist than one answer lists (at most 1000). */
+            /** @description The `cursor` of the next page; absent on the last one. */
+            next?: string | null;
+            /** @description More exist than one answer lists (at most 1000): read on with `next`. */
             truncated: boolean;
         };
         /** @description `PATCH` body: renew (a new end, or `null` for until removed) and/or change what it allows. */
@@ -4566,6 +4568,8 @@ export interface components {
             items: components["schemas"]["AgentProfile"][];
             /** @description Whether addresses and User-Agents are shown to this reader (workspace owners and admins). */
             network: boolean;
+            /** @description The `cursor` of the next page; absent on the last one. */
+            next?: string | null;
         };
         /**
          * @description Why the gateway refused an agent's request after its token verified.
@@ -5591,6 +5595,8 @@ export interface components {
         GatewayBindingKind: "http" | "git" | "aws" | "mcp";
         GatewayBindingList: {
             items: components["schemas"]["GatewayBinding"][];
+            /** @description The `cursor` of the next page; absent on the last one. */
+            next?: string | null;
         };
         /** @description A replacement: the kind is fixed when the binding is made. */
         GatewayBindingUpdate: {
@@ -7738,6 +7744,11 @@ export interface components {
             mcp_upstream: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Format: uuid
+             * @description The `after` of the next page; absent on the last one, and without `paged`.
+             */
+            next?: string | null;
             /** Format: uuid */
             org_id: string;
         };
@@ -10420,7 +10431,12 @@ export interface operations {
     };
     get_org_bindings_document: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Answer `next` when more bindings follow. */
+                paged?: boolean;
+                /** @description The `next` of the previous page. */
+                after?: string;
+            };
             header: {
                 /** @description The org whose bindings to read */
                 "X-Locksmith-Org": string;
@@ -12410,6 +12426,8 @@ export interface operations {
                 user_id?: string;
                 /** @description Only grants on this secret, or on its whole environment. */
                 secret_id?: string;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -13144,7 +13162,10 @@ export interface operations {
     };
     list_agent_profiles: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13158,6 +13179,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentProfileList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Missing or invalid org binding */
@@ -15905,20 +15935,32 @@ export interface operations {
     };
     list_gateway_bindings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description By name */
+            /** @description A page of bindings */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["GatewayBindingList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Missing or invalid org binding */

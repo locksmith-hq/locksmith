@@ -951,3 +951,53 @@ async fn production_tagged_later_ends_the_grants_only_managers_could_give() {
         "a manager's grant stays"
     );
 }
+
+/// Every grant and every agent's details are read, however many there are.
+#[tokio::test]
+async fn lists_longer_than_a_page_are_read_to_their_end() {
+    let w = World::start().await;
+    let olga = w.person("olga").await;
+    let place = w.pg.make(olga.org).await.place("shop", "dev").await;
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "WITH made AS (INSERT INTO secrets (org_id, project_id, environment_id, name) \
+           SELECT $1, $2, $3, 'KEY_' || i FROM generate_series(1, 1001) i RETURNING id) \
+         INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id) \
+         SELECT $1, $2, $3, id, $4 FROM made",
+    )
+    .bind(olga.org)
+    .bind(place.project)
+    .bind(place.env)
+    .bind(olga.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    sql::query(
+        "INSERT INTO agents (org_id, name) SELECT $1, 'bot-' || i FROM generate_series(1, 1001) i",
+    )
+    .bind(olga.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    for (list, key) in [
+        ("/v1/access-grants", "id"),
+        ("/v1/agent-profiles", "agent_id"),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        let mut path = list.to_owned();
+        let mut pages = 0;
+        loop {
+            let r = w.as_("olga").org(olga.org).get(&path).await;
+            let r = r.expect(StatusCode::OK);
+            for item in r.body["items"].as_array().unwrap() {
+                assert!(seen.insert(item[key].as_str().unwrap().to_owned()));
+            }
+            pages += 1;
+            let Some(next) = r.body["next"].as_str() else {
+                break;
+            };
+            path = format!("{list}?cursor={next}");
+        }
+        assert_eq!((seen.len(), pages), (1001, 2), "{list}");
+    }
+}

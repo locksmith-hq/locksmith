@@ -18,14 +18,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sqlx_postgres::PgConnection;
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::extract::{ApiJson, ApiPath};
+use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{
-    CreateErrors, DeleteErrors, InternalReadErrors, InternalWriteErrors, ReadErrors, WriteErrors,
+    CreateErrors, DeleteErrors, InternalReadErrors, InternalWriteErrors, ListErrors, WriteErrors,
 };
-use super::utc;
+use super::{CursorParams, utc};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
@@ -34,8 +34,13 @@ use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec::{self as spec, BindingKind, HttpSpec};
 use crate::problem::{ApiError, Kind};
 
-/// Most bindings an org may have: the gateway reads them all on every refresh (at most 256 KB).
-const MAX_BINDINGS: i64 = 200;
+/// Most bindings an org may have by hand: the gateway reads them all on every refresh. The ones Locksmith makes itself
+/// (a known service's secret, a first use) are never refused, so nothing that reads bindings may stop at this number.
+const MAX_BINDINGS: i64 = 2000;
+/// Bindings in one page of the list.
+const LIST_PAGE: i64 = 1000;
+/// Bindings in one page of the gateway's document.
+const DOCUMENT_PAGE: i64 = 200;
 
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +76,9 @@ pub struct GatewayBinding {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GatewayBindingList {
     pub items: Vec<GatewayBinding>,
+    /// The `cursor` of the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -333,33 +341,64 @@ pub(super) async fn follow_instance(
     operation_id = "list_gateway_bindings",
     tag = "gateway",
     summary = "List the org's gateway bindings",
+    params(CursorParams),
     responses(
-        (status = 200, description = "By name", body = GatewayBindingList),
-        ReadErrors,
+        (status = 200, description = "A page of bindings", body = GatewayBindingList),
+        ListErrors,
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
     org: OrgBinding,
+    ApiQuery(params): ApiQuery<CursorParams>,
 ) -> Result<Json<GatewayBindingList>, ApiError> {
-    let items = state
+    let after = params.after()?;
+    let (items, next) = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let mut rows = sql::query(concat!(
+                    "SELECT ",
+                    columns!(),
+                    " FROM gateway_binding_defs WHERE ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT $2"
+                ))
+                .bind(after)
+                .bind(LIST_PAGE + 1)
+                .fetch_all(c)
+                .await?;
+                let next = super::cut_page(&mut rows, LIST_PAGE)?;
+                let items = rows
+                    .iter()
+                    .map(from_row)
+                    .collect::<Result<Vec<_>, ApiError>>()?;
+                Ok::<_, ApiError>((items, next))
+            })
+        })
+        .await?;
+    Ok(Json(GatewayBindingList { items, next }))
+}
+
+/// Every binding of the org by name, for a caller that answers with one whole list.
+pub(crate) async fn list_all(
+    state: &AppState,
+    org: OrgBinding,
+) -> Result<Vec<GatewayBinding>, ApiError> {
+    state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 let rows = sql::query(concat!(
                     "SELECT ",
                     columns!(),
-                    " FROM gateway_binding_defs ORDER BY name LIMIT $1"
+                    " FROM gateway_binding_defs ORDER BY name"
                 ))
-                .bind(MAX_BINDINGS)
                 .fetch_all(c)
                 .await?;
                 rows.iter().map(from_row).collect::<Result<Vec<_>, _>>()
             })
         })
-        .await?;
-    Ok(Json(GatewayBindingList { items }))
+        .await
 }
 
 /// A name or a secret already bound in that kind is a `409`.
@@ -554,6 +593,22 @@ pub struct OrgBindingsDocument {
     pub aws_binding: Vec<Value>,
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     pub mcp_upstream: Vec<Value>,
+    /// The `after` of the next page; absent on the last one, and without `paged`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Uuid>,
+}
+
+/// How a gateway asks for the document. One older than pages asks for neither, does not know `next`, and gets the
+/// first page as the whole document.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentParams {
+    /// Answer `next` when more bindings follow.
+    #[serde(default)]
+    paged: bool,
+    /// The `next` of the previous page.
+    after: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -563,6 +618,7 @@ pub struct OrgBindingsDocument {
     tag = "internal",
     summary = "The org's bindings as the gateway's document (gateway only)",
     params(
+        DocumentParams,
         ("X-Locksmith-Org" = Uuid, Header, description = "The org whose bindings to read"),
     ),
     responses(
@@ -574,33 +630,46 @@ pub struct OrgBindingsDocument {
 pub async fn document(
     State(state): State<AppState>,
     org: ServiceOrgBinding,
+    ApiQuery(params): ApiQuery<DocumentParams>,
 ) -> Result<Json<OrgBindingsDocument>, ApiError> {
     let org_id = org.org_id;
     let doc = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let mcp_upstream = super::mcp_servers::upstreams(&mut *c).await?;
+                // On the first page only.
+                let mcp_upstream = match params.after {
+                    None => super::mcp_servers::upstreams(&mut *c).await?,
+                    Some(_) => Vec::new(),
+                };
                 // A first-use pin of a production secret is never served, wherever it came from
                 // (made before beta.6, or before the environment was tagged production).
-                let rows = sql::query(
-                    "SELECT b.kind, b.name, b.source, b.spec::text AS spec FROM gateway_binding_defs b \
+                let mut rows = sql::query(
+                    "SELECT b.id, b.kind, b.name, b.source, b.spec::text AS spec FROM gateway_binding_defs b \
                      WHERE b.kind <> 'mcp' AND NOT (b.source = 'first_use' AND EXISTS ( \
                        SELECT 1 FROM secrets s \
                        JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
                        WHERE s.org_id = b.org_id AND s.id::text = b.spec ->> 'secret_id' \
                          AND e.production)) \
-                     ORDER BY b.id LIMIT $1",
+                       AND ($1::uuid IS NULL OR b.id > $1) \
+                     ORDER BY b.id LIMIT $2",
                 )
-                .bind(MAX_BINDINGS)
+                .bind(params.after)
+                .bind(DOCUMENT_PAGE + 1)
                 .fetch_all(&mut *c)
                 .await?;
+                let more = super::cap(&mut rows, DOCUMENT_PAGE);
+                let next = match rows.last() {
+                    Some(last) if more && params.paged => Some(last.try_get("id")?),
+                    _ => None,
+                };
                 let mut doc = OrgBindingsDocument {
                     org_id,
                     binding: Vec::new(),
                     git_binding: Vec::new(),
                     aws_binding: Vec::new(),
                     mcp_upstream,
+                    next,
                 };
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;

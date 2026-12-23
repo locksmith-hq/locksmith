@@ -1060,9 +1060,9 @@ fn binding_result(v: &Value) -> Value {
 /// The workspace's bindings; an authorized app sees only those of secrets in the places it may work in.
 async fn list_bindings(state: &AppState, principal: &McpPrincipal) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
-    let Json(list) = gateway_bindings::list(State(state.clone()), org).await?;
+    let list = gateway_bindings::list_all(state, org).await?;
     let mut items: Vec<Value> = Vec::new();
-    for b in &list.items {
+    for b in &list {
         let v = serde_json::to_value(b).map_err(|_| ApiError::bare(Kind::Internal))?;
         items.push(binding_result(&v));
     }

@@ -69,14 +69,17 @@ pub struct AccessGrant {
     pub can_manage: bool,
 }
 
-/// Most grants one list returns.
+/// Most grants one page returns.
 const MAX_LIST: i64 = 1000;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AccessGrantList {
     pub items: Vec<AccessGrant>,
-    /// More exist than one answer lists (at most 1000).
+    /// More exist than one answer lists (at most 1000): read on with `next`.
     pub truncated: bool,
+    /// The `cursor` of the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -88,6 +91,8 @@ pub struct AccessGrantFilter {
     pub user_id: Option<String>,
     /// Only grants on this secret, or on its whole environment.
     pub secret_id: Option<Uuid>,
+    /// Opaque cursor: the `next` value of the previous page.
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -227,7 +232,8 @@ pub async fn list(
     ApiQuery(filter): ApiQuery<AccessGrantFilter>,
 ) -> Result<Json<AccessGrantList>, ApiError> {
     let access = state.access(org);
-    let (items, truncated) = state
+    let after = super::after(filter.cursor.as_deref())?;
+    let (items, next) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -245,17 +251,19 @@ pub async fn list(
                        environment_id = (SELECT environment_id FROM secrets WHERE id = $3)) \
                        OR (environment_id IS NULL AND \
                        project_id = (SELECT project_id FROM secrets WHERE id = $3))) \
-                     ORDER BY created_at LIMIT $4"
+                     AND ($5::uuid IS NULL OR id > $5) \
+                     ORDER BY id LIMIT $4"
                 )))
                 .bind(filter.project_id)
                 .bind(user_filter)
                 .bind(filter.secret_id)
                 .bind(MAX_LIST + 1)
+                .bind(after)
                 .fetch_all(&mut *c)
                 .await?;
-                // Cut before the rows the caller may not see are left out: `truncated` says more rows were there.
+                // Cut before the rows the caller may not see are left out: a page may hold fewer, or none.
                 let mut rows = rows;
-                let truncated = super::cap(&mut rows, MAX_LIST);
+                let next = super::cut_page(&mut rows, MAX_LIST)?;
                 let mut items = Vec::with_capacity(rows.len());
                 for r in &rows {
                     let project_id: Uuid = r.try_get("project_id")?;
@@ -268,11 +276,15 @@ pub async fn list(
                         items.push(from_row(r, manages)?);
                     }
                 }
-                Ok::<_, ApiError>((items, truncated))
+                Ok::<_, ApiError>((items, next))
             })
         })
         .await?;
-    Ok(Json(AccessGrantList { items, truncated }))
+    Ok(Json(AccessGrantList {
+        items,
+        truncated: next.is_some(),
+        next,
+    }))
 }
 
 #[utoipa::path(

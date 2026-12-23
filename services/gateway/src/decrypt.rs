@@ -242,14 +242,38 @@ impl ControlPlane {
         Ok(req)
     }
 
+    /// Send one internal call, again after each of [`BUSY_WAITS`] while the platform in front of the control plane
+    /// has no free run for it ([`refused_before_api`]). Still none after the last wait: `Unavailable`, so a caller
+    /// never takes a busy platform for the control plane's own answer.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<reqwest::Response, Internal> {
+        let mut waits = BUSY_WAITS.iter();
+        loop {
+            // Built again for each try: a signature carries its time.
+            let resp = self
+                .request(method.clone(), path, body.clone())?
+                .send()
+                .await
+                .map_err(|e| unanswered(&e))?;
+            if !refused_before_api(&resp) {
+                return Ok(resp);
+            }
+            let Some(wait) = waits.next() else {
+                ls_service::telemetry::call_refused("control_plane", "internal", 429);
+                return Err(Internal::Unavailable);
+            };
+            tokio::time::sleep(*wait).await;
+        }
+    }
+
     /// `GET` an `/internal/v1` path with the service token and the org header; the body, read up
     /// to `max` bytes. Errors carry the status class only, never a response body.
     pub(crate) async fn internal_get(&self, path: &str, max: usize) -> Result<Vec<u8>, Internal> {
-        let mut resp = self
-            .request(reqwest::Method::GET, path, None)?
-            .send()
-            .await
-            .map_err(|e| unanswered(&e))?;
+        let mut resp = self.send(reqwest::Method::GET, path, None).await?;
         match resp.status().as_u16() {
             200 => {}
             404 => return Err(Internal::NotFound),
@@ -301,11 +325,7 @@ impl ControlPlane {
         body: Vec<u8>,
         max: usize,
     ) -> Result<(u16, Vec<u8>), Internal> {
-        let mut resp = self
-            .request(method, path, Some(body))?
-            .send()
-            .await
-            .map_err(|e| unanswered(&e))?;
+        let mut resp = self.send(method, path, Some(body)).await?;
         let status = resp.status().as_u16();
         if status >= 500 {
             ls_service::telemetry::call_refused("control_plane", "internal", status);
@@ -333,6 +353,25 @@ impl ControlPlane {
             })?;
         parse_material(&body, secret_id, version)
     }
+}
+
+/// Waits before asking again when the platform had no free run for the control plane.
+const BUSY_WAITS: [Duration; 4] = [
+    Duration::from_millis(100),
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+];
+
+/// True for a `429` from the platform the control plane runs on (AWS Lambda at its concurrency limit): the control
+/// plane never saw the request, so sending it again is safe for any method. Its own refusals are problem documents.
+fn refused_before_api(resp: &reqwest::Response) -> bool {
+    resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        && !resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("application/problem+json"))
 }
 
 /// The control plane did not answer: logged here once, for every internal call. The path is left to the trace (the
@@ -1035,6 +1074,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, 204);
+    }
+
+    fn client(cp: &MockServer) -> ControlPlane {
+        ControlPlane::new(cp.uri().parse().unwrap(), ORG, "t".repeat(32).into()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_call_the_platform_had_no_run_for_is_sent_again() {
+        let cp = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429).set_body_string("{}"))
+            .up_to_n_times(2)
+            .mount(&cp)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&cp)
+            .await;
+        let answer = client(&cp)
+            .internal_post_json("/internal/v1/x", b"{}".to_vec(), 1024)
+            .await;
+        assert_eq!(answer.unwrap().0, 204);
+        assert_eq!(cp.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_platform_that_stays_busy_is_unavailable_and_the_apis_own_429_stands() {
+        let busy = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(429))
+            .expect(1 + BUSY_WAITS.len() as u64)
+            .mount(&busy)
+            .await;
+        let answer = client(&busy)
+            .internal_post_json("/internal/v1/x", b"{}".to_vec(), 1024)
+            .await;
+        assert_eq!(answer.err(), Some(Internal::Unavailable));
+
+        let own = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(429).set_body_raw("{}", "application/problem+json"))
+            .expect(1)
+            .mount(&own)
+            .await;
+        let answer = client(&own)
+            .internal_post_json("/internal/v1/x", b"{}".to_vec(), 1024)
+            .await;
+        assert_eq!(answer.unwrap().0, 429);
     }
 
     #[test]

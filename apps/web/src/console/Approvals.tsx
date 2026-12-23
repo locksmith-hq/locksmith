@@ -1,7 +1,7 @@
 // Agent Gateway > Agents > Approvals: calls an agent's limits hold for approval (agent data model v2, V6).
 // A limit with "Ask for approval first" holds a matching call: the agent is refused at once and asks again later. Here
-// a user lets that exact call through once, lets every call the same rule holds through for some hours, or refuses
-// it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
+// a user lets that exact call through once, lets calls to the same method, host and path through for some hours, or
+// refuses it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
@@ -28,6 +28,7 @@ import { Dropdown, Option } from "../Dropdown";
 import { Head, ago } from "./kit";
 import { agentApprovals, send } from "./live";
 import { useLive } from "./live-updates";
+import { withFreshCode } from "./stepUp";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { usePaging } from "./pages/kms-parts";
 import { localDateTime } from "./time";
@@ -56,7 +57,7 @@ export const callLine = (a: Pick<AgentApproval, "preview">) => `${a.preview.meth
 /** What an approved approval lets through, in words. */
 export function passLine(a: AgentApproval): string | null {
   if (a.state !== "approved" || !a.pass_until) return null;
-  if (a.approve_scope === "rule") return `Every call this rule holds, until ${localDateTime(a.pass_until)}`;
+  if (a.approve_scope === "rule") return `Calls to this method, host and path, until ${localDateTime(a.pass_until)}`;
   return a.spent_at ? "This call, once: used" : `This call, once, until ${localDateTime(a.pass_until)}`;
 }
 
@@ -413,10 +414,13 @@ function Decide({
     setBusy(true);
     setError(null);
     try {
-      const out = await send((r) =>
-        approve
-          ? r.approveAgentApproval(a.id, scope === "call" ? { scope } : { scope, hours }, note || undefined)
-          : r.denyAgentApproval(a.id, note || undefined),
+      // Approving a delete in production asks a user with two-factor authentication on for a code first.
+      const out = await withFreshCode(() =>
+        send((r) =>
+          approve
+            ? r.approveAgentApproval(a.id, scope === "call" ? { scope } : { scope, hours }, note || undefined)
+            : r.denyAgentApproval(a.id, note || undefined),
+        ),
       );
       onDecided(out ?? { ...a, state: approve ? "approved" : "denied" });
     } catch (e) {
@@ -433,7 +437,12 @@ function Decide({
       </ModalHeader>
       <ModalBody className="grid gap-4">
         {approve && <WhatItSends a={a} />}
-        {approve ? (
+        {approve && !a.can_approve_for_a_while ? (
+          <p className="m-0 text-[13px] text-muted-foreground">
+            This lets the call through once, within an hour, with the same method, address, headers and body.
+            {a.preview.method === "DELETE" && " Deletes are approved one at a time."}
+          </p>
+        ) : approve ? (
           <FieldSet>
             <FieldLegend variant="label">What to let through</FieldLegend>
             <RadioGroup
@@ -450,8 +459,8 @@ function Decide({
                   ],
                   [
                     "rule",
-                    "Every call this limit holds, for a while",
-                    "Other calls the same rule asks about go through too.",
+                    "Calls to this method, host and path, for a while",
+                    "The query, headers and body may differ, and you won't see them.",
                   ],
                 ] as const
               ).map(([v, t, d]) => (

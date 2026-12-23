@@ -63,6 +63,10 @@ An approval of one call is used once, within an hour, and covers the call exactl
 header or the body, it has to ask again. These headers only describe the client, so they may differ and are not listed:
 `Accept`, `Accept-Language`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `User-Agent` and `X-Request-Id`.
 
+An approval can also last from 1 to 24 hours. It then covers calls to the same method, host and path, whatever their
+query, headers and body. A `DELETE` is always approved one call at a time. Approving one in a production environment
+asks you for a fresh two-factor authentication (2FA) code if you have 2FA turned on.
+
 An agent with limits cannot send `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`. Some services run the
 method these headers name instead of the one the limits checked. The gateway answers `limit_denied`. Some services
 also read the method from a `_method` field in the query or a form body. Limits don't check that field, so ask for

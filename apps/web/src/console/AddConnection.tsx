@@ -3,7 +3,6 @@
 // manifest declares (from the API's provider list). A planned one says it is not available yet. Secret sign-in fields
 // are typed and encrypted in this browser, name a secret the project already keeps, or (OAuth) sign in in a popup.
 import { DocsLink } from "./docs";
-import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { Button } from "@locksmith-hq/ui/button";
@@ -22,11 +21,11 @@ import type {
 import { SYNC_CATALOG, SYNC_CATEGORIES, SYNC_MOST_USED, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { flushSync } from "react-dom";
 import { Dropdown, Option } from "../Dropdown";
 import { AwsRoleTrust } from "./AwsRoleTrust";
 import { GcpServiceAccountTrust } from "./GcpServiceAccountTrust";
 import { Icon } from "./kit";
+import { FormSteps } from "./FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { send } from "./live";
 import { selfHosted } from "./runtimeSettings";
@@ -294,7 +293,7 @@ function hasForm(f: ProviderField, v: string): boolean {
  * What is wrong with the form's text fields, by input name, said under each field. The browser's own bubble is turned
  * off (`noValidate`): it floats over the dialog and can point at a field that is scrolled out of view.
  */
-function problemsOf(form: HTMLFormElement, labels: Map<string, ProviderField>): Record<string, string> {
+function problemsOf(form: HTMLElement, labels: Map<string, ProviderField>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const el of form.querySelectorAll<HTMLInputElement>("input[name]")) {
     if (el.type === "hidden" || el.disabled) continue;
@@ -408,9 +407,8 @@ function ConnectDialog({
   // The target fields the provider checks the sign-in on (a repository, a workspace): asked here so the connection
   // is tested before it is saved.
   const target = p?.scope.filter((f) => p.check_scope.includes(f.name)) ?? [];
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!p || !auth) return;
+  const check = (step: HTMLElement) => {
+    if (!p || !auth) return false;
     const labels = new Map<string, ProviderField>([
       ...auth.fields.flatMap((f): [string, ProviderField][] => [
         [`auth.${f.name}`, f],
@@ -419,17 +417,16 @@ function ConnectDialog({
       ...p.config.map((f): [string, ProviderField] => [`config.${f.name}`, f]),
       ...target.map((f): [string, ProviderField] => [`check.${f.name}`, f]),
     ]);
-    const wrong = problemsOf(e.currentTarget, labels);
+    const wrong = problemsOf(step, labels);
     setProblems(wrong);
-    const firstWrong = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input[name]")].find(
-      (el) => el.name in wrong,
-    );
-    if (firstWrong) {
-      setError("");
-      if (p.config.some((f) => isAdvanced(f) && `config.${f.name}` in wrong)) flushSync(() => setAdvanced(true)); // Shown before it takes the focus.
-      firstWrong.focus();
-      return;
-    }
+    if (Object.keys(wrong).length === 0) return true;
+    setError("");
+    // Open before the wrong field takes the focus.
+    if (p.config.some((f) => isAdvanced(f) && `config.${f.name}` in wrong)) setAdvanced(true);
+    return false;
+  };
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    if (!p || !auth) return;
     const form = new FormData(e.currentTarget);
     if (brokered(auth.method) && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
       setError(
@@ -461,172 +458,217 @@ function ConnectDialog({
   };
   const basic = p?.config.filter((f) => !isAdvanced(f)) ?? [];
   const more = p?.config.filter(isAdvanced) ?? [];
-  return (
-    <Modal onClose={onBack}>
-      <form
-        className="contents"
-        onSubmit={submit}
-        noValidate
-        onChange={(e) => {
-          // Typing into the form before the OAuth apps answer keeps the sign-in the user is filling in.
-          touched.current = true;
-          const { name } = e.target as unknown as HTMLInputElement;
-          if (name in problems) setProblems(({ [name]: _, ...rest }) => rest);
-        }}
-        aria-label={`Connect ${entry.name}`}
-      >
-        <ModalHeader icon={companyIcon(entry.id)}>
-          <ModalTitle>Connect {entry.name}</ModalTitle>
-          <ModalDescription>
-            {!p
-              ? `Syncing to ${entry.name} is not available yet. It is planned for a coming release.`
-              : workspace
-                ? "Every project in this workspace can use it, including new ones."
-                : "Locksmith checks the sign-in before it saves the connection."}
-          </ModalDescription>
-          <DocsLink topic="integrations" />
-        </ModalHeader>
-        {p && auth && (
-          <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-5">
-            {methods.length > 1 && (
-              <Field>
-                <FieldLabel>Sign in with</FieldLabel>
-                <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-                  {methods.map((a) => (
-                    <Option key={a.method} value={a.method}>
-                      {a.label ?? a.method}
-                    </Option>
-                  ))}
-                </Dropdown>
-              </Field>
-            )}
-            {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
-            {auth.method === "gcp-impersonation" && gcpAccount && <GcpServiceAccountTrust setup={gcpAccount} id={id} />}
-            {auth.fields.map((f) =>
-              brokered(auth.method) && f.sealed ? (
-                <div key={`${home}.${method}.${f.name}`} className="grid gap-2">
-                  <OAuthSignIn
-                    f={f}
-                    project={home}
-                    provider={p.id}
-                    name={signInName}
-                    install={auth.method === "github-app"}
-                  />
-                  {tokenMethod && (
-                    <Button
-                      type="button"
-                      variant="link"
-                      className="h-auto justify-self-start p-0 text-[13px]"
-                      onClick={() => setMethod(tokenMethod.method)}
-                    >
-                      {tokenMethod.method === "oauth2-client-credentials"
-                        ? "Use an app registration instead"
-                        : "Use a token instead"}
-                    </Button>
-                  )}
-                </div>
-              ) : f.sealed ? (
-                <TokenField
-                  key={`${home}.${method}.${f.name}`}
-                  f={f}
-                  project={home}
-                  error={problems[`auth.${f.name}.typed`]}
-                />
-              ) : (
-                <PlainField
-                  key={`${method}.${f.name}`}
-                  f={f}
-                  prefix="auth"
-                  id={id}
-                  error={problems[`auth.${f.name}`]}
-                />
-              ),
-            )}
-            {!oauthApp && selfHosted() && p.auth.some((a) => a.method === "github-app") && (
-              <FieldDescription>
-                To connect without a token, an owner or admin can create this install's GitHub App in{" "}
-                <a href="#/settings/github-app">Settings, GitHub App</a>.
-              </FieldDescription>
-            )}
-            {basic.map((f) => (
+  // A sign-in that trusts this install's own cloud identity: its instructions come first, then what they made.
+  const trusts = auth?.method === "aws-role" || auth?.method === "gcp-impersonation";
+  // Counted over every sign-in the provider has, so picking another never moves a step already filled in.
+  const detailCount = (workspace ? 1 : 2) + basic.length + target.length + (more.length ? 1 : 0);
+  const signInCount = ((p?.auth.length ?? 0) > 1 ? 1 : 0) + Math.max(0, ...(p?.auth.map((a) => a.fields.length) ?? []));
+  const short = !trusts && detailCount + signInCount <= 4;
+  const title = <ModalTitle>Connect {entry.name}</ModalTitle>;
+  // The project comes before the sign-in: a token is encrypted for the project that keeps it.
+  const details = p && (
+    <>
+      {!workspace && (
+        <Field>
+          <FieldLabel required>Project</FieldLabel>
+          <Dropdown
+            aria-required
+            value={project}
+            onChange={(x) => {
+              setProject(x);
+              // The name starts again from the new project's default.
+              setProblems(({ name: _, ...rest }) => rest);
+            }}
+            aria-label="Project"
+          >
+            {projects.map((x) => (
+              <Option key={x}>{x}</Option>
+            ))}
+          </Dropdown>
+          <FieldDescription>Only this project can use it until an admin shares it.</FieldDescription>
+        </Field>
+      )}
+      <Field data-invalid={problems.name ? true : undefined}>
+        <FieldLabel required htmlFor={`${id}-name`}>
+          Name
+        </FieldLabel>
+        <Input
+          id={`${id}-name`}
+          name="name"
+          required
+          maxLength={100}
+          defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
+          key={project}
+          autoComplete="off"
+          aria-invalid={problems.name ? true : undefined}
+          aria-describedby={problems.name ? `${id}-name-note` : undefined}
+        />
+        {problems.name && <FieldError id={`${id}-name-note`}>{problems.name}</FieldError>}
+      </Field>
+    </>
+  );
+  const settings = p && (
+    <>
+      {basic.map((f) => (
+        <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
+      ))}
+      {target.map((f) => (
+        <PlainField key={f.name} f={f} prefix="check" id={id} error={problems[`check.${f.name}`]} />
+      ))}
+      {more.length > 0 && (
+        <Collapsible open={advanced} onOpenChange={setAdvanced}>
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="link" className="h-auto p-0 text-[13px]">
+              <ChevronRight aria-hidden="true" className={advanced ? "rotate-90" : ""} />
+              Advanced settings
+            </Button>
+          </CollapsibleTrigger>
+          {/* Kept in the form while closed, so what was typed is still sent. */}
+          <CollapsibleContent forceMount className="grid gap-5 pt-3 data-[state=closed]:hidden">
+            {more.map((f) => (
               <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
             ))}
-            {target.map((f) => (
-              <PlainField key={f.name} f={f} prefix="check" id={id} error={problems[`check.${f.name}`]} />
-            ))}
-            {!workspace && (
-              <Field>
-                <FieldLabel required>Project</FieldLabel>
-                <Dropdown
-                  aria-required
-                  value={project}
-                  onChange={(x) => {
-                    setProject(x);
-                    // The name starts again from the new project's default.
-                    setProblems(({ name: _, ...rest }) => rest);
-                  }}
-                  aria-label="Project"
-                >
-                  {projects.map((x) => (
-                    <Option key={x}>{x}</Option>
-                  ))}
-                </Dropdown>
-                <FieldDescription>
-                  Only this project can use it. A workspace owner or admin can open it to every project.
-                </FieldDescription>
-              </Field>
-            )}
-            <Field data-invalid={problems.name ? true : undefined}>
-              <FieldLabel required htmlFor={`${id}-name`}>
-                Name
-              </FieldLabel>
-              <Input
-                id={`${id}-name`}
-                name="name"
-                required
-                maxLength={100}
-                defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
-                key={project}
-                autoComplete="off"
-                aria-invalid={problems.name ? true : undefined}
-                aria-describedby={problems.name ? `${id}-name-note` : undefined}
-              />
-              {problems.name && <FieldError id={`${id}-name-note`}>{problems.name}</FieldError>}
-            </Field>
-            {more.length > 0 && (
-              <Collapsible open={advanced} onOpenChange={setAdvanced}>
-                <CollapsibleTrigger asChild>
-                  <Button type="button" variant="link" className="h-auto p-0 text-[13px]">
-                    <ChevronRight aria-hidden="true" className={advanced ? "rotate-90" : ""} />
-                    Advanced settings
-                  </Button>
-                </CollapsibleTrigger>
-                {/* Kept in the form while closed, so what was typed is still sent. */}
-                <CollapsibleContent forceMount className="grid gap-5 pt-3 data-[state=closed]:hidden">
-                  {more.map((f) => (
-                    <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
-                  ))}
-                </CollapsibleContent>
-              </Collapsible>
-            )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </ModalBody>
-        )}
-        <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onBack}>
-            Back
-          </Button>
-          {p && (
-            <Button type="submit" disabled={busy || (!workspace && !project)}>
-              {busy ? "Checking…" : "Connect"}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </>
+  );
+  const credentials =
+    p &&
+    auth?.fields.map((f) =>
+      brokered(auth.method) && f.sealed ? (
+        <div key={`${home}.${method}.${f.name}`} className="grid gap-2">
+          <OAuthSignIn f={f} project={home} provider={p.id} name={signInName} install={auth.method === "github-app"} />
+          {tokenMethod && (
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto justify-self-start p-0 text-[13px]"
+              onClick={() => setMethod(tokenMethod.method)}
+            >
+              {tokenMethod.method === "oauth2-client-credentials"
+                ? "Use an app registration instead"
+                : "Use a token instead"}
             </Button>
           )}
-        </ModalFooter>
-      </form>
+        </div>
+      ) : f.sealed ? (
+        <TokenField key={`${home}.${method}.${f.name}`} f={f} project={home} error={problems[`auth.${f.name}.typed`]} />
+      ) : (
+        <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} error={problems[`auth.${f.name}`]} />
+      ),
+    );
+  const signIn = p && auth && (
+    <>
+      {methods.length > 1 && (
+        <Field>
+          <FieldLabel>Sign in with</FieldLabel>
+          <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
+            {methods.map((a) => (
+              <Option key={a.method} value={a.method}>
+                {a.label ?? a.method}
+              </Option>
+            ))}
+          </Dropdown>
+        </Field>
+      )}
+      {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
+      {auth.method === "gcp-impersonation" && gcpAccount && <GcpServiceAccountTrust setup={gcpAccount} id={id} />}
+      {!trusts && credentials}
+      {!oauthApp && selfHosted() && p.auth.some((a) => a.method === "github-app") && (
+        <FieldDescription>
+          To connect without a token, an owner or admin can create this install's GitHub App in{" "}
+          <a href="#/settings/github-app">Settings, GitHub App</a>.
+        </FieldDescription>
+      )}
+    </>
+  );
+  return (
+    <Modal onClose={onBack}>
+      {p && auth ? (
+        <FormSteps
+          label={`Connect ${entry.name}`}
+          icon={companyIcon(entry.id)}
+          header={
+            <>
+              {title}
+              <ModalDescription>
+                {workspace
+                  ? "Every project in this workspace can use it, including new ones."
+                  : "Locksmith checks the sign-in before it saves the connection."}
+              </ModalDescription>
+              <DocsLink topic="integrations" />
+            </>
+          }
+          submit="Connect"
+          busy={busy}
+          busyLabel="Checking…"
+          disabled={!workspace && !project}
+          error={error}
+          cancel="Back"
+          onSubmit={submit}
+          onChange={(e) => {
+            const { name } = e.target as unknown as HTMLInputElement;
+            // Typing a sign-in before the OAuth apps answer keeps the one the user is filling in.
+            if (name?.startsWith("auth.")) touched.current = true;
+            if (name in problems) setProblems(({ [name]: _, ...rest }) => rest);
+          }}
+          steps={
+            short
+              ? [
+                  {
+                    name: "Connection",
+                    check,
+                    body: (
+                      <>
+                        {details}
+                        {settings}
+                        {signIn}
+                      </>
+                    ),
+                  },
+                ]
+              : [
+                  ...(detailCount > 4
+                    ? [
+                        { name: "Details", check, body: details },
+                        { name: "Settings", check, body: settings },
+                      ]
+                    : [
+                        {
+                          name: "Details",
+                          check,
+                          body: (
+                            <>
+                              {details}
+                              {settings}
+                            </>
+                          ),
+                        },
+                      ]),
+                  { name: "Sign-in", check, body: signIn },
+                  ...(trusts
+                    ? [{ name: auth.method === "aws-role" ? "Role" : "Service account", check, body: credentials }]
+                    : []),
+                ]
+          }
+        />
+      ) : (
+        <>
+          <ModalHeader icon={companyIcon(entry.id)}>
+            {title}
+            <ModalDescription>
+              Syncing to {entry.name} is not available yet. It is planned for a coming release.
+            </ModalDescription>
+            <DocsLink topic="integrations" />
+          </ModalHeader>
+          <ModalFooter>
+            <Button type="button" variant="outline" onClick={onBack}>
+              Back
+            </Button>
+          </ModalFooter>
+        </>
+      )}
     </Modal>
   );
 }

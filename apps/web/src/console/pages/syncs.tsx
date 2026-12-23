@@ -24,6 +24,7 @@ import { useLive } from "../live-updates";
 import { can } from "../permissions";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
+import { FormSteps } from "../FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { KubernetesClusters } from "../KubernetesClusters";
 import { AddConnection, companyIcon } from "../AddConnection";
@@ -383,125 +384,147 @@ export function SyncModal({
   };
   return (
     <Modal onClose={onClose}>
-      <form className="contents" onSubmit={submit} aria-label="Add a sync">
-        <ModalHeader icon={fresh && conn && companyIcon(conn.provider)}>
-          <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
-          <ModalDescription>
-            {fresh ? "Connected and checked. " : ""}Copy one environment to a place in a connected system. Locksmith
-            reads the values there only to skip the ones that did not change; they stay in the gateway and are never
-            stored.
-          </ModalDescription>
-          <DocsLink topic="integrations" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          {onProject && projects.length > 1 && (
-            <Field>
-              <FieldLabel required>Project</FieldLabel>
-              <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
-                {projects.map((x) => (
-                  <Option key={x}>{x}</Option>
+      <FormSteps
+        label="Add a sync"
+        icon={fresh && conn && companyIcon(conn.provider)}
+        header={
+          <>
+            <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
+            <ModalDescription>
+              {fresh
+                ? "Connected and checked. Now choose what to copy there."
+                : "Copy one environment to a place in a connected system."}
+            </ModalDescription>
+            <DocsLink topic="integrations" />
+          </>
+        }
+        submit="Add sync"
+        busy={busy}
+        disabled={!conn}
+        error={error}
+        cancel={fresh ? "Later" : "Cancel"}
+        onSubmit={submit}
+        steps={[
+          {
+            name: "Secrets",
+            body: (
+              <>
+                {onProject && projects.length > 1 && (
+                  <Field>
+                    <FieldLabel required>Project</FieldLabel>
+                    <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
+                      {projects.map((x) => (
+                        <Option key={x}>{x}</Option>
+                      ))}
+                    </Dropdown>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel required>Environment</FieldLabel>
+                  <Dropdown aria-required key={project} name="env" aria-label="Environment">
+                    {envs.map((e) => (
+                      <Option key={e}>{e}</Option>
+                    ))}
+                  </Dropdown>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="sync-prefix">Name prefix</FieldLabel>
+                  <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
+                  <FieldDescription>
+                    Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
+                  </FieldDescription>
+                </Field>
+              </>
+            ),
+          },
+          {
+            name: "Destination",
+            body: (
+              <>
+                <Field>
+                  <FieldLabel required>Connection</FieldLabel>
+                  <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
+                    {connections.map((c) => (
+                      <Option key={c.id} value={c.id}>
+                        {c.name}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                  {onConnectNew && (
+                    <FieldDescription>
+                      Not listed?{" "}
+                      <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
+                        Connect another system
+                      </Button>
+                    </FieldDescription>
+                  )}
+                </Field>
+                {provider?.scope.map((f) => (
+                  <ScopeField
+                    key={`${connId}.${f.name}`}
+                    f={f}
+                    connectionId={connId}
+                    listed={provider.options.includes(f.name)}
+                  />
                 ))}
-              </Dropdown>
-            </Field>
-          )}
-          <Field>
-            <FieldLabel required>Environment</FieldLabel>
-            <Dropdown aria-required key={project} name="env" aria-label="Environment">
-              {envs.map((e) => (
-                <Option key={e}>{e}</Option>
-              ))}
-            </Dropdown>
-          </Field>
-          <Field>
-            <FieldLabel required>Connection</FieldLabel>
-            <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
-              {connections.map((c) => (
-                <Option key={c.id} value={c.id}>
-                  {c.name}
-                </Option>
-              ))}
-            </Dropdown>
-            {onConnectNew && (
-              <FieldDescription>
-                Not listed?{" "}
-                <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
-                  Connect another system
-                </Button>
-              </FieldDescription>
-            )}
-          </Field>
-          {provider?.scope.map((f) => (
-            <ScopeField
-              key={`${connId}.${f.name}`}
-              f={f}
-              connectionId={connId}
-              listed={provider.options.includes(f.name)}
-            />
-          ))}
-          <Field>
-            <FieldLabel required htmlFor="sync-name">
-              Name
-            </FieldLabel>
-            <Input
-              id="sync-name"
-              name="name"
-              required
-              maxLength={100}
-              key={connId}
-              defaultValue={conn ? `${conn.name} sync` : ""}
-              autoComplete="off"
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="sync-prefix">Name prefix</FieldLabel>
-            <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
-            <FieldDescription>
-              Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
-            </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel>Keys already there</FieldLabel>
-            <Dropdown
-              value={existing}
-              onChange={(v) => setExisting(v as typeof existing)}
-              aria-label="Keys already there"
-            >
-              <Option value="skip">Leave them as they are</Option>
-              <Option value="take-over">Overwrite them with this environment's values</Option>
-              <Option value="fail">Stop the sync and list them</Option>
-            </Dropdown>
-            <FieldDescription>
-              {existing === "take-over"
-                ? "A key with the same name is replaced, and this sync manages it from now on."
-                : existing === "fail"
-                  ? "Nothing is written while a key with the same name is there; the run names them."
-                  : "A key with the same name that this sync did not write is skipped and named in the run."}
-            </FieldDescription>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
-            <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
-          </Field>
-          <Field orientation="horizontal">
-            <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
-            <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
-          </Field>
-          <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {fresh ? "Later" : "Cancel"}
-          </Button>
-          <Button type="submit" disabled={busy || !conn}>
-            Add sync
-          </Button>
-        </ModalFooter>
-      </form>
+              </>
+            ),
+          },
+          {
+            name: "Options",
+            body: (
+              <>
+                <Field>
+                  <FieldLabel required htmlFor="sync-name">
+                    Name
+                  </FieldLabel>
+                  <Input
+                    id="sync-name"
+                    name="name"
+                    required
+                    maxLength={100}
+                    key={connId}
+                    defaultValue={conn ? `${conn.name} sync` : ""}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel>Keys already there</FieldLabel>
+                  <Dropdown
+                    value={existing}
+                    onChange={(v) => setExisting(v as typeof existing)}
+                    aria-label="Keys already there"
+                  >
+                    <Option value="skip">Leave them as they are</Option>
+                    <Option value="take-over">Overwrite them with this environment's values</Option>
+                    <Option value="fail">Stop the sync and list them</Option>
+                  </Dropdown>
+                  <FieldDescription>
+                    {existing === "take-over"
+                      ? "A key with the same name is replaced, and this sync manages it from now on."
+                      : existing === "fail"
+                        ? "Nothing is written while a key with the same name is there; the run names them."
+                        : "A key with the same name that this sync did not write is skipped and named in the run."}
+                  </FieldDescription>
+                </Field>
+                <Field orientation="horizontal">
+                  <Switch data-plain="" id="sync-keep" checked={keep} onCheckedChange={setKeep} />
+                  <FieldLabel htmlFor="sync-keep">Keep keys there when they are removed here</FieldLabel>
+                </Field>
+                <Field orientation="horizontal">
+                  <Switch id="sync-auto" checked={auto} onCheckedChange={setAuto} />
+                  <FieldLabel htmlFor="sync-auto">Sync by itself when a secret changes</FieldLabel>
+                </Field>
+                <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
+                <FieldDescription>
+                  Locksmith reads the values there only to skip the ones that did not change. They stay in the gateway
+                  and are never stored.
+                </FieldDescription>
+              </>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }

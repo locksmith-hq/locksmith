@@ -25,6 +25,7 @@ test("after the upgrade: the owner signs in, the secret opens with its value, in
   // page decrypts the value in the browser. The value is compared here, never printed.
   await page.getByRole("button", { name: `Actions for ${made.secret}` }).click();
   await page.getByRole("menuitem", { name: "Share by link" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Create link" }).click();
   const link = await page.getByRole("textbox", { name: "Share link" }).inputValue();
   expect(link).toContain("#/");

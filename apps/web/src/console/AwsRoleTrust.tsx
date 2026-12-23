@@ -52,7 +52,7 @@ export function AwsRoleTrust({ setup, provider, id }: { setup: AwsRoleSetup; pro
       <Copyable id={`${id}-external-id`} label="External ID" value={setup.external_id} />
       <FieldDescription>
         Create a role in your AWS account that trusts this principal and requires this external ID, then paste its ARN
-        below. The template makes one with access to the name prefix or path you choose only.
+        in the next step. The template makes one with access to the name prefix or path you choose only.
       </FieldDescription>
       <div className="flex flex-wrap gap-2">
         {quick && (

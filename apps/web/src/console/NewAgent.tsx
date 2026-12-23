@@ -1,5 +1,5 @@
 // Agents > New agent: an agent identity made in steps. Details (name and purpose), the projects it works in, its access
-// inside them, its sign-in rules (an end and an IP allow-list), a review, then its access key, shown once. Everything
+// inside them, its limits (how long the access lasts, an end and an IP allow-list), a review, then its access key, shown once. Everything
 // after the details can be skipped: an agent with no projects is workspace-wide, and access can be given later.
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
@@ -12,7 +12,6 @@ import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldTitle } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { Stepper } from "@locksmith-hq/ui/stepper";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -23,6 +22,7 @@ import { agentScopeGrants, projects, type Agent, type Secret } from "./data";
 import { LASTS, LASTS_AGENT, Picked, TargetRow, describe, everyWord, targetFrom, type Target } from "./Grants";
 import { DAY, NOW } from "./kit";
 import { send } from "./live";
+import { FormSteps } from "./FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 export interface NewAgentDb {
@@ -32,8 +32,6 @@ export interface NewAgentDb {
   setSecrets: React.Dispatch<React.SetStateAction<Secret[]>>;
   say: (note: string) => void;
 }
-
-const STEPS = ["Details", "Projects", "Access", "Sign-in", "Review"] as const;
 
 /** An agent name as the API keeps it: lower case, digits and dashes. */
 export const agentSlug = (raw: string) =>
@@ -160,10 +158,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 
 /** The New agent modal. `onClose` runs when it is closed, made or not. */
 export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void }) {
-  const [step, setStep] = useState(0);
   const [rawName, setRawName] = useState("");
   const [purpose, setPurpose] = useState("");
-  const [tried, setTried] = useState(false);
   const [chosenProjects, setProjects] = useState<string[]>([]);
   const [what, setWhat] = useState<string[]>([]);
   const [lasts, setLasts] = useState(LASTS_AGENT);
@@ -203,14 +199,6 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
   };
   const toggle = (set: React.Dispatch<React.SetStateAction<string[]>>, v: string) =>
     set((xs) => (xs.includes(v) ? xs.filter((x) => x !== v) : [...xs, v]));
-
-  const next = () => {
-    if (step === 0 && (nameProblem || purposeProblem)) return setTried(true);
-    if (step === 3 && endProblem) return setTried(true);
-    setTried(false);
-    setStep((s) => Math.min(s + 1, STEPS.length - 1));
-  };
-  const back = () => setStep((s) => Math.max(s - 1, 0));
 
   const create = async () => {
     setBusy(true);
@@ -339,282 +327,274 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
 
   return (
     <Modal onClose={close} wide>
-      <form
-        className="contents"
-        aria-label="New agent"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (step === STEPS.length - 1) void create();
-          else next();
-        }}
-      >
-        <ModalHeader>
-          <ModalTitle>New agent</ModalTitle>
-          <ModalDescription>
-            An agent identity, such as a CI job. It signs in with an access key and uses only the secrets it is given.
-          </ModalDescription>
-          <Stepper steps={[...STEPS]} current={step} label="New agent steps" className="mt-3" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-5">
-          {step === 0 && (
-            <>
-              <Field data-invalid={tried && !!nameProblem}>
-                <FieldLabel required htmlFor="agent-name">
-                  Name
-                </FieldLabel>
-                <Input
-                  id="agent-name"
-                  value={rawName}
-                  autoFocus
-                  aria-required
-                  placeholder="ci-deploy"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={tried && !!nameProblem}
-                  onChange={(e) => setRawName(e.target.value)}
-                />
-                {tried && nameProblem ? (
-                  <FieldError>{nameProblem}</FieldError>
-                ) : (
-                  name &&
-                  name !== rawName.trim() && (
-                    <FieldDescription>
-                      Saved as <code>{name}</code>
-                    </FieldDescription>
-                  )
-                )}
-              </Field>
-              <Field data-invalid={tried && !!purposeProblem}>
-                <FieldLabel required htmlFor="agent-purpose">
-                  Purpose
-                </FieldLabel>
-                <Textarea
-                  id="agent-purpose"
-                  value={purpose}
-                  aria-required
-                  rows={3}
-                  maxLength={500}
-                  placeholder="Deploys acme-api to production from GitHub Actions"
-                  aria-invalid={tried && !!purposeProblem}
-                  onChange={(e) => setPurpose(e.target.value)}
-                />
-                {tried && purposeProblem ? (
-                  <FieldError>{purposeProblem}</FieldError>
-                ) : (
-                  <FieldDescription>Shown on the agent and in the audit log.</FieldDescription>
-                )}
-              </Field>
-            </>
-          )}
-
-          {step === 1 && (
-            <Field>
-              <FieldLabel id="agent-projects">
-                Projects{chosenProjects.length > 0 && ` (${chosenProjects.length})`}
-              </FieldLabel>
-              <div className="grid gap-2" role="group" aria-labelledby="agent-projects">
-                {projects.map((p) => (
-                  <FieldLabel key={p.id} htmlFor={`agent-project-${p.id}`}>
-                    <Field orientation="horizontal">
-                      <Checkbox
-                        id={`agent-project-${p.id}`}
-                        checked={chosenProjects.includes(p.id)}
-                        onCheckedChange={() => toggle(setProjects, p.id)}
-                      />
-                      <FieldContent>
-                        <FieldTitle>{p.id}</FieldTitle>
-                        {p.description && <FieldDescription>{p.description}</FieldDescription>}
-                      </FieldContent>
-                    </Field>
+      <FormSteps
+        label="New agent"
+        header={
+          <>
+            <ModalTitle>New agent</ModalTitle>
+            <ModalDescription>
+              An agent identity, such as a CI job. It signs in with an access key and uses only the secrets it is given.
+            </ModalDescription>
+          </>
+        }
+        submit="Create agent"
+        busy={busy}
+        busyLabel="Creating…"
+        error={error}
+        onSubmit={() => void create()}
+        steps={[
+          {
+            name: "Details",
+            check: () => !nameProblem && !purposeProblem,
+            body: (tried) => (
+              <>
+                <Field data-invalid={tried && !!nameProblem}>
+                  <FieldLabel required htmlFor="agent-name">
+                    Name
                   </FieldLabel>
-                ))}
-              </div>
-              <FieldDescription>
-                The next step offers access in these projects only. Pick none for a workspace-wide agent.
-              </FieldDescription>
-            </Field>
-          )}
-
-          {step === 2 && (
-            <>
+                  <Input
+                    id="agent-name"
+                    value={rawName}
+                    autoFocus
+                    aria-required
+                    placeholder="ci-deploy"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={tried && !!nameProblem}
+                    onChange={(e) => setRawName(e.target.value)}
+                  />
+                  {tried && nameProblem ? (
+                    <FieldError>{nameProblem}</FieldError>
+                  ) : (
+                    name &&
+                    name !== rawName.trim() && (
+                      <FieldDescription>
+                        Saved as <code>{name}</code>
+                      </FieldDescription>
+                    )
+                  )}
+                </Field>
+                <Field data-invalid={tried && !!purposeProblem}>
+                  <FieldLabel required htmlFor="agent-purpose">
+                    Purpose
+                  </FieldLabel>
+                  <Textarea
+                    id="agent-purpose"
+                    value={purpose}
+                    aria-required
+                    rows={3}
+                    maxLength={500}
+                    placeholder="Deploys acme-api to production from GitHub Actions"
+                    aria-invalid={tried && !!purposeProblem}
+                    onChange={(e) => setPurpose(e.target.value)}
+                  />
+                  {tried && purposeProblem ? (
+                    <FieldError>{purposeProblem}</FieldError>
+                  ) : (
+                    <FieldDescription>Shown on the agent and in the audit log.</FieldDescription>
+                  )}
+                </Field>
+              </>
+            ),
+          },
+          {
+            name: "Projects",
+            next: chosenProjects.length ? undefined : "Skip",
+            body: (
               <Field>
-                <FieldLabel id="agent-access">Access to{targets.length > 0 && ` (${targets.length})`}</FieldLabel>
-                {targets.length > 0 && (
-                  <div className="grid gap-1.5" aria-label="Chosen keys, environments and projects" role="list">
-                    {targets.map((t: Target) => (
-                      <div role="listitem" key={t.value}>
-                        <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
-                          <TargetRow t={t} />
-                        </Picked>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <Command
-                  label="Search keys, environments and projects"
-                  filter={everyWord}
-                  className="h-auto rounded-md border shadow-none"
-                >
-                  <CommandInput autoFocus placeholder="Search keys, environments and projects" />
-                  <CommandList className="max-h-64">
-                    <CommandEmpty>Nothing matches.</CommandEmpty>
-                    {shownProjects.some((p) => free(`project:${p.id}`)) && (
-                      <CommandGroup heading="Whole projects">
-                        {shownProjects
-                          .filter((p) => free(`project:${p.id}`))
-                          .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
-                      </CommandGroup>
-                    )}
-                    {envs.some((e) => free(`env:${e}`)) && (
-                      <CommandGroup heading="Whole environments">
-                        {envs
-                          .filter((e) => free(`env:${e}`))
-                          .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
-                      </CommandGroup>
-                    )}
-                    {keys.some((s) => free(`key:${s.id}`)) && (
-                      <CommandGroup heading="Keys">
-                        {keys
-                          .filter((s) => free(`key:${s.id}`))
-                          .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
-                      </CommandGroup>
-                    )}
-                  </CommandList>
-                </Command>
+                <FieldLabel id="agent-projects">
+                  Projects{chosenProjects.length > 0 && ` (${chosenProjects.length})`}
+                </FieldLabel>
+                <div className="grid max-h-80 gap-2 overflow-y-auto" role="group" aria-labelledby="agent-projects">
+                  {projects.map((p) => (
+                    <FieldLabel key={p.id} htmlFor={`agent-project-${p.id}`}>
+                      <Field orientation="horizontal">
+                        <Checkbox
+                          id={`agent-project-${p.id}`}
+                          checked={chosenProjects.includes(p.id)}
+                          onCheckedChange={() => toggle(setProjects, p.id)}
+                        />
+                        <FieldContent>
+                          <FieldTitle>{p.id}</FieldTitle>
+                          {p.description && <FieldDescription>{p.description}</FieldDescription>}
+                        </FieldContent>
+                      </Field>
+                    </FieldLabel>
+                  ))}
+                </div>
                 <FieldDescription>
-                  The agent uses these through the gateway and never sees a value. You can also give access later from
-                  Grants.
+                  The next step offers access in these projects only. Pick none for a workspace-wide agent.
                 </FieldDescription>
               </Field>
-              {targets.length > 0 && (
+            ),
+          },
+          {
+            name: "Access",
+            next: targets.length ? undefined : "Skip",
+            body: (
+              <>
                 <Field>
-                  <FieldLabel id="agent-lasts">Lasts for</FieldLabel>
+                  <FieldLabel id="agent-access">Access to{targets.length > 0 && ` (${targets.length})`}</FieldLabel>
+                  {targets.length > 0 && (
+                    <div
+                      className="grid max-h-28 gap-1.5 overflow-y-auto"
+                      aria-label="Chosen keys, environments and projects"
+                      role="list"
+                    >
+                      {targets.map((t: Target) => (
+                        <div role="listitem" key={t.value}>
+                          <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
+                            <TargetRow t={t} />
+                          </Picked>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <Command
+                    label="Search keys, environments and projects"
+                    filter={everyWord}
+                    className="h-auto rounded-md border shadow-none"
+                  >
+                    <CommandInput placeholder="Search keys, environments and projects" />
+                    <CommandList className="max-h-48">
+                      <CommandEmpty>Nothing matches.</CommandEmpty>
+                      {shownProjects.some((p) => free(`project:${p.id}`)) && (
+                        <CommandGroup heading="Whole projects">
+                          {shownProjects
+                            .filter((p) => free(`project:${p.id}`))
+                            .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
+                        </CommandGroup>
+                      )}
+                      {envs.some((e) => free(`env:${e}`)) && (
+                        <CommandGroup heading="Whole environments">
+                          {envs
+                            .filter((e) => free(`env:${e}`))
+                            .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
+                        </CommandGroup>
+                      )}
+                      {keys.some((s) => free(`key:${s.id}`)) && (
+                        <CommandGroup heading="Keys">
+                          {keys
+                            .filter((s) => free(`key:${s.id}`))
+                            .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
+                        </CommandGroup>
+                      )}
+                    </CommandList>
+                  </Command>
+                  <FieldDescription>
+                    The agent uses these through the gateway and never sees a value. You can also give access later from
+                    Grants.
+                  </FieldDescription>
+                </Field>
+              </>
+            ),
+          },
+          {
+            name: "Limits",
+            check: () => !endProblem,
+            body: (tried) => (
+              <>
+                {targets.length > 0 && (
+                  <Field>
+                    <FieldLabel id="agent-lasts">Access lasts for</FieldLabel>
+                    <ToggleGroup
+                      type="single"
+                      value={String(lasts)}
+                      onValueChange={(v) => v && setLasts(Number(v))}
+                      aria-labelledby="agent-lasts"
+                      className="w-full flex-wrap"
+                    >
+                      {LASTS.map(([l], i) => (
+                        <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
+                          {l}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    {lastsSecs === null && (
+                      <FieldDescription>
+                        An agent identity's grant with no end lasts 6 months while the workspace policy for agent
+                        identity grants is on, then is renewed in one click.
+                      </FieldDescription>
+                    )}
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel id="agent-ends">Agent ends</FieldLabel>
                   <ToggleGroup
                     type="single"
-                    value={String(lasts)}
-                    onValueChange={(v) => v && setLasts(Number(v))}
-                    aria-labelledby="agent-lasts"
+                    value={String(ends)}
+                    onValueChange={(v) => v && setEnds(Number(v))}
+                    aria-labelledby="agent-ends"
                     className="w-full flex-wrap"
                   >
-                    {LASTS.map(([l], i) => (
+                    {ENDS.map(([l], i) => (
                       <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
                         {l}
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
-                  {lastsSecs === null && (
-                    <FieldDescription>
-                      An agent identity's grant with no end lasts 6 months while the workspace policy for agent identity
-                      grants is on, then is renewed in one click.
-                    </FieldDescription>
+                  {ENDS[ends]?.[1] === "date" && (
+                    <DatePicker
+                      label="End date"
+                      required
+                      value={endDate}
+                      min={day(NOW + DAY)}
+                      onChange={setEndDate}
+                      error={tried && endProblem ? endProblem : undefined}
+                    />
                   )}
+                  <FieldDescription>
+                    After its end the agent can never sign in again, and its grants end with it.
+                  </FieldDescription>
                 </Field>
-              )}
-            </>
-          )}
-
-          {step === 3 && (
-            <>
-              <Field>
-                <FieldLabel id="agent-ends">Agent ends</FieldLabel>
-                <ToggleGroup
-                  type="single"
-                  value={String(ends)}
-                  onValueChange={(v) => v && setEnds(Number(v))}
-                  aria-labelledby="agent-ends"
-                  className="w-full flex-wrap"
-                >
-                  {ENDS.map(([l], i) => (
-                    <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
-                      {l}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-                {ENDS[ends]?.[1] === "date" && (
-                  <DatePicker
-                    label="End date"
-                    required
-                    value={endDate}
-                    min={day(NOW + DAY)}
-                    onChange={setEndDate}
-                    error={tried && endProblem ? endProblem : undefined}
-                  />
-                )}
-                <FieldDescription>
-                  After its end the agent can never sign in again, and its grants end with it.
-                </FieldDescription>
-              </Field>
-              <TagsInput
-                label="IP allow-list"
-                value={cidrs}
-                onChange={setCidrs}
-                mono
-                placeholder="203.0.113.0/24"
-                validate={(v) => (cidrs.length >= 20 ? "At most 20 addresses or ranges." : cidrProblem(v))}
-                help="The access key works only from these addresses or ranges. Leave empty to allow any."
-              />
-            </>
-          )}
-
-          {step === 4 && (
-            <dl className="m-0 rounded-md border border-border px-4">
-              <Fact label="Name">
-                <code>{name}</code>
-              </Fact>
-              <Fact label="Purpose">{purpose.trim()}</Fact>
-              <Fact label="Access">
-                {targets.length ? (
-                  <>
-                    <ul className="m-0 grid list-none gap-1 p-0">
-                      {targets.map((t) => (
-                        <li key={t.value} className="flex items-center gap-2">
-                          <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 truncate">{describe(t)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <span className="small text-muted-foreground">
-                      {grantEnds === null ? "Until removed" : `Until ${longDate(grantEnds)}`}
-                    </span>
-                  </>
-                ) : (
-                  "None yet"
-                )}
-              </Fact>
-              <Fact label="Agent ends">{endsAt === null ? "No end" : longDate(endsAt)}</Fact>
-              <Fact label="IP allow-list">
-                {cidrs.length ? <span className="mono">{cidrs.join(", ")}</span> : "Any address"}
-              </Fact>
-            </dl>
-          )}
-
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          {step === 0 ? (
-            <Button variant="outline" type="button" onClick={close} disabled={busy}>
-              Cancel
-            </Button>
-          ) : (
-            <Button variant="outline" type="button" onClick={back} disabled={busy}>
-              Back
-            </Button>
-          )}
-          {step === STEPS.length - 1 ? (
-            <Button type="submit" disabled={busy}>
-              {busy ? "Creating…" : "Create agent"}
-            </Button>
-          ) : (
-            <Button type="submit">
-              {(step === 1 && chosenProjects.length === 0) || (step === 2 && targets.length === 0) ? "Skip" : "Next"}
-            </Button>
-          )}
-        </ModalFooter>
-      </form>
+                <TagsInput
+                  label="IP allow-list"
+                  value={cidrs}
+                  onChange={setCidrs}
+                  mono
+                  placeholder="203.0.113.0/24"
+                  validate={(v) => (cidrs.length >= 20 ? "At most 20 addresses or ranges." : cidrProblem(v))}
+                  help="The access key works only from these addresses or ranges. Leave empty to allow any."
+                />
+              </>
+            ),
+          },
+          {
+            name: "Review",
+            body: (
+              <dl className="m-0 rounded-md border border-border px-4">
+                <Fact label="Name">
+                  <code>{name}</code>
+                </Fact>
+                <Fact label="Purpose">{purpose.trim()}</Fact>
+                <Fact label="Access">
+                  {targets.length ? (
+                    <>
+                      <ul className="m-0 grid list-none gap-1 p-0">
+                        {targets.map((t) => (
+                          <li key={t.value} className="flex items-center gap-2">
+                            <KeyRound className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 truncate">{describe(t)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <span className="small text-muted-foreground">
+                        {grantEnds === null ? "Until removed" : `Until ${longDate(grantEnds)}`}
+                      </span>
+                    </>
+                  ) : (
+                    "None yet"
+                  )}
+                </Fact>
+                <Fact label="Agent ends">{endsAt === null ? "No end" : longDate(endsAt)}</Fact>
+                <Fact label="IP allow-list">
+                  {cidrs.length ? <span className="mono">{cidrs.join(", ")}</span> : "Any address"}
+                </Fact>
+              </dl>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }

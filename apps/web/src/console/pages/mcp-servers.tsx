@@ -20,6 +20,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { FormSteps } from "../FormSteps";
 import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { AvatarUpload } from "@locksmith-hq/ui/avatar-upload";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
@@ -586,25 +587,27 @@ function CredentialFields({
               </FieldDescription>
             )}
           </Field>
-          <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-            <TextField
-              id="mcp-header"
-              required
-              label="Header"
-              value={f.header}
-              error={errs.header}
-              onChange={(header) => set({ header })}
-            />
-            <TextField
-              id="mcp-template"
-              required
-              label="Value"
-              value={f.template}
-              error={errs.template}
-              hint="{secret} is where the key goes."
-              onChange={(template) => set({ template })}
-            />
-          </div>
+          {chosen && (
+            <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+              <TextField
+                id="mcp-header"
+                required
+                label="Header"
+                value={f.header}
+                error={errs.header}
+                onChange={(header) => set({ header })}
+              />
+              <TextField
+                id="mcp-template"
+                required
+                label="Value"
+                value={f.template}
+                error={errs.template}
+                hint="{secret} is where the key goes."
+                onChange={(template) => set({ template })}
+              />
+            </div>
+          )}
         </>
       ) : (
         <FieldDescription>The gateway calls the server without a credential.</FieldDescription>
@@ -780,10 +783,16 @@ function ConnectModal({
       : registry
         ? `Connect ${registry.title}`
         : "Add a custom server";
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (Object.keys(formProblems(f)).length) return;
+  /** A step is done when none of its own fields has a problem; with no names, when none of the form's has. */
+  const passes =
+    (...names: (keyof ReturnType<typeof formProblems>)[]) =>
+    () => {
+      const now = formProblems(f);
+      const ok = names.length ? !names.some((k) => now[k]) : Object.keys(now).length === 0;
+      setTried(!ok);
+      return ok;
+    };
+  const submit = () => {
     setBusy(true);
     setFailed("");
     call((r) => r.createMcpServer(newServerBody(f))).then(
@@ -799,151 +808,171 @@ function ConnectModal({
   };
   return (
     <Modal wide onClose={onClose} label={title} unsaved={JSON.stringify(f) !== JSON.stringify(start)}>
-      <form className="contents" onSubmit={submit} aria-label={title} noValidate>
-        <ModalHeader
-          icon={
-            entry && (
-              <ServerLogo
-                catalogKey={entry.catalog_key}
-                name={entry.display_name}
-                size={18}
-                className="text-foreground"
-              />
-            )
-          }
-        >
-          <ModalTitle>{title}</ModalTitle>
-          <ModalDescription>
-            The gateway signs in and lists the server's tools first; it is saved only if that works. Agents reach it
-            through the gateway and get what its default access gives, once someone reviews each tool.
-          </ModalDescription>
-          <DocsLink topic="mcp" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          {probed && <ProbeFound probe={probed} />}
-          {!entry && (
-            <Field>
-              <FieldLabel>Logo</FieldLabel>
-              <AvatarUpload
-                name={f.displayName.trim()}
-                src={f.icon}
-                shape="square"
-                hint="Your company's or the tool's logo, shown beside the server's name."
-                onChange={(icon) => set({ icon })}
-                onRemove={() => set({ icon: null })}
-              />
-            </Field>
-          )}
-          <TextField
-            id="mcp-name"
-            required
-            label="Name"
-            mono={false}
-            value={f.displayName}
-            error={errs.displayName}
-            onChange={(displayName) =>
-              // A custom server's gateway address follows its name until someone edits the address itself
-              // (self-host trial 8). A catalog server's address comes from the catalog.
-              set(
-                entry || slugEdited
-                  ? { displayName }
-                  : {
-                      displayName,
-                      slug: slugify(
-                        displayName,
-                        servers.map((x) => x.slug),
-                      ),
-                    },
-              )
-            }
-          />
-          {entry ? (
-            <Field>
-              <FieldLabel>Address</FieldLabel>
-              <p className="mono text-sm">{entry.url}</p>
-              <FieldDescription>
-                <a href={entry.docs_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">
-                  {entry.display_name} documentation <ExternalLink className="size-3" aria-hidden />
-                </a>
-              </FieldDescription>
-            </Field>
-          ) : (
-            <TextField
-              id="mcp-url"
-              required
-              label="Address"
-              placeholder="https://mcp.example.com/mcp"
-              value={f.url}
-              error={errs.url}
-              hint="The server's https address."
-              onChange={(url) => set({ url })}
+      <FormSteps
+        label={title}
+        icon={
+          entry && (
+            <ServerLogo
+              catalogKey={entry.catalog_key}
+              name={entry.display_name}
+              size={18}
+              className="text-foreground"
             />
-          )}
-          <Field data-invalid={!!errs.slug || undefined}>
-            <FieldLabel required htmlFor="mcp-slug">
-              Address on the gateway
-            </FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <InputGroupText>/mcp/upstream/</InputGroupText>
-              </InputGroupAddon>
-              <InputGroupInput
-                aria-required
-                id="mcp-slug"
-                className="mono"
-                value={f.slug}
-                spellCheck={false}
-                autoComplete="off"
-                aria-invalid={!!errs.slug || undefined}
-                onChange={(e) => {
-                  setSlugEdited(true);
-                  set({ slug: e.target.value });
-                }}
+          )
+        }
+        header={
+          <>
+            <ModalTitle>{title}</ModalTitle>
+            <ModalDescription>
+              The gateway signs in and lists the server's tools first. It is saved only if that works.
+            </ModalDescription>
+            <DocsLink topic="mcp" />
+          </>
+        }
+        submit={entry ? "Connect" : "Add server"}
+        busy={busy}
+        busyLabel="Checking…"
+        error={
+          failed && (
+            <>
+              <strong>Couldn't connect.</strong> {sentence(failed)}
+            </>
+          )
+        }
+        onSubmit={submit}
+        steps={[
+          {
+            name: "Server",
+            check: passes("displayName", "url", "slug"),
+            body: (
+              <>
+                {probed && <ProbeFound probe={probed} />}
+                {!entry && (
+                  <Field>
+                    <FieldLabel>Logo</FieldLabel>
+                    <AvatarUpload
+                      name={f.displayName.trim()}
+                      src={f.icon}
+                      shape="square"
+                      hint="Your company's or the tool's logo, shown beside the server's name."
+                      onChange={(icon) => set({ icon })}
+                      onRemove={() => set({ icon: null })}
+                    />
+                  </Field>
+                )}
+                <TextField
+                  id="mcp-name"
+                  required
+                  label="Name"
+                  mono={false}
+                  value={f.displayName}
+                  error={errs.displayName}
+                  onChange={(displayName) =>
+                    // A custom server's gateway address follows its name until someone edits the address itself
+                    // (self-host trial 8). A catalog server's address comes from the catalog.
+                    set(
+                      entry || slugEdited
+                        ? { displayName }
+                        : {
+                            displayName,
+                            slug: slugify(
+                              displayName,
+                              servers.map((x) => x.slug),
+                            ),
+                          },
+                    )
+                  }
+                />
+                {entry ? (
+                  <Field>
+                    <FieldLabel>Address</FieldLabel>
+                    <p className="mono text-sm">{entry.url}</p>
+                    <FieldDescription>
+                      <a
+                        href={entry.docs_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1"
+                      >
+                        {entry.display_name} documentation <ExternalLink className="size-3" aria-hidden />
+                      </a>
+                    </FieldDescription>
+                  </Field>
+                ) : (
+                  <TextField
+                    id="mcp-url"
+                    required
+                    label="Address"
+                    placeholder="https://mcp.example.com/mcp"
+                    value={f.url}
+                    error={errs.url}
+                    hint="The server's https address."
+                    onChange={(url) => set({ url })}
+                  />
+                )}
+                <Field data-invalid={!!errs.slug || undefined}>
+                  <FieldLabel required htmlFor="mcp-slug">
+                    Address on the gateway
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <InputGroupText>/mcp/upstream/</InputGroupText>
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      aria-required
+                      id="mcp-slug"
+                      className="mono"
+                      value={f.slug}
+                      spellCheck={false}
+                      autoComplete="off"
+                      aria-invalid={!!errs.slug || undefined}
+                      onChange={(e) => {
+                        setSlugEdited(true);
+                        set({ slug: e.target.value });
+                      }}
+                    />
+                  </InputGroup>
+                  {errs.slug ? (
+                    <FieldError>{errs.slug}</FieldError>
+                  ) : (
+                    <FieldDescription>Where agents find it. It cannot change later.</FieldDescription>
+                  )}
+                </Field>
+              </>
+            ),
+          },
+          {
+            name: "Sign-in",
+            check: passes(),
+            body: (
+              <CredentialFields
+                f={f}
+                set={set}
+                errs={errs}
+                secrets={all}
+                offered={offered}
+                hint={entry?.credential_hint}
+                fixedAuth={!!entry}
               />
-            </InputGroup>
-            {errs.slug ? (
-              <FieldError>{errs.slug}</FieldError>
-            ) : (
-              <FieldDescription>Where agents find it. It cannot change later.</FieldDescription>
-            )}
-          </Field>
-          <CredentialFields
-            f={f}
-            set={set}
-            errs={errs}
-            secrets={all}
-            offered={offered}
-            hint={entry?.credential_hint}
-            fixedAuth={!!entry}
-          />
-          <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
-          <FieldSet>
-            <FieldLegend variant="label">Default access</FieldLegend>
-            <FieldDescription>
-              What agents get on a reviewed tool when no exception covers it. You can change it later.
-            </FieldDescription>
-            <DefaultsGrid value={f.defaults} onChange={(defaults) => set({ defaults })} />
-          </FieldSet>
-        </ModalBody>
-        <ModalFooter>
-          {/* Beside the button that was pressed, not at the end of a form longer than the window. */}
-          {failed && (
-            <Alert variant="destructive" className="min-w-0 flex-1 text-left">
-              <AlertTitle>Couldn't connect</AlertTitle>
-              <AlertDescription>{sentence(failed)}</AlertDescription>
-            </Alert>
-          )}
-          <ModalClose asChild>
-            <Button variant="outline" type="button">
-              Cancel
-            </Button>
-          </ModalClose>
-          <Button type="submit" disabled={busy}>
-            {busy ? <Spinner /> : null}
-            {busy ? "Checking…" : entry ? "Connect" : "Add server"}
-          </Button>
-        </ModalFooter>
-      </form>
+            ),
+          },
+          {
+            name: "Access",
+            body: (
+              <>
+                <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
+                <FieldSet>
+                  <FieldLegend variant="label">Default access</FieldLegend>
+                  <FieldDescription>
+                    What agents get on a reviewed tool when no exception covers it. You can change it later.
+                  </FieldDescription>
+                  <DefaultsGrid value={f.defaults} onChange={(defaults) => set({ defaults })} />
+                </FieldSet>
+              </>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }
@@ -1372,31 +1401,6 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   );
 }
 
-/** The rule sheet's form; a plain box when the group form inside it submits itself, since a form may not hold another. */
-function ModalForm({
-  plain,
-  className,
-  onSubmit,
-  label,
-  children,
-}: {
-  plain: boolean;
-  className: string;
-  onSubmit: (e: FormEvent) => void;
-  label: string;
-  children: ReactNode;
-}) {
-  return plain ? (
-    <div className={className} role="group" aria-label={label}>
-      {children}
-    </div>
-  ) : (
-    <form className={className} onSubmit={onSubmit} aria-label={label} noValidate>
-      {children}
-    </form>
-  );
-}
-
 /** Whether the named agent works for a person (so an exception on it only narrows what the person gets). */
 const agentIsPersons = (name: string) => {
   const a = agents.find((x) => x.name === name);
@@ -1447,10 +1451,15 @@ function RuleModal({
       ...(!admin && subjectKind === "agent" && f.effect === "allow" ? { effect: "deny" as Effect } : {}),
     });
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (Object.keys(ruleProblems(f)).length || groupBlocked) return;
+  const passes =
+    (...names: (keyof ReturnType<typeof ruleProblems>)[]) =>
+    () => {
+      const now = ruleProblems(f);
+      const ok = !names.some((k) => now[k]);
+      setTried(!ok);
+      return ok;
+    };
+  const submit = () => {
     setBusy(true);
     setFailed("");
     call((r) => r.createMcpRule(server.id, newRuleBody(f, subjectId))).then(
@@ -1467,259 +1476,308 @@ function RuleModal({
     );
   };
 
+  const header = (
+    <>
+      <ModalTitle>Add an exception</ModalTitle>
+      <ModalDescription>
+        Give some agents something other than the default access to {server.display_name}'s tools. The most specific
+        exception decides, and it keeps its answer when the defaults change.
+      </ModalDescription>
+      <DocsLink topic="mcp" />
+    </>
+  );
+  const subject = (
+    <Field data-invalid={!!errs.subject || undefined}>
+      <FieldLabel required htmlFor="rule-subject-kind">
+        For
+      </FieldLabel>
+      <Dropdown aria-required id="rule-subject-kind" value={f.subjectKind} onChange={(v) => pickKind(v as SubjectKind)}>
+        {kinds.map((k) => (
+          <Option key={k.id} value={k.id}>
+            {k.label}
+            {k.id === "group" && <GateBadge feature="groups" />}
+          </Option>
+        ))}
+      </Dropdown>
+      {f.subjectKind === "agent" && (
+        <Dropdown
+          aria-label="Agent"
+          placeholder="Pick an agent"
+          value={f.subjectId}
+          onChange={(subjectId) => set({ subjectId })}
+        >
+          {agents.map((a) => (
+            <Option key={a.name} value={a.name}>
+              {a.name}
+            </Option>
+          ))}
+        </Dropdown>
+      )}
+      {f.subjectKind === "user" && (
+        <Dropdown
+          aria-label="User"
+          placeholder="Pick a user"
+          value={f.subjectId}
+          onChange={(subjectId) => set({ subjectId })}
+        >
+          {members
+            .filter((m) => m.email)
+            .map((m) => (
+              <Option key={m.email} value={m.email}>
+                {m.name} ({m.email})
+              </Option>
+            ))}
+        </Dropdown>
+      )}
+      {f.subjectKind === "project" && (
+        <Dropdown
+          aria-label="Project"
+          placeholder="Pick a project"
+          value={f.subjectId}
+          onChange={(subjectId) => set({ subjectId })}
+        >
+          {projects.map((p) => (
+            <Option key={p.id} value={p.id}>
+              {p.id}
+            </Option>
+          ))}
+        </Dropdown>
+      )}
+      {f.subjectKind === "group" && !groupBlocked && !groupForm && (
+        <Input
+          aria-label="Group id"
+          className="mono"
+          value={f.subjectId}
+          placeholder="Group id"
+          onChange={(e) => set({ subjectId: e.target.value })}
+        />
+      )}
+      {errs.subject ? (
+        <FieldError>{errs.subject}</FieldError>
+      ) : (
+        f.subjectKind === "project" &&
+        !admin && (
+          <FieldDescription>
+            For your project's agents, at most: {grantMaxLabel(server.project_grant_max).toLowerCase()}.
+          </FieldDescription>
+        )
+      )}
+    </Field>
+  );
+
   return (
     <Modal wide onClose={onClose} label="Add an exception">
-      <ModalForm plain={groupForm} className="contents" onSubmit={submit} label="Add an exception">
-        <ModalHeader>
-          <ModalTitle>Add an exception</ModalTitle>
-          <ModalDescription>
-            Give some agents something other than the default access to {server.display_name}'s tools. The most specific
-            exception decides, and it keeps its answer when the defaults change.
-          </ModalDescription>
-          <DocsLink topic="mcp" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          <Field data-invalid={!!errs.subject || undefined}>
-            <FieldLabel required htmlFor="rule-subject-kind">
-              For
-            </FieldLabel>
-            <Dropdown
-              aria-required
-              id="rule-subject-kind"
-              value={f.subjectKind}
-              onChange={(v) => pickKind(v as SubjectKind)}
-            >
-              {kinds.map((k) => (
-                <Option key={k.id} value={k.id}>
-                  {k.label}
-                  {k.id === "group" && <GateBadge feature="groups" />}
-                </Option>
-              ))}
-            </Dropdown>
-            {f.subjectKind === "agent" && (
-              <Dropdown
-                aria-label="Agent"
-                placeholder="Pick an agent"
-                value={f.subjectId}
-                onChange={(subjectId) => set({ subjectId })}
-              >
-                {agents.map((a) => (
-                  <Option key={a.name} value={a.name}>
-                    {a.name}
-                  </Option>
-                ))}
-              </Dropdown>
-            )}
-            {f.subjectKind === "user" && (
-              <Dropdown
-                aria-label="User"
-                placeholder="Pick a user"
-                value={f.subjectId}
-                onChange={(subjectId) => set({ subjectId })}
-              >
-                {members
-                  .filter((m) => m.email)
-                  .map((m) => (
-                    <Option key={m.email} value={m.email}>
-                      {m.name} ({m.email})
-                    </Option>
-                  ))}
-              </Dropdown>
-            )}
-            {f.subjectKind === "project" && (
-              <Dropdown
-                aria-label="Project"
-                placeholder="Pick a project"
-                value={f.subjectId}
-                onChange={(subjectId) => set({ subjectId })}
-              >
-                {projects.map((p) => (
-                  <Option key={p.id} value={p.id}>
-                    {p.id}
-                  </Option>
-                ))}
-              </Dropdown>
-            )}
-            {f.subjectKind === "group" && !groupBlocked && !groupForm && (
-              <Input
-                aria-label="Group id"
-                className="mono"
-                value={f.subjectId}
-                placeholder="Group id"
-                onChange={(e) => set({ subjectId: e.target.value })}
-              />
-            )}
-            {errs.subject ? (
-              <FieldError>{errs.subject}</FieldError>
-            ) : (
-              f.subjectKind === "project" &&
-              !admin && (
-                <FieldDescription>
-                  For your project's agents, at most: {grantMaxLabel(server.project_grant_max).toLowerCase()}.
-                </FieldDescription>
-              )
-            )}
-          </Field>
-          {groupBlocked ? (
-            <Locked feature="groups" size="compact" />
-          ) : groupForm && GroupRule ? (
+      {groupForm && GroupRule ? (
+        // The group form submits itself, and a form may not hold another.
+        <div className="contents" role="group" aria-label="Add an exception">
+          <ModalHeader>{header}</ModalHeader>
+          <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
+            {subject}
             <GroupRule serverId={server.id} onAdded={onDone} />
-          ) : (
-            <>
-              <FieldSet>
-                <FieldLegend variant="label">Tools</FieldLegend>
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  value={f.tools}
-                  onValueChange={(v) => v && set({ tools: v as ToolsKind })}
-                  aria-label="Which tools"
-                >
-                  <ToggleGroupItem value="risk">By kind</ToggleGroupItem>
-                  <ToggleGroupItem value="named">Specific tools</ToggleGroupItem>
-                  <ToggleGroupItem value="all">All tools</ToggleGroupItem>
-                </ToggleGroup>
-                {f.tools === "risk" && (
-                  <Field>
-                    <Dropdown
-                      aria-label="Kind of tools"
-                      value={f.riskMax}
-                      onChange={(v) => set({ riskMax: v as RuleRisk })}
-                    >
-                      {KIND_CHOICES.map((r) => (
-                        <Option key={r.id} value={r.id}>
-                          {r.label}
-                        </Option>
-                      ))}
-                    </Dropdown>
-                    <FieldDescription>
-                      A tool's kind starts from the server's own read-only and destructive hints, and a reviewer
-                      confirms it. Tools nobody reviewed are never covered.
-                    </FieldDescription>
-                  </Field>
-                )}
-                {f.tools === "named" &&
-                  (tools.length === 0 ? (
-                    <FieldDescription>No tools seen yet: they appear once an agent lists them.</FieldDescription>
-                  ) : (
-                    <Field data-invalid={!!errs.tools || undefined}>
-                      <ul className="grid max-h-60 gap-2 overflow-auto rounded-md border p-3" aria-label="Tools">
-                        {[...tools]
-                          .sort((a, b) => a.name.localeCompare(b.name))
-                          .map((t) => {
-                            const on = f.toolNames.includes(t.name);
-                            return (
-                              <li key={t.name} className="flex items-center gap-2">
-                                <Checkbox
-                                  id={`rule-tool-${t.name}`}
-                                  checked={on}
-                                  onCheckedChange={(c) =>
-                                    set({
-                                      toolNames: c ? [...f.toolNames, t.name] : f.toolNames.filter((n) => n !== t.name),
-                                    })
-                                  }
-                                />
-                                <label htmlFor={`rule-tool-${t.name}`} className="mono text-sm">
-                                  {t.name}
-                                </label>
-                                <span className="ml-auto">
-                                  <RiskBadge risk={t.risk} />
-                                </span>
-                              </li>
-                            );
-                          })}
-                      </ul>
-                      {errs.tools && <FieldError>{errs.tools}</FieldError>}
-                    </Field>
-                  ))}
-                {f.tools === "all" && (
-                  <FieldDescription>Every tool, reviewed or not, and any the server adds later.</FieldDescription>
-                )}
-              </FieldSet>
-              <FieldSet>
-                <FieldLegend variant="label">Effect</FieldLegend>
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  value={f.effect}
-                  onValueChange={(v) => v && set({ effect: v as Effect })}
-                  aria-label="Effect"
-                >
-                  {effects.map((e) => (
-                    <ToggleGroupItem key={e.id} value={e.id} disabled={e.id === "approve" && approvalLocked}>
-                      {e.label}
-                      {e.id === "approve" && <GateBadge feature="mcpRequests" />}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-                <FieldDescription>{EFFECTS.find((e) => e.id === f.effect)?.about}</FieldDescription>
-                {admin && f.effect === "deny" && (
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="rule-guardrail"
-                      checked={f.guardrail}
-                      onCheckedChange={(c) => set({ guardrail: c === true })}
-                    />
-                    <FieldLabel htmlFor="rule-guardrail" className="font-normal">
-                      Always deny, even where a more specific exception allows
-                    </FieldLabel>
-                  </Field>
-                )}
-                {admin && f.effect === "deny" && !f.guardrail && (
-                  <FieldDescription>
-                    A more specific exception, for a user or an agent, can still allow some of these tools.
-                  </FieldDescription>
-                )}
-              </FieldSet>
-              <DatePicker
-                label="Expires"
-                value={f.expires}
-                min={tomorrow}
-                presets={[7, 30, 90]}
-                error={errs.expires}
-                help="Leave empty to keep it until someone deletes it."
-                onChange={(expires) => set({ expires })}
-              />
-              <TextField
-                id="rule-reason"
-                label="Reason"
-                mono={false}
-                value={f.reason}
-                placeholder="Why this rule exists"
-                onChange={(reason) => set({ reason })}
-              />
-            </>
-          )}
-          {admin && !groupForm && !groupBlocked && previewable && (
-            <PreviewPanel
-              preview={preview}
-              failed={previewFailed}
-              empty={
-                f.subjectKind === "agent" && f.effect === "allow" && agentIsPersons(f.subjectId)
-                  ? "This changes nothing: an exception for one user's agent can only narrow what its user gets. Make it for the user instead."
-                  : "This changes nothing today: agents already get the same."
-              }
-            />
-          )}
-          {failed && (
-            <Alert variant="destructive">
-              <AlertDescription>{failed}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={onClose}>
-            Cancel
-          </Button>
-          {!groupForm && (
-            <Button type="submit" disabled={busy || groupBlocked}>
-              Add exception
-            </Button>
-          )}
-        </ModalFooter>
-      </ModalForm>
+          </ModalBody>
+          <ModalFooter>
+            <ModalClose asChild>
+              <Button variant="outline" type="button">
+                Cancel
+              </Button>
+            </ModalClose>
+          </ModalFooter>
+        </div>
+      ) : (
+        <FormSteps
+          label="Add an exception"
+          header={header}
+          submit="Add exception"
+          busy={busy}
+          disabled={groupBlocked}
+          error={failed}
+          onSubmit={submit}
+          steps={
+            groupBlocked
+              ? [
+                  {
+                    name: "Scope",
+                    body: (
+                      <>
+                        {subject}
+                        <Locked feature="groups" size="compact" />
+                      </>
+                    ),
+                  },
+                ]
+              : [
+                  {
+                    name: "Scope",
+                    check: passes("subject", "tools"),
+                    body: (
+                      <>
+                        {subject}
+                        <FieldSet>
+                          <FieldLegend variant="label">Tools</FieldLegend>
+                          <ToggleGroup
+                            type="single"
+                            variant="outline"
+                            size="sm"
+                            value={f.tools}
+                            onValueChange={(v) => v && set({ tools: v as ToolsKind })}
+                            aria-label="Which tools"
+                          >
+                            <ToggleGroupItem value="risk">By kind</ToggleGroupItem>
+                            <ToggleGroupItem value="named">Specific tools</ToggleGroupItem>
+                            <ToggleGroupItem value="all">All tools</ToggleGroupItem>
+                          </ToggleGroup>
+                          {f.tools === "risk" && (
+                            <Field>
+                              <Dropdown
+                                aria-label="Kind of tools"
+                                value={f.riskMax}
+                                onChange={(v) => set({ riskMax: v as RuleRisk })}
+                              >
+                                {KIND_CHOICES.map((r) => (
+                                  <Option key={r.id} value={r.id}>
+                                    {r.label}
+                                  </Option>
+                                ))}
+                              </Dropdown>
+                              <FieldDescription>
+                                A tool's kind starts from the server's own read-only and destructive hints, and a
+                                reviewer confirms it. Tools nobody reviewed are never covered.
+                              </FieldDescription>
+                            </Field>
+                          )}
+                          {f.tools === "named" &&
+                            (tools.length === 0 ? (
+                              <FieldDescription>
+                                No tools seen yet: they appear once an agent lists them.
+                              </FieldDescription>
+                            ) : (
+                              <Field data-invalid={!!errs.tools || undefined}>
+                                <ul
+                                  className="grid max-h-60 gap-2 overflow-auto rounded-md border p-3"
+                                  aria-label="Tools"
+                                >
+                                  {[...tools]
+                                    .sort((a, b) => a.name.localeCompare(b.name))
+                                    .map((t) => {
+                                      const on = f.toolNames.includes(t.name);
+                                      return (
+                                        <li key={t.name} className="flex items-center gap-2">
+                                          <Checkbox
+                                            id={`rule-tool-${t.name}`}
+                                            checked={on}
+                                            onCheckedChange={(c) =>
+                                              set({
+                                                toolNames: c
+                                                  ? [...f.toolNames, t.name]
+                                                  : f.toolNames.filter((n) => n !== t.name),
+                                              })
+                                            }
+                                          />
+                                          <label htmlFor={`rule-tool-${t.name}`} className="mono text-sm">
+                                            {t.name}
+                                          </label>
+                                          <span className="ml-auto">
+                                            <RiskBadge risk={t.risk} />
+                                          </span>
+                                        </li>
+                                      );
+                                    })}
+                                </ul>
+                                {errs.tools && <FieldError>{errs.tools}</FieldError>}
+                              </Field>
+                            ))}
+                          {f.tools === "all" && (
+                            <FieldDescription>
+                              Every tool, reviewed or not, and any the server adds later.
+                            </FieldDescription>
+                          )}
+                        </FieldSet>
+                      </>
+                    ),
+                  },
+                  {
+                    name: "Effect",
+                    check: passes("expires"),
+                    body: (
+                      <>
+                        <FieldSet>
+                          <FieldLegend variant="label">Effect</FieldLegend>
+                          <ToggleGroup
+                            type="single"
+                            variant="outline"
+                            size="sm"
+                            value={f.effect}
+                            onValueChange={(v) => v && set({ effect: v as Effect })}
+                            aria-label="Effect"
+                          >
+                            {effects.map((e) => (
+                              <ToggleGroupItem key={e.id} value={e.id} disabled={e.id === "approve" && approvalLocked}>
+                                {e.label}
+                                {e.id === "approve" && <GateBadge feature="mcpRequests" />}
+                              </ToggleGroupItem>
+                            ))}
+                          </ToggleGroup>
+                          <FieldDescription>{EFFECTS.find((e) => e.id === f.effect)?.about}</FieldDescription>
+                          {admin && f.effect === "deny" && (
+                            <Field orientation="horizontal">
+                              <Checkbox
+                                id="rule-guardrail"
+                                checked={f.guardrail}
+                                onCheckedChange={(c) => set({ guardrail: c === true })}
+                              />
+                              <FieldLabel htmlFor="rule-guardrail" className="font-normal">
+                                Always deny, even where a more specific exception allows
+                              </FieldLabel>
+                            </Field>
+                          )}
+                          {admin && f.effect === "deny" && !f.guardrail && (
+                            <FieldDescription>
+                              A more specific exception, for a user or an agent, can still allow some of these tools.
+                            </FieldDescription>
+                          )}
+                        </FieldSet>
+                        <DatePicker
+                          label="Expires"
+                          value={f.expires}
+                          min={tomorrow}
+                          presets={[7, 30, 90]}
+                          error={errs.expires}
+                          help="Leave empty to keep it until someone deletes it."
+                          onChange={(expires) => set({ expires })}
+                        />
+                        <TextField
+                          id="rule-reason"
+                          label="Reason"
+                          mono={false}
+                          value={f.reason}
+                          placeholder="Why this rule exists"
+                          onChange={(reason) => set({ reason })}
+                        />
+                      </>
+                    ),
+                  },
+                  ...(admin
+                    ? [
+                        {
+                          name: "Review",
+                          body: (
+                            <PreviewPanel
+                              preview={preview}
+                              failed={previewFailed}
+                              empty={
+                                f.subjectKind === "agent" && f.effect === "allow" && agentIsPersons(f.subjectId)
+                                  ? "This changes nothing: an exception for one user's agent can only narrow what its user gets. Make it for the user instead."
+                                  : "This changes nothing today: agents already get the same."
+                              }
+                            />
+                          ),
+                        },
+                      ]
+                    : []),
+                ]
+          }
+        />
+      )}
     </Modal>
   );
 }
@@ -1777,7 +1835,7 @@ function PreviewPanel({
         <>
           <p className="m-0">{preview.changes.length === 0 && empty ? empty : previewSummary(preview)}</p>
           {shown.length > 0 && (
-            <ul className="m-0 grid list-none gap-1 p-0">
+            <ul className="m-0 grid max-h-32 list-none gap-1 overflow-y-auto p-0">
               {shown.map((c) => (
                 <li key={`${c.agent_id}:${c.tool}`} className="flex flex-wrap items-center gap-2">
                   <span>{c.agent_name}</span>

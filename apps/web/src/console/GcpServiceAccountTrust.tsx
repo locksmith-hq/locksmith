@@ -27,12 +27,13 @@ export function GcpServiceAccountTrust({ setup, id }: { setup: GcpServiceAccount
       <Copyable id={`${id}-account-id`} label="Service account ID" value={setup.account_id} />
       <Copyable id={`${id}-principal`} label="Trusted principal" value={setup.principal ?? ""} />
       <FieldDescription>
-        Create a service account with this ID in your project and give the trusted principal the Service Account Token
-        Creator role on it, then paste its email below. These commands do both. The ID belongs to this workspace, so no
-        other workspace can use the account.
+        Create a service account with this ID in your project, and let the trusted principal make tokens for it. These
+        commands do both. No other workspace can use the account.
       </FieldDescription>
       <CodeBlock size="sm">
-        <CodeBlockContent language="bash">{script}</CodeBlockContent>
+        <CodeBlockContent language="bash" className="max-h-32 overflow-auto">
+          {script}
+        </CodeBlockContent>
         <CodeBlockActions>
           <CodeBlockCopyButton value={script} />
         </CodeBlockActions>

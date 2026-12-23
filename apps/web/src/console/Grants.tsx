@@ -30,6 +30,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldLabel,
   FieldLegend,
   FieldSet,
@@ -44,7 +45,8 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Dropdown, Option } from "../Dropdown";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
+import { FormSteps } from "./FormSteps";
+import { Modal, ModalDescription, ModalTitle } from "./Modal";
 import {
   agentScopeGrants,
   members,
@@ -1367,248 +1369,271 @@ export function GiveAccess({
   if (!open) return null;
   return (
     <Modal onClose={close} wide>
-      <form className="contents" onSubmit={give}>
-        <ModalHeader>
-          <ModalTitle>Give access</ModalTitle>
-          <ModalDescription>
-            Pick users and agents, then the keys, environments or projects they get. Nobody is handed a value: users see
-            the key, and agents use it through the gateway.
-          </ModalDescription>
-          <DocsLink topic="grants" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
-          <Field>
-            <div className="flex items-center justify-between gap-3">
-              <FieldLabel required id="give-who">
-                Who{chosen.length > 0 && ` (${chosen.length})`}
-              </FieldLabel>
-              <ToggleGroup
-                type="single"
-                value={show}
-                onValueChange={(v) => v && setShow(v as typeof show)}
-                aria-label="Show"
-                size="sm"
-              >
-                <ToggleGroupItem value="all">All</ToggleGroupItem>
-                <ToggleGroupItem value="user">Users</ToggleGroupItem>
-                <ToggleGroupItem value="agent">Agents</ToggleGroupItem>
-              </ToggleGroup>
-            </div>
-            {chosen.length > 0 && (
-              <div className="grid gap-1.5" aria-label="Chosen users and agents" role="list">
-                {chosen.map((r) => (
-                  <div role="listitem" key={r.value}>
-                    <Picked label={`Remove ${r.title}`} onRemove={() => toggle(setWho, r.value)}>
-                      <RecipientRow r={r} />
-                    </Picked>
-                  </div>
-                ))}
-              </div>
-            )}
-            <Command
-              label="Search users and agents"
-              filter={everyWord}
-              className="h-auto rounded-md border shadow-none"
-            >
-              <CommandInput aria-required ref={search} placeholder="Search users and agents" />
-              <CommandList className="max-h-64">
-                <CommandEmpty>No user or agent matches.</CommandEmpty>
-                {userRows.length > 0 && (
-                  <CommandGroup heading="Users">
-                    {userRows.map((r) => (
-                      <CommandItem
-                        key={r.value}
-                        value={r.value}
-                        keywords={[r.title, r.sub, "user"]}
-                        onSelect={() => toggle(setWho, r.value)}
-                        className="gap-3"
-                      >
-                        <RecipientRow r={r} />
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                )}
-                {agentRows.length > 0 && (
-                  <CommandGroup heading="Agents">
-                    {agentRows.map((r) => (
-                      <CommandItem
-                        key={r.value}
-                        value={r.value}
-                        keywords={[r.title, r.sub, "agent"]}
-                        onSelect={() => toggle(setWho, r.value)}
-                        className="gap-3"
-                      >
-                        <RecipientRow r={r} />
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                )}
-              </CommandList>
-            </Command>
-          </Field>
-
-          <Field>
-            <FieldLabel required id="give-what">
-              Access to{targets.length > 0 && ` (${targets.length})`}
-            </FieldLabel>
-            {targets.length > 0 && (
-              <div className="grid gap-1.5" aria-label="Chosen keys, environments and projects" role="list">
-                {targets.map((t) => (
-                  <div role="listitem" key={t.value}>
-                    <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
-                      <TargetRow t={t} />
-                    </Picked>
-                  </div>
-                ))}
-              </div>
-            )}
-            <Command
-              label="Search keys, environments and projects"
-              filter={everyWord}
-              className="h-auto rounded-md border shadow-none"
-            >
-              <CommandInput aria-required placeholder="Search keys, environments and projects" />
-              <CommandList className="max-h-64">
-                <CommandEmpty>Nothing matches.</CommandEmpty>
-                {projects.some((p) => free(`project:${p.id}`)) && (
-                  <CommandGroup heading="Whole projects">
-                    {projects
-                      .filter((p) => free(`project:${p.id}`))
-                      .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
-                  </CommandGroup>
-                )}
-                {envs.some((e) => free(`env:${e}`)) && (
-                  <CommandGroup heading="Whole environments">
-                    {envs
-                      .filter((e) => free(`env:${e}`))
-                      .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
-                  </CommandGroup>
-                )}
-                {keys.some((s) => free(`key:${s.id}`)) && (
-                  <CommandGroup heading="Keys">
-                    {keys
-                      .filter((s) => free(`key:${s.id}`))
-                      .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
-                  </CommandGroup>
-                )}
-              </CommandList>
-            </Command>
-            {targets.some((t) => !t.secret) && (
-              <FieldDescription>
-                Whole environments and projects stay current: secrets added later are included, and for a project, new
-                environments too.
-              </FieldDescription>
-            )}
-          </Field>
-
-          {users.length > 0 && targets.length > 0 && (
-            <FieldSet>
-              <FieldLegend variant="label">Users can</FieldLegend>
-              <RadioGroup
-                value={canWrite ? "write" : "use"}
-                onValueChange={(v) => setCanWrite(v === "write")}
-                aria-label="Users can"
-                className="grid-cols-2"
-              >
-                {(
-                  [
-                    ["use", "Use", "See the key; their agents use it."],
-                    ["write", "Use and change", "Also save new versions."],
-                  ] as const
-                ).map(([v, t, d]) => (
-                  <FieldLabel key={v} htmlFor={`give-can-${v}`}>
-                    <Field orientation="horizontal">
-                      <FieldContent>
-                        <FieldTitle>{t}</FieldTitle>
-                        <FieldDescription>{d}</FieldDescription>
-                      </FieldContent>
-                      <RadioGroupItem value={v} id={`give-can-${v}`} />
-                    </Field>
+      <FormSteps
+        label="Give access"
+        header={
+          <>
+            <ModalTitle>Give access</ModalTitle>
+            <ModalDescription>
+              Nobody is handed a value: users see the key, and agents use it through the gateway.
+            </ModalDescription>
+            <DocsLink topic="grants" />
+          </>
+        }
+        submit="Give access"
+        busy={busy}
+        error={error}
+        onSubmit={give}
+        steps={[
+          {
+            name: "Who",
+            check: () => chosen.length > 0,
+            body: (tried) => (
+              <Field>
+                <div className="flex items-center justify-between gap-3">
+                  <FieldLabel required id="give-who">
+                    Who{chosen.length > 0 && ` (${chosen.length})`}
                   </FieldLabel>
-                ))}
-              </RadioGroup>
-            </FieldSet>
-          )}
+                  <ToggleGroup
+                    type="single"
+                    value={show}
+                    onValueChange={(v) => v && setShow(v as typeof show)}
+                    aria-label="Show"
+                    size="sm"
+                  >
+                    <ToggleGroupItem value="all">All</ToggleGroupItem>
+                    <ToggleGroupItem value="user">Users</ToggleGroupItem>
+                    <ToggleGroupItem value="agent">Agents</ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+                {chosen.length > 0 && (
+                  <div
+                    className="grid max-h-28 gap-1.5 overflow-y-auto"
+                    aria-label="Chosen users and agents"
+                    role="list"
+                  >
+                    {chosen.map((r) => (
+                      <div role="listitem" key={r.value}>
+                        <Picked label={`Remove ${r.title}`} onRemove={() => toggle(setWho, r.value)}>
+                          <RecipientRow r={r} />
+                        </Picked>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <Command
+                  label="Search users and agents"
+                  filter={everyWord}
+                  className="h-auto rounded-md border shadow-none"
+                >
+                  <CommandInput aria-required ref={search} placeholder="Search users and agents" />
+                  <CommandList className="max-h-52">
+                    <CommandEmpty>No user or agent matches.</CommandEmpty>
+                    {userRows.length > 0 && (
+                      <CommandGroup heading="Users">
+                        {userRows.map((r) => (
+                          <CommandItem
+                            key={r.value}
+                            value={r.value}
+                            keywords={[r.title, r.sub, "user"]}
+                            onSelect={() => toggle(setWho, r.value)}
+                            className="gap-3"
+                          >
+                            <RecipientRow r={r} />
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    )}
+                    {agentRows.length > 0 && (
+                      <CommandGroup heading="Agents">
+                        {agentRows.map((r) => (
+                          <CommandItem
+                            key={r.value}
+                            value={r.value}
+                            keywords={[r.title, r.sub, "agent"]}
+                            onSelect={() => toggle(setWho, r.value)}
+                            className="gap-3"
+                          >
+                            <RecipientRow r={r} />
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    )}
+                  </CommandList>
+                </Command>
+                {tried && chosen.length === 0 && <FieldError>Pick a user or an agent.</FieldError>}
+              </Field>
+            ),
+          },
+          {
+            name: "Access",
+            check: () => targets.length > 0 && !blocked,
+            body: (tried) => (
+              <>
+                <Field>
+                  <FieldLabel required id="give-what">
+                    Access to{targets.length > 0 && ` (${targets.length})`}
+                  </FieldLabel>
+                  {targets.length > 0 && (
+                    <div
+                      className="grid max-h-28 gap-1.5 overflow-y-auto"
+                      aria-label="Chosen keys, environments and projects"
+                      role="list"
+                    >
+                      {targets.map((t) => (
+                        <div role="listitem" key={t.value}>
+                          <Picked label={`Remove ${describe(t)}`} onRemove={() => toggle(setWhat, t.value)}>
+                            <TargetRow t={t} />
+                          </Picked>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <Command
+                    label="Search keys, environments and projects"
+                    filter={everyWord}
+                    className="h-auto rounded-md border shadow-none"
+                  >
+                    <CommandInput aria-required placeholder="Search keys, environments and projects" />
+                    <CommandList className="max-h-40">
+                      <CommandEmpty>Nothing matches.</CommandEmpty>
+                      {projects.some((p) => free(`project:${p.id}`)) && (
+                        <CommandGroup heading="Whole projects">
+                          {projects
+                            .filter((p) => free(`project:${p.id}`))
+                            .map((p) => option(`project:${p.id}`, `${p.id} all secrets every environment project`))}
+                        </CommandGroup>
+                      )}
+                      {envs.some((e) => free(`env:${e}`)) && (
+                        <CommandGroup heading="Whole environments">
+                          {envs
+                            .filter((e) => free(`env:${e}`))
+                            .map((e) => option(`env:${e}`, `${e.replace("/", " ")} all secrets environment`))}
+                        </CommandGroup>
+                      )}
+                      {keys.some((s) => free(`key:${s.id}`)) && (
+                        <CommandGroup heading="Keys">
+                          {keys
+                            .filter((s) => free(`key:${s.id}`))
+                            .map((s) => option(`key:${s.id}`, `${s.name} ${s.project} ${s.env} key`))}
+                        </CommandGroup>
+                      )}
+                    </CommandList>
+                  </Command>
+                  {tried && targets.length === 0 && <FieldError>Pick a key, an environment or a project.</FieldError>}
+                  {targets.some((t) => !t.secret) && (
+                    <FieldDescription>
+                      Whole environments and projects stay current: secrets added later are included, and for a project,
+                      new environments too.
+                    </FieldDescription>
+                  )}
+                </Field>
 
-          {sum && (
-            <Field>
-              <FieldLabel id="give-lasts">Lasts for</FieldLabel>
-              <ToggleGroup
-                type="single"
-                value={String(pickExpiry)}
-                onValueChange={(v) => v && setExpiry(Number(v))}
-                aria-labelledby="give-lasts"
-                className="w-full flex-wrap"
-              >
-                {LASTS.map(([l], i) => (
-                  <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
-                    {l}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              {agents.length > 0 && LASTS[pickExpiry]?.[1] === null && (
-                <FieldDescription>
-                  An agent identity's grant with no end lasts 6 months while the workspace policy for agent identity
-                  grants is on.
-                </FieldDescription>
-              )}
-            </Field>
-          )}
+                {blocked && (
+                  <Alert variant="destructive">
+                    <AlertDescription>
+                      {listed(followers.map((r) => r.title))} {followers.length === 1 ? "follows" : "follow"} the user
+                      who connected {followers.length === 1 ? "it" : "them"}, so{" "}
+                      {followers.length === 1 ? "it takes" : "they take"} keys only. Give that user the environment or
+                      project instead.
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </>
+            ),
+          },
+          {
+            name: "Terms",
+            body: (
+              <>
+                {users.length > 0 && targets.length > 0 && (
+                  <FieldSet>
+                    <FieldLegend variant="label">Users can</FieldLegend>
+                    <RadioGroup
+                      value={canWrite ? "write" : "use"}
+                      onValueChange={(v) => setCanWrite(v === "write")}
+                      aria-label="Users can"
+                      className="grid-cols-2"
+                    >
+                      {(
+                        [
+                          ["use", "Use", "See the key; their agents use it."],
+                          ["write", "Use and change", "Also save new versions."],
+                        ] as const
+                      ).map(([v, t, d]) => (
+                        <FieldLabel key={v} htmlFor={`give-can-${v}`}>
+                          <Field orientation="horizontal">
+                            <FieldContent>
+                              <FieldTitle>{t}</FieldTitle>
+                              <FieldDescription>{d}</FieldDescription>
+                            </FieldContent>
+                            <RadioGroupItem value={v} id={`give-can-${v}`} />
+                          </Field>
+                        </FieldLabel>
+                      ))}
+                    </RadioGroup>
+                  </FieldSet>
+                )}
 
-          {sum && (
-            <Field>
-              <FieldLabel htmlFor="give-reason">Reason</FieldLabel>
-              <Input
-                id="give-reason"
-                value={reason}
-                maxLength={256}
-                placeholder="Kept with each grant"
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </Field>
-          )}
+                {sum && (
+                  <Field>
+                    <FieldLabel id="give-lasts">Lasts for</FieldLabel>
+                    <ToggleGroup
+                      type="single"
+                      value={String(pickExpiry)}
+                      onValueChange={(v) => v && setExpiry(Number(v))}
+                      aria-labelledby="give-lasts"
+                      className="w-full flex-wrap"
+                    >
+                      {LASTS.map(([l], i) => (
+                        <ToggleGroupItem key={l} value={String(i)} className="min-w-fit flex-1 px-2">
+                          {l}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    {agents.length > 0 && LASTS[pickExpiry]?.[1] === null && (
+                      <FieldDescription>
+                        An agent identity's grant with no end lasts 6 months while the workspace policy for agent
+                        identity grants is on.
+                      </FieldDescription>
+                    )}
+                  </Field>
+                )}
 
-          {blocked && (
-            <Alert variant="destructive">
-              <AlertDescription>
-                {listed(followers.map((r) => r.title))} {followers.length === 1 ? "follows" : "follow"} the user who
-                connected {followers.length === 1 ? "it" : "them"}, so{" "}
-                {followers.length === 1 ? "it takes" : "they take"} keys only. Give that user the environment or project
-                instead.
-              </AlertDescription>
-            </Alert>
-          )}
-          {sum && !blocked && (
-            <Alert>
-              <ShieldCheck />
-              <AlertTitle>{plural(sum.grants, "grant")} to give</AlertTitle>
-              <AlertDescription>
-                {[
-                  sum.line,
-                  sum.later && "Secrets added later to these environments and projects are included.",
-                  sum.production && "This includes production.",
-                  users.length > 0 && "The users' agents follow their access.",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              </AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={close} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || !sum || blocked}>
-            Give access
-          </Button>
-        </ModalFooter>
-      </form>
+                {sum && (
+                  <Field>
+                    <FieldLabel htmlFor="give-reason">Reason</FieldLabel>
+                    <Input
+                      id="give-reason"
+                      value={reason}
+                      maxLength={256}
+                      placeholder="Kept with each grant"
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </Field>
+                )}
+
+                {sum && !blocked && (
+                  <Alert>
+                    <ShieldCheck />
+                    <AlertTitle>{plural(sum.grants, "grant")} to give</AlertTitle>
+                    <AlertDescription>
+                      {[
+                        sum.line,
+                        sum.later && "Secrets added later to these environments and projects are included.",
+                        sum.production && "This includes production.",
+                        users.length > 0 && "The users' agents follow their access.",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }

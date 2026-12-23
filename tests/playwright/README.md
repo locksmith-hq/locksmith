@@ -30,6 +30,8 @@ tests/playwright/
     desktop/             project `desktop`: the Tauri app's screens                (desktop stack, not started)
     selfhost/            project `selfhost`: a new self-hosted install             (selfhost stack)
     docs/                project `docs`: the docs site (apps/docs), built and served  (docs stack)
+    forms/               project `forms`: every form modal of the console fits      (sample stack)
+                         without scrolling (AGENTS.md, UI rules)
     upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
                          made on the previous release, upgraded
     review/              project `review`: a walk of every console page, checks of weak spots, `--look` and `--explore`; runs only
@@ -45,7 +47,7 @@ A folder with only a README has no tests yet; the README says how to start it.
 
 Three things are named apart, each by one question:
 
-- **Stack: what is brought up**, named by the environment (`dev`, `selfhost`, `upgrade`, `docs`, `desktop`). A script
+- **Stack: what is brought up**, named by the environment (`dev`, `selfhost`, `upgrade`, `docs`, `sample`, `desktop`). A script
   brings it up before Playwright runs; `E2E_STACK` names it, and the config runs only the projects that need it. A new
   environment (a deployed one, say) is a new stack.
 - **Project: what is tested**, named by the surface, one folder each (`ui/web`, `backend/gateway`). A new surface is a
@@ -61,6 +63,7 @@ Three things are named apart, each by one question:
 | `selfhost` | `scripts/bundle-smoke.sh --e2e`: the self-hosted bundle (`infra/docker/compose.yaml`) | `selfhost` | `just e2e selfhost` |
 | `upgrade` | `scripts/upgrade-smoke.sh --from <release>`: the bundle on the published `<release>` images (`upgrade-before`), then the same volumes on the local images (`upgrade-after`) | `upgrade-before`, `upgrade-after` | `just e2e upgrade <release>` |
 | `docs` | Playwright's web server: `node build.mjs && node serve.mjs 4322` in `apps/docs` (the static docs site) | `docs` | `just e2e docs` |
+| `sample` | Playwright's web server: the console's dev server on `localhost:5175` with no API, so every page shows sample data | `forms` | `just e2e sample` or `just e2e-forms` |
 | `desktop` | not yet (see `ui/desktop/README.md`) | `desktop` | |
 
 ```sh
@@ -74,6 +77,7 @@ just e2e quick                   # the fast tier with a short summary; also `ful
 E2E_WORKERS=2 just e2e           # fewer parallel workers (default 4)
 just e2e selfhost                # the self-hosted bundle and its browser test
 just e2e docs                    # the docs site, built and served locally
+just e2e-forms                   # every form modal of the console, on sample data (about 40 seconds)
 ```
 
 `quick`, `full`, `review`, `look` and `explore` are the presets of the `run-e2e` skill (`.claude/skills/run-e2e`), which says when

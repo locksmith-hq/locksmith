@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { NewAgent, type NewAgentDb } from "./NewAgent";
 import { DAY, NOW } from "./kit";
@@ -38,9 +38,9 @@ async function makeOne() {
   click("Next");
   click("Skip");
   fireEvent.click(screen.getAllByRole("option")[0]!);
-  fireEvent.click(screen.getByRole("radio", { name: "Until removed" }));
   click("Next");
-  fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Until removed" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Agent ends" })).getByRole("radio", { name: "30 days" }));
   const ip = screen.getByLabelText("IP allow-list");
   fireEvent.change(ip, { target: { value: "203.0.113.0/24" } });
   fireEvent.keyDown(ip, { key: "Enter" });

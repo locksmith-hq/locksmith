@@ -9,14 +9,15 @@ test("a platform is added with its default access, then removed after a question
   render(<AgentPlatforms say={say} />);
   await user.click(screen.getByRole("button", { name: "Add platform" }));
   const form = await screen.findByRole("form", { name: "Add platform" });
-  const add = within(form).getByRole("button", { name: "Add platform" });
+  const press = (name: string) => user.click(within(form).getByRole("button", { name }));
 
   await user.type(within(form).getByLabelText("Name"), "Claude agents");
   await user.type(within(form).getByLabelText("Issuer URL"), "http://identity.anthropic.com");
-  await user.click(add);
+  await press("Next");
   expect(await within(form).findByText("The issuer URL must start with https://")).toBeInTheDocument();
   await user.clear(within(form).getByLabelText("Issuer URL"));
   await user.type(within(form).getByLabelText("Issuer URL"), "https://identity.anthropic.com/issuers/acme");
+  await press("Next");
 
   // Picking the whole project takes the place of its environments.
   const search = within(form).getByPlaceholderText("Search projects and environments");
@@ -28,7 +29,7 @@ test("a platform is added with its default access, then removed after a question
   await user.type(search, "acme-api every environment");
   await user.click(within(form).getAllByRole("option")[0]!);
   expect(chosen().getAllByRole("listitem")).toHaveLength(1);
-  await user.click(add);
+  await press("Add platform");
 
   expect(say).toHaveBeenLastCalledWith("Added Claude agents");
   const row = (await screen.findAllByRole("row")).find((r) => r.textContent!.includes("Claude agents"))!;

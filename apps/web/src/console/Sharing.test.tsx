@@ -7,12 +7,16 @@ import { ShareSheet, SharedLinkPage, Sharing } from "./Sharing";
 const prod = seed.secrets.find((s) => seed.isProd(s.project, s.env))!;
 const dev = seed.secrets.find((s) => !seed.isProd(s.project, s.env))!;
 
+/** From the secret to the link's limits, the last step. */
+const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
 test("a saved secret's link is made from its row and shown once", async () => {
   const onMade = vi.fn();
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} onMade={onMade} />);
   expect(screen.getByText(`Share ${dev.name}`)).toBeTruthy();
   // No value field: a saved secret is shared as it is stored.
   expect(screen.queryByLabelText("Value")).toBeNull();
+  next();
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   const link = (await screen.findByLabelText("Share link")) as HTMLInputElement;
   expect(link.value).toMatch(/#\/s\/[A-Za-z0-9_-]{43}$/);
@@ -23,6 +27,7 @@ test("a saved secret's link is made from its row and shown once", async () => {
 
 test("a production secret needs its name typed first", () => {
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={prod} />);
+  next();
   const create = screen.getByRole("button", { name: "Create link" }) as HTMLButtonElement;
   expect(create.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText(`Type ${prod.name} to confirm`), { target: { value: prod.name } });
@@ -62,6 +67,7 @@ test("a link that no longer works says so before anyone asks for the value, and 
 
 test("a link made from a secret's row is listed on the Secret sharing pages", async () => {
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+  next();
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByLabelText("Share link");
   const made = seed.shares[0]!;
@@ -87,6 +93,7 @@ test("a project's page lists only its links, and the workspace page names each l
 test("a link can be made with no expiration and no view limit, after a warning", async () => {
   const onMade = vi.fn();
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} onMade={onMade} />);
+  next();
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "No expiration" }));
   expect(screen.getByText("Never expires")).toBeTruthy();
@@ -100,6 +107,7 @@ test("a link can be made with no expiration and no view limit, after a warning",
 
 test("the view limit is a whole number from 1 to 999 and the expiration a time ahead", () => {
   render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+  next();
   const create = screen.getByRole("button", { name: "Create link" }) as HTMLButtonElement;
   const views = screen.getByLabelText("Maximum views");
   fireEvent.change(views, { target: { value: "1000" } });
@@ -133,6 +141,7 @@ test("a time that came too close while the dialog was open is caught on submit",
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     render(<ShareSheet open onClose={() => undefined} secrets={[]} secret={dev} />);
+    next();
     // The dialog picked one day from now; a day passes before Create link is pressed.
     vi.setSystemTime(Date.now() + 86_400_000);
     fireEvent.submit(screen.getByRole("form", { name: "Share a secret" }));

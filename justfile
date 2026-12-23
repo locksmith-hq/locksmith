@@ -342,7 +342,7 @@ api:
 auth-e2e:
     python3 -I scripts/auth-e2e.py
 
-# A stack is what is brought up (dev by default; selfhost, upgrade, docs), a project what is tested
+# A stack is what is brought up (dev by default; selfhost, upgrade, docs, sample), a project what is tested
 # (`--project=web|mobile|api|gateway`), a tag when it runs (`--grep-invert @slow`). Examples: `just e2e`,
 # `just e2e dev --project=gateway`, `just e2e -g "machines"`, `just e2e selfhost [version]`, `just e2e upgrade <from>`.
 # `just e2e up` keeps the dev stack running between runs (`just e2e down` stops it). `just e2e quick|full|review`
@@ -353,7 +353,7 @@ e2e *args:
     #!/usr/bin/env bash
     set -euo pipefail
     stack=dev
-    case "${1:-}" in dev|selfhost|upgrade|docs) stack=$1; shift ;; esac
+    case "${1:-}" in dev|selfhost|upgrade|docs|sample) stack=$1; shift ;; esac
     on=()
     if [ "$stack:${1:-}" = dev:on ]; then on=(--on "${2:?cloud, onprem or dev}"); shift 2; set -- "${@:-quick}"; fi
     case "$stack:${1:-}" in
@@ -364,6 +364,7 @@ e2e *args:
       selfhost) exec bash scripts/bundle-smoke.sh --e2e "${1:-smoke}" ;;
       upgrade) exec bash scripts/upgrade-smoke.sh --from "${1:?release to upgrade from}" --to "${2:-smoke}" ;;
       docs) cd tests/playwright && E2E_STACK=docs exec npx playwright test --project=docs "$@" ;;
+      sample) cd tests/playwright && E2E_STACK=sample exec npx playwright test --project=forms "$@" ;;
     esac
 
 # Fetch and build everything `just e2e` needs (images, crates, Chromium) while online, so later runs work offline.
@@ -382,6 +383,10 @@ e2e-selfhost version="smoke":
 
 e2e-docs *args:
     just e2e docs "$@"
+
+# Every form modal of the console fits without scrolling (AGENTS.md, UI rules).
+e2e-forms *args:
+    just e2e sample "$@"
 
 e2e-upgrade from to="smoke":
     just e2e upgrade {{from}} {{to}}

@@ -41,7 +41,7 @@ Name each part by one question (the README has the details):
 
 | Axis | Answers | Named by | Examples |
 | --- | --- | --- | --- |
-| Stack | what is brought up | the environment | `dev`, `selfhost`, `upgrade`, `docs` |
+| Stack | what is brought up | the environment | `dev`, `selfhost`, `upgrade`, `docs`, `sample` (the console with no API) |
 | Project | what is tested | the surface (one folder) | `web`, `mobile`, `api`, `gateway` |
 | Tier | when it runs | a tag, picked by the CI trigger | untagged (fast), `@slow` |
 

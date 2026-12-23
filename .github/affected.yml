@@ -15,7 +15,7 @@ rust:
   - '!design-system/**'
   - '!packages/**'
   - '!docs/**/*.{md,html,svg,png}'
-  - '!tests/playwright/**/*.{ts,md,json}'
+  - '!tests/playwright/**/*.{ts,tsx,md,json}'
   - '!*.md'
 
 # TypeScript: lint, build, tests. services/control-plane/openapi.json stays in (packages/sdk is generated from it).
@@ -32,7 +32,7 @@ desktop:
   - '**'
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!docs/**/*.{md,html,svg,png}'
-  - '!tests/playwright/**/*.{ts,md,json}'
+  - '!tests/playwright/**/*.{ts,tsx,md,json}'
   - '!*.md'
 
 # Playwright end-to-end tests on the dev stack (the API, the core, Keycloak and the web console).
@@ -44,7 +44,7 @@ adversarial:
   - '!design-system/**'
   - '!packages/**'
   - '!docs/**/*.{md,html,svg,png}'
-  - '!tests/playwright/**/*.{ts,md,json}'
+  - '!tests/playwright/**/*.{ts,tsx,md,json}'
   - '!*.md'
 
 # The self-hosted image (infra/docker/locksmith.Dockerfile), 11 minutes: on a pull request only when the image, the

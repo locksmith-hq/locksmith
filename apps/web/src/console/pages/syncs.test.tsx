@@ -149,6 +149,7 @@ test("a new sync says what happens to keys already there, and sends the choice",
   expect(await screen.findByText(/staging to web/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
   const form = await screen.findByRole("form", { name: "Add a sync" });
+  for (let i = 0; i < 2; i++) fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).getByText(/is skipped and named in the run/)).toBeTruthy();
   fireEvent.click(within(form).getByRole("combobox", { name: "Keys already there" }));
   fireEvent.click(await screen.findByRole("option", { name: /Overwrite them/ }));
@@ -204,6 +205,7 @@ test("Add sync connects another system from its Connection field, with the full 
   expect(await screen.findByText(/staging to web/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
   const sync = await screen.findByRole("form", { name: "Add a sync" });
+  fireEvent.click(within(sync).getByRole("button", { name: "Next" }));
   fireEvent.click(within(sync).getByRole("button", { name: "Connect another system" }));
   expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
   expect(screen.queryByRole("form", { name: "Add a sync" })).toBeNull();

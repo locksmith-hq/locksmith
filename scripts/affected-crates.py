@@ -13,7 +13,7 @@ import json, os, re, subprocess, sys
 # Paths the `rust` filter in .github/affected.yml already treats as unable to affect the Rust workspace, plus the
 # desktop app (not a workspace member; the `desktop` job tests it).
 IGNORE = re.compile(
-    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/playwright/.*\.(ts|md|json)$"
+    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/playwright/.*\.(tsx?|md|json)$"
     r"|docs/.*\.(md|html|svg|png)$|[^/]+\.md$|package(-lock)?\.json$)"
 )
 

@@ -38,7 +38,7 @@ export const kindLabel = (k: BindingKind) => KINDS.find(([x]) => x === k)?.[1] ?
 export type AuthType = "bearer" | "header" | "custom" | "basic" | "query" | "oauth";
 
 export const AUTH: { id: AuthType; label: string; about: string; ready: boolean }[] = [
-  { id: "bearer", label: "Bearer token", about: "Authorization: Bearer <key>. Most APIs use this.", ready: true },
+  { id: "bearer", label: "Bearer token", about: "Authorization: Bearer <key>.", ready: true },
   { id: "header", label: "API key header", about: "The key on its own in a header you name.", ready: true },
   { id: "custom", label: "Custom header", about: "Any header and value, like Token <key>.", ready: true },
   { id: "basic", label: "Basic auth", about: "A username with a password or token.", ready: true },

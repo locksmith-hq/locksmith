@@ -64,17 +64,22 @@ const open = (onMade = vi.fn()) =>
     />,
   );
 
+/** The step that says where the secrets go. */
+const toDestination = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
 test("right after connecting, the sync step picks the target from the provider's list", async () => {
   const onMade = vi.fn();
   open(onMade);
   expect(screen.getByText("Sync to Render team")).toBeTruthy();
+  toDestination();
   expect(await screen.findByRole("combobox", { name: "Service ID" })).toBeTruthy();
   expect(fake.connectionOptions).toHaveBeenCalledWith("c1", "service_id");
   // Nothing is chosen until the person picks.
   expect(screen.getByText("Choose a service id")).toBeTruthy();
   fireEvent.click(screen.getByRole("combobox", { name: "Service ID" }));
   fireEvent.click(await screen.findByRole("option", { name: /worker/ }));
-  fireEvent.submit(screen.getByRole("form", { name: "Add a sync" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add sync" }));
   await waitFor(() => expect(onMade).toHaveBeenCalled());
   const [, , body] = fake.createSync.mock.calls[0]!;
   expect(body.scope).toEqual({ service_id: "srv-b" });
@@ -83,12 +88,14 @@ test("right after connecting, the sync step picks the target from the provider's
 test("when the list cannot be read, the id is typed and the reason shown", async () => {
   fake.connectionOptions.mockRejectedValueOnce(new Error("Render refused the sign-in"));
   open();
+  toDestination();
   expect(await screen.findByText(/Could not list them: Render refused the sign-in/)).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();
 });
 
 test("a target past the list can still be typed", async () => {
   open();
+  toDestination();
   await screen.findByRole("combobox", { name: "Service ID" });
   fireEvent.click(screen.getByRole("button", { name: "Type the id" }));
   expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();

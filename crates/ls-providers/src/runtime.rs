@@ -10,6 +10,7 @@
 //! here, in memory, where the values are already open (the CLI or the gateway).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use regex::Regex;
@@ -441,9 +442,18 @@ pub async fn apply_sync(
                 let bytes = Zeroizing::new(bytes);
                 let mut key = RemoteKey::named(&s.remote);
                 key.remote_id = s.remote_id.clone();
+                let claimed = AtomicBool::new(false);
                 let res = with_retry(retry, || {
                     let item = Item::new(key.clone(), SecretBytes::new(bytes.to_vec()));
-                    p.put(scope, vec![item])
+                    let put = p.put(scope, vec![item]);
+                    let claimed = &claimed;
+                    async move {
+                        let r = put.await;
+                        if matches!(r, Err(ProviderError::Unfinished)) {
+                            claimed.store(true, Ordering::Relaxed);
+                        }
+                        r
+                    }
                 })
                 .await;
                 match res {
@@ -463,7 +473,13 @@ pub async fn apply_sync(
                             r.remote_ids.insert(s.remote.clone(), id);
                         }
                     }
-                    Err(e) => r.failed.push((s.remote.clone(), e)),
+                    Err(e) => {
+                        // Made or recovered by this run: ours, so the next run writes its value.
+                        if claimed.load(Ordering::Relaxed) {
+                            r.managed.insert(s.remote.clone());
+                        }
+                        r.failed.push((s.remote.clone(), e));
+                    }
                 }
             }
             Action::Delete => {

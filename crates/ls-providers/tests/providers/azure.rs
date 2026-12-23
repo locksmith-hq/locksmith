@@ -10,8 +10,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ls_providers::manifest::Manifest;
+use ls_providers::runtime::{self, Retry, SyncNames, SyncOptions};
 use ls_providers::testing::conformance;
 use ls_providers::{
     AuthContext, AzureKeyVaultProvider, Item, Provider, ProviderError, RemoteKey, Scope,
@@ -28,7 +30,8 @@ struct Vault {
     /// Name to value; the name keeps the case it was made with.
     secrets: BTreeMap<String, String>,
     deleted: BTreeMap<String, String>,
-    /// Refusals left while a recovered secret comes back.
+    /// Refusals left while a recovered secret comes back, and how many more than one a recovery takes.
+    slow_by: usize,
     recovering: BTreeMap<String, usize>,
     disabled: BTreeSet<String>,
     managed: BTreeSet<String>,
@@ -144,7 +147,8 @@ impl Respond for Azure {
                 Some(n) => {
                     let value = v.deleted.remove(&n).unwrap();
                     v.secrets.insert(n.clone(), value);
-                    v.recovering.insert(n.clone(), 2);
+                    let refusals = 1 + v.slow_by;
+                    v.recovering.insert(n.clone(), refusals);
                     ok(json!({"id": id(&n)}))
                 }
                 None => error(404, "SecretNotFound", None),
@@ -224,6 +228,52 @@ async fn writing_a_deleted_name_recovers_it_first() {
     let v = fake.0.lock().unwrap();
     assert_eq!(v.secrets["DB-URL"], "new");
     assert!(v.deleted.is_empty());
+}
+
+/// The vault takes longer to recover a secret than the whole run waits: the key stays this sync's, so the next run
+/// writes the new value over the one that came back.
+#[tokio::test]
+async fn a_recovery_that_outlasts_the_run_is_finished_by_the_next_one() {
+    let fake = Azure::default();
+    let server = serve(fake.clone()).await;
+    let p = azure(at_fake(&server), TOKEN);
+    {
+        let mut v = fake.0.lock().unwrap();
+        v.deleted.insert("DB-URL".into(), "old".into());
+        v.slow_by = 100;
+    }
+    let desired = [("DB_URL".to_owned(), SecretBytes::new(b"new".to_vec()))];
+    let run = async |managed: BTreeSet<String>| {
+        let remote = p.list(&scope()).await.unwrap();
+        let plan = runtime::plan_sync(
+            p.manifest(),
+            &SyncOptions::default(),
+            &SyncNames::default(),
+            &desired,
+            &remote,
+            None,
+            &managed,
+        )
+        .unwrap();
+        let retry = Retry {
+            attempts: 2,
+            base: Duration::from_millis(1),
+            ..Retry::default()
+        };
+        runtime::apply_sync(&p, &scope(), &plan, &desired, &managed, retry)
+            .await
+            .unwrap()
+    };
+    let first = run(BTreeSet::new()).await;
+    assert_eq!(
+        first.failed,
+        [("DB-URL".to_owned(), ProviderError::Unfinished)]
+    );
+    assert_eq!(first.managed, BTreeSet::from(["DB-URL".to_owned()]));
+    fake.0.lock().unwrap().recovering.clear();
+    let second = run(first.managed).await;
+    assert_eq!((second.updated, second.failed.len()), (1, 0));
+    assert_eq!(fake.0.lock().unwrap().secrets["DB-URL"], "new");
 }
 
 #[tokio::test]

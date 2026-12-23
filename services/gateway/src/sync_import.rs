@@ -26,7 +26,7 @@ use ls_envelope::{
     Binding, KeyId, Purpose, SealKeyKind, SealPrivateKey, open_dek_hpke, seal_dek_hpke,
     seal_version,
 };
-use ls_providers::manifest::Manifest;
+use ls_providers::manifest::{Manifest, Naming};
 use ls_providers::{Provider, RemoteKey, Scope, SecretBytes};
 use serde::Serialize;
 use uuid::Uuid;
@@ -86,14 +86,34 @@ struct StoredSet {
 pub fn local_name(manifest: &Manifest, prefix: &str, suffix: &str, remote: &str) -> Option<String> {
     let naming = &manifest.naming;
     let (prefix, suffix) = (naming.spell(prefix), naming.spell(suffix));
-    let rest = remote.strip_prefix(prefix.as_str())?;
-    let local = rest.strip_suffix(suffix.as_str())?;
+    // Split by length, so an affix the provider holds in another case is still the affix.
+    let same = |part: &str, affix: &str| naming.canonical(part) == naming.canonical(affix);
+    let (head, rest) = remote.split_at_checked(prefix.len())?;
+    let (local, tail) = rest.split_at_checked(rest.len().checked_sub(suffix.len())?)?;
+    if !same(head, &prefix) || !same(tail, &suffix) {
+        return None;
+    }
     (!local.trim().is_empty() && local.chars().count() <= MAX_NAME_CHARS).then(|| {
         match naming.underscore {
             Some(c) => local.replace(c, "_"),
             None => local.to_owned(),
         }
     })
+}
+
+/// The environment's keys by the remote name each has. Of two that share one the first counts, as when a sync writes.
+fn known_names<'a>(
+    naming: &Naming,
+    prefix: &str,
+    suffix: &str,
+    names: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, &'a str> {
+    let mut known = BTreeMap::new();
+    for n in names {
+        let remote = naming.spell(&format!("{prefix}{n}{suffix}"));
+        known.entry(naming.canonical(&remote)).or_insert(n);
+    }
+    known
 }
 
 fn fill(s: &str, job: &ImportJob<'_>) -> String {
@@ -124,14 +144,12 @@ pub async fn import(
     let mut out = Imported::default();
     // A key we have comes back under our own name, whatever its spelling there (`my-key` or `my_key` for `my-key`).
     let naming = &manifest.naming;
-    let known: BTreeMap<String, &str> = job
-        .existing
-        .iter()
-        .map(|(n, ..)| {
-            let remote = naming.spell(&format!("{prefix}{n}{suffix}"));
-            (naming.canonical(&remote), n.as_str())
-        })
-        .collect();
+    let known = known_names(
+        naming,
+        &prefix,
+        &suffix,
+        job.existing.iter().map(|(n, ..)| n.as_str()),
+    );
     for k in remote {
         let local = known
             .get(&naming.canonical(&k.name))
@@ -320,6 +338,23 @@ request = {{ method = "PUT", path = "/env/{{{{key}}}}", body = {{ value = "{{{{v
         assert_eq!(
             local_name(&vault, "PROD_", "", "PROD-API-KEY").as_deref(),
             Some("API_KEY")
+        );
+        // Key Vault reads names in any case as the same, the affixes too.
+        assert_eq!(
+            local_name(&vault, "PROD_", "_V2", "prod-api-key-v2").as_deref(),
+            Some("api_key")
+        );
+        assert_eq!(local_name(&any, "PROD_", "", "prod_API_KEY"), None);
+        // Of two keys that share a remote name the first counts, as in a sync.
+        let known = known_names(
+            &vault.naming,
+            "PROD_",
+            "",
+            ["DATABASE_URL", "DATABASE-URL"].into_iter(),
+        );
+        assert_eq!(
+            known,
+            BTreeMap::from([("prod-database-url".to_owned(), "DATABASE_URL")])
         );
         assert_eq!(local_name(&any, "PROD_", "", "DEV_API_KEY"), None);
         assert_eq!(local_name(&any, "PROD_", "", "PROD_"), None);

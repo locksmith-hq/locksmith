@@ -26,8 +26,9 @@ const API_VERSION: &str = "7.6";
 const PER_PAGE: usize = 25;
 /// Pages a listing follows at most.
 const MAX_PAGES: usize = 200;
-/// How often a write is tried again while the vault finishes recovering the secret, and how far apart.
-const RECOVER_TRIES: usize = 8;
+/// How often one write waits for the vault to finish recovering the secret, and how long. The runtime tries the write
+/// again after that while the run has time left.
+const RECOVER_TRIES: usize = 2;
 const RECOVER_WAIT: Duration = Duration::from_millis(1500);
 /// Set in a listed key's metadata when the secret backs a certificate: Key Vault manages it, so it is not read.
 const MANAGED: &str = "managed";
@@ -103,23 +104,30 @@ impl AzureKeyVaultProvider {
     }
 
     /// Writes one secret; a deleted one of that name is recovered first, which the vault finishes in the background.
+    /// From then on the old value is back under this sync's name, so a write that cannot follow is `Unfinished`.
     async fn put_one(&self, scope: &Scope, name: &str, value: &str) -> Result<(), ProviderError> {
         match self.write(scope, name, value).await {
-            Err(e) if code(&e) == "ObjectIsDeletedButRecoverable" => {}
+            Err(e) if code(&e) == "ObjectIsDeletedButRecoverable" => {
+                let url = self.url(scope, &["deletedsecrets", name, "recover"])?;
+                match self.rest.call(Method::POST, url, None).await {
+                    // It may have gone through.
+                    Err(e) if e.kind == ProviderError::Transient => {
+                        return Err(ProviderError::Unfinished);
+                    }
+                    other => other?,
+                };
+            }
+            // The recovery an earlier try of this write started.
+            Err(e) if code(&e) == "ObjectIsBeingRecovered" => {}
             other => return other.map_err(Into::into),
         }
-        let url = self.url(scope, &["deletedsecrets", name, "recover"])?;
-        self.rest.call(Method::POST, url, None).await?;
         for _ in 0..RECOVER_TRIES {
-            match self.write(scope, name, value).await {
-                Err(e) if e.kind == ProviderError::Conflict => {
-                    tokio::time::sleep(self.recover_wait).await;
-                }
-                other => return other.map_err(Into::into),
+            tokio::time::sleep(self.recover_wait).await;
+            if self.write(scope, name, value).await.is_ok() {
+                return Ok(());
             }
         }
-        // Still recovering: the next run writes it.
-        Err(ProviderError::Transient)
+        Err(ProviderError::Unfinished)
     }
 }
 

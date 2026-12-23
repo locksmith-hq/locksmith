@@ -799,7 +799,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let answer = Arc::new(answer);
         tokio::spawn(async move {
-            for n in 0.. {
+            for n in 0..usize::MAX {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let answer = answer.clone();
                 tokio::spawn(async move {

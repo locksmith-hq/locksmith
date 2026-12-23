@@ -36,7 +36,9 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/**/*.test.{ts,tsx}", "src/setup.ts", "src/console/test-console.tsx"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/setup.ts", "src/console/test-*.{ts,tsx}"],
+      // A pull request that takes the console under 85% of its lines tested fails `npm test` (docs/testing.md).
+      thresholds: { lines: 85 },
     },
   },
 });

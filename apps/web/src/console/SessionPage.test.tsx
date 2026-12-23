@@ -1,0 +1,103 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import * as seed from "./data";
+import * as live from "./live";
+import { SessionPage } from "./SessionPage";
+import type { Action } from "./session-actions";
+
+const open = (id: string, sessions = seed.sessions) => {
+  const revoke = vi.fn();
+  render(<SessionPage id={id} db={{ sessions, agents: seed.agents, revoke }} />);
+  return { revoke, user: userEvent.setup({ pointerEventsCheck: 0 }) };
+};
+const about = () => within(screen.getByLabelText("About this session"));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test("a live session says whose agent it is, what it uses and when its token ends, and can be revoked", async () => {
+  const { user, revoke } = open("tok_8f2a1c04");
+  expect(about().getByText("tomer@acme.example's agent")).toBeInTheDocument();
+  expect(about().getByText("OPENAI_API_KEY, STRIPE_SECRET_KEY in acme-api / production")).toBeInTheDocument();
+  expect(about().getByText("Token expires")).toBeInTheDocument();
+  expect(about().getByText("214")).toBeInTheDocument();
+  expect(about().getByText("203.0.113.24")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Revoke session" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Revoke this session?" });
+  expect(revoke).not.toHaveBeenCalled();
+  await user.click(within(ask).getByRole("button", { name: "Revoke session" }));
+  expect(revoke).toHaveBeenCalledWith(["tok_8f2a1c04"]);
+});
+
+test("a session that ended cannot be revoked again and says how it ended", () => {
+  open("tok_1b22f0c9");
+  expect(screen.queryByRole("button", { name: "Revoke session" })).toBeNull();
+  expect(about().getByText("Ended")).toBeInTheDocument();
+  expect(about().getAllByText(/^Revoked/).length).toBeGreaterThan(0);
+});
+
+test("a session nobody can see says so and leads back to the list", () => {
+  open("tok_unknown");
+  expect(screen.getByText("This session isn't here")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "See sessions" })).toHaveAttribute("href", "#/access/sessions");
+});
+
+const action = (seq: number, more: Partial<Action>): Action => ({
+  id: `evt_${seq}`,
+  seq,
+  at: 1_760_000_000 + seq,
+  kind: "relay.outcome",
+  outcome: "ok",
+  method: "GET",
+  host: "api.example.com",
+  status: 200,
+  digest: `digest-${seq}`,
+  attrs: { host: { host: "api.example.com" } },
+  ...more,
+});
+
+test("connected, the session and its actions come from the API, page by page, each with its ledger entry", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  const session = { ...seed.sessions[0]!, id: "ses_old", state: "expired" as const };
+  vi.spyOn(live.remote, "session").mockResolvedValue(session);
+  const read = vi
+    .spyOn(live.remote, "sessionActions")
+    .mockResolvedValueOnce({ actions: [action(9, {})], next: "older" })
+    .mockResolvedValueOnce({ actions: [action(4, { host: "old.example.com" })], next: null });
+  const { user } = open("ses_old", []);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading session…");
+
+  expect(await screen.findByText(/api\.example\.com/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Ledger entry #9" }));
+  expect(screen.getByText("digest-9")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open this session in Activity" })).toHaveAttribute(
+    "href",
+    "#/access/activity/session/ses_old",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Load older" }));
+  expect(await screen.findByText(/old\.example\.com/)).toBeInTheDocument();
+  expect(read).toHaveBeenLastCalledWith("ses_old", expect.anything(), "older");
+  expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+});
+
+test("a session the API refuses is shown as not here, not as an error", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  vi.spyOn(live.remote, "session").mockRejectedValue(new Error("404"));
+  open("ses_other", []);
+  expect(await screen.findByText("This session isn't here")).toBeInTheDocument();
+});
+
+test("a filter that matches nothing says so, and an unrecorded session explains itself", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  vi.spyOn(live.remote, "session").mockResolvedValue({ ...seed.sessions[0]!, id: "ses_quiet" });
+  vi.spyOn(live.remote, "sessionActions").mockResolvedValue({ actions: [], next: null });
+  const { user } = open("ses_quiet", []);
+  expect(await screen.findByText("No actions recorded for this session")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Result" }));
+  await user.click((await screen.findAllByRole("checkbox"))[0]!);
+  expect(await screen.findByText("No action matches")).toBeInTheDocument();
+});

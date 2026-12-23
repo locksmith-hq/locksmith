@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && node build.mjs",
     "lint": "oxlint -c ../../.oxlintrc.json .",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },

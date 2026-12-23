@@ -884,6 +884,7 @@ async fn update_environment(
             name: a.name,
             description: a.description,
             production: a.production.filter(|p| *p),
+            require_approval: None,
         }),
     )
     .await?;

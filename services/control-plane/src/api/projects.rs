@@ -400,6 +400,13 @@ pub async fn delete(
                 if protected {
                     super::environments::manages_production(&access, c, project_id).await?;
                 }
+                crate::secret_changes::refuse_in_bulk(
+                    c,
+                    project_id,
+                    None,
+                    "Changes to secrets in one of its environments need approval. Turn that off before deleting it.",
+                )
+                .await?;
                 // Connections' typed-in tokens hold on to their environments: they go first.
                 sql::query("DELETE FROM integration_credentials WHERE project_id = $1")
                     .bind(project_id)

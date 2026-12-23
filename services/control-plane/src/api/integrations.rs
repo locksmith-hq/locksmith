@@ -2705,6 +2705,9 @@ pub async fn run_sync(
     Ok(Json(sync))
 }
 
+/// Why nothing is imported into an environment whose changes wait for approval ([`crate::secret_changes`]).
+const IMPORT_NEEDS_APPROVAL: &str = "Changes to this environment's secrets need approval, so values can't be imported into it. Turn that off first.";
+
 /// What to do with keys the environment already has when importing.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -2782,6 +2785,13 @@ pub async fn import_sync(
                         "this system does not give values back, so nothing can be imported from it",
                     ));
                 }
+                crate::secret_changes::refuse_in_bulk(
+                    c,
+                    sync.project_id,
+                    Some(sync.environment_id),
+                    IMPORT_NEEDS_APPROVAL,
+                )
+                .await?;
                 let before: Option<(String, Option<OffsetDateTime>)> = sql::query_as(
                     "WITH prev AS (SELECT id, state, last_run_at FROM integration_syncs WHERE id = $1 FOR UPDATE) \
                      UPDATE integration_syncs y SET state = 'running', last_run_at = now(), removing = false, \
@@ -2968,6 +2978,14 @@ pub async fn store_imported(
                 .ok_or_else(ApiError::not_found)?;
                 let project_id: Uuid = row.try_get("project_id")?;
                 let environment_id: Uuid = row.try_get("environment_id")?;
+                // Turned on while the import ran.
+                crate::secret_changes::refuse_in_bulk(
+                    c,
+                    project_id,
+                    Some(environment_id),
+                    IMPORT_NEEDS_APPROVAL,
+                )
+                .await?;
                 let overwrite = row.try_get::<String, _>("importing")? == "overwrite";
                 let by: Option<Uuid> = row.try_get("import_by")?;
                 let actor = by.map_or(audit::DEV_AUTH_ACTOR, Actor::User);

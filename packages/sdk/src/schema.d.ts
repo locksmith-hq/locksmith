@@ -5466,6 +5466,8 @@ export interface components {
             /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
             production: boolean;
             project_id: string;
+            /** @description Changes to its secrets wait for another user's approval. */
+            require_approval: boolean;
             /**
              * @description Restricted: only the workspace's owners and admins, the project's admins and those
              *     granted it reach its secrets (PK-3).
@@ -5479,6 +5481,11 @@ export interface components {
             description?: string | null;
             name?: string | null;
             production?: boolean | null;
+            /**
+             * @description `false` stops asking for approval of changes to its secrets (workspace owners and admins). Asking for it is not
+             *     part of this build: `true` is refused unless it is on already.
+             */
+            require_approval?: boolean | null;
         };
         /** @description The app's first code. No `Debug`: it is a credential while it is live. */
         FirstCode: {
@@ -5985,7 +5992,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -7825,6 +7832,8 @@ export interface components {
                 /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
                 production: boolean;
                 project_id: string;
+                /** @description Changes to its secrets wait for another user's approval. */
+                require_approval: boolean;
                 /**
                  * @description Restricted: only the workspace's owners and admins, the project's admins and those
                  *     granted it reach its secrets (PK-3).
@@ -8190,6 +8199,8 @@ export interface components {
         PolicyKey: "protect_production" | "agent_identity_grants_expire";
         /** @description The JSON body of an error response. */
         Problem: {
+            /** @description With `approval-required`: the change that waits (`chg_...`). */
+            change_id?: string | null;
             detail?: string | null;
             /** Format: int32 */
             status: number;
@@ -27380,7 +27391,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27474,7 +27485,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27664,7 +27675,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -27904,7 +27915,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28016,7 +28027,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -14,9 +14,12 @@ use base64::engine::general_purpose::STANDARD as B64;
 use common::entities;
 use common::people::World;
 use http_body_util::BodyExt as _;
-use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::app::AppState;
+use ls_control_plane::auth::{OrgBinding, OrgRole, ServiceToken};
+use ls_control_plane::authz::roles::Held;
 use ls_control_plane::db::sql;
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
+use ls_control_plane::secret_changes::{self, ChangeState};
 use ls_control_plane::version_restore::{ResealError, ResealFuture, VersionReseal};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -188,12 +191,20 @@ async fn new_org(w: &World, name: &str) -> Uuid {
 
 /// A secret with three sealed versions.
 async fn setup(name: &str) -> Setup {
+    setup_with(name, |_| {}).await
+}
+
+/// As [`setup`], showing `seen` the app's state.
+async fn setup_with(name: &str, seen: impl FnOnce(&AppState)) -> Setup {
     let gw = Arc::new(FakeGateway::default());
     let reseal: Arc<dyn VersionReseal> = gw.clone();
     let w = World::start_with(|s| {
-        s.with_seal_keys(Arc::new(FakeCore))
+        let s = s
+            .with_seal_keys(Arc::new(FakeCore))
             .with_version_reseal(reseal)
-            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
+        seen(&s);
+        s
     })
     .await;
     gw.app.set(w.app.clone()).ok().unwrap();
@@ -477,4 +488,62 @@ async fn a_restore_of_one_secret_names_itself_as_the_source() {
     s.restore(s.org, 1).await.expect(StatusCode::CREATED);
     let target = s.gw.targets.lock().unwrap()[0].clone();
     assert_eq!(target["from_secret_id"], target["secret_id"]);
+}
+
+#[tokio::test]
+async fn a_restore_in_a_protected_environment_is_stored_with_its_approval() {
+    let mut state = None;
+    let s = setup_with("restore-held", |st| state = Some(st.clone())).await;
+    let state: AppState = state.unwrap();
+    let w = &s.w;
+    // Ann asks, Ben decides; both are admins.
+    let (ann, ben) = (w.person("ann").await, w.person("ben").await);
+    for p in [ann, ben] {
+        w.plant(s.org, p.id, "admin").await;
+    }
+    w.exec(
+        "UPDATE environments SET require_approval = true WHERE id = (SELECT environment_id FROM secrets WHERE id = $1)",
+        &[s.secret],
+    )
+    .await;
+    let uri = format!("{}/versions/1/restore", s.path);
+    let r = w
+        .as_("ann")
+        .org(s.org)
+        .post(&uri, json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let change = w.internal_id(r.body["change_id"].as_str().unwrap()).await;
+    assert_eq!(s.versions().await.len(), 3);
+    assert!(
+        s.gw.targets.lock().unwrap().is_empty(),
+        "the gateway is not asked yet"
+    );
+
+    let ben = OrgBinding {
+        org_id: s.org,
+        role: Some(OrgRole::Admin),
+        member: Some(ben.id),
+        user: Some(ben.id),
+        dev: false,
+        held: Held::NONE,
+    };
+    // The gateway fails: nothing is stored, and the change still waits.
+    s.gw.mode.store(WRONG_KEY, Ordering::SeqCst);
+    assert!(
+        secret_changes::decide(&state, ben, change, true, "")
+            .await
+            .is_err()
+    );
+    assert_eq!(s.versions().await.len(), 3);
+    s.gw.mode.store(WORKS, Ordering::SeqCst);
+    let done = secret_changes::decide(&state, ben, change, true, "ok")
+        .await
+        .unwrap();
+    assert_eq!(done.state, ChangeState::Approved);
+    assert_eq!(
+        (done.decided_by, done.decision_note.as_str()),
+        (ben.user, "ok")
+    );
+    assert_eq!(s.versions().await.len(), 4);
 }

@@ -25,6 +25,7 @@ use crate::db::sql::{self, Row};
 use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectRole;
+use crate::secret_changes::{self, Ask, Place, Written};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Secret {
@@ -315,6 +316,7 @@ pub async fn list(
     responses(
         (status = 200, description = "OK", body = Secret),
         WriteErrors,
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
@@ -344,6 +346,21 @@ pub async fn patch(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 validate_rename(&before, input.name.as_deref(), validate_variable_name)?;
+                // A new name breaks whatever reads the old one, so it waits like a new value. A description does not.
+                if let Some(name) = input.name.as_ref().filter(|n| **n != before)
+                    && secret_changes::required(c, environment_id).await?
+                {
+                    let at = Place {
+                        project_id,
+                        environment_id,
+                        secret_id,
+                    };
+                    let ask = Ask::Rename {
+                        name: name.clone(),
+                        description: input.description,
+                    };
+                    return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
+                }
                 let row = sql::query(concat!(
                     "UPDATE secrets SET name = COALESCE($4, name), \
                      description = COALESCE($5, description), updated_at = now() \
@@ -359,11 +376,46 @@ pub async fn patch(
                 .bind(input.description)
                 .fetch_optional(c)
                 .await?;
-                one(row, from_row)
+                one(row, from_row).map(Written::Done)
             })
         })
-        .await?;
+        .await?
+        .or_refuse()?;
     Ok(Json(for_caller(row, &org)))
+}
+
+/// Delete a secret and its versions, with the ledger events, in the caller's transaction. The caller has checked who
+/// may.
+pub(crate) async fn remove(
+    c: &mut sql::PgConnection,
+    org_id: Uuid,
+    actor: ls_audit::Actor,
+    at: Place,
+) -> Result<StatusCode, ApiError> {
+    // A change that still waits has nothing to apply to any more.
+    secret_changes::close_for_deleted(c, org_id, actor, at.secret_id).await?;
+    // The MCP servers that sign in with it stop working once it is gone: each one is told below.
+    let servers: Vec<Uuid> =
+        sql::query_scalar("SELECT id FROM mcp_servers WHERE secret_id = $1 ORDER BY id")
+            .bind(at.secret_id)
+            .fetch_all(&mut *c)
+            .await?;
+    let n =
+        sql::query("DELETE FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3")
+            .bind(at.secret_id)
+            .bind(at.project_id)
+            .bind(at.environment_id)
+            .execute(&mut *c)
+            .await?
+            .rows_affected();
+    let status = deleted_or_404(n)?;
+    let event = audit::secret_deleted(actor, at.project_id, at.environment_id, at.secret_id);
+    audit::append(c, org_id, &event).await?;
+    for server_id in servers {
+        let event = audit::mcp_server_secret_deleted(actor, org_id, server_id, at.secret_id);
+        audit::append(c, org_id, &event).await?;
+    }
+    Ok(status)
 }
 
 #[utoipa::path(
@@ -376,6 +428,7 @@ pub async fn patch(
     responses(
         (status = 204, description = "Deleted"),
         DeleteErrors,
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
@@ -396,39 +449,32 @@ pub async fn delete(
                     .ok_or_else(ApiError::not_found)?;
                 let reach = access.reach(c).await?;
                 policy::check_write(c, &access.caller(), &reach, &facts).await?;
-                // The MCP servers that sign in with it stop working once it is gone: each one is told below.
-                let servers: Vec<Uuid> = sql::query_scalar(
-                    "SELECT id FROM mcp_servers WHERE secret_id = $1 ORDER BY id",
-                )
-                .bind(secret_id)
-                .fetch_all(&mut *c)
-                .await?;
-                let n = sql::query(
-                    "DELETE FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3",
-                )
-                .bind(secret_id)
-                .bind(project_id)
-                .bind(environment_id)
-                .execute(&mut *c)
-                .await?
-                .rows_affected();
-                let status = deleted_or_404(n)?;
-                let event =
-                    audit::secret_deleted(org.actor(), project_id, environment_id, secret_id);
-                audit::append(c, org.org_id, &event).await?;
-                for server_id in servers {
-                    let event = audit::mcp_server_secret_deleted(
-                        org.actor(),
-                        org.org_id,
-                        server_id,
-                        secret_id,
-                    );
-                    audit::append(c, org.org_id, &event).await?;
+                let at = Place {
+                    project_id,
+                    environment_id,
+                    secret_id,
+                };
+                // Deleting a name that never had a value changes nothing anyone uses.
+                if secret_changes::required(c, environment_id).await? {
+                    let in_use: bool = sql::query_scalar(
+                        "SELECT kind = 'dynamic' OR EXISTS (SELECT 1 FROM secret_versions v WHERE v.secret_id = s.id) \
+                         FROM secrets s WHERE s.id = $1 FOR UPDATE",
+                    )
+                    .bind(secret_id)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    if in_use {
+                        return Ok(Written::Held(
+                            secret_changes::hold(c, org, at, Ask::Delete).await?,
+                        ));
+                    }
                 }
-                Ok::<_, ApiError>(status)
+                let status = remove(c, org.org_id, org.actor(), at).await?;
+                Ok::<_, ApiError>(Written::Done(status))
             })
         })
-        .await?;
+        .await?
+        .or_refuse()?;
     Ok(status)
 }
 

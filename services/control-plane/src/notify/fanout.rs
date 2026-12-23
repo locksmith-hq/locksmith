@@ -68,6 +68,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     // Held-call requests nobody answered in time end here, so the person who asked hears it.
     crate::api::mcp_servers::held::expire_due(&mut *c, org_id).await?;
     crate::api::agent_approvals::expire_due(&mut *c, org_id).await?;
+    crate::secret_changes::expire_due(&mut *c).await?;
     let events = sql::query(
         "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -238,6 +239,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
 /// * `agent.approval_requested`: a user's agent's person, and owners and admins when one of them set the limit that
 ///   asks; for an agent identity, owners and admins.
 /// * `agent.approval_decided`: a user's agent's person.
+/// * `secret.change_requested`: who may decide it (owners, admins and the project's admins).
+/// * `secret.change_decided`: the user who asked.
 async fn scoped_audience(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -313,6 +316,38 @@ async fn scoped_audience(
                 // An agent identity's ask goes to the people who manage the workspace.
                 (Kind::AgentApprovalRequested, None) => owners_and_admins.to_vec(),
                 _ => Vec::new(),
+            }
+        }
+        Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
+            let Some(change) = id_attr(ev.try_get("attrs")?, "request_id") else {
+                return Ok(Some(Vec::new()));
+            };
+            if kind == Kind::SecretChangeDecided {
+                sql::query_scalar(
+                    "SELECT requested_by FROM secret_changes \
+                     WHERE org_id = $1 AND id = $2 AND requested_by IS NOT NULL",
+                )
+                .bind(org_id)
+                .bind(change)
+                .fetch_all(&mut *c)
+                .await?
+            } else {
+                let project_admins: Vec<Uuid> = sql::query_scalar(
+                    "SELECT coalesce(m.user_id, g.user_id) FROM secret_changes x \
+                     JOIN project_members m ON m.org_id = x.org_id AND m.project_id = x.project_id \
+                     LEFT JOIN group_members g ON g.org_id = m.org_id AND g.group_id = m.group_id \
+                     WHERE x.org_id = $1 AND x.id = $2 AND m.role = 'admin' \
+                       AND coalesce(m.user_id, g.user_id) IS NOT NULL",
+                )
+                .bind(org_id)
+                .bind(change)
+                .fetch_all(&mut *c)
+                .await?;
+                owners_and_admins
+                    .iter()
+                    .copied()
+                    .chain(project_admins)
+                    .collect()
             }
         }
         Kind::AgentSignInEnding => {
@@ -677,6 +712,33 @@ async fn payload(
         let decision = code_attr(ev.try_get("attrs")?, "decision")
             .filter(|d| ["approved", "denied", "expired"].contains(&d.as_str()));
         (None, None, decision)
+    } else if matches!(
+        kind,
+        Kind::SecretChangeRequested | Kind::SecretChangeDecided
+    ) {
+        // The secret by the name it had when the change was asked for (an approved delete has removed it by now), and
+        // the change or what became of it, as a code the words switch on.
+        let attrs: &str = ev.try_get("attrs")?;
+        let secret: Option<String> = match id_attr(attrs, "request_id") {
+            Some(change) => {
+                sql::query_scalar(
+                    "SELECT e.name || ' / ' || x.secret_name FROM secret_changes x \
+                     JOIN environments e ON e.org_id = x.org_id AND e.id = x.environment_id \
+                     WHERE x.org_id = $1 AND x.id = $2",
+                )
+                .bind(org_id)
+                .bind(change)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            None => None,
+        };
+        let key = if kind == Kind::SecretChangeRequested {
+            "change"
+        } else {
+            "decision"
+        };
+        (secret, None, code_attr(attrs, key))
     } else if kind == Kind::MemberCustomRoleChanged {
         let change = code_attr(ev.try_get("attrs")?, "change")
             .filter(|c| ROLE_CHANGES.contains(&c.as_str()));
@@ -730,6 +792,25 @@ async fn payload(
             Some(project) => format!("{}/{project}/history", kind.link()),
             None => kind.link().to_owned(),
         },
+        // The project's Approvals page, where the change is.
+        Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
+            let project: Option<Uuid> = match id_attr(ev.try_get("attrs")?, "request_id") {
+                Some(change) => {
+                    sql::query_scalar(
+                        "SELECT project_id FROM secret_changes WHERE org_id = $1 AND id = $2",
+                    )
+                    .bind(org_id)
+                    .bind(change)
+                    .fetch_optional(&mut *c)
+                    .await?
+                }
+                None => None,
+            };
+            match project {
+                Some(project) => format!("{}/{project}/approvals", kind.link()),
+                None => kind.link().to_owned(),
+            }
+        }
         // The project's Syncs page, where the sync and its last run are.
         Kind::SyncFailing => match id_attr(ev.try_get("attrs")?, "project_id") {
             Some(project) => format!("{}/{project}/syncs", kind.link()),

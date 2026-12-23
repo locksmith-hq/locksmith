@@ -727,6 +727,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_session_indexes",
         include_str!("../migrations/0145_agent_session_indexes.sql"),
     ),
+    (
+        146,
+        "secret_changes",
+        include_str!("../migrations/0146_secret_changes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.
@@ -1076,7 +1081,8 @@ mod tests {
             // 19: C1 `oauth_token_material`, sealed OAuth token sets (gateway role only).
             // 51: `secret_shares`, values sealed to a link key only the link holds.
             // 107: `integration_credentials`, connection tokens sealed in the browser to an environment's key.
-            if !matches!(version, 3 | 19 | 51 | 107) {
+            // 146: `secret_changes`, a new value sealed in the browser, held until another user decides.
+            if !matches!(version, 3 | 19 | 51 | 107 | 146) {
                 assert!(!code.contains("ciphertext"), "migration {version}");
             }
         }

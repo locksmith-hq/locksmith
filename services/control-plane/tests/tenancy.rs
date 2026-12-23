@@ -216,6 +216,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "projects",
             "proven_sign_ins",
             "public_ids",
+            "secret_changes",
             "secret_shares",
             "secret_versions",
             "secrets",
@@ -238,7 +239,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 90);
+    assert_eq!(policies, 91);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -250,14 +251,16 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .unwrap();
     // Only envelope ciphertext is allowed (S2 decision 6; C1 `oauth_token_material`, sealed token
     // sets readable by the gateway role alone; share links, sealed to a key only the link holds; a connection's
-    // typed-in token, sealed in the browser to an environment's key); never a plaintext column.
+    // typed-in token, sealed in the browser to an environment's key; a new value that waits for approval, sealed in the
+    // browser); never a plaintext column.
     assert_eq!(
         value_like,
         [
             "secret_versions.ciphertext",
             "oauth_token_material.ciphertext",
             "secret_shares.ciphertext",
-            "integration_credentials.ciphertext"
+            "integration_credentials.ciphertext",
+            "secret_changes.ciphertext"
         ],
         "value-like columns: {value_like:?}"
     );
@@ -935,6 +938,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "project_members",
             "projects",
             "proven_sign_ins",
+            "secret_changes",
             "secret_shares",
             "secret_versions",
             "secrets",

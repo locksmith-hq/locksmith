@@ -627,6 +627,18 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A disconnected MCP server answers again. Owners and admins are told in the inbox.",
   },
   {
+    kind: "secret.change_requested",
+    product: "Secret Management",
+    label: "Secret change needs approval",
+    about: "Someone changed a secret where changes need approval. The users who may approve it are told.",
+  },
+  {
+    kind: "secret.change_decided",
+    product: "Secret Management",
+    label: "Secret change decided",
+    about: "A change that waited was approved, denied or closed. The user who asked is told.",
+  },
+  {
     kind: "project.restored",
     product: "Secret Management",
     label: "Project restored",

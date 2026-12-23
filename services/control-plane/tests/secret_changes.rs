@@ -1,0 +1,597 @@
+//! Approval before a secret changes: an environment that asks for it holds a new value, a rename and a delete until
+//! another user decides. A held restore is in `version_restores.rs`, beside its gateway.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use axum::response::IntoResponse as _;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use common::entities;
+use common::people::{Person, Reply, World};
+use ls_control_plane::app::AppState;
+use ls_control_plane::auth::{OrgBinding, OrgRole};
+use ls_control_plane::authz::roles::Held;
+use ls_control_plane::db::sql::{self, PgConnection};
+use ls_control_plane::notify::fanout;
+use ls_control_plane::project_access::{
+    AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
+};
+use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
+use ls_control_plane::secret_changes::{self, ChangeKind, ChangeState, SecretChange};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+struct FakeCore;
+
+impl SealKeySource for FakeCore {
+    fn provision(&self, _org_id: Uuid, _environment_id: Uuid) -> SealKeyFuture<'_> {
+        Box::pin(async move {
+            Ok(ProvisionedSealKey {
+                key_id: Uuid::now_v7(),
+                public_key: vec![7; 1216],
+                wrapped_private_key: vec![8; 80],
+                wrap_key_id: "gateway:v1".to_owned(),
+                signature: vec![9; 64 + 3309],
+                signing_key_id: "seal-sign:0102030405060708".to_owned(),
+            })
+        })
+    }
+}
+
+/// Project roles from `project_members` rows given to a person directly; owners and admins are admins everywhere.
+struct RowAccess;
+
+impl ProjectAccessSource for RowAccess {
+    fn scope<'a>(
+        &'a self,
+        c: &'a mut PgConnection,
+        caller: Caller,
+    ) -> AccessFuture<'a, ProjectScope> {
+        Box::pin(async move {
+            if caller.user.is_none()
+                || matches!(
+                    caller.org_role,
+                    None | Some(OrgRole::Owner | OrgRole::Admin)
+                )
+            {
+                return Ok(ProjectScope {
+                    everywhere: Some(ProjectRole::Admin),
+                    projects: BTreeMap::new(),
+                });
+            }
+            let rows: Vec<(Uuid, String)> =
+                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
+                    .bind(caller.user)
+                    .fetch_all(c)
+                    .await?;
+            let projects = rows
+                .into_iter()
+                .map(|(p, r)| {
+                    let role = match r.as_str() {
+                        "admin" => ProjectRole::Admin,
+                        "developer" => ProjectRole::Developer,
+                        _ => ProjectRole::Viewer,
+                    };
+                    (p, role)
+                })
+                .collect();
+            Ok(ProjectScope {
+                everywhere: None,
+                projects,
+            })
+        })
+    }
+}
+
+/// An A0-7 blob of `len` bytes: magic, format 1, the algorithm and a key id.
+fn blob(alg: u8, key: Uuid, len: usize) -> String {
+    let mut b = vec![0x4c, 0x53, 1, alg];
+    b.extend_from_slice(key.as_bytes());
+    b.resize(len, 0xab);
+    B64.encode(b)
+}
+
+/// Alice owns the workspace, Bob is an admin, Carol a member who is a developer of the project, Dave a member who
+/// administers it. The environment asks for approval.
+struct Setup {
+    w: World,
+    state: AppState,
+    org: Uuid,
+    alice: Person,
+    bob: Person,
+    carol: Person,
+    dave: Person,
+    project: Uuid,
+    env: Uuid,
+    env_path: String,
+}
+
+impl Setup {
+    /// The caller as the API binds them.
+    fn as_org(&self, who: Person) -> OrgBinding {
+        let role = if who.id == self.alice.id {
+            OrgRole::Owner
+        } else if who.id == self.bob.id {
+            OrgRole::Admin
+        } else {
+            OrgRole::Member
+        };
+        OrgBinding {
+            org_id: self.org,
+            role: Some(role),
+            member: Some(who.id),
+            user: Some(who.id),
+            dev: false,
+            held: Held::NONE,
+        }
+    }
+
+    fn call(&self, who: &str) -> common::people::Call<'_> {
+        self.w.as_(who).org(self.org)
+    }
+
+    async fn decide(
+        &self,
+        who: Person,
+        change: Uuid,
+        approve: bool,
+    ) -> Result<SecretChange, StatusCode> {
+        secret_changes::decide(&self.state, self.as_org(who), change, approve, " fine ")
+            .await
+            .map_err(|e| e.into_response().status())
+    }
+
+    async fn list(&self, who: Person) -> Vec<SecretChange> {
+        secret_changes::list(&self.state, self.as_org(who), None)
+            .await
+            .unwrap()
+            .items
+    }
+
+    async fn setting(&self, on: bool) {
+        let mut c = self.w.pg.admin().await;
+        sql::query("UPDATE environments SET require_approval = $2 WHERE id = $1")
+            .bind(self.env)
+            .bind(on)
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+
+    fn path(&self, secret: Uuid) -> String {
+        format!("{}/secrets/{secret}", self.env_path)
+    }
+
+    async fn save(&self, who: &str, secret: Uuid, version: i32) -> Reply {
+        let k = self
+            .call(who)
+            .get(&format!("{}/seal-key", self.env_path))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        let key = ls_control_plane::public_id::from_ref(k["key_ref"].as_str().unwrap()).unwrap();
+        let body = json!({
+            "version": version,
+            "key_ref": k["key_ref"],
+            "ciphertext": blob(1, Uuid::now_v7(), 72),
+            "wrapped_dek": blob(4, key, 1188),
+        });
+        self.call(who)
+            .post(&format!("{}/sealed-versions", self.path(secret)), body)
+            .await
+    }
+
+    /// The change a refused write was kept as.
+    async fn held(&self, r: Reply) -> Uuid {
+        let r = r.expect(StatusCode::FORBIDDEN);
+        assert!(
+            r.body["type"]
+                .as_str()
+                .unwrap()
+                .ends_with("approval-required"),
+            "{}",
+            r.body
+        );
+        let id = r.body["change_id"].as_str().unwrap();
+        self.w.internal_id(id).await
+    }
+
+    async fn versions(&self, secret: Uuid) -> i64 {
+        let mut c = self.w.pg.admin().await;
+        sql::query_scalar("SELECT count(*) FROM secret_versions WHERE secret_id = $1")
+            .bind(secret)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    }
+
+    /// `(state, the row still has a sealed value)`.
+    async fn stored(&self, change: Uuid) -> (String, bool) {
+        let mut c = self.w.pg.admin().await;
+        sql::query_as(
+            "SELECT state, num_nonnulls(ciphertext, wrapped_dek, key_id) > 0 FROM secret_changes WHERE id = $1",
+        )
+        .bind(change)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    }
+
+    async fn secret(&self, name: &str) -> Uuid {
+        self.w.pg.make(self.org).await.secret(self.env, name).await
+    }
+
+    async fn valued_secret(&self, name: &str) -> Uuid {
+        let secret = self.secret(name).await;
+        self.w.pg.make(self.org).await.version(secret, 1).await;
+        secret
+    }
+
+    async fn kinds(&self) -> Vec<String> {
+        self.w
+            .ledger(self.org)
+            .await
+            .into_iter()
+            .map(|e| e.0)
+            .collect()
+    }
+}
+
+async fn setup() -> Setup {
+    let mut state = None;
+    let w = World::start_with(|s| {
+        let s = s
+            .with_seal_keys(Arc::new(FakeCore))
+            .with_project_access(Arc::new(RowAccess));
+        state = Some(s.clone());
+        s
+    })
+    .await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    let org = alice.org;
+    w.plant(org, bob.id, "admin").await;
+    w.plant(org, carol.id, "member").await;
+    w.plant(org, dave.id, "member").await;
+    let mut m = w.pg.make(org).await;
+    let entities::Place { project, env } = m.place("p", "e").await;
+    w.exec(
+        "INSERT INTO project_members (org_id, project_id, user_id, role) \
+         VALUES ($1, $2, $3, 'developer'), ($1, $2, $4, 'admin')",
+        &[org, project, carol.id, dave.id],
+    )
+    .await;
+    let s = Setup {
+        w,
+        state: state.unwrap(),
+        org,
+        alice,
+        bob,
+        carol,
+        dave,
+        project,
+        env,
+        env_path: format!("/v1/projects/{project}/environments/{env}"),
+    };
+    s.setting(true).await;
+    s
+}
+
+#[tokio::test]
+async fn a_new_value_waits_until_another_user_approves_it() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    assert_eq!(s.versions(secret).await, 0, "nothing is live yet");
+    assert_eq!(s.stored(change).await, ("open".to_owned(), true));
+
+    // Who may decide sees that they may; the one who asked sees their own change and may not.
+    for (who, can) in [
+        (s.alice, true),
+        (s.bob, true),
+        (s.dave, true),
+        (s.carol, false),
+    ] {
+        let l = s.list(who).await;
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].id, l[0].can_decide), (change, can));
+        assert_eq!((l[0].kind, l[0].version), (ChangeKind::Value, Some(1)));
+        let text = serde_json::to_string(&l[0]).unwrap();
+        assert!(
+            !text.contains("ciphertext") && !text.contains("wrapped"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        s.decide(s.carol, change, true).await.unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(s.versions(secret).await, 0);
+
+    let done = s.decide(s.dave, change, true).await.unwrap();
+    assert_eq!(done.state, ChangeState::Approved);
+    assert_eq!(
+        (done.decided_by, done.decision_note.as_str()),
+        (Some(s.dave.id), "fine")
+    );
+    assert_eq!(s.versions(secret).await, 1);
+    assert_eq!(s.stored(change).await, ("approved".to_owned(), false));
+    assert_eq!(
+        s.decide(s.bob, change, true).await.unwrap_err(),
+        StatusCode::CONFLICT
+    );
+
+    let ledger = s.w.ledger(s.org).await;
+    let actor_of = |kind: &str| ledger.iter().find(|e| e.0 == kind).unwrap().1.clone();
+    assert!(actor_of("secret.change_requested").contains(&s.carol.id.to_string()));
+    assert!(actor_of("secret.change_decided").contains(&s.dave.id.to_string()));
+    assert!(
+        actor_of("secret.version_created").contains(&s.carol.id.to_string()),
+        "the change is made in the name of the user who asked"
+    );
+}
+
+#[tokio::test]
+async fn nobody_approves_their_own_change_owners_included() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("alice", secret, 1).await).await;
+    assert_eq!(
+        s.decide(s.alice, change, true).await.unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.decide(s.alice, change, false).await.unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    // They take it back instead; nobody else can.
+    let as_bob = secret_changes::withdraw(&s.state, s.as_org(s.bob), change).await;
+    assert_eq!(
+        as_bob.unwrap_err().into_response().status(),
+        StatusCode::NOT_FOUND
+    );
+    let done = secret_changes::withdraw(&s.state, s.as_org(s.alice), change)
+        .await
+        .unwrap();
+    assert_eq!(done.state, ChangeState::Withdrawn);
+    assert_eq!(s.stored(change).await, ("withdrawn".to_owned(), false));
+    assert_eq!(s.versions(secret).await, 0);
+}
+
+#[tokio::test]
+async fn a_denied_change_changes_nothing() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    let done = s.decide(s.bob, change, false).await.unwrap();
+    assert_eq!(done.state, ChangeState::Denied);
+    assert_eq!(s.stored(change).await, ("denied".to_owned(), false));
+    assert_eq!(s.versions(secret).await, 0);
+}
+
+#[tokio::test]
+async fn a_secret_has_one_open_change() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let first = s.held(s.save("carol", secret, 1).await).await;
+    // Another user's change has to be decided first, and the answer says whose it is.
+    let r = s.save("dave", secret, 1).await.expect(StatusCode::CONFLICT);
+    assert!(r.text.contains("carol@acme.test"), "{}", r.text);
+    // Their own newer change replaces it.
+    let second = s.held(s.save("carol", secret, 1).await).await;
+    assert_eq!(s.stored(first).await, ("withdrawn".to_owned(), false));
+    assert_eq!(s.stored(second).await, ("open".to_owned(), true));
+}
+
+#[tokio::test]
+async fn a_rename_and_a_delete_wait_and_a_description_does_not() {
+    let s = setup().await;
+    let secret = s.valued_secret("OLD").await;
+    let path = s.path(secret);
+    s.call("carol")
+        .patch(&path, json!({ "description": "d" }))
+        .await
+        .expect(StatusCode::OK);
+
+    let rename = s
+        .held(s.call("dave").patch(&path, json!({ "name": "NEW" })).await)
+        .await;
+    assert_eq!(s.w.count("secrets", s.org, "name = 'NEW'").await, 0);
+    s.decide(s.bob, rename, true).await.unwrap();
+    assert_eq!(
+        s.w.count("secrets", s.org, "name = 'NEW' AND description = 'd'")
+            .await,
+        1
+    );
+
+    let delete = s.held(s.call("dave").delete(&path).await).await;
+    assert_eq!(s.w.count("secrets", s.org, "true").await, 1);
+    let done = s.decide(s.bob, delete, true).await.unwrap();
+    assert_eq!(
+        (done.state, done.secret_name.as_str()),
+        (ChangeState::Approved, "NEW")
+    );
+    assert_eq!(s.w.count("secrets", s.org, "true").await, 0);
+    assert!(s.kinds().await.contains(&"secret.deleted".to_owned()));
+
+    // A name that never had a value goes at once.
+    let empty = s.secret("EMPTY").await;
+    s.call("dave")
+        .delete(&s.path(empty))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn deleting_a_never_valued_secret_closes_its_open_change() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    s.call("dave")
+        .delete(&s.path(secret))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(s.stored(change).await, ("outdated".to_owned(), false));
+}
+
+#[tokio::test]
+async fn an_overtaken_or_late_change_is_not_applied() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    s.w.pg.make(s.org).await.version(secret, 1).await;
+    assert_eq!(
+        s.decide(s.bob, change, true).await.unwrap_err(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(s.stored(change).await, ("outdated".to_owned(), false));
+    assert_eq!(s.versions(secret).await, 1);
+
+    let late = s.held(s.save("carol", secret, 2).await).await;
+    s.w.exec(
+        "UPDATE secret_changes SET expires_at = now() - interval '1 minute' WHERE id = $1",
+        &[late],
+    )
+    .await;
+    assert_eq!(
+        s.decide(s.bob, late, true).await.unwrap_err(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(s.list(s.bob).await[0].state, ChangeState::Expired);
+    let db = s.w.pg.app_db(Default::default());
+    fanout::run_org(&db, s.org, true).await;
+    assert_eq!(s.stored(late).await, ("expired".to_owned(), false));
+}
+
+#[tokio::test]
+async fn a_change_of_a_user_who_lost_access_is_not_applied() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    s.w.exec(
+        "DELETE FROM project_members WHERE org_id = $1 AND user_id = $2",
+        &[s.org, s.carol.id],
+    )
+    .await;
+    assert_eq!(
+        s.decide(s.bob, change, true).await.unwrap_err(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(s.versions(secret).await, 0);
+    // It still waits, and can be denied.
+    assert_eq!(
+        s.decide(s.bob, change, false).await.unwrap().state,
+        ChangeState::Denied
+    );
+}
+
+#[tokio::test]
+async fn a_user_outside_the_project_sees_and_decides_nothing() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("dave", secret, 1).await).await;
+    // A developer of the project does not decide.
+    assert_eq!(
+        s.decide(s.carol, change, true).await.unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(s.list(s.carol).await.is_empty());
+    s.w.exec(
+        "DELETE FROM project_members WHERE org_id = $1 AND user_id = $2",
+        &[s.org, s.carol.id],
+    )
+    .await;
+    assert_eq!(
+        s.decide(s.carol, change, true).await.unwrap_err(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn the_environment_and_its_project_are_not_deleted_around_it() {
+    let s = setup().await;
+    s.call("alice")
+        .delete(&s.env_path)
+        .await
+        .expect(StatusCode::CONFLICT);
+    s.call("alice")
+        .delete(&format!("/v1/projects/{}", s.project))
+        .await
+        .expect(StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_owner_turns_it_off_and_this_build_does_not_turn_it_on() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    // A project's admin is not enough: they would switch off the check on themselves.
+    s.call("dave")
+        .patch(&s.env_path, json!({ "require_approval": false }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let env = s
+        .call("alice")
+        .patch(&s.env_path, json!({ "require_approval": false }))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(env["require_approval"], Value::Bool(false));
+    assert!(s.kinds().await.contains(&"environment.changed".to_owned()));
+    let r = s
+        .call("alice")
+        .patch(&s.env_path, json!({ "require_approval": true }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert!(r.text.contains("plan-feature"), "{}", r.text);
+    // What waited is still decided.
+    s.decide(s.bob, change, true).await.unwrap();
+    assert_eq!(s.versions(secret).await, 1);
+    // Writes go straight through again.
+    s.save("carol", secret, 2).await.expect(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn those_who_decide_are_told_and_the_one_who_asked_hears_the_answer() {
+    let s = setup().await;
+    let db = s.w.pg.app_db(Default::default());
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    fanout::run_org(&db, s.org, true).await;
+    let told = async |who: &str, kind: &str| {
+        let page = s
+            .call(who)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body;
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == kind)
+            .cloned()
+    };
+    for who in ["alice", "bob", "dave"] {
+        let n = told(who, "secret.change_requested")
+            .await
+            .expect(who)
+            .to_string();
+        assert!(n.contains("API_KEY") && n.contains("/approvals"), "{n}");
+    }
+    assert!(told("carol", "secret.change_requested").await.is_none());
+    s.decide(s.bob, change, false).await.unwrap();
+    fanout::run_org(&db, s.org, true).await;
+    let n = told("carol", "secret.change_decided")
+        .await
+        .unwrap()
+        .to_string();
+    assert!(n.contains("denied your change to e / API_KEY"), "{n}");
+    assert!(told("dave", "secret.change_decided").await.is_none());
+}

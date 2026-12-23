@@ -105,6 +105,16 @@ pub enum Kind {
     /// `denied` or `expired`).
     #[serde(rename = "agent.approval_decided")]
     AgentApprovalDecided,
+    /// A change to a secret waits for approval (the ledger's `secret.change_requested`). The users who may decide it are
+    /// told: owners, admins and the project's admins, never the one who asked. The payload names the secret
+    /// (`secret_name`) and the change (`reason`: `value`, `restore`, `rename` or `delete`).
+    #[serde(rename = "secret.change_requested")]
+    SecretChangeRequested,
+    /// A waiting change was decided, or closed (the ledger's `secret.change_decided`). The user who asked is told. The
+    /// payload names the secret (`secret_name`) and what became of it (`reason`: `approved`, `denied`, `withdrawn`,
+    /// `expired` or `outdated`).
+    #[serde(rename = "secret.change_decided")]
+    SecretChangeDecided,
     /// A project was restored to an earlier moment (the ledger's `project.restored`, which a paid build's
     /// point-in-time recovery writes). Owners are told. The payload names the project (`object_name`) and how many
     /// changes the restore made (`count`).
@@ -139,7 +149,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -163,6 +173,8 @@ impl Kind {
         Self::AgentSignInEnding,
         Self::AgentApprovalRequested,
         Self::AgentApprovalDecided,
+        Self::SecretChangeRequested,
+        Self::SecretChangeDecided,
         Self::ProjectRestored,
         Self::SyncFailing,
         Self::LeaseCleanupFailed,
@@ -198,6 +210,8 @@ impl Kind {
             Self::AgentSignInEnding => "agent.sign_in_ending",
             Self::AgentApprovalRequested => "agent.approval_requested",
             Self::AgentApprovalDecided => "agent.approval_decided",
+            Self::SecretChangeRequested => "secret.change_requested",
+            Self::SecretChangeDecided => "secret.change_decided",
             Self::ProjectRestored => "project.restored",
             Self::SyncFailing => "integration.sync_failing",
             Self::LeaseCleanupFailed => "lease.cleanup_failed",
@@ -253,6 +267,8 @@ impl Kind {
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
             Self::AgentApprovalRequested | Self::AgentApprovalDecided => "/access/approvals",
+            // The project's Approvals page: the fan-out names the project in the link.
+            Self::SecretChangeRequested | Self::SecretChangeDecided => "/secrets",
             // The project's History, where the restore is listed: the fan-out names the project in the link.
             Self::ProjectRestored => "/secrets",
             // The project's Syncs page: the fan-out names the project in the link.
@@ -835,6 +851,47 @@ pub fn describe(p: &Payload) -> Described {
                 ),
             };
             words(title, body, level, GATEWAY)
+        }
+        Kind::SecretChangeRequested => {
+            let secret = p.secret_name.as_deref().unwrap_or("a secret");
+            let title = match p.reason.as_deref() {
+                Some("restore") => format!("{who} wants to restore an older version of {secret}"),
+                Some("rename") => format!("{who} wants to rename {secret}"),
+                Some("delete") => format!("{who} wants to delete {secret}"),
+                _ => format!("{who} wants to change the value of {secret}"),
+            };
+            words(
+                title,
+                "Changes there need another user's approval. Nothing changes until someone approves it; it closes after a week.".into(),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::SecretChangeDecided => {
+            let secret = p.secret_name.as_deref().unwrap_or("a secret");
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{who} approved your change to {secret}"),
+                    "It is in effect now.",
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{who} denied your change to {secret}"),
+                    "Nothing changed. The change says why when they left a note.",
+                    Level::Action,
+                ),
+                Some("outdated") => (
+                    format!("Your change to {secret} is out of date"),
+                    "The secret changed or was deleted before yours was approved, so yours was not applied. Save it again if you still need it.",
+                    Level::Action,
+                ),
+                _ => (
+                    format!("Your change to {secret} was not approved in time"),
+                    "Nobody decided it within a week, so it closed and nothing changed. Save it again if you still need it.",
+                    Level::Action,
+                ),
+            };
+            words(title, body.to_owned(), level, "Secret Management")
         }
         Kind::Test => words(
             "Email alerts work".into(),

@@ -41,6 +41,9 @@ pub const ENV_MCP_REGISTRY: &str = "LOCKSMITH_MCP_REGISTRY";
 /// The most workspaces one user may create and still own, the first one included (`POST /v1/orgs` refuses one more). Unset: no
 /// limit.
 pub const ENV_MAX_OWNED_WORKSPACES: &str = "LOCKSMITH_MAX_OWNED_WORKSPACES";
+/// Remove deleted data for good this many days after it was deleted ([`crate::purge`]), at least
+/// [`crate::purge::MIN_DAYS`]. Unset: it is kept.
+pub const ENV_PURGE_DELETED_AFTER_DAYS: &str = "LOCKSMITH_PURGE_DELETED_AFTER_DAYS";
 pub const ENV_DEV_AUTH: &str = "LOCKSMITH_DEV_AUTH";
 /// Explicit override that lets a release build start with `LOCKSMITH_DEV_AUTH=1`.
 pub const ENV_ALLOW_DEV_AUTH: &str = "LOCKSMITH_ALLOW_DEV_AUTH";
@@ -340,6 +343,8 @@ pub struct Config {
     pub terms: Option<crate::terms::Terms>,
     /// [`ENV_MAX_OWNED_WORKSPACES`], at least 1.
     pub max_owned_workspaces: Option<u32>,
+    /// [`ENV_PURGE_DELETED_AFTER_DAYS`]. `None`: nothing is purged.
+    pub purge_deleted_after_days: Option<u32>,
 }
 
 /// OpenBao transit settings for wrapping DEKs. No `Debug`/`Clone`: it holds the control
@@ -678,6 +683,14 @@ impl Config {
                 _ => return Err(ConfigError::Invalid(ENV_MAX_OWNED_WORKSPACES)),
             },
         };
+        let purge_deleted_after_days =
+            match get(ENV_PURGE_DELETED_AFTER_DAYS).as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(v) => match v.parse::<u32>() {
+                    Ok(n) if n >= crate::purge::MIN_DAYS => Some(n),
+                    _ => return Err(ConfigError::Invalid(ENV_PURGE_DELETED_AFTER_DAYS)),
+                },
+            };
 
         Ok(Self {
             install,
@@ -685,6 +698,7 @@ impl Config {
             mcp_registry,
             terms,
             max_owned_workspaces,
+            purge_deleted_after_days,
             database_url,
             database_owner_url,
             bind,
@@ -1210,6 +1224,19 @@ mod tests {
         assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().mcp_registry);
         let off = Config::from_lookup(lookup(&with(&[(ENV_MCP_REGISTRY, "0")])));
         assert!(!off.ok().unwrap().mcp_registry);
+    }
+
+    #[test]
+    fn deleted_data_is_kept_unless_the_purge_is_set_to_30_days_or_more() {
+        let of = |v: &'static str| {
+            Config::from_lookup(lookup(&with(&[(ENV_PURGE_DELETED_AFTER_DAYS, v)])))
+                .map(|c| c.purge_deleted_after_days)
+        };
+        assert_eq!(of("").ok().unwrap(), None);
+        assert_eq!(of("30").ok().unwrap(), Some(30));
+        for bad in ["0", "29", "-1", "a month"] {
+            assert!(of(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

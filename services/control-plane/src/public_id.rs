@@ -424,7 +424,7 @@ mod tests {
             include_str!("../migrations/0133_hub_connections.sql"),
             include_str!("../migrations/0135_hub_call_approvals.sql"),
             include_str!("../migrations/0146_secret_changes.sql"),
-            include_str!("../migrations/0151_kubernetes_clusters.sql"),
+            include_str!("../migrations/0152_kubernetes_clusters.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

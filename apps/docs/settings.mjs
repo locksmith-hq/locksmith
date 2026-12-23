@@ -503,6 +503,13 @@ export const settings = [
       "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
   },
   {
+    name: "LOCKSMITH_PURGE_DELETED_AFTER_DAYS",
+    group: "server",
+    default: "unset: kept",
+    meaning:
+      "Once a day, remove for good what was deleted or replaced more than this many days ago; 30 is the least. Until you set it, the database keeps every deleted row. A workspace whose plan includes point-in-time recovery keeps its history for as far back as that goes when that is longer, up to a year. Audit events, and the contents of a deleted workspace, are not removed. It cannot be undone, so take a backup before you turn it on.",
+  },
+  {
     name: "LOCKSMITH_MAX_OWNED_WORKSPACES",
     group: "server",
     default: "unset: no limit",

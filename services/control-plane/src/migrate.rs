@@ -754,8 +754,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         151,
+        "purge_kept_rows",
+        include_str!("../migrations/0151_purge_kept_rows.sql"),
+    ),
+    (
+        152,
         "kubernetes_clusters",
-        include_str!("../migrations/0151_kubernetes_clusters.sql"),
+        include_str!("../migrations/0152_kubernetes_clusters.sql"),
     ),
 ];
 

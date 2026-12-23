@@ -126,6 +126,9 @@ def main() -> int:
         for miss, total, path, lines in sorted(rows, reverse=True):
             if miss:
                 print(f"{path} {100 * (total - miss) / total:.0f}% {miss} missing: {ranges([n for n in lines if not lines[n]])}")
+        if whole := sum(r[1] for r in rows):
+            run = whole - sum(r[0] for r in rows)
+            print(f"{args.missing}: {run} of {whole} lines run by tests, {100 * run / whole:.1f}% (at least {minimum}%)")
         return 0
 
     table, short = [], []

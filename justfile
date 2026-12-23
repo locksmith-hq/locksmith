@@ -12,6 +12,11 @@ quick base="origin/main":
 t *args:
     scripts/test-rust.sh "$@"
 
+# Which lines of a crate its tests never run, and its share against the 85% that CI requires:
+# `just coverage ls-broker`. The packages' share is in `npm test -w <package>`.
+coverage *args:
+    scripts/coverage.sh "$@"
+
 # Console typecheck and tests, of what the branch changes by default: `just tw`, `just tw --all`.
 tw *args:
     scripts/test-web.sh "$@"

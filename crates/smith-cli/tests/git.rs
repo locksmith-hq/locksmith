@@ -682,3 +682,45 @@ fn gh_output_is_redacted_and_audited() {
     let ev = e.audit();
     assert!(find(&ev, "ACCESS", "gh").is_some(), "{ev:?}");
 }
+
+/// Another session's forwarder token is refused, and so is the right one once its key left the vault or the vault is
+/// locked. Nothing refused reaches the Git host.
+#[test]
+fn a_forwarder_token_needs_its_session_its_key_and_an_unlocked_vault() {
+    need_backend!();
+    let e = Env::new(true);
+    e.repo("acme/app", "");
+    e.setup(&["--repo", "--host", HOST]);
+    let port = e.port();
+    let call = |name: &str| {
+        format!(
+            "curl -s --noproxy '*' -o {name}.txt -w '{name}=%{{http_code}}\\n' -u \"locksmith:$(cat tok)\" 'http://127.0.0.1:{port}/git/{HOST}/acme/app.git/info/refs?service=git-upload-pack'"
+        )
+    };
+    let script = format!(
+        "printf 'protocol=http\\nhost=127.0.0.1:{port}\\npath=git/{HOST}/acme/app.git\\n\\n' | smith git credential get | sed -n 's/^password=//p' > tok\n{}\n{}\n{}\n{}\n{}",
+        call("own"),
+        gate(&e, "a"),
+        call("gone"),
+        gate(&e, "b"),
+        call("locked")
+    );
+    let owner = e.session(&script);
+    wait_for(&e.work.join("a.ready"));
+    let before = e.seen.requests.load(SeqCst);
+    assert!(before > 0);
+    let o = e.session(&call("other")).wait_with_output().unwrap();
+    assert!(s(&o.stdout).contains("other=403"), "{}", s(&o.stdout));
+    assert!(find(&e.audit(), "BLOCKED", "git_other_session").is_some());
+    assert!(e.h.smith_in(&e.work, &["rm", "GIT_TOKEN"]).status.success());
+    std::fs::write(e.work.join("a.go"), "").unwrap();
+    wait_for(&e.work.join("b.ready"));
+    assert!(e.out(&["lock"]).status.success());
+    std::fs::write(e.work.join("b.go"), "").unwrap();
+    let out = s(&owner.wait_with_output().unwrap().stdout);
+    assert!(
+        out.contains("own=200") && out.contains("gone=403") && out.contains("locked=403"),
+        "{out}"
+    );
+    assert_eq!(e.seen.requests.load(SeqCst), before);
+}

@@ -13,6 +13,7 @@ the same pull request instead of working around it.
 | --- | --- |
 | Test Rust code | `scripts/test-rust.sh -p ls-control-plane --test shares`, or a word of the test's name |
 | Test every crate the branch changes | `scripts/test-rust.sh` (long for the API: background) |
+| See which lines of a crate no test runs (CI wants 85%) | `scripts/coverage.sh <crate>` |
 | Refresh what an API route change generates | `scripts/test-rust.sh --gen` |
 | Typecheck and test the console | `scripts/test-web.sh` (what the branch reaches), `--all`, or a test file |
 | Show a page | `node scripts/shots.mjs --out <folder> '#/settings/controls'` |

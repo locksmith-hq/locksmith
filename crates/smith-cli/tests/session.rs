@@ -480,3 +480,186 @@ fn the_reason_a_daemon_did_not_start_is_shown() {
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("did not start: socket path is"), "{err}");
 }
+
+/// With an unlocked daemon the scanner and the agent hooks know the vault's own values, ask for no passphrase, and
+/// name the key, never the value. A denied command is in the ledger without the value it had.
+#[test]
+fn an_unlocked_daemon_finds_vault_values_for_scans_and_hooks() {
+    const V: &str = "fake_key_value_one_4242"; // K in `setup`; no known key format, so only the vault can tell
+    let e = Env::new();
+    e.setup();
+    std::fs::write(
+        e.work.join("notes.txt"),
+        format!("one\ntwo\nuse {V} here\n"),
+    )
+    .unwrap();
+    std::fs::write(e.work.join("clean.txt"), "nothing\n").unwrap();
+    assert!(e.session(&[], "true").wait().unwrap().success());
+
+    let o = e.out(&["scan"]);
+    assert_eq!(o.status.code(), Some(1), "{}", s(&o.stderr));
+    assert_eq!(s(&o.stdout), "notes.txt:3: K\n");
+    let o = e.out(&["--json", "scan", "clean.txt"]);
+    assert_eq!(s(&o.stdout).trim(), r#"{"clean":true,"findings":[]}"#);
+
+    let hook = |event: &str, input: serde_json::Value| {
+        let mut c = e.smith(&["hook", "claude-code", event]).spawn().unwrap();
+        let mut stdin = c.stdin.take().unwrap();
+        stdin.write_all(input.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        let o = c.wait_with_output().unwrap();
+        assert!(!s(&o.stdout).contains(V) && !s(&o.stderr).contains(V));
+        s(&o.stdout)
+    };
+    let ask = |v: &str| serde_json::json!({ "cwd": e.work, "prompt": format!("try {v}") });
+    assert!(hook("UserPromptSubmit", ask(V)).contains("block"));
+    assert_eq!(hook("UserPromptSubmit", ask("something")), "");
+    let read = |f: &str| {
+        serde_json::json!({ "cwd": e.work, "tool_name": "Read",
+                            "tool_input": { "file_path": e.work.join(f) } })
+    };
+    assert!(hook("PreToolUse", read("notes.txt")).contains("deny"));
+    assert_eq!(hook("PreToolUse", read("clean.txt")), "");
+
+    let ledger = || s(&e.out(&["audit", "ls", "--json", "--limit", "50"]).stdout);
+    assert!(
+        ledger().contains("HOOK_DENY") && !ledger().contains(V),
+        "{}",
+        ledger()
+    );
+
+    // Locked: nobody can say what the vault holds, so a scan asks for the passphrase again.
+    assert!(e.out(&["lock"]).status.success());
+    let o = e.out(&["scan"]);
+    assert!(!s(&o.stdout).contains("notes.txt") && !o.status.success());
+    assert_eq!(e.h.smith_in(&e.work, &["scan"]).status.code(), Some(1));
+}
+
+/// `smith daemon install` writes a systemd user unit for the daemon beside smith and has systemd start it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_daemon_starts_at_login_until_uninstalled() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let e = Env::new();
+    let (fake, log) = (e.h.0.join("fake"), e.h.0.join("systemctl.log"));
+    std::fs::create_dir(&fake).unwrap();
+    let tool = |code: u8| {
+        let f = fake.join("systemctl");
+        let body = format!("#!/bin/sh\necho \"$@\" >> {}\nexit {code}\n", log.display());
+        std::fs::write(&f, body).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let smith = |args: &[&str]| {
+        let mut c = e.smith(args);
+        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+        c.env("PATH", path)
+            .env("XDG_CONFIG_HOME", e.h.0.join("config"));
+        c.stdin(Stdio::null()).output().unwrap()
+    };
+    tool(0);
+    let o = smith(&["daemon", "install"]);
+    assert!(o.status.success(), "{}", s(&o.stderr));
+    let unit = e.h.0.join("config/systemd/user/locksmithd.service");
+    let body = std::fs::read_to_string(&unit).unwrap();
+    let runs = format!(
+        "ExecStart=\"{}\"",
+        locksmithd().canonicalize().unwrap().display()
+    );
+    assert!(body.contains(&runs), "{body}");
+    let asked = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        asked,
+        "--user daemon-reload\n--user enable --now locksmithd\n"
+    );
+    assert!(smith(&["daemon", "uninstall"]).status.success());
+    assert!(!unit.exists());
+    // No systemd for this user (a container): said, not hidden.
+    tool(1);
+    let o = smith(&["daemon", "install"]);
+    assert!(
+        !o.status.success() && s(&o.stderr).contains("systemctl"),
+        "{}",
+        s(&o.stderr)
+    );
+
+    assert!(!smith(&["daemon", "status"]).status.success());
+    e.h.ready();
+    assert!(e.session(&[], "true").wait().unwrap().success());
+    let o = smith(&["daemon", "status"]);
+    assert!(
+        s(&o.stdout).contains("running (version "),
+        "{}",
+        s(&o.stdout)
+    );
+}
+
+/// The socket's file mode lets every program of this user connect, so the daemon answers only the Locksmith binaries it
+/// was started beside, and only in the protocol version it speaks.
+#[test]
+fn a_program_that_is_not_locksmith_gets_nothing_from_the_daemon() {
+    use ls_ipc::{Client, ErrorCode, Request, Response};
+    let e = Env::new();
+    e.setup();
+    assert!(e.session(&[], "true").wait().unwrap().success());
+    let mut c = Client::connect(&e.run.join("locksmithd.sock")).unwrap();
+    let all = Request::KeyNames {
+        project: "default".into(),
+        env: "development".into(),
+    };
+    for ask in [Request::Status, all] {
+        match c.call(&ask).unwrap() {
+            Response::Error {
+                code: ErrorCode::Denied,
+                message,
+            } => {
+                assert!(
+                    message.contains("not an attested Locksmith binary"),
+                    "{message}"
+                )
+            }
+            r => panic!("answered: {}", serde_json::to_string(&r).unwrap()),
+        }
+    }
+    let ledger = s(&e.out(&["audit", "ls", "--json", "--limit", "20"]).stdout);
+    assert!(ledger.contains("attestation"), "{ledger}");
+
+    // {"v": 999} in CBOR, after its length.
+    c.stream
+        .write_all(&[0, 0, 0, 6, 0xa1, 0x61, b'v', 0x19, 0x03, 0xe7])
+        .unwrap();
+    match c.recv().unwrap() {
+        Response::Error {
+            code: ErrorCode::Version,
+            message,
+        } => assert!(message.contains("got v999")),
+        r => panic!("answered: {}", serde_json::to_string(&r).unwrap()),
+    }
+}
+
+/// A run in a session ends as the shell would say: the command's own code, 127 for no such command, 126 for a file that
+/// cannot run. A stop signal to smith reaches the command.
+#[test]
+fn a_run_in_a_session_ends_like_the_command_it_ran() {
+    let e = Env::new();
+    e.setup();
+    std::fs::write(e.work.join("plain.txt"), "x").unwrap();
+    let script = r#"smith run --only K -- sh -c 'exit 7'; echo "own=$?"
+smith run --only K -- no-such-command; echo "missing=$?"
+smith run --only K -- ./plain.txt; echo "plain=$?"
+smith run --only NOPE -- true 2>nope.txt; echo "key=$?"
+smith run --only K -- sh -c 'trap "echo stopped; exit 9" TERM; touch up; while :; do sleep 0.1; done' &
+while [ ! -e up ]; do sleep 0.1; done
+kill -TERM $!; wait $!; echo "signal=$?""#;
+    let o = e.session(&[], script).wait_with_output().unwrap();
+    let out = s(&o.stdout);
+    for want in [
+        "own=7",
+        "missing=127",
+        "plain=126",
+        "key=5",
+        "stopped",
+        "signal=9",
+    ] {
+        assert!(out.contains(want), "no {want} in {out} {}", s(&o.stderr));
+    }
+}

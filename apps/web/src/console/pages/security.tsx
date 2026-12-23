@@ -14,7 +14,19 @@ import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useState } from "react";
-import { Empty, Head, Icon, Switch, ago, plural, type Pages, type PageProps } from "../kit";
+import {
+  Empty,
+  Head,
+  Icon,
+  SettingsBar,
+  Switch,
+  When,
+  ago,
+  changedIn,
+  plural,
+  type Pages,
+  type PageProps,
+} from "../kit";
 import { FindingView, Path } from "./securityDetail";
 import {
   href,
@@ -31,7 +43,6 @@ import {
   type Settings,
   type Status,
 } from "./securityStore";
-import { isoUtc, timeTitle } from "../time";
 import "../settings.css";
 import "./security.css";
 
@@ -152,9 +163,7 @@ function FindingList() {
                     </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground">
-                    <time dateTime={isoUtc(f.first)} title={timeTitle(f.first)}>
-                      {ago(f.first)}
-                    </time>
+                    <When at={f.first} />
                   </TableCell>
                   <TableCell>
                     <span className="sev" data-sev={f.sev.toLowerCase()}>
@@ -502,25 +511,28 @@ function Rules({ say }: PageProps) {
 
 /* ---------- Settings ---------- */
 
+const SETTING_LABELS: Record<keyof Settings, string> = {
+  onPush: "scan on push",
+  blockMerge: "block a merge",
+  transcripts: "agent transcripts",
+  autoRotate: "automatic rotation",
+};
+
 // When scans run and what Locksmith does on its own.
 function SecuritySettings({ say }: PageProps) {
   const [w, setW] = useWorld();
   const saved = w.settings;
   const [s, setS] = useState<Settings>(saved);
-  const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const sw = (k: keyof Settings, label: string) => (
     <Switch label={label} checked={s[k]} onChange={(on) => setS((x) => ({ ...x, [k]: on }))} />
   );
+  const save = async () => {
+    setW({ ...w, settings: s });
+    say("Security settings saved");
+  };
   const tCount = w.sources.filter((x) => x.group === "Agent transcripts").length;
   return (
-    <form
-      className="settings"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setW({ ...w, settings: s });
-        say("Security settings saved");
-      }}
-    >
+    <form className="settings" onSubmit={(e) => e.preventDefault()}>
       <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="sec-when">
         <h2 id="sec-when">When to scan</h2>
@@ -553,15 +565,7 @@ function SecuritySettings({ say }: PageProps) {
           {sw("autoRotate", "Open a rotation automatically")}
         </SettingRow>
       </Card>
-      {dirty && (
-        <div className="savebar" role="status">
-          <span>You have unsaved changes.</span>
-          <Button variant="ghost" type="button" onClick={() => setS(saved)}>
-            Discard
-          </Button>
-          <Button type="submit">Save changes</Button>
-        </div>
-      )}
+      <SettingsBar changed={changedIn(SETTING_LABELS, s, saved)} onSave={save} onDiscard={() => setS(saved)} />
     </form>
   );
 }

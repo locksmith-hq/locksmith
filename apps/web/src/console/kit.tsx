@@ -62,6 +62,8 @@ import {
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Mark } from "@locksmith-hq/ui/mark";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
+import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { SaveBar, type SaveBarProps } from "@locksmith-hq/ui/save-bar";
 import { Switch as KitSwitch } from "@locksmith-hq/ui/switch";
 
 export { agents, members, projects, secrets } from "./data";
@@ -381,3 +383,22 @@ export const agentLogoOf = (a?: {
   profile?: { logo?: string | null; product?: string | null } | null;
 }): string | null =>
   a?.profile?.logo ?? a?.profile?.product ?? (!a?.profile && a?.icon === "s_claude" ? "claude" : null);
+
+/** The bar under a settings form while something in it is not saved, naming what. It stays in view as the page scrolls. */
+export const SettingsBar = (p: SaveBarProps) =>
+  p.changed.length > 0 && (
+    // The bar's own tint is see-through in the dark theme: the page scrolls under it, so it gets a solid ground.
+    <div className="sticky bottom-4 z-10 rounded-xl bg-background shadow-md">
+      <SaveBar className="rounded-xl border" {...p} />
+    </div>
+  );
+
+/** The settings in `labels` that differ between `now` and `saved`, by name. */
+export const changedIn = <T extends object>(labels: Record<keyof T, string>, now: T, saved: T) =>
+  (Object.keys(labels) as (keyof T)[])
+    .filter((k) => JSON.stringify(now[k]) !== JSON.stringify(saved[k]))
+    .map((k) => labels[k]);
+
+/** "3h ago" for a moment in seconds, with the exact time, in the viewer's zone and UTC, on a click. */
+export const When = ({ at }: { at: number | null | undefined }) =>
+  at ? <TimeStamp className="whitespace-nowrap" at={at * 1000} /> : <>never</>;

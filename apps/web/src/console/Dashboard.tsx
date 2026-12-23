@@ -5,11 +5,13 @@ import { ChevronLeft, ChevronRight, OctagonAlert, TriangleAlert } from "lucide-r
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { agentLogoFor } from "@locksmith-hq/ui/agent-logo";
+import { FlowMap, type FlowMapProps } from "@locksmith-hq/ui/flow-map";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { blockOf } from "./AgentBlock";
 import { useEffect, useState } from "react";
 import { whenShown } from "./lazy";
-import { isLive, remote } from "./live";
+import { isLive, refName, remote } from "./live";
 import * as seed from "./data";
 import type { Agent, Event, Member, Secret, Session } from "./data";
 
@@ -407,13 +409,72 @@ function useRecentRefusals(now: number, own: string[] | undefined): Recent {
   return got;
 }
 
+/** One entry per call that reached a host: an attempt's outcome names no host, and a refused host is not recorded. */
+const SENT = ["relay.attempt", "git.fetch", "git.push"];
+const SHOWN = 10;
+
+type Flow = FlowMapProps["flows"][number];
+
+/** Calls per agent and host, the busiest first. Sample events name the host in their target. */
+export function flowsOf(events: Pick<Event, "actor" | "target" | "host" | "outcome">[], agents: Agent[]): Flow[] {
+  const by = new Map<string, Flow>();
+  for (const e of events) {
+    const host = e.host ?? /→ ([^\s,]+)/.exec(e.target)?.[1];
+    if (!host) continue;
+    const name = refName(e.actor);
+    const p = agents.find((a) => a.name === name)?.profile;
+    const logo = p?.logo ?? agentLogoFor(p?.product, name);
+    const f = by.get(`${name} ${host}`) ?? { agent: name, ...(logo && { logo }), host, calls: 0, refused: 0 };
+    f.calls++;
+    if (e.outcome === "denied") f.refused = (f.refused ?? 0) + 1;
+    by.set(`${name} ${host}`, f);
+  }
+  return [...by.values()].sort((a, b) => b.calls - a.calls);
+}
+
+/** Which agent called which host in the last day. Nothing shows until there is a call, or when it cannot be read. */
+function Flows({ now, agents, own }: { now: number; agents: Agent[]; own: string[] | undefined }) {
+  const [got, setGot] = useState<{ events: Event[]; capped: boolean }>(() => ({
+    events: isLive() ? [] : seed.events.filter((e) => e.at > now - DAY),
+    capped: false,
+  }));
+  const refs = own?.join(",");
+  useEffect(() => {
+    if (!isLive() || refs === "") return;
+    let on = true;
+    const from = new Date((now - DAY) * 1000).toISOString();
+    remote.auditPage({ kind: SENT, from, ...(refs && { actor: refs.split(",") }) }, null).then(
+      (page) => on && setGot({ events: page.events, capped: page.next !== null }),
+      () => {}, // the page's other tiles say when the ledger cannot be read
+    );
+    return () => {
+      on = false;
+    };
+  }, [now, refs]);
+  const flows = flowsOf(got.events, agents);
+  if (flows.length === 0) return null;
+  return (
+    <FlowMap
+      className="mb-4"
+      flows={flows.slice(0, SHOWN)}
+      period={[
+        got.capped ? `latest ${plural(got.events.length, "call")}` : "last 24 hours",
+        flows.length > SHOWN && `the ${SHOWN} busiest of ${flows.length} routes`,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+    />
+  );
+}
+
 export type DashboardProps = Omit<DashboardInput, "events" | "capped"> & {
   /** The names of the viewer's own agents when the page is about those alone (a member's Home); all agents without it. */
   ownAgents?: string[] | undefined;
 };
 
 export function Dashboard({ ownAgents, ...props }: DashboardProps) {
-  const { read, ...recent } = useRecentRefusals(props.now, ownAgents && remote.agentRefs(ownAgents));
+  const refs = ownAgents && remote.agentRefs(ownAgents);
+  const { read, ...recent } = useRecentRefusals(props.now, refs);
   const d = dashboardOf({ ...props, ...recent });
   const weekly = (count: string, note: string) =>
     read === "yes"
@@ -452,6 +513,7 @@ export function Dashboard({ ownAgents, ...props }: DashboardProps) {
           {...weekly(d.withheld, ownAgents ? "answers to your agents this week" : "answers withheld this week")}
         />
       </div>
+      <Flows now={props.now} agents={props.agents} own={refs} />
       {/* Paired by height: the two session views, then the two taller charts, then the two short ranked lists. */}
       {Object.values(charts).some(Boolean) && (
         <div className="dash-charts">

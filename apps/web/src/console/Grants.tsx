@@ -57,7 +57,7 @@ import {
   type Secret,
 } from "./data";
 import { domainOf, secretsOf, useBindings } from "./pages/bindings-data";
-import { DAY, HOUR, Head, Icon, agentLogoOf, NOW, ago, inTime, plural, warn } from "./kit";
+import { DAY, HOUR, Head, Icon, agentLogoOf, NOW, When, ago, inTime, plural, warn } from "./kit";
 import { send } from "./live";
 import { personOf } from "./Sessions";
 import { useScope } from "./scope";
@@ -675,7 +675,11 @@ function ScopeGrants({
         </span>
       ),
       restricted: <span className="text-muted-foreground">{g.includesRestricted ? "Included" : "Left out"}</span>,
-      given: <span className="text-muted-foreground">{ago(g.given)}</span>,
+      given: (
+        <span className="text-muted-foreground">
+          <When at={g.given} />
+        </span>
+      ),
       expires: (
         <span
           className={g.expires !== null && g.expires <= NOW + DAY ? "text-(--warning-text)" : "text-muted-foreground"}
@@ -816,7 +820,11 @@ function PeopleGrants({
         </span>
       ),
       can: <Badge variant="secondary">{g.canWrite ? "Use and change" : "Use"}</Badge>,
-      given: <span className="text-muted-foreground">{ago(g.given)}</span>,
+      given: (
+        <span className="text-muted-foreground">
+          <When at={g.given} />
+        </span>
+      ),
       expires: (
         <span className={g.expires !== null && g.expires <= NOW ? "text-(--warning-text)" : "text-muted-foreground"}>
           {g.expires === null ? "Until removed" : g.expires <= NOW ? "Expired" : inTime(g.expires)}

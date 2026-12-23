@@ -1,6 +1,6 @@
 // The certificates overview (self-host trial 6): the key and issuer cards say why they are empty, and "Issue
 // certificate" says why it is off.
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { usePki } from "./certs-data";
 import { pages } from "./certs";
@@ -8,6 +8,8 @@ import { pages } from "./certs";
 const Overview = pages["certs/overview"]!;
 const sample = usePki.get();
 afterEach(() => usePki.set(sample));
+
+const pagerText = () => within(screen.getByRole("navigation", { name: /^Pages of/ })).getByRole("status").textContent;
 
 test("with only revoked certificates the key and issuer cards say nothing is in use", () => {
   usePki.set({
@@ -67,7 +69,7 @@ test("Revoke opens a centred form with Cancel first and the reason to pick", () 
 test("the certificate list pages like the other product lists", () => {
   const Certificates = pages["certs/certificates"]!;
   render(<Certificates say={vi.fn()} />);
-  expect(screen.getByText(`1–10 of ${sample.certificates.length} certificates`)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
-  expect(screen.getByText(`11–20 of ${sample.certificates.length} certificates`)).toBeTruthy();
+  expect(pagerText()).toBe(`1 to 10 of ${sample.certificates.length} certificates`);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(pagerText()).toBe(`11 to 20 of ${sample.certificates.length} certificates`);
 });

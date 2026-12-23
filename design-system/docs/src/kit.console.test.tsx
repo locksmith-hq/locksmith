@@ -136,6 +136,9 @@ test("a key name is converted, and a taken one offers a new version", async () =
   expect(keyName("openaiApiKey")).toBe("OPENAI_API_KEY");
   // The name to save is the name that was checked, before the field is left too.
   expect(keyName("api key ")).toBe("API_KEY");
+  // Some frameworks read meaning from doubled and leading underscores.
+  expect(keyName("Mail__Host")).toBe("MAIL__HOST");
+  expect(keyName("_internal")).toBe("_INTERNAL");
   const onNewVersion = vi.fn();
   const onValueChange = vi.fn();
   render(

@@ -125,7 +125,8 @@ test("an authenticator app: set it up, sign in with its code and with a recovery
   const listed = saved.getByRole("list", { name: "Recovery codes" }).getByRole("listitem");
   await expect(listed).toHaveCount(10);
   const recovery = await listed.allTextContents();
-  await saved.getByRole("button", { name: "I saved them" }).click();
+  await saved.getByLabel("I stored them somewhere safe").click();
+  await saved.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText("10 recovery codes left")).toBeVisible();
 
   // The next sign-in asks for the app's code. Each works once, so this is the one after the first.

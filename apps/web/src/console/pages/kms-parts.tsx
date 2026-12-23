@@ -11,14 +11,13 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Meter } from "@locksmith-hq/ui/meter";
-import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from "@locksmith-hq/ui/pagination";
+import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Stat } from "@locksmith-hq/ui/stat";
+import { UsageStrip } from "@locksmith-hq/ui/usage-strip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Dropdown, Option } from "../../Dropdown";
-import { Icon, ago, inTime, localDay, plural } from "../kit";
+import { Icon, When, inTime, localDay, plural } from "../kit";
 import { whenShown } from "../lazy";
-import { timeTitle } from "../time";
 import { USAGE_LABEL, opLabel, specInfo, type LogRow } from "./kms-live-data";
 import {
   PAGE_SIZE,
@@ -27,13 +26,12 @@ import {
   dailyOps,
   filterLog,
   logFilters,
-  pageItems,
   paginate,
   rotationOf,
+  type DayCount,
   type FilterSpec,
   type KeyStatus,
   type KeyView,
-  type Page,
   type Picks,
   type keySummary,
 } from "./kms-view";
@@ -90,7 +88,7 @@ export function RotationCell({
 }
 
 /** A small line of recent daily counts, oldest first, with the total beside it. */
-export function Spark({ values, label }: { values: number[]; label: string }) {
+function Spark({ values, label }: { values: number[]; label: string }) {
   const total = values.reduce((a, b) => a + b, 0);
   const hi = Math.max(1, ...values);
   const pts = values
@@ -103,6 +101,30 @@ export function Spark({ values, label }: { values: number[]; label: string }) {
       </svg>
       <span className="mono">{total.toLocaleString()}</span>
       <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+/**
+ * How much a key was used, day by day, and when last. `complete`: the log read reaches back all those days; without it
+ * the counts are only part, so nothing here says a key is unused.
+ */
+export function KeyUse({
+  days,
+  last,
+  complete,
+  label,
+}: {
+  days: DayCount[];
+  last: string;
+  complete: boolean;
+  label: string;
+}) {
+  if (complete) return <UsageStrip days={days.map((d) => d.ok)} last={last} />;
+  return (
+    <span className="grid gap-0.5">
+      <Spark values={days.map((d) => d.ok + d.refused)} label={label} />
+      <span className="text-[13px] text-muted-foreground">{last === "—" ? last : `Used ${last}`}</span>
     </span>
   );
 }
@@ -192,100 +214,22 @@ export function usePaging<T>(rows: readonly T[], reset: string, noun: string) {
   const view = paginate(rows, page, size);
   return {
     view,
-    pager: (
-      <Pager
-        view={view}
+    // Hidden when there is nothing to page.
+    pager: view.total > PAGE_SIZES[0] && (
+      <PagerBar
+        className="mt-3 border-0 px-0"
+        total={view.total}
+        noun={`${noun}s`}
+        page={view.page}
         size={size}
-        noun={noun}
-        onPage={setPage}
-        onSize={(n) => {
+        sizes={[...PAGE_SIZES]}
+        onPageChange={(p, n) => {
+          setPage(p);
           setSize(n);
-          setPage(1);
         }}
       />
     ),
   };
-}
-
-/** "11–20 of 34 keys", the rows per page, and the page buttons. Hidden when there is nothing to page. */
-function Pager({
-  view,
-  size,
-  noun,
-  onPage,
-  onSize,
-}: {
-  view: Page<unknown>;
-  size: number;
-  noun: string;
-  onPage: (n: number) => void;
-  onSize: (n: number) => void;
-}) {
-  if (view.total <= PAGE_SIZES[0]) return null;
-  return (
-    <div className="kms-pager">
-      <span className="kms-sub" aria-live="polite">
-        {view.from}–{view.to} of {plural(view.total, noun)}
-      </span>
-      <Dropdown aria-label="Rows per page" value={String(size)} onChange={(x) => onSize(Number(x))}>
-        {PAGE_SIZES.map((n) => (
-          <Option key={n} value={String(n)}>
-            {n} per page
-          </Option>
-        ))}
-      </Dropdown>
-      {view.pages > 1 && (
-        <Pagination className="mx-0 w-auto">
-          <PaginationContent>
-            <PaginationItem>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                aria-label="Previous page"
-                disabled={view.page === 1}
-                onClick={() => onPage(view.page - 1)}
-              >
-                Previous
-              </Button>
-            </PaginationItem>
-            {pageItems(view.page, view.pages).map((n, i) =>
-              n === "gap" ? (
-                <PaginationItem key={`gap${i}`}>
-                  <PaginationEllipsis />
-                </PaginationItem>
-              ) : (
-                <PaginationItem key={n}>
-                  <Button
-                    variant={n === view.page ? "outline" : "ghost"}
-                    size="icon"
-                    type="button"
-                    aria-label={`Page ${n}`}
-                    aria-current={n === view.page ? "page" : undefined}
-                    onClick={() => onPage(n)}
-                  >
-                    {n}
-                  </Button>
-                </PaginationItem>
-              ),
-            )}
-            <PaginationItem>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                aria-label="Next page"
-                disabled={view.page === view.pages}
-                onClick={() => onPage(view.page + 1)}
-              >
-                Next
-              </Button>
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
-      )}
-    </div>
-  );
 }
 
 /** Used against a plan limit, as a meter; a plan with no limit says so. */
@@ -408,7 +352,7 @@ function LogTable({ rows, links, hideKey }: { rows: LogRow[]; links: LogLinks; h
     return {
       id: r.id,
       bad: r.result !== "ok",
-      time: <span title={timeTitle(r.at)}>{ago(r.at)}</span>,
+      time: <When at={r.at} />,
       who: ch ? (
         <a className="mono" href={ch}>
           {r.who}

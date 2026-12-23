@@ -3,7 +3,7 @@
 // email, locksmith-roadmap docs/design/email-codes-and-sign-in-rules.md) and the audit export are real.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
-import { Head, Switch, warn } from "./kit";
+import { Head, SettingsBar, Switch, changedIn, warn } from "./kit";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
@@ -65,6 +65,14 @@ export function Paid({ feature, action }: { feature: Feature; action: string }) 
   );
 }
 
+/** Each setting by the name its row has, for the save bar. */
+const LABELS = {
+  name: "workspace name",
+  password: "password sign-in",
+  google: "Google sign-in",
+  github: "GitHub sign-in",
+  emailCode: "two-factor authentication (2FA)",
+};
 const ICON_TYPES = ["image/png", "image/jpeg", "image/svg+xml", "image/webp"];
 // The control plane keeps the icon as a data URL on the workspace (migration 0033), so it stays small.
 const ICON_MAX = 64 * 1024;
@@ -128,7 +136,7 @@ export function Settings({
     emailCode: r.require_email_code,
   };
   // Saving that needs this sign-in proven by a code first: the dialog asks, then the save runs again.
-  const [needsCode, setNeedsCode] = useState<null | (() => void)>(null);
+  const [needsCode, setNeedsCode] = useState<null | (() => Promise<void>)>(null);
   const [saved, setSaved] = useState(first);
   const [s, setS] = useState(first);
   const [deleting, setDeleting] = useState(false);
@@ -188,29 +196,25 @@ export function Settings({
       ? "The workspace needs a name."
       : "";
   const rulesChanged = (["password", "google", "github", "emailCode"] as const).some((k) => s[k] !== saved[k]);
-  const save = () => {
+  const save = async () => {
     const rules = {
       allow_password: s.password,
       allow_google: s.google,
       allow_github: s.github,
       require_email_code: s.emailCode,
     };
-    const steps = async () => {
+    try {
       if (s.name.trim() !== saved.name) await send((x) => x.renameOrg(s.name.trim()));
       if (rulesChanged) await send((x) => x.setSignInRules(rules));
-    };
-    steps().then(
-      () => {
-        setSaved(s);
-        ws.name = s.name.trim() || ws.name;
-        Object.assign(seed.signInRules, rules);
-        say("Settings saved");
-      },
-      (e: unknown) => {
-        if (problemType(e) === SECOND_STEP) return setNeedsCode(() => save);
-        warn(e instanceof Error ? e.message : String(e));
-      },
-    );
+    } catch (e) {
+      if (problemType(e) === SECOND_STEP) setNeedsCode(() => save);
+      else warn(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+    setSaved(s);
+    ws.name = s.name.trim() || ws.name;
+    Object.assign(seed.signInRules, rules);
+    say("Settings saved");
   };
 
   return (
@@ -219,7 +223,7 @@ export function Settings({
       onSubmit={(e) => {
         e.preventDefault();
         if (blocked || !dirty) return;
-        save();
+        save().catch(() => {}); // already said
       }}
     >
       {tab === "general" && (
@@ -437,7 +441,7 @@ export function Settings({
         done={() => {
           const retry = needsCode;
           setNeedsCode(null);
-          retry?.();
+          retry?.().catch(() => {}); // already said
         }}
         cancel={() => {
           setNeedsCode(null);
@@ -446,13 +450,15 @@ export function Settings({
         }}
       />
 
-      {dirty && (
+      {!(dirty && blocked) ? (
+        <SettingsBar changed={changedIn(LABELS, s, saved)} onSave={save} onDiscard={() => setS(saved)} />
+      ) : (
         <div className="savebar" role="status">
-          <span>{blocked || "You have unsaved changes."}</span>
+          <span>{blocked}</span>
           <Button variant="ghost" type="button" onClick={() => setS(saved)}>
             Discard
           </Button>
-          <Button type="submit" disabled={!!blocked}>
+          <Button type="submit" disabled>
             Save changes
           </Button>
         </div>

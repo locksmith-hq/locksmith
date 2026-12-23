@@ -700,3 +700,13 @@ test("each server shows its status; an admin checks it now and reads what failed
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await waitFor(() => expect(fake.checkMcpServerConnection).toHaveBeenCalledTimes(2));
 });
+
+test("a connection test that fails says why and does not go on to the tools", async () => {
+  render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  await screen.findByRole("form", { name: "Server settings" });
+  fake.listMcpServerTools.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  const test = screen.getByRole("region", { name: "Test GitHub" });
+  await waitFor(() => expect(test.textContent).toContain("could not reach the server at that address"));
+  expect(fake.listMcpServerTools).not.toHaveBeenCalled();
+});

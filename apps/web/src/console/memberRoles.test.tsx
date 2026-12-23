@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Members } from "./Console";
 import * as seed from "./data";
@@ -105,4 +105,28 @@ test("picking Member takes an added role away, and picking Admin leaves that to 
   await changeRole("a@x.example", from, { builtIn: "Admin" }, () => {});
   expect(setRole).toHaveBeenCalledWith("a@x.example", "Admin");
   expect(give).not.toHaveBeenCalled();
+});
+
+test("Change role compares the built-in roles and saves the one picked", async () => {
+  members();
+  const row = within(roleMenu().closest("tr")!);
+  fireEvent.keyDown(row.getByRole("button", { name: `Actions for ${lea.name}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Change role" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const save = dialog.getByRole("button", { name: "Change role" });
+  expect(save).toBeDisabled();
+  fireEvent.click(dialog.getByRole("radio", { name: /Admin/ }));
+  expect(dialog.getByText(/Gains/)).toBeTruthy();
+  fireEvent.click(save);
+  await waitFor(() => expect(roleMenu().textContent).toBe("Admin"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a user with an added role is not offered the built-in comparison", async () => {
+  build();
+  members();
+  await waitFor(() => expect(roleMenu().textContent).toBe("Support"));
+  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${lea.name}` }), { key: "Enter" });
+  await screen.findByRole("menu");
+  expect(screen.queryByRole("menuitem", { name: "Change role" })).toBeNull();
 });

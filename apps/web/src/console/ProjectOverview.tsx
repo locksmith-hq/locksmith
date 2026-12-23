@@ -1,14 +1,17 @@
 // The first tab of a project's page (#/projects/<project>): what the project is, its numbers, and its environments,
 // each opening its secrets. Everything here comes from what the console already loaded, so the tab asks for nothing.
+import { useState } from "react";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { InlineEdit } from "@locksmith-hq/ui/inline-edit";
 import * as seed from "./data";
-import { plural } from "./kit";
+import { When, plural } from "./kit";
+import { send } from "./live";
 import { part } from "./page-key";
-import { ago } from "./time";
+import { managesProject } from "./permissions";
 
 /** The agents that can use at least one of these secrets. */
 const agentsOn = (secrets: seed.Secret[]) => new Set(secrets.flatMap((s) => s.grants.map((g) => g.agent))).size;
@@ -25,11 +28,26 @@ export function ProjectOverview({
 }) {
   const own = seed.counted(secrets).filter((s) => s.project === p.id);
   const base = `#/secrets/${part(p.id)}`;
+  const [about, setAbout] = useState(p.description);
   return (
     <section>
       {/* The tab names the page already, so what the project is takes the title's place beside the action. */}
       <div className="mb-6 flex flex-wrap items-center gap-4">
-        <p className="m-0 min-w-0 flex-1 text-muted-foreground">{p.description}</p>
+        {/* A description of several lines is edited in Settings: this field has one. */}
+        {managesProject(p.id) && !about.includes("\n") ? (
+          <InlineEdit
+            className="min-w-0 flex-1 [&_button>span]:whitespace-normal"
+            label="Description"
+            value={about}
+            onSave={async (description) => {
+              await send((r) => r.saveProject(p.id, { description }));
+              p.description = description;
+              setAbout(description);
+            }}
+          />
+        ) : (
+          <p className="m-0 min-w-0 flex-1 text-muted-foreground">{about}</p>
+        )}
         <Button asChild>
           <a href={base}>Open secrets</a>
         </Button>
@@ -78,7 +96,7 @@ export function ProjectOverview({
                   </TableCell>
                   <TableCell>{rows.length}</TableCell>
                   <TableCell>{agentsOn(rows)}</TableCell>
-                  <TableCell className="text-muted-foreground">{changed ? ago(changed) : "Never"}</TableCell>
+                  <TableCell className="text-muted-foreground">{changed ? <When at={changed} /> : "Never"}</TableCell>
                 </TableRow>
               );
             })}

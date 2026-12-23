@@ -3,7 +3,7 @@
 // a project's servers and rules (the project's MCP tab), what the viewer has (My access), and what agents called
 // and what became of each call (tool-call activity, from the audit ledger).
 // Addresses: #/access/mcp-access, #/access/mcp-mine, #/access/mcp-activity[/<agent>], #/secrets/<project>/mcp.
-import { pickedDate, timeTitle } from "../time";
+import { pickedDate } from "../time";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -16,7 +16,7 @@ import type { AgentMcpAccess, AuditEvent, McpAccessMap, McpRule } from "@locksmi
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { apiIdOf, apiNameOf, isLive } from "../live";
-import { Empty, Head, agents, ago, plural, projects, type PageProps, type Pages } from "../kit";
+import { Empty, Head, When, agents, plural, projects, type PageProps, type Pages } from "../kit";
 import { paid } from "../paid";
 import { useLocked } from "../plans";
 import { callReason, callResult, cellText, cellTone, filterCalls, toCalls, type ToolCall } from "./mcp-access-data";
@@ -429,8 +429,8 @@ export function McpActivity({ sub }: PageProps) {
                 return (
                   <TableRow key={c.id}>
                     {/* The short columns keep to one line (cells otherwise wrap anywhere), so the reason gets the rest. */}
-                    <TableCell className="small text-muted-foreground" title={timeTitle(c.at)}>
-                      <span className="whitespace-nowrap">{ago(secs(c.at))}</span>
+                    <TableCell className="small text-muted-foreground">
+                      <When at={secs(c.at)} />
                     </TableCell>
                     <TableCell>
                       <a href={agentHref(c.agent)} className="whitespace-nowrap">

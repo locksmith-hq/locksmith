@@ -36,6 +36,9 @@ import {
   monthlyReset,
   plural,
   type PageProps,
+  SettingsBar,
+  changedIn,
+  When,
 } from "../kit";
 import { agentNames, projectNameOf, refName, send } from "../live";
 import { projects } from "../data";
@@ -66,7 +69,7 @@ import {
   LogView,
   NoMatch,
   RotationCell,
-  Spark,
+  KeyUse,
   StatusPill,
   UsageChart,
   useListFilter,
@@ -236,15 +239,21 @@ function useDefaults() {
  */
 function useUses() {
   const [rows, setRows] = useState<LogRow[] | null>(null);
+  const [more, setMore] = useState(false);
   useEffect(() => {
     send((r) => r.kmsEvents(null, ["kms.used"])).then(
-      (p) => setRows(kmsLogFrom(p?.events ?? [], { key: () => "", ref: refName })),
+      (p) => {
+        setRows(kmsLogFrom(p?.events ?? [], { key: () => "", ref: refName }));
+        setMore(!!p?.next);
+      },
       () => setRows(null),
     );
   }, []);
   const used = rows === null ? null : lastUsedByKey(rows);
   return {
     rows: rows ?? [],
+    /** Every use after this time was read: older ones may be missing from `rows`. */
+    since: rows === null ? Infinity : more ? (rows.at(-1)?.at ?? Infinity) : 0,
     /** When `who` last used a key successfully, as "3h ago"; a dash when the ledger could not be read. */
     lastBy: (who: string) =>
       rows === null ? "—" : ago(rows.find((r) => r.who === who && r.result === "ok")?.at ?? null),
@@ -409,12 +418,13 @@ export function LiveKeys({ say, sub }: PageProps) {
       type: <KeyType spec={k.spec} />,
       rotation: <RotationCell version={k.primary_version} every={k.rotation_days} k={x} now={NOW} />,
       use: (
-        <Spark
-          values={dailyOps(uses.rows, NOW, 14, k.id).map((d) => d.ok + d.refused)}
+        <KeyUse
+          complete={uses.since <= NOW - 14 * 86_400}
+          days={dailyOps(uses.rows, NOW, 14, k.id)}
+          last={uses.lastUsed(k.id)}
           label={`Operations on ${k.name} per day, last 14 days`}
         />
       ),
-      used: <span className="text-muted-foreground">{uses.lastUsed(k.id)}</span>,
       status: <StatusPill status={x.status} deleteAt={deleteAtOf(k)} />,
     };
   });
@@ -545,7 +555,6 @@ export function LiveKeys({ say, sub }: PageProps) {
                 { key: "type", label: "Type" },
                 { key: "rotation", label: "Version and rotation" },
                 { key: "use", label: "Use, 14 days" },
-                { key: "used", label: "Last used" },
                 { key: "status", label: "Status" },
               ]}
               rows={rows}
@@ -1300,7 +1309,9 @@ function LiveClientDetail({
                     !g?.operations.includes(x.op);
                   return (
                     <TableRow key={x.id}>
-                      <TableCell className="text-muted-foreground">{ago(x.at)}</TableCell>
+                      <TableCell className="text-muted-foreground">
+                        <When at={x.at} />
+                      </TableCell>
                       <TableCell>
                         {x.action}{" "}
                         {k ? (
@@ -1427,27 +1438,28 @@ export function LiveSettings({ say }: PageProps) {
   const base = now ?? saved;
   const s = draft ?? base;
   const canEdit = workspaceAdmin();
-  const changed = !!(s && base) && (s.rotation_days !== base.rotation_days || s.deletion_days !== base.deletion_days);
-  const save = (ev: React.FormEvent<HTMLFormElement>) => {
-    ev.preventDefault();
+  const changed =
+    s && base ? changedIn({ rotation_days: "default rotation", deletion_days: "default deletion wait" }, s, base) : [];
+  const save = async () => {
     if (!s) return;
     setBusy(true);
     setErr("");
-    send((r) => r.setKmsDefaults({ rotation_days: s.rotation_days ?? 0, deletion_days: s.deletion_days })).then(
-      (d) => {
-        setBusy(false);
-        setNow(d ?? s);
-        setDraft(null);
-        say("Saved the KMS defaults");
-      },
-      (e: Error) => {
-        setBusy(false);
-        setErr(e.message);
-      },
-    );
+    try {
+      const d = await send((r) =>
+        r.setKmsDefaults({ rotation_days: s.rotation_days ?? 0, deletion_days: s.deletion_days }),
+      );
+      setNow(d ?? s);
+      setDraft(null);
+      say("Saved the KMS defaults");
+    } catch (e) {
+      setErr((e as Error).message);
+      throw e;
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <form className="settings kms-page kms-stack" onSubmit={save}>
+    <form className="settings kms-page kms-stack" onSubmit={(ev) => ev.preventDefault()}>
       <Head title="Settings" />
       <UsageNote usage={usage} />
       {err && (
@@ -1494,17 +1506,7 @@ export function LiveSettings({ say }: PageProps) {
         </SettingRow>
         {!canEdit && <p className="text-muted-foreground">Only workspace owners and admins change these.</p>}
       </Card>
-      {changed && (
-        <div className="savebar" role="status">
-          <span>You have unsaved changes.</span>
-          <Button variant="ghost" type="button" disabled={busy} onClick={() => setDraft(null)}>
-            Discard
-          </Button>
-          <Button type="submit" disabled={busy}>
-            Save changes
-          </Button>
-        </div>
-      )}
+      <SettingsBar changed={changed} onSave={save} onDiscard={() => setDraft(null)} />
     </form>
   );
 }

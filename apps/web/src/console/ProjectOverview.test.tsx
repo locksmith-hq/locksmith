@@ -1,6 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import type { Project, Secret } from "./data";
+import { setPermissions } from "./permissions";
 import { ProjectOverview } from "./ProjectOverview";
 import { NOW } from "./time";
 
@@ -39,4 +40,26 @@ test("a project with no environment says so, and points at its settings", () => 
   expect(screen.getByRole("link", { name: "Add an environment" }).getAttribute("href")).toBe(
     "#/projects/Web%20App/settings",
   );
+});
+
+afterEach(() => setPermissions(null));
+
+test("whoever manages the project edits a one-line description in place; a longer one is edited in Settings", async () => {
+  const p = { ...project } as Project;
+  const view = (over: Partial<Project> = {}) => (
+    <ProjectOverview p={Object.assign(p, over)} sessions={0} secrets={[]} />
+  );
+  const { unmount } = render(view());
+  fireEvent.click(screen.getByRole("button", { name: "The shop. Edit description" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "The new shop" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("button", { name: "The new shop. Edit description" })).toBeTruthy();
+  expect(p.description).toBe("The new shop");
+  unmount();
+  const long = render(view({ description: "One\nTwo" }));
+  expect(screen.queryByRole("button", { name: /Edit description/ })).toBeNull();
+  long.unmount();
+  setPermissions([]);
+  render(view({ description: "The shop" }));
+  expect(screen.queryByRole("button", { name: /Edit description/ })).toBeNull();
 });

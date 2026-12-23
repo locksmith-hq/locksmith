@@ -23,7 +23,7 @@ test("an older version is restored as a new version through the gateway, and not
 
   await open(page, `#/secrets/${project}/secrets/prod`);
   await page.getByRole("button", { name: "Add secret" }).click();
-  await page.locator('input[name="name"]').fill(name);
+  await page.getByRole("dialog").getByRole("textbox", { name: /^Name/ }).fill(name);
   await page.getByLabel("Value", { exact: true }).fill(value);
   const stored = page.waitForResponse((r) => r.url().endsWith("/sealed-versions"));
   await page.getByRole("button", { name: "Save secret" }).click();

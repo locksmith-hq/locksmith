@@ -107,7 +107,7 @@ export function FlowMap({ flows, title = "Where agents send your keys", period, 
               .join(". ")
           : !flows.length
             ? "No agent called a host in this time."
-            : "Pick an agent or a host to see its calls. A dashed red line was refused every time."}
+            : `Pick an agent or a host to see its calls.${flows.some((f) => f.refused === f.calls) ? " A dashed red line was refused every time." : ""}`}
       </p>
     </figure>
   );

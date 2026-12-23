@@ -33,6 +33,8 @@ import {
   type PageProps,
   type Pages,
   SectionHead,
+  SettingsBar,
+  changedIn,
 } from "../kit";
 import { isoUtc, localDateTime, timeTitle } from "../time";
 import "../settings.css";
@@ -399,6 +401,13 @@ interface Cfg {
   keep: string;
   blocked: string[];
 }
+/** Each setting by name, for the save bar. */
+const SETTING_LABELS: Record<keyof Cfg, string> = {
+  maxLen: "longest session",
+  approval: "approval",
+  keep: "recordings",
+  blocked: "blocked commands",
+};
 const CFG: Cfg = {
   maxLen: "4 hours",
   approval: "Production only",
@@ -1732,7 +1741,6 @@ function BrokerSettings({ say }: PageProps) {
   const saved = w.cfg;
   const [s, setS] = useState(saved);
   const [cmd, setCmd] = useState("");
-  const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const cut = live(w).filter((x) => x.started + (MAXLEN[s.maxLen] ?? 4 * HOUR) <= NOW);
   const pick = (k: "maxLen" | "approval" | "keep", label: string, options: string[]) => (
     <Dropdown aria-label={label} value={s[k]} onChange={(e) => setS((x) => ({ ...x, [k]: e }))}>
@@ -1746,8 +1754,7 @@ function BrokerSettings({ say }: PageProps) {
     if (c && !s.blocked.includes(c)) setS((x) => ({ ...x, blocked: [...x.blocked, c] }));
     setCmd("");
   };
-  const save = (e: React.FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
     set((x) => {
       const n = { ...x, cfg: s };
       return endSessions(n, (y) => y.started + maxSecs(s) <= NOW, "Time limit reached");
@@ -1759,7 +1766,7 @@ function BrokerSettings({ say }: PageProps) {
     );
   };
   return (
-    <form className="settings" onSubmit={save}>
+    <form className="settings" onSubmit={(e) => e.preventDefault()}>
       <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="br-limits">
         <h2 id="br-limits">Session limits</h2>
@@ -1843,15 +1850,7 @@ function BrokerSettings({ say }: PageProps) {
           </Button>
         </div>
       </Card>
-      {dirty && (
-        <div className="savebar" role="status">
-          <span>You have unsaved changes.</span>
-          <Button variant="ghost" type="button" onClick={() => setS(saved)}>
-            Discard
-          </Button>
-          <Button type="submit">Save changes</Button>
-        </div>
-      )}
+      <SettingsBar changed={changedIn(SETTING_LABELS, s, saved)} onSave={save} onDiscard={() => setS(saved)} />
     </form>
   );
 }

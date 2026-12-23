@@ -1,6 +1,9 @@
 import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { expect, test } from "vitest";
 import {
+  isSkill,
+  skillName,
+  skillNotices,
   blankRule,
   formFromCatalog,
   formFromServer,
@@ -245,5 +248,21 @@ test("dates are the viewer's own days, from the browser's time zone, not UTC", (
   const end = new Date(endOfLocalDay("2026-12-20"));
   expect([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours(), end.getMinutes()]).toEqual([
     2026, 11, 20, 23, 59,
+  ]);
+});
+
+test("skills are the catalogue entries named skill.<name>, and a new version hides one until it is reviewed", () => {
+  expect(isSkill({ name: "skill.triage" })).toBe(true);
+  expect(isSkill({ name: "skills_list" })).toBe(false);
+  expect(skillName({ name: "skill.triage" })).toBe("triage");
+  expect(skillName({ name: "get_issue" })).toBe("get_issue");
+  const changed = {
+    name: "skill.triage",
+    risk: "read",
+    changed_at: "2026-12-10T00:00:00Z",
+    reviewed_at: "2026-12-09T00:00:00Z",
+  } as McpServerTool;
+  expect(skillNotices([changed], true)).toEqual([
+    "1 skill has a new version since its review, so agents do not get it until you review it again.",
   ]);
 });

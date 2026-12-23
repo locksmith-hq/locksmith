@@ -412,10 +412,10 @@ fn own_links_and_console_routes() {
         Sealer::ephemeral(),
         Url::parse("https://console.example.com/").ok(),
     );
-    let link = e.console_link("access/mcp-requests?request=mrq_1").unwrap();
+    let link = e.console_link("access/mcp-requests/mrq_1").unwrap();
     assert_eq!(
         link,
-        "https://console.example.com/#/access/mcp-requests?request=mrq_1"
+        "https://console.example.com/#/access/mcp-requests/mrq_1"
     );
     let r = own_link("Approve it", &link, "lsg1.x".into()).unwrap();
     let v = serde_json::to_value(&r).unwrap();

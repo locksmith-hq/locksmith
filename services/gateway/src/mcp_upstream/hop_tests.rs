@@ -2034,7 +2034,7 @@ mod input {
         let q = serde_json::to_value(&asked.input_requests).unwrap();
         assert_eq!(
             q["locksmith"]["params"]["url"],
-            "https://console.example.com/#/access/mcp-requests?request=mrq_83nure423j33nq"
+            "https://console.example.com/#/access/mcp-requests/mrq_83nure423j33nq"
         );
         // Back while it still waits: today's answer, not the same link again.
         let e = client

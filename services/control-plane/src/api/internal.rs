@@ -1734,6 +1734,10 @@ pub async fn append_mcp_upstream_call(
 ) -> Result<(StatusCode, Json<AppendedEvent>), ApiError> {
     let org_id = org.org_id;
     let (agent_id, jti) = (input.agent_id, input.token_jti);
+    // A skill file withheld because it held the server's credential: its owners and admins are told.
+    let withheld = (input.phase == McpUpstreamPhase::SkillFileRead
+        && input.reason == Some(McpUpstreamReason::SkillContainsSecret))
+    .then(|| input.upstream.clone());
     let (mut event, attempt_id) = input.into_event(org_id)?;
     let appended = state
         .db()
@@ -1748,12 +1752,27 @@ pub async fn append_mcp_upstream_call(
                     &mut event,
                 )
                 .await?;
-                match attempt_id {
-                    Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
-                    None => crate::audit::append(c, org_id, &event)
-                        .await
-                        .map(crate::audit::Once::Appended),
+                // Before the first append: the server's row is always locked before the org's audit head.
+                let alert = match withheld {
+                    Some(slug) => crate::audit::claim_skill_alert(c, org_id, &slug).await?,
+                    None => None,
+                };
+                let appended = match attempt_id {
+                    Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await?,
+                    None => {
+                        crate::audit::Once::Appended(crate::audit::append(c, org_id, &event).await?)
+                    }
+                };
+                if let Some(server_id) = alert {
+                    let told = crate::audit::mcp_server_needs_attention(
+                        Actor::Agent(agent_id),
+                        org_id,
+                        server_id,
+                        "skill_withheld",
+                    );
+                    crate::audit::append(c, org_id, &told).await?;
                 }
+                Ok::<_, sql::Error>(appended)
             })
         })
         .await

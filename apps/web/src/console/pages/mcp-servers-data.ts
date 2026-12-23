@@ -263,6 +263,37 @@ export function toolNotices(tools: readonly McpServerTool[], admin: boolean): st
   return out;
 }
 
+/**
+ * A server's skills reach the access rules as catalogue entries named `skill.<name>` (the gateway's
+ * `mcp_upstream::skills`): the Skills tab shows them and the Tools tab leaves them out.
+ */
+const SKILL_PREFIX = "skill.";
+export const isSkill = (t: Pick<McpServerTool, "name">): boolean => t.name.startsWith(SKILL_PREFIX);
+/** A skill's own name, without the prefix it has as a rule target. */
+export const skillName = (t: Pick<McpServerTool, "name">): string =>
+  isSkill(t) ? t.name.slice(SKILL_PREFIX.length) : t.name;
+
+/** The Skills tab's notices: a new version of a skill is hidden from agents until it is reviewed again. */
+export function skillNotices(skills: readonly McpServerTool[], admin: boolean): string[] {
+  const changed = skills.filter(changedSinceReview).length;
+  const fresh = skills.filter((t) => t.risk === "unreviewed" && !changedSinceReview(t)).length;
+  const who = admin ? "you review" : "an owner or admin reviews";
+  const out: string[] = [];
+  if (changed > 0)
+    out.push(
+      changed === 1
+        ? `1 skill has a new version since its review, so agents do not get it until ${who} it again.`
+        : `${changed} skills have a new version since their review, so agents do not get them until ${who} them again.`,
+    );
+  if (fresh > 0)
+    out.push(
+      fresh === 1
+        ? "1 skill not reviewed yet. Until then only a rule that names it, or covers all tools, gives it to agents."
+        : `${fresh} skills not reviewed yet. Until then only a rule that names them, or covers all tools, gives them to agents.`,
+    );
+  return out;
+}
+
 /** Tools needing a person's eye first (not reviewed, or changed since), then by name. */
 export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTool[] {
   const rank = (t: McpServerTool) => (changedSinceReview(t) ? 0 : t.risk === "unreviewed" ? 1 : 2);

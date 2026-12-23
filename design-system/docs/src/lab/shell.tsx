@@ -39,7 +39,7 @@ interface Attention {
   kind: "approval" | "expiring" | "failed";
   title: string;
   detail: string;
-  /** What the button does: "Review". */
+  /** What the button does: "Review". It opens the matter; the item leaves `items` once that is settled. */
   action: string;
 }
 interface AttentionQueueProps extends ComponentProps<"section"> {
@@ -51,28 +51,20 @@ const NEED = {
   failed: { Icon: CircleAlert, tone: "text-(--destructive-text)", say: "Failed" },
   expiring: { Icon: Clock, tone: "text-muted-foreground", say: "Ends soon" },
 };
-function AttentionQueue({ items, onAct, className, ...props }: AttentionQueueProps) {
-  const [list, setList] = useState(items);
-  const [later, setLater] = useState<Attention[]>([]);
-  const drop = (id: string) => setList((l) => l.filter((x) => x.id !== id));
+export function AttentionQueue({ items, onAct, className, ...props }: AttentionQueueProps) {
+  const [put, setPut] = useState<string[]>([]);
+  const list = items.filter((x) => !put.includes(x.id));
+  const later = items.length - list.length;
   return (
     <section data-slot="attention-queue" aria-label="Needs you" className={cn(plate, className)} {...props}>
       <header className="flex min-h-12 items-center gap-3 border-b px-4">
         <h3 className="text-sm font-semibold">Needs you</h3>
         <span role="status" className={quiet}>
-          {list.length ? plural(list.length, "thing") : "Nothing"}
+          {list.length ? plural(list.length, "thing") : later ? `${later} for later` : "Nothing"}
         </span>
-        {later.length > 0 && (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => {
-              setList([...list, ...later]);
-              setLater([]);
-            }}
-          >
-            Show {later.length} for later
+        {later > 0 && (
+          <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setPut([])}>
+            Show {later} for later
           </Button>
         )}
       </header>
@@ -93,10 +85,7 @@ function AttentionQueue({ items, onAct, className, ...props }: AttentionQueuePro
                     size="sm"
                     variant="ghost"
                     aria-label={`Later: ${x.title}`}
-                    onClick={() => {
-                      drop(x.id);
-                      setLater((l) => [...l, x]);
-                    }}
+                    onClick={() => setPut([...put, x.id])}
                   >
                     Later
                   </Button>
@@ -104,10 +93,7 @@ function AttentionQueue({ items, onAct, className, ...props }: AttentionQueuePro
                     size="sm"
                     variant="outline"
                     aria-label={`${x.action}: ${x.title}`}
-                    onClick={() => {
-                      drop(x.id);
-                      onAct?.(x.id);
-                    }}
+                    onClick={() => onAct?.(x.id)}
                   >
                     {x.action}
                   </Button>
@@ -116,6 +102,8 @@ function AttentionQueue({ items, onAct, className, ...props }: AttentionQueuePro
             );
           })}
         </ul>
+      ) : later ? (
+        <p className={cn("px-4 py-5 text-muted-foreground", small)}>Nothing else. What you put off is still waiting.</p>
       ) : (
         <p className={cn("flex items-center gap-2 px-4 py-5 text-muted-foreground", small)}>
           <CircleCheck aria-hidden className="size-4 text-(--live-text)" /> Agents are working within their rules.
@@ -520,7 +508,7 @@ function TestDemo() {
   const tries = useRef(0);
   return (
     <ConnectionTest
-      target="vault-sync.acme.example"
+      target="sync.acme.example"
       steps={[
         { name: "Address", run: () => wait(400).then(() => "found in 12 ms") },
         { name: "Encryption", run: () => wait(400).then(() => "TLS 1.3, valid for 61 days") },
@@ -587,7 +575,7 @@ export const SHELL: Candidate[] = [
     id: "shortcut-sheet",
     name: "ShortcutSheet",
     where: "Anywhere, by pressing ?",
-    why: "⌘K is the only shortcut people find. This lists them by task, with a search, so the rest are worth having.",
+    why: "A shortcut nobody can look up is never used. This lists them by task, with a search. The keys shown are examples.",
     demo: () => (
       <div className={cn(plate, "max-w-2xl p-4")}>
         <ShortcutSheet
@@ -642,7 +630,7 @@ export const SHELL: Candidate[] = [
     id: "command-equivalent",
     name: "CommandEquivalent",
     where: "Page headers",
-    why: "The console and the smith command do the same things, but neither says so. This shows the commands for the page you are on, ready to copy.",
+    why: "What you do here can also be scripted. This shows the commands for the page you are on, ready to copy.",
     demo: () => (
       <CommandEquivalent
         commands={[
@@ -690,6 +678,7 @@ export const SHELL: Candidate[] = [
     id: "connection-test",
     name: "ConnectionTest",
     where: "Add connection and Integrations",
+    replaces: "The single result of Check now",
     why: "“Connection failed” does not say what to fix. Each step is checked in turn, and the one that stops says what went wrong and what to do.",
     demo: () => <TestDemo />,
   },

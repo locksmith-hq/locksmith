@@ -5,9 +5,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@locksmith-hq/ui/tooltip";
 import { LAB, report } from ".";
 import { ago } from "./audit";
-import { UndoBar, cidr, hourRanges, pairsFrom } from "./forms";
+import { SaveBar, UndoBar, WeekHours, cidr, hourRanges, pairsFrom } from "./forms";
 import { covers, minutesOf } from "./gateway";
 import { keyName } from "./secrets";
+import { AttentionQueue } from "./shell";
 import { BulkProgress, PagerBar, QueryBar } from "./tables";
 
 const ALL = LAB.flatMap(([, items]) => items);
@@ -131,4 +132,43 @@ test("the pager stops at both ends", () => {
   fireEvent.click(next);
   expect(screen.getByRole("status").textContent).toBe("21 to 21 of 21 secrets");
   expect(next).toHaveProperty("disabled", true);
+});
+
+test("an approval stays in the queue until it is settled, and putting it off is not an all-clear", () => {
+  const item = { id: "a", kind: "approval", title: "Wants production", detail: "", action: "Review" } as const;
+  const onAct = vi.fn();
+  const { rerender } = render(<AttentionQueue items={[item]} onAct={onAct} />);
+  fireEvent.click(screen.getByRole("button", { name: /Review/ }));
+  expect(onAct).toHaveBeenCalledWith("a");
+  expect(screen.getByText("Wants production")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Later/ }));
+  expect(screen.queryByText(/within their rules/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Show 1 for later" })).toBeTruthy();
+  rerender(<AttentionQueue items={[]} />);
+  expect(screen.getByText(/within their rules/)).toBeTruthy();
+});
+
+test("a failed save says so until the changes are discarded", async () => {
+  const props = { onSave: () => Promise.reject(new Error("offline")), onDiscard: () => {} };
+  const { rerender } = render(<SaveBar changed={["Retention"]} {...props} />);
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save changes" })));
+  expect(screen.getByRole("status").textContent).toContain("Not saved");
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  rerender(<SaveBar changed={[]} {...props} />);
+  expect(screen.getByRole("status").textContent).toBe("All changes saved");
+});
+
+test("hours: a mouse press paints, a touch that scrolls does not, a tap sets one", () => {
+  const none = Array.from({ length: 7 }, () => Array<boolean>(24).fill(false));
+  render(<WeekHours zone="UTC" defaultHours={none} />);
+  const cell = screen.getByRole("button", { name: "Mon 03:00" });
+  fireEvent.pointerDown(cell, { pointerType: "touch", button: 0 });
+  fireEvent.pointerCancel(window);
+  expect(cell.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.pointerDown(cell, { pointerType: "touch", button: 0 });
+  fireEvent.click(cell, { detail: 1 });
+  expect(cell.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.pointerDown(cell, { pointerType: "mouse", button: 0 });
+  fireEvent.click(cell, { detail: 1 });
+  expect(cell.getAttribute("aria-pressed")).toBe("false");
 });

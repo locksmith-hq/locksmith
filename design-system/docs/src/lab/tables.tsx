@@ -58,7 +58,7 @@ export function QueryBar({ fields, defaultTokens = [], onChange, className, ...p
   };
   const take = (hit: string) => {
     if (hit.endsWith(":")) save(tokens, hit);
-    else save([...tokens, hit], "");
+    else save(tokens.includes(hit) ? tokens : [...tokens, hit], "");
     box.current?.focus();
   };
   return (
@@ -172,7 +172,7 @@ export function QueryBar({ fields, defaultTokens = [], onChange, className, ...p
 
 /* ---------- SavedViews ---------- */
 interface SavedViewsProps extends ComponentProps<"div"> {
-  views: { name: string; count: number }[];
+  views: { name: string; count?: number }[];
   /** The filters differ from the open view's. */
   changed?: boolean;
   onOpen?: (name: string) => void;
@@ -203,7 +203,7 @@ function SavedViews({ views, changed = false, onOpen, onSave, className, ...prop
         {list.map((v) => (
           <ToggleGroupItem key={v.name} value={v.name}>
             {v.name}
-            <span className={cn(mono, "text-muted-foreground")}>{v.count}</span>
+            {v.count !== undefined && <span className={cn(mono, "text-muted-foreground")}>{v.count}</span>}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
@@ -221,7 +221,7 @@ function SavedViews({ views, changed = false, onOpen, onSave, className, ...prop
                 e.preventDefault();
                 const n = name.trim();
                 if (!n || taken) return;
-                setList([...list, { name: n, count: 7 }]);
+                setList([...list, { name: n }]);
                 setOn(n);
                 setDirty(false);
                 setOpen(false);
@@ -782,7 +782,7 @@ export const TABLES: Candidate[] = [
     id: "column-picker",
     name: "ColumnPicker",
     where: "Secrets, Agents and Certificates",
-    why: "Every table has fixed columns. Hide the ones you never read and put the rest in your order, by mouse or keyboard, without dragging.",
+    why: "People read a table for different reasons. Hide the ones you never read and put the rest in your order, by mouse or keyboard, without dragging.",
     demo: () => (
       <div className={cn(plate, "w-fit p-3")}>
         <ColumnPicker
@@ -814,7 +814,7 @@ export const TABLES: Candidate[] = [
     id: "inline-edit",
     name: "InlineEdit",
     where: "Agent, project and secret descriptions",
-    why: "Fixing one word opens a whole form. Edit it where it stands: Enter saves, Escape puts it back, and a refusal is explained under the field.",
+    why: "Fixing one word should not need a whole form. Edit it where it stands: Enter saves, Escape puts it back, and a refusal is explained under the field.",
     demo: () => (
       <dl className={cn("grid max-w-lg grid-cols-[110px_minmax(0,1fr)] items-start gap-x-4", small)}>
         <dt className="pt-2 text-muted-foreground">Name</dt>
@@ -840,7 +840,7 @@ export const TABLES: Candidate[] = [
     id: "bulk-progress",
     name: "BulkProgress",
     where: "Secrets, after a bulk action",
-    why: "A bulk action ends in one toast, even when two of five failed. This shows which one it is on, lists each failure with its reason, and retries only those.",
+    why: "When two of five fail, one message at the end is not enough. This shows which one it is on, lists each failure with its reason, and retries only those.",
     demo: () => <BulkDemo />,
   },
   {

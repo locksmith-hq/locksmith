@@ -704,7 +704,7 @@ export const SECRETS: Candidate[] = [
     id: "version-rail",
     name: "VersionRail",
     where: "A secret’s History",
-    why: "Versions are listed as log entries. The rail shows them in order with the one in use lit, and puts “use this again” beside the version you picked.",
+    why: "Which version is live should not take reading a log. The rail shows them in order with the one in use lit, and puts “use this again” beside the version you picked.",
     demo: () => (
       <VersionRail
         secret="STRIPE_SECRET_KEY"
@@ -763,7 +763,7 @@ export const SECRETS: Candidate[] = [
     id: "reference-field",
     name: "ReferenceField",
     where: "New binding, and values made of other secrets",
-    why: "Bindings take a template with a placeholder you must know by heart. Type {{ to pick a secret, and see at once when a name does not exist.",
+    why: "A template with one secret is easy; a connection string made of several is not. Type {{ to pick a secret, and see at once when a name does not exist.",
     demo: () => (
       <ReferenceField
         label="Connection string"

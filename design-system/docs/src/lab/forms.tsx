@@ -21,10 +21,12 @@ interface SaveBarProps extends ComponentProps<"div"> {
   onSave: () => Promise<void>;
   onDiscard: () => void;
 }
-function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarProps) {
+export function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarProps) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [failed, setError] = useState(false);
   const none = !changed.length;
+  // Putting every setting back by hand ends the failure too.
+  const error = failed && !none;
   return (
     <div
       data-slot="save-bar"
@@ -48,7 +50,15 @@ function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarPro
       </p>
       {!none && (
         <>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onDiscard}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setError(false);
+              onDiscard();
+            }}
+          >
             Discard
           </Button>
           <Button
@@ -143,15 +153,20 @@ interface WeekHoursProps extends Omit<ComponentProps<"div">, "onChange"> {
   zone: string;
   onChange?: (hours: boolean[][]) => void;
 }
-function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHoursProps) {
+export function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHoursProps) {
   const [hours, setHours] = useState(defaultHours);
   const [stop, setStop] = useState<[number, number]>([0, 9]);
   // While the pointer is down, every cell it enters takes this value.
   const paint = useRef<boolean | null>(null);
+  const painted = useRef(false);
   useEffect(() => {
     const up = () => void (paint.current = null);
     window.addEventListener("pointerup", up);
-    return () => window.removeEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
   }, []);
   const save = (next: boolean[][]) => {
     setHours(next);
@@ -212,16 +227,18 @@ function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHo
                     aria-label={`${d} ${two(h)}`}
                     onFocus={() => setStop([r, h])}
                     onPointerDown={(e) => {
-                      if (e.button) return;
-                      // Let a touch pointer move on to the next cells.
-                      if (e.currentTarget.hasPointerCapture?.(e.pointerId))
-                        e.currentTarget.releasePointerCapture(e.pointerId);
+                      // A finger may be scrolling the grid, so touch sets one hour at a time, on the tap.
+                      painted.current = e.pointerType !== "touch" && e.button === 0;
+                      if (!painted.current) return;
                       paint.current = !on;
                       set(r, h, !on);
                     }}
                     onPointerEnter={() => paint.current !== null && set(r, h, paint.current)}
-                    // A pointer already set it on the way down; this is the keyboard and assistive technology.
-                    onClick={(e) => e.detail === 0 && set(r, h, !on)}
+                    // A mouse already set it on the way down; this is touch, the keyboard and assistive technology.
+                    onClick={(e) => {
+                      if (!painted.current || e.detail === 0) set(r, h, !on);
+                      painted.current = false;
+                    }}
                     className={cn(
                       "block h-6 w-full cursor-pointer rounded-xs transition-colors duration-120",
                       on
@@ -590,6 +607,7 @@ function SaveDemo() {
   const start = { "Two-factor authentication required": true, "Agents may ask for production": false };
   const [saved, setSaved] = useState<Record<string, boolean>>(start);
   const [now, setNow] = useState({ ...start, "Agents may ask for production": true } as Record<string, boolean>);
+  const tries = useRef(0);
   const id = useId();
   return (
     <div className={cn(plate, "overflow-hidden")}>
@@ -602,7 +620,12 @@ function SaveDemo() {
       <SaveBar
         changed={Object.keys(now).filter((k) => now[k] !== saved[k])}
         onDiscard={() => setNow(saved)}
-        onSave={() => new Promise<void>((done) => setTimeout(done, 700)).then(() => setSaved(now))}
+        onSave={async () => {
+          await new Promise((done) => setTimeout(done, 700));
+          // The first save fails, to show that nothing is lost.
+          if (!tries.current++) throw new Error("offline");
+          setSaved(now);
+        }}
       />
     </div>
   );
@@ -639,7 +662,7 @@ export const FORMS: Candidate[] = [
     id: "save-bar",
     name: "SaveBar",
     where: "Settings and Policies",
-    why: "Some settings save at once and others need a button far down the page. One bar names what is unsaved, and keeps your changes when saving fails.",
+    why: "You should never wonder if a setting was saved. One bar names what is unsaved, and keeps your changes when saving fails, as the first try here does.",
     demo: () => <SaveDemo />,
   },
   {
@@ -691,7 +714,7 @@ export const FORMS: Candidate[] = [
     id: "role-compare",
     name: "RoleCompare",
     where: "Members, change role",
-    why: "A role dropdown shows three names and no meaning. Compare what each can do, and read exactly what this person gains or loses before you save.",
+    why: "A role’s name does not say what it allows. Compare what each can do, and read exactly what this person gains or loses before you save.",
     demo: () => (
       <RoleCompare
         current="Member"
@@ -714,7 +737,7 @@ export const FORMS: Candidate[] = [
     id: "key-value-editor",
     name: "KeyValueEditor",
     where: "MCP servers and Webhooks, headers",
-    why: "Headers go in one box at a time. Paste a whole block to fill the rows, and see a name that is there twice before it surprises you.",
+    why: "For servers that need several headers. Paste a whole block to fill the rows, and see a name that is there twice before it surprises you.",
     demo: () => (
       <KeyValueEditor
         label="Headers"

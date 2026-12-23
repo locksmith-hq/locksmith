@@ -491,10 +491,16 @@ function ChangeDiff({ changes, className, ...props }: ChangeDiffProps) {
 /* ---------- ExpiryTimeline ---------- */
 interface ExpiryTimelineProps extends ComponentProps<"section"> {
   days?: number;
-  lanes: { kind: string; items: { name: string; in: number }[] }[];
+  lanes: {
+    kind: string;
+    /** What happens on the day: "expires". */ verb: string;
+    items: { name: string; in: number }[];
+  }[];
 }
 function ExpiryTimeline({ days = 90, lanes, className, ...props }: ExpiryTimelineProps) {
-  const all = lanes.flatMap((l) => l.items.map((i) => ({ ...i, kind: l.kind }))).sort((a, b) => a.in - b.in);
+  const all = lanes
+    .flatMap((l) => l.items.map((i) => ({ ...i, kind: l.kind, verb: l.verb })))
+    .sort((a, b) => a.in - b.in);
   const [pick, setPick] = useState(all[0]);
   const x = (d: number) => `${(d / days) * 100}%`;
   return (
@@ -517,7 +523,7 @@ function ExpiryTimeline({ days = 90, lanes, className, ...props }: ExpiryTimelin
                       type="button"
                       aria-pressed={on}
                       aria-label={`${i.name}, ${l.kind}, in ${plural(i.in, "day")}`}
-                      onClick={() => setPick({ ...i, kind: l.kind })}
+                      onClick={() => setPick({ ...i, kind: l.kind, verb: l.verb })}
                       className={cn("grid size-6 cursor-pointer place-items-center rounded-md", ring)}
                     >
                       <i
@@ -549,7 +555,7 @@ function ExpiryTimeline({ days = 90, lanes, className, ...props }: ExpiryTimelin
             <span className={cn("mr-auto", small)}>
               <code className={cn(mono, "font-medium")}>{pick.name}</code>{" "}
               <span className="text-muted-foreground">
-                {pick.kind}, in {plural(pick.in, "day")}
+                {pick.verb} in {plural(pick.in, "day")}
               </span>
             </span>
             <Button size="sm" variant="outline">
@@ -651,7 +657,7 @@ export const AUDIT: Candidate[] = [
     id: "live-tail",
     name: "LiveTail",
     where: "Sessions, Activity",
-    why: "Watching an agent work means reloading a list that jumps. The tail follows by itself, holds still when you scroll up to read, and counts what arrived meanwhile.",
+    why: "A list that grows while you read it loses your place. The tail follows by itself, holds still when you scroll up to read, and counts what arrived meanwhile.",
     demo: () => <TailDemo />,
   },
   {
@@ -699,7 +705,7 @@ export const AUDIT: Candidate[] = [
     id: "ledger-check",
     name: "LedgerCheck",
     where: "Activity, page top",
-    why: "The audit log is tamper-evident, but the console never proves it. One press checks the chain and says in plain words that it holds, or where it breaks.",
+    why: "“Tamper-evident” is a claim until you see it checked. One press checks the chain and says in plain words that it holds, or where it breaks.",
     demo: () => <LedgerDemo />,
   },
   {
@@ -728,6 +734,7 @@ export const AUDIT: Candidate[] = [
         lanes={[
           {
             kind: "Grants",
+            verb: "loses access",
             items: [
               { name: "codex-billing", in: 3 },
               { name: "review-bot", in: 12 },
@@ -736,6 +743,7 @@ export const AUDIT: Candidate[] = [
           },
           {
             kind: "Certificates",
+            verb: "expires",
             items: [
               { name: "api.acme.example", in: 19 },
               { name: "vpn.acme.example", in: 74 },
@@ -743,6 +751,7 @@ export const AUDIT: Candidate[] = [
           },
           {
             kind: "Rotation due",
+            verb: "is due for rotation",
             items: [
               { name: "STRIPE_SECRET_KEY", in: 38 },
               { name: "DATABASE_URL", in: 42 },

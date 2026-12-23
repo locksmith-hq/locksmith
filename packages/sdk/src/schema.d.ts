@@ -2023,6 +2023,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/live/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Hear about changes as they happen */
+        get: operations["open_live_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-access/agents/{agent_id}": {
         parameters: {
             query?: never;
@@ -6322,6 +6339,11 @@ export interface components {
              */
             successes: number;
         };
+        /**
+         * @description A way to hear about changes.
+         * @enum {string}
+         */
+        LiveUpdates: "stream";
         /** @description How the user signed in, for display. */
         LoginMethod: {
             /**
@@ -6777,6 +6799,7 @@ export interface components {
             email_verified: boolean;
             /** @description The issuer that vouched for the user (its URL). */
             issuer: string;
+            live_updates: components["schemas"]["LiveUpdates"] | null;
             /** @description How the user signed in for this request's token. */
             login: components["schemas"]["LoginMethod"];
             /**
@@ -18165,6 +18188,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KmsKeyVersionList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    open_live_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A stream of events, each `{"v":1,"topics":[…]}` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             /** @description Missing or invalid org binding */

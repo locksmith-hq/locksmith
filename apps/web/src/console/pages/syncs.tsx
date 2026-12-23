@@ -20,6 +20,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { pollingAllowed, projectIdOf, projectNameOf, send } from "../live";
+import { useLive } from "../live-updates";
 import { can } from "../permissions";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
@@ -557,19 +558,21 @@ export function LiveSyncs({ project, say }: PageProps) {
     );
   };
 
-  // While a sync waits for its automatic run, look again now and then so its result shows without a reload. Only
-  // while the page is visible and in use (pollingAllowed): a tab left open must not keep the database awake.
+  // A sync's run shows without a reload: read again when the server says a sync changed. Where the server has no live
+  // updates, look now and then while a sync waits for its automatic run, and only while the page is visible and in use
+  // (pollingAllowed): a tab left open must not keep the database awake.
+  const readSyncs = () =>
+    send((r) => r.listSyncs(p)).then(
+      (ys) => ys && setSyncs(ys),
+      () => {},
+    );
+  useLive("syncs", readSyncs);
   const due = syncs.some((y) => y.auto_sync && (y.stale || y.state === "running" || y.next_run_at));
   useEffect(() => {
     if (!due) return;
-    const t = setInterval(() => {
-      if (!pollingAllowed()) return;
-      send((r) => r.listSyncs(p)).then(
-        (ys) => ys && setSyncs(ys),
-        () => {},
-      );
-    }, 10_000);
+    const t = setInterval(() => pollingAllowed() && void readSyncs(), 10_000);
     return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- readSyncs reads only p
   }, [due, p]);
 
   // An owner or admin saving a connection again makes its target theirs (an upgrade from beta.5 left older ones

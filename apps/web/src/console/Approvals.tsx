@@ -3,7 +3,7 @@
 // a user lets that exact call through once, lets every call the same rule holds through for some hours, or refuses
 // it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Search } from "lucide-react";
 import type { AgentApproval } from "@locksmith/control-plane-client";
@@ -27,6 +27,7 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Dropdown, Option } from "../Dropdown";
 import { Head, ago } from "./kit";
 import { agentApprovals, send } from "./live";
+import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { usePaging } from "./pages/kms-parts";
 import { localDateTime } from "./time";
@@ -91,6 +92,18 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
       live = false;
     };
   }, [state, load]);
+  // Another approval came in, or someone else decided one: the rows change in place, with no loading state. An answer
+  // for a filter the user has left meanwhile is dropped.
+  const current = useRef(state);
+  useEffect(() => {
+    current.current = state;
+  }, [state]);
+  useLive("approvals", () => {
+    load(state === "all" ? undefined : state).then(
+      (r) => current.current === state && setRows(r),
+      () => {},
+    );
+  });
   const shown = useMemo(() => matching(rows ?? [], q), [rows, q]);
   const { view, pager } = usePaging(shown, `${state}|${q}`, "approval");
   const chosen = rows?.find((a) => a.id === open);

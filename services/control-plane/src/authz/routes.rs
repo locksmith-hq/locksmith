@@ -196,6 +196,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "list_policies",
             "list_workload_identities",
             "list_workspace_holds",
+            "open_live_stream",
             "patch_my_setup",
             "read_all_notifications",
             "read_notification",

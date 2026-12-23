@@ -83,6 +83,7 @@ pub async fn append(
     };
     // u64 seq as i64 for OTel (exported as an int); seqs stay far below i64::MAX.
     span.record("audit.seq", i64::try_from(appended.seq).unwrap_or(i64::MAX));
+    crate::live::note_event(org_id, event.kind);
     Ok(appended)
 }
 
@@ -256,6 +257,24 @@ pub fn environment_approval_set(
                 attr::REQUIRE_APPROVAL,
                 Code::new(if on { "on" } else { "off" }),
             ),
+    )
+}
+
+/// `environment.changed`: who approves the changes to its secrets was chosen anew. Never who: the setting says it.
+pub fn environment_approvers_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+) -> Event {
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id)
+            .code(attr::CHANGE, Code::new("approvers")),
     )
 }
 
@@ -693,7 +712,7 @@ pub fn mcp_server_needs_attention(
 }
 
 /// The server at `slug` whose owners and admins are due to be told that one of its skill files held its stored
-/// credential and was withheld: at most once a day per server (`skill_alerted_at`, migration 0147). The caller then
+/// credential and was withheld: at most once a day per server (`skill_alerted_at`, migration 0148). The caller then
 /// appends [`mcp_server_needs_attention`] (reason `skill_withheld`) for it.
 ///
 /// Call it before any [`append`] in the transaction: every path locks `mcp_servers` first and the org's audit head

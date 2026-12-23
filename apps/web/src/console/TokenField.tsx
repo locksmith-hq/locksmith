@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Dropdown, Option } from "../Dropdown";
 import { secrets } from "./kit";
 import { send } from "./live";
+import { liveOffered, onLive } from "./live-updates";
 
 type AuthField = IntegrationProvider["auth"][number]["fields"][number];
 
@@ -62,7 +63,7 @@ export function TokenField({ f, project, error }: { f: AuthField; project: strin
 
 /** How long a sign-in may take before the dialog stops waiting for it (the API's own limit is ten minutes). */
 const OAUTH_WAIT_MS = 10 * 60 * 1000;
-/** How often the dialog reads the sign-in while the popup is open. */
+/** How often the dialog looks at the popup, and without live updates reads the sign-in too. */
 const OAUTH_POLL_MS = 2000;
 
 const OAUTH_REASONS: Record<string, string> = {
@@ -123,9 +124,11 @@ export function OAuthSignIn({
       stop.current();
       setState(next);
     };
+    // With live updates the server says when the sign-in is over, so this only watches whether the popup was closed.
+    const look = () => (liveOffered() && !popup.closed ? later() : read());
     const later = () => {
       if (Date.now() > until) return finish({ at: "failed", why: OAUTH_REASONS.expired! });
-      timer = setTimeout(read, OAUTH_POLL_MS);
+      timer = setTimeout(look, OAUTH_POLL_MS);
     };
     const read = () => {
       if (over) return;
@@ -164,14 +167,16 @@ export function OAuthSignIn({
       if (type === "locksmith-oauth") read();
     };
     window.addEventListener("message", onMessage);
+    const unhear = onLive("connect", read);
     stop.current = () => {
       over = true;
+      unhear();
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
       if (!popup.closed) popup.close();
     };
     popup.location.href = flow.start_url;
-    timer = setTimeout(read, OAUTH_POLL_MS);
+    later();
   };
 
   const begin = () => {

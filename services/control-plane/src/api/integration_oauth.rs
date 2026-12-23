@@ -47,6 +47,7 @@ use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
+use crate::live::{self, Topic};
 use crate::problem::{ApiError, Kind};
 
 /// How long the popup may take to open after the sign-in started.
@@ -676,6 +677,9 @@ pub async fn internal_finish(
                 .bind(credential)
                 .execute(&mut *c)
                 .await?;
+                if let Some(user) = row.try_get("created_by")? {
+                    live::note_user(org_id, user, Topic::Connect);
+                }
                 Ok::<_, ApiError>(())
             })
         })

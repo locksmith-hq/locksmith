@@ -5747,6 +5747,13 @@
         ],
         "type": "object"
       },
+      "LiveUpdates": {
+        "description": "A way to hear about changes.",
+        "enum": [
+          "stream"
+        ],
+        "type": "string"
+      },
       "LoginMethod": {
         "description": "How the user signed in, for display.",
         "properties": {
@@ -7110,6 +7117,17 @@
             "description": "The issuer that vouched for the user (its URL).",
             "type": "string"
           },
+          "live_updates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LiveUpdates",
+                "description": "How this server tells an open console that something changed; null when it does not, and a console then reads\nagain by itself."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "login": {
             "$ref": "#/components/schemas/LoginMethod",
             "description": "How the user signed in for this request's token."
@@ -7180,6 +7198,7 @@
           "terms",
           "workspaces_created",
           "max_created_workspaces",
+          "live_updates",
           "issuer",
           "created_at"
         ],
@@ -25840,6 +25859,72 @@
         "summary": "A key's versions, newest first (the project's viewers)",
         "tags": [
           "kms"
+        ]
+      }
+    },
+    "/v1/live/stream": {
+      "get": {
+        "operationId": "open_live_stream",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A stream of events, each `{\"v\":1,\"topics\":[…]}`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hear about changes as they happen",
+        "tags": [
+          "live"
         ]
       }
     },

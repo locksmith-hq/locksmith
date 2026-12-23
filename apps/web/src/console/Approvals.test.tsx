@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { AgentApproval } from "@locksmith/control-plane-client";
 import { Approvals, callLine, matching, passLine } from "./Approvals";
+import { refreshNow } from "./live-updates";
 
 const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   id: "apv_abcdefghij1234",
@@ -84,4 +85,22 @@ test("whoever decides sees what the call sends, and what was left out of it", as
   fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
   expect(screen.queryByLabelText("Request body")).toBeNull();
   expect(screen.getByText("512 bytes, not shown: it is not plain text, or holds files or XML")).toBeTruthy();
+});
+
+test("an answer for a filter the user has left is dropped", async () => {
+  let late!: (rows: AgentApproval[]) => void;
+  const load = vi
+    .fn<(state?: AgentApproval["state"]) => Promise<AgentApproval[]>>()
+    .mockResolvedValueOnce([row()])
+    .mockReturnValueOnce(new Promise((done) => (late = done)))
+    .mockResolvedValue([]);
+  render(<Approvals say={vi.fn()} load={load} />);
+  await screen.findByText("POST api.stripe.com/v1/refunds");
+  refreshNow(); // the server said the approvals changed
+  expect(load).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("combobox", { name: "State" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Approved" }));
+  await waitFor(() => expect(load).toHaveBeenLastCalledWith("approved"));
+  await act(async () => late([row()]));
+  expect(screen.queryByText("POST api.stripe.com/v1/refunds")).toBeNull();
 });

@@ -41,6 +41,7 @@ use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
+use crate::live::{self, Topic};
 use crate::policy;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Access;
@@ -2807,6 +2808,7 @@ pub async fn import_sync(
                 .fetch_optional(&mut *c)
                 .await?;
                 let before = before.ok_or_else(|| ApiError::conflict("this sync is running; import once the run is over"))?;
+                live::note(org_id, Topic::Syncs);
                 Ok::<_, ApiError>((sync_facts(org_id, &sync), before))
             })
         })
@@ -3075,18 +3077,21 @@ pub(crate) async fn begin_run(c: &mut PgConnection, sync_id: Uuid) -> Result<boo
 }
 
 async fn begin(c: &mut PgConnection, sync_id: Uuid, removing: bool) -> Result<bool, sql::Error> {
-    let n = sql::query(
+    let begun: Option<Uuid> = sql::query_scalar(
         "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), retry_at = NULL, \
              removing = $3, importing = NULL, import_by = NULL \
-         WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2))",
+         WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2)) \
+         RETURNING org_id",
     )
     .bind(sync_id)
     .bind(RUN_WINDOW_SECS)
     .bind(removing)
-    .execute(&mut *c)
-    .await?
-    .rows_affected();
-    Ok(n == 1)
+    .fetch_optional(&mut *c)
+    .await?;
+    if let Some(org_id) = begun {
+        live::note(org_id, Topic::Syncs);
+    }
+    Ok(begun.is_some())
 }
 
 /// Failed runs in a row after which a sync stops trying by itself (it waits for a change or a person).

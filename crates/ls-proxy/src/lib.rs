@@ -15,6 +15,7 @@ pub mod forward;
 pub mod github;
 pub mod http;
 pub mod policy;
+pub mod rs256;
 
 /// The TLS stack the relay uses (for [`http::HttpAuthority::intercept`] implementors).
 pub use rustls;

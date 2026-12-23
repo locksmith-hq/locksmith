@@ -2,8 +2,8 @@
 //! admins) (N1 groups 4 and 5).
 //!
 //! An inbox read first brings the org's notifications up to date and sends what email is due,
-//! each in its own committed transaction, so a console that polls is enough to deliver
-//! everything even where no background worker runs (a process that sleeps between requests).
+//! each in its own committed transaction, so reading it is enough to deliver everything even where
+//! no background worker runs (a process that sleeps between requests).
 //! The request's own reads and writes run in its tenant transaction, filtered by org and user.
 
 use axum::Json;
@@ -22,6 +22,7 @@ use crate::audit;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
+use crate::live::{self, Topic};
 use crate::notify::{self, Channel, Kind, Level, Payload, describe, iso_millis};
 use crate::problem::{ApiError, Kind as Problem};
 
@@ -287,6 +288,7 @@ pub async fn read(
                 .bind(id)
                 .execute(c)
                 .await?;
+                live::note_user(org_id, user, Topic::Inbox);
                 Ok::<_, ApiError>(())
             })
         })
@@ -325,6 +327,7 @@ pub async fn read_all(
                 .bind(user)
                 .execute(c)
                 .await?;
+                live::note_user(org_id, user, Topic::Inbox);
                 Ok::<_, ApiError>(())
             })
         })

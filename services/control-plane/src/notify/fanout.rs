@@ -5,8 +5,9 @@
 //! advance the cursor, all in one transaction. A rerun never duplicates, and a request that
 //! rolled back (whose ledger row never committed) notifies nobody.
 //!
-//! It runs when someone reads their inbox (the console polls while open, which suits a process
-//! that sleeps between requests) and every minute in a long-running server.
+//! It runs shortly after a change that may notify someone (`live::notify_on_change`), when someone
+//! reads their inbox (which suits a process that sleeps between requests), and every minute in a
+//! long-running server.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::{ActorType, Channel, Kind, Payload, PayloadActor, iso_millis};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::db::{Database, OrgDeleted};
+use crate::live::{self, Topic};
 use crate::problem::db_error_type;
 
 /// Ledger rows read per org and pass.
@@ -205,6 +207,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             .bind(&stored)
             .fetch_one(&mut *c)
             .await?;
+            live::note_user(org_id, user, Topic::Inbox);
             for channel in channels {
                 // The inbox row is its own delivery; email waits for the delivery pass.
                 let state = if channel == Channel::Inbox {
@@ -277,7 +280,8 @@ async fn is_told_as_approval(
 /// * `agent.approval_requested`: a user's agent's person, and owners and admins when one of them set the limit that
 ///   asks; for an agent identity, owners and admins.
 /// * `agent.approval_decided`: a user's agent's person.
-/// * `secret.change_requested`: who may decide it (owners, admins and the project's admins).
+/// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
+///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -370,22 +374,11 @@ async fn scoped_audience(
                 .fetch_all(&mut *c)
                 .await?
             } else {
-                let project_admins: Vec<Uuid> = sql::query_scalar(
-                    "SELECT coalesce(m.user_id, g.user_id) FROM secret_changes x \
-                     JOIN project_members m ON m.org_id = x.org_id AND m.project_id = x.project_id \
-                     LEFT JOIN group_members g ON g.org_id = m.org_id AND g.group_id = m.group_id \
-                     WHERE x.org_id = $1 AND x.id = $2 AND m.role = 'admin' \
-                       AND coalesce(m.user_id, g.user_id) IS NOT NULL",
-                )
-                .bind(org_id)
-                .bind(change)
-                .fetch_all(&mut *c)
-                .await?;
-                owners_and_admins
-                    .iter()
-                    .copied()
-                    .chain(project_admins)
-                    .collect()
+                let others: Vec<Uuid> = sql::query_scalar("SELECT secret_change_deciders($1)")
+                    .bind(change)
+                    .fetch_all(&mut *c)
+                    .await?;
+                owners_and_admins.iter().copied().chain(others).collect()
             }
         }
         Kind::AgentSignInEnding => {

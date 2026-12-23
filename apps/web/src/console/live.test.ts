@@ -10,17 +10,18 @@ import {
   chooseOrg,
   openableOrgs,
   hasOlderEvents,
+  labelOf,
   learnNew,
   load,
   onLearned,
   pollingAllowed,
-  POLL_IDLE_MS,
   rememberOrg,
   send,
   startWorkspace,
   waitsForApproval,
   write,
 } from "./live";
+import { IDLE_MS } from "./live-updates";
 
 // The WebAssembly sealer is exercised in packages/seal; here it is a stand-in that shows what it was given.
 vi.mock("@locksmith/seal", () => ({
@@ -1238,7 +1239,7 @@ test("timers read only while the page is visible and someone used it lately, so 
   pollingAllowed(); // starts watching
   document.dispatchEvent(new Event("keydown"));
   expect(pollingAllowed(start + 1_000)).toBe(true);
-  expect(pollingAllowed(Date.now() + POLL_IDLE_MS + 1)).toBe(false);
+  expect(pollingAllowed(Date.now() + IDLE_MS + 1)).toBe(false);
   visibility.mockReturnValue("hidden");
   expect(pollingAllowed(start + 1_000)).toBe(false);
   visibility.mockRestore();
@@ -1328,6 +1329,16 @@ test("workspace events name the environment, project or user they are about, not
   expect(aboutOf({ target: "secret:s1", attrs: { project_id: { id: "p91" } } })).toBeUndefined();
   expect(refName("project:prj_gone")).toBe("A removed project");
   expect(refName("environment:unknown/unknown")).toBe("A removed environment");
+});
+
+test("an environment change is named after what it changed", () => {
+  const label = (attrs: Record<string, { code: string }>) => labelOf({ kind: "environment.changed", attrs });
+  expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
+  expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
+  expect(label({ require_approval: { code: "off" } })).toBe("environment.approval_off");
+  expect(label({ production: { code: "on" } })).toBe("environment.tagged_production");
+  expect(label({ production: { code: "off" } })).toBe("environment.untagged_production");
+  expect(label({})).toBe("environment.changed");
 });
 
 test("the first load's fan-out runs a few reads at a time and keeps their order", async () => {

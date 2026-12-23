@@ -5,6 +5,7 @@
 // changes only the page's own copy.
 import { codeApi, type CodeApi, type CodeStatus, stepUpApi } from "./EmailCode";
 import { withFreshCode } from "./stepUp";
+import { inUse, liveOffered, onLive, startLive, stopLive } from "./live-updates";
 import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
 import {
@@ -264,10 +265,10 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   ...hostOf(e.attrs),
 });
 /**
- * An environment change that set or took off the production tag reads as that, not as a plain change, and the hold
+ * An environment change says which one it was (production tag, approval for secret changes, approvers), and the hold
  * behind Pause agents reads as the button does.
  */
-function labelOf(e: AuditEvent): string {
+export function labelOf(e: { kind: string; attrs?: unknown }): string {
   if (e.kind === "workspace.held" || e.kind === "workspace.released") {
     const hold = (e.attrs as { hold?: unknown } | null)?.hold;
     const key = typeof hold === "string" ? hold : (hold as { text?: unknown } | undefined)?.text;
@@ -275,7 +276,11 @@ function labelOf(e: AuditEvent): string {
     return e.kind === "workspace.held" ? "agents.paused" : "agents.resumed";
   }
   if (e.kind !== "environment.changed") return e.kind;
-  const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
+  const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
+  if (attrs?.change?.code === "approvers") return "environment.approvers_set";
+  const approval = attrs?.require_approval?.code;
+  if (approval) return approval === "on" ? "environment.approval_on" : "environment.approval_off";
+  const tag = attrs?.production?.code;
   return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
 }
 /**
@@ -1785,50 +1790,34 @@ async function refreshNotices(): Promise<void> {
     const { useNotices } = await import("./pages/platform-store");
     useNotices.set(page.items.map(toNotice));
   } catch {
-    // The next poll tries again; the bell keeps its rows meanwhile.
+    // The next read tries again; the bell keeps its rows meanwhile.
   }
 }
 
-/** How often an open console reads the inbox. Each read also delivers what email is due. */
+/** How often an open console reads the inbox where the server has no live updates. Each read also sends due email. */
 const NOTICE_POLL_MS = 30_000;
-/** A console nobody has touched for this long stops reading on timers, so the API (and its database) can sleep. */
-export const POLL_IDLE_MS = 10 * 60_000;
-let lastInput = Date.now();
-let watchingInput = false;
 
 /**
- * True when a timer may read from the API: the page is visible and someone used it in the last {@link POLL_IDLE_MS}.
- * A console left open in a background tab, or on a screen nobody is at, reads nothing, so the database can pause.
+ * True when a timer may read from the API: only where the server has no live updates (`live-updates.ts`), and then
+ * only while someone uses the page ({@link inUse}).
  */
 export function pollingAllowed(now = Date.now()): boolean {
-  if (typeof document === "undefined") return false;
-  if (!watchingInput) {
-    watchingInput = true;
-    const seen = () => {
-      lastInput = Date.now();
-    };
-    for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-      document.addEventListener(e, seen, { passive: true, capture: true });
-    }
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") seen();
-    });
-  }
-  return document.visibilityState === "visible" && now - lastInput < POLL_IDLE_MS;
+  return !liveOffered() && inUse(now);
 }
 
 let polling: ReturnType<typeof setInterval> | undefined;
 /**
- * Reads the inbox every 30 seconds while {@link pollingAllowed}, and at once when the page comes back into view.
+ * Reads the inbox when the server says it changed. Without live updates: every 30 seconds while {@link pollingAllowed},
+ * and at once when the page comes back into view.
  */
-function pollNotices(): void {
+function followNotices(): void {
   if (polling || typeof document === "undefined") return;
-  pollingAllowed(); // starts watching for input
+  onLive("inbox", () => void refreshNotices());
   polling = setInterval(() => {
     if (pollingAllowed()) void refreshNotices();
   }, NOTICE_POLL_MS);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void refreshNotices();
+    if (document.visibilityState === "visible" && !liveOffered()) void refreshNotices();
   });
 }
 
@@ -2523,5 +2512,7 @@ export async function load(
   platform.useAnnouncementsSeen.set(announcements?.seen_at ? secs(announcements.seen_at) : null);
   platform.useChannels.set([]);
   setApi(client);
-  pollNotices();
+  followNotices();
+  if (me?.live_updates === "stream") startLive((signal) => client.openLiveStream(signal));
+  else stopLive();
 }

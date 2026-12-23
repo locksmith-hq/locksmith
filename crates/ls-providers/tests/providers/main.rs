@@ -10,6 +10,7 @@ mod check;
 mod circleci;
 mod cloudflare_workers;
 mod databricks;
+mod gcp;
 mod github;
 mod netlify;
 mod options;

@@ -143,6 +143,7 @@ export const PROVIDER_ICONS: Record<string, Icon> = {
 // Display names that differ from the id once spaces and dashes are dropped (the manifests' `name`, and older names).
 const ALIASES: Record<string, string> = {
   bitbucketpipelines: "bitbucket",
+  googlecloudsecretmanager: "gcp-secret-manager",
   hcpterraform: "terraform-cloud",
   terraform: "terraform-cloud",
   terraformcloud: "terraform-cloud",

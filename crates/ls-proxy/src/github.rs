@@ -4,9 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use ring::rand::SystemRandom;
-use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
+use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -62,55 +60,15 @@ pub fn pat_header(pat: &str) -> Zeroizing<String> {
     Zeroizing::new(format!("Basic {}", STANDARD.encode(raw.as_bytes())))
 }
 
-fn key_pair(pem: &str) -> Result<RsaKeyPair, String> {
-    let pkcs8 = pem.contains("BEGIN PRIVATE KEY");
-    if !pkcs8 && !pem.contains("BEGIN RSA PRIVATE KEY") {
-        return Err("private key is not a PKCS#1 or PKCS#8 RSA PEM".into());
-    }
-    let b64: String = pem
-        .lines()
-        .filter(|l| !l.starts_with("-----"))
-        .map(str::trim)
-        .collect();
-    let der = Zeroizing::new(
-        STANDARD
-            .decode(b64)
-            .map_err(|_| "private key PEM is not valid base64".to_string())?,
-    );
-    let kp = if pkcs8 {
-        RsaKeyPair::from_pkcs8(&der)
-    } else {
-        RsaKeyPair::from_der(&der)
-    };
-    kp.map_err(|_| "private key is not a valid RSA key".to_string())
-}
-
 /// RS256 JWT for the App (iat = now-60, exp = now+540, iss = app_id).
 pub fn app_jwt(app: &AppCreds, now: i64) -> Result<Zeroizing<String>, String> {
-    let kp = key_pair(&app.private_key)?;
     let claims = format!(
         r#"{{"iat":{},"exp":{},"iss":{}}}"#,
         now - 60,
         now + 540,
         app.app_id
     );
-    let signing_input = format!(
-        "{}.{}",
-        URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#),
-        URL_SAFE_NO_PAD.encode(claims)
-    );
-    let mut sig = vec![0u8; kp.public().modulus_len()];
-    kp.sign(
-        &RSA_PKCS1_SHA256,
-        &SystemRandom::new(),
-        signing_input.as_bytes(),
-        &mut sig,
-    )
-    .map_err(|_| "JWT signing failed".to_string())?;
-    Ok(Zeroizing::new(format!(
-        "{signing_input}.{}",
-        URL_SAFE_NO_PAD.encode(sig)
-    )))
+    crate::rs256::sign(&app.private_key, r#"{"alg":"RS256","typ":"JWT"}"#, &claims)
 }
 
 /// Parses `YYYY-MM-DDTHH:MM:SSZ` to unix seconds.
@@ -246,6 +204,8 @@ pub fn upstream_header(
 
 #[cfg(test)]
 mod tests {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;

@@ -734,8 +734,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         147,
+        "secret_change_deciders",
+        include_str!("../migrations/0147_secret_change_deciders.sql"),
+    ),
+    (
+        148,
         "mcp_server_skill_alerts",
-        include_str!("../migrations/0147_mcp_server_skill_alerts.sql"),
+        include_str!("../migrations/0148_mcp_server_skill_alerts.sql"),
     ),
 ];
 

@@ -442,6 +442,11 @@ export interface Client {
     path: `/v1/${string}`,
     body?: unknown,
   ): Promise<T>;
+  /**
+   * Opens the stream that says what changed in the bound org (`GET /v1/live/stream`): the raw answer, whose body is
+   * server-sent events for as long as `signal` is not aborted. Not one of the requests in flight: it does not end.
+   */
+  openLiveStream(signal: AbortSignal): Promise<Response>;
   /** Members of the bound org. */
   listMembers(): Promise<Member[]>;
   /** One member, their groups and the projects they can open. A member reads only their own (403 otherwise). */
@@ -964,6 +969,15 @@ export function createClient(
         init: { body?: unknown },
       ) => Promise<{ data?: T; error?: unknown; response: Response }>;
       return run<T>(call(path, body === undefined ? {} : { body }));
+    },
+    openLiveStream: async (signal) => {
+      const headers: Record<string, string> = { accept: "text/event-stream" };
+      const token = getToken?.();
+      if (token) headers.authorization = `Bearer ${token}`;
+      if (orgId) headers["x-locksmith-org"] = orgId;
+      const res = await globalThis.fetch(`${baseUrl}/v1/live/stream`, { headers, signal, cache: "no-store" });
+      if (cookie && res.status === 401) cookie.onUnauthorized?.();
+      return res;
     },
     listMembers: () => all((cursor) => run(c.GET("/v1/orgs/current/members", { params: { query: q(cursor) } }))),
     getMember: (user_id) =>

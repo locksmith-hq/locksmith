@@ -235,7 +235,7 @@ function useDefaults() {
 
 /**
  * Agents' recent uses of every key (the newest 100), for the last-used times and the per-day counts. A viewer who may
- * not read the ledger gets null: "never" would be a guess, so the pages show a dash.
+ * not read the ledger gets null, and the pages show a dash.
  */
 function useUses() {
   const [rows, setRows] = useState<LogRow[] | null>(null);
@@ -250,14 +250,15 @@ function useUses() {
     );
   }, []);
   const used = rows === null ? null : lastUsedByKey(rows);
+  // "never" only when every use was read: an older one may be past the newest 100.
+  const said = (at: number | undefined) => (at === undefined && (rows === null || more) ? "—" : ago(at ?? null));
   return {
     rows: rows ?? [],
     /** Every use after this time was read: older ones may be missing from `rows`. */
     since: rows === null ? Infinity : more ? (rows.at(-1)?.at ?? Infinity) : 0,
-    /** When `who` last used a key successfully, as "3h ago"; a dash when the ledger could not be read. */
-    lastBy: (who: string) =>
-      rows === null ? "—" : ago(rows.find((r) => r.who === who && r.result === "ok")?.at ?? null),
-    lastUsed: (keyId: string) => (used === null ? "—" : ago(used.get(keyId) ?? null)),
+    /** When `who` last used a key successfully, as "3h ago". */
+    lastBy: (who: string) => said(rows?.find((r) => r.who === who && r.result === "ok")?.at),
+    lastUsed: (keyId: string) => said(used?.get(keyId)),
   };
 }
 

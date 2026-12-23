@@ -827,3 +827,16 @@ test("a connection test that fails says why and does not go on to the tools", as
   await waitFor(() => expect(test.textContent).toContain("could not reach the server at that address"));
   expect(fake.listMcpServerTools).not.toHaveBeenCalled();
 });
+
+test("a paused server that answers passes the connection test, and one that does not still fails", async () => {
+  const paused = { ...server, enabled: false, status: "paused" as const };
+  fake.checkMcpServerConnection.mockResolvedValueOnce({ ...paused, check_problem: null });
+  render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  await screen.findByRole("form", { name: "Server settings" });
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  const test = screen.getByRole("region", { name: "Test GitHub" });
+  await waitFor(() => expect(test.textContent).toContain("3 listed"));
+  fake.checkMcpServerConnection.mockResolvedValueOnce({ ...paused, check_problem: "its secret is gone" });
+  fireEvent.click(screen.getByRole("button", { name: "Test again" }));
+  await waitFor(() => expect(test.textContent).toContain("its secret is gone"));
+});

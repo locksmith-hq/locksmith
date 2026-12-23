@@ -2586,7 +2586,9 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
                 run: async () => {
                   const s = await call((r) => r.checkMcpServerConnection(server.id));
                   setServer(s);
-                  if (s.status !== "active") throw new Error(s.check_problem ?? STATUS[s.status][0]);
+                  // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
+                  if (s.check_problem || !["active", "paused"].includes(s.status))
+                    throw new Error(s.check_problem ?? STATUS[s.status][0]);
                   return "answered";
                 },
               },

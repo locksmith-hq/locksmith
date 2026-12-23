@@ -299,4 +299,5 @@ test("a key reads as unused only when the log read reaches back the whole two we
   render(<LiveKeys say={vi.fn()} />);
   await screen.findByText("orders");
   await waitFor(() => expect(screen.queryByText("Not used in 14 days")).toBeNull());
+  expect(document.body.textContent).not.toContain("Used never");
 });

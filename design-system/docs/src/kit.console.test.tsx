@@ -139,6 +139,9 @@ test("a key name is converted, and a taken one offers a new version", async () =
   // Some frameworks read meaning from doubled and leading underscores.
   expect(keyName("Mail__Host")).toBe("MAIL__HOST");
   expect(keyName("_internal")).toBe("_INTERNAL");
+  expect(keyName("s3Bucket")).toBe("S3_BUCKET");
+  // A name that is already right is never rewritten.
+  for (const name of ["S3BUCKET", "AUTH0TOKEN", "API_KEY_2B"]) expect(keyName(name)).toBe(name);
   const onNewVersion = vi.fn();
   const onValueChange = vi.fn();
   render(
@@ -272,6 +275,13 @@ test("a time stamp ages by itself", () => {
     "3m ago",
     "59m ago",
     "in 2h",
+  ]);
+  const day = 86_400_000;
+  expect([ago(0, 59 * day), ago(0, 243 * day), ago(0, 730 * day), ago(120 * day, 0)]).toEqual([
+    "59d ago",
+    "8 months ago",
+    "2 years ago",
+    "in 4 months",
   ]);
   vi.useFakeTimers();
   render(<TimeStamp at={Date.now()} />);

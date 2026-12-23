@@ -16,9 +16,10 @@
 //! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
 //! somebody else put on them. A user's agent asks its person, and owners and admins too when the limit is theirs; an
 //! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
-//! method, host and path and what its body says, with anything named or shaped like a credential already cut out by the
-//! gateway, never a header. The body is kept only while the approval is open: once it is decided or expires the
-//! database drops it (migration 0141), and it never goes to the audit log, a notification or a log line.
+//! method, host and path and what its query, headers and body say, with anything named or shaped like a credential
+//! already cut out by the gateway. Query, headers and body are kept only while the approval is open ([`Kept`]): once it
+//! is decided or expires the database drops them (migration 0141), and they never go to the audit log, a notification
+//! or a log line.
 
 use axum::Json;
 use axum::extract::State;
@@ -53,6 +54,60 @@ pub const MAX_RULE_PASS_HOURS: u8 = 24;
 const MAX_PREVIEW_PART: usize = 512;
 /// Longest text of a body kept in a preview, in bytes.
 const MAX_BODY_TEXT: usize = 4096;
+
+/// Longest text of a query kept in a preview, in bytes.
+const MAX_QUERY_TEXT: usize = 2048;
+/// Longest header names and values kept in a preview together, in bytes.
+const MAX_HEADERS_TEXT: usize = 4096;
+/// Most headers kept in a preview.
+const MAX_HEADERS: usize = 64;
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// What the query of a held relay call says, as the gateway shows it.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CallQuery {
+    /// A `name=value` line for each parameter, decoded, with anything named or shaped like a credential cut out
+    /// (`[REDACTED]`).
+    #[schema(max_length = 2048)]
+    pub text: String,
+    /// The text is only the start of the query.
+    pub truncated: bool,
+    /// Something was cut out of the text.
+    pub redacted: bool,
+}
+
+/// One header an agent sends with a held relay call.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CallHeader {
+    /// Lower case.
+    pub name: String,
+    /// The value, or `[REDACTED]` where it is named or shaped like a credential.
+    pub text: String,
+    /// The value is only its start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
+}
+
+/// That there is one: what a query says goes to the person deciding and nowhere else.
+impl std::fmt::Debug for CallQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallQuery").finish_non_exhaustive()
+    }
+}
+
+/// The name only, for the same reason.
+impl std::fmt::Debug for CallHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallHeader")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
 
 /// What the body of a held relay call says, as the gateway shows it.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -89,9 +144,24 @@ pub struct CallPreview {
     pub method: String,
     #[schema(max_length = 512)]
     pub host: String,
-    /// The path only: no query.
+    /// The path only, with anything shaped like a credential cut out.
     #[schema(max_length = 512)]
     pub path: String,
+    /// The host or path is only its start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
+    /// What the query says; absent when the call has none and once the approval is no longer open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<CallQuery>,
+    /// The headers the agent sends, by name; an approval of the call covers them. Those that only say who is calling
+    /// or how to answer (`User-Agent`, `Accept`, `Accept-Language`, `Idempotency-Key`, `X-Request-Id`, `Traceparent`,
+    /// `Tracestate`) are not covered and not listed. Empty once the approval is no longer open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 64)]
+    pub headers: Vec<CallHeader>,
+    /// The call has more headers than are listed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub headers_truncated: bool,
     /// What the body says; absent when the call has none, once the approval is no longer open, and from a gateway
     /// that does not send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,18 +186,83 @@ impl CallPreview {
                 "`preview` is an upper-case method, a host and a path (no query), each at most 512 characters",
             ));
         }
-        let text_ok = |t: &String| {
-            t.len() <= MAX_BODY_TEXT
+        let text_ok = |t: &str, max: usize| {
+            t.len() <= max
                 && !t
                     .chars()
                     .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         };
+        if self
+            .query
+            .as_ref()
+            .is_some_and(|q| !text_ok(&q.text, MAX_QUERY_TEXT))
+        {
+            return Err(ApiError::validation(
+                "`preview.query.text` is text of at most 2048 bytes",
+            ));
+        }
+        let headers_len: usize = self
+            .headers
+            .iter()
+            .map(|h| h.name.len() + h.text.len())
+            .sum();
+        if self.headers.len() > MAX_HEADERS
+            || headers_len > MAX_HEADERS_TEXT
+            || !self.headers.iter().all(|h| {
+                !h.name.is_empty()
+                    && text_ok(&h.name, MAX_HEADERS_TEXT)
+                    && text_ok(&h.text, MAX_HEADERS_TEXT)
+            })
+        {
+            return Err(ApiError::validation(
+                "`preview.headers` is at most 64 headers, 4096 bytes together",
+            ));
+        }
         match self.body.as_ref().and_then(|b| b.text.as_ref()) {
-            Some(t) if !text_ok(t) => Err(ApiError::validation(
+            Some(t) if !text_ok(t, MAX_BODY_TEXT) => Err(ApiError::validation(
                 "`preview.body.text` is text of at most 4096 bytes",
             )),
             _ => Ok(()),
         }
+    }
+}
+
+/// The parts of a preview the `request_body` column holds while the approval is open.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query: Option<CallQuery>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    headers: Vec<CallHeader>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    headers_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<CallBody>,
+}
+
+impl Kept {
+    /// Takes them out of `preview`; `None` when it has none.
+    fn take_from(preview: &mut CallPreview) -> Option<Self> {
+        let kept = Self {
+            query: preview.query.take(),
+            headers: std::mem::take(&mut preview.headers),
+            headers_truncated: std::mem::take(&mut preview.headers_truncated),
+            body: preview.body.take(),
+        };
+        (kept.query.is_some()
+            || !kept.headers.is_empty()
+            || kept.headers_truncated
+            || kept.body.is_some())
+        .then_some(kept)
+    }
+
+    /// Reads the column. Before the query and headers were kept it held the body alone.
+    fn read(column: &str) -> Self {
+        serde_json::from_str(column).unwrap_or_else(|_| Self {
+            body: serde_json::from_str(column).ok(),
+            ..Self::default()
+        })
     }
 }
 
@@ -142,7 +277,7 @@ pub struct HeldRelay {
     pub secret_id: Uuid,
     /// SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex.
     pub rule_sha256: String,
-    /// SHA-256 of the call: method, URL and body. Lowercase hex.
+    /// SHA-256 of the call: method, URL, the headers an approval covers and body. Lowercase hex.
     pub payload_sha256: String,
     /// The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
     /// with another key is another approval.
@@ -191,7 +326,7 @@ fn operation_ok(s: &str) -> bool {
     operation_id = "hold_relay_call",
     tag = "internal",
     summary = "Ask what to do with a relay call that waits for a person (gateway only)",
-    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.",
+    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
     ),
@@ -225,11 +360,9 @@ pub async fn held_relay(
     let org_id = org.org_id;
     let invalid = |_| ApiError::validation("invalid `preview`");
     let mut preview = input.preview.clone();
-    // The body goes to its own column, which the database empties when the approval is decided.
-    let body = preview
-        .body
-        .take()
-        .map(|b| serde_json::to_string(&b))
+    // What the call says goes to its own column, which the database empties when the approval is decided.
+    let kept = Kept::take_from(&mut preview)
+        .map(|k| serde_json::to_string(&k))
         .transpose()
         .map_err(invalid)?;
     let preview = serde_json::to_string(&preview).map_err(invalid)?;
@@ -324,7 +457,7 @@ pub async fn held_relay(
                 .bind(&input.rule_sha256)
                 .bind(&preview)
                 .bind(OPEN_HOURS)
-                .bind(&body)
+                .bind(&kept)
                 .fetch_optional(&mut *c)
                 .await?;
                 let id = match created {
@@ -612,11 +745,19 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         method: String::new(),
         host: String::new(),
         path: String::new(),
+        truncated: false,
+        query: None,
+        headers: Vec::new(),
+        headers_truncated: false,
         body: None,
     });
-    preview.body = r
-        .try_get::<Option<String>, _>("request_body")?
-        .and_then(|b| serde_json::from_str(&b).ok());
+    if let Some(column) = r.try_get::<Option<String>, _>("request_body")? {
+        let kept = Kept::read(&column);
+        preview.query = kept.query;
+        preview.headers = kept.headers;
+        preview.headers_truncated = kept.headers_truncated;
+        preview.body = kept.body;
+    }
     let scope: Option<String> = r.try_get("approve_scope")?;
     let people = AgentPeople {
         person: r.try_get("owner_user_id")?,
@@ -918,6 +1059,10 @@ mod tests {
             method: m.into(),
             host: h.into(),
             path: path.into(),
+            truncated: false,
+            query: None,
+            headers: Vec::new(),
+            headers_truncated: false,
             body: None,
         };
         assert!(p("DELETE", "api.github.com", "/repos/x").check().is_ok());
@@ -937,8 +1082,52 @@ mod tests {
         assert!(with("{\n\t\"a\": 1\n}").check().is_ok());
         assert!(with("a\u{0}").check().is_err());
         assert!(with(&"a".repeat(MAX_BODY_TEXT + 1)).check().is_err());
-        // What a body says is in no debug output.
-        assert!(!format!("{:?}", with("canary-body")).contains("canary"));
+        let query = |text: &str| CallPreview {
+            query: Some(CallQuery {
+                text: text.into(),
+                truncated: false,
+                redacted: false,
+            }),
+            ..p("GET", "h", "/")
+        };
+        assert!(query("all=true\nn=1").check().is_ok());
+        assert!(query("a\u{0}").check().is_err());
+        assert!(query(&"a".repeat(MAX_QUERY_TEXT + 1)).check().is_err());
+        let headers = |n: usize, value: &str| CallPreview {
+            headers: vec![
+                CallHeader {
+                    name: "x-a".into(),
+                    text: value.into(),
+                    truncated: false,
+                };
+                n
+            ],
+            ..p("GET", "h", "/")
+        };
+        assert!(headers(MAX_HEADERS, "1").check().is_ok());
+        assert!(headers(MAX_HEADERS + 1, "1").check().is_err());
+        assert!(
+            headers(2, &"a".repeat(MAX_HEADERS_TEXT / 2))
+                .check()
+                .is_err()
+        );
+        assert!(headers(1, "a\u{0}").check().is_err());
+        // What a call says is in no debug output.
+        for said in [
+            with("canary-body"),
+            query("canary=1"),
+            headers(1, "canary-header"),
+        ] {
+            assert!(!format!("{said:?}").contains("canary"));
+        }
+    }
+
+    #[test]
+    fn an_approval_opened_before_headers_were_kept_still_shows_its_body() {
+        let old =
+            Kept::read(r#"{"text": "a=1", "bytes": 3, "truncated": false, "redacted": false}"#);
+        assert_eq!(old.body.and_then(|b| b.text).as_deref(), Some("a=1"));
+        assert!(old.query.is_none() && old.headers.is_empty());
     }
 
     #[test]

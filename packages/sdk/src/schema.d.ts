@@ -345,7 +345,7 @@ export interface paths {
         put?: never;
         /**
          * Ask what to do with a relay call that waits for a person (gateway only)
-         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.
          */
         post: operations["hold_relay_call"];
         delete?: never;
@@ -5297,14 +5297,46 @@ export interface components {
             /** @description The text is only the start of the body. */
             truncated: boolean;
         };
+        /** @description One header an agent sends with a held relay call. */
+        CallHeader: {
+            /** @description Lower case. */
+            name: string;
+            /** @description The value, or `[REDACTED]` where it is named or shaped like a credential. */
+            text: string;
+            /** @description The value is only its start. */
+            truncated?: boolean;
+        };
         /** @description What the person deciding sees of a held relay call. */
         CallPreview: {
             body?: components["schemas"]["CallBody"] | null;
+            /**
+             * @description The headers the agent sends, by name; an approval of the call covers them. Those that only say who is calling
+             *     or how to answer (`User-Agent`, `Accept`, `Accept-Language`, `Idempotency-Key`, `X-Request-Id`, `Traceparent`,
+             *     `Tracestate`) are not covered and not listed. Empty once the approval is no longer open.
+             */
+            headers?: components["schemas"]["CallHeader"][];
+            /** @description The call has more headers than are listed. */
+            headers_truncated?: boolean;
             host: string;
             /** @description Upper case. */
             method: string;
-            /** @description The path only: no query. */
+            /** @description The path only, with anything shaped like a credential cut out. */
             path: string;
+            query?: components["schemas"]["CallQuery"] | null;
+            /** @description The host or path is only its start. */
+            truncated?: boolean;
+        };
+        /** @description What the query of a held relay call says, as the gateway shows it. */
+        CallQuery: {
+            /** @description Something was cut out of the text. */
+            redacted: boolean;
+            /**
+             * @description A `name=value` line for each parameter, decoded, with anything named or shaped like a credential cut out
+             *     (`[REDACTED]`).
+             */
+            text: string;
+            /** @description The text is only the start of the query. */
+            truncated: boolean;
         };
         /** @description What the caller may do across the workspace. */
         CallerPermissions: {
@@ -5896,7 +5928,7 @@ export interface components {
              *     with another key is another approval.
              */
             operation_id?: string | null;
-            /** @description SHA-256 of the call: method, URL and body. Lowercase hex. */
+            /** @description SHA-256 of the call: method, URL, the headers an approval covers and body. Lowercase hex. */
             payload_sha256: string;
             preview: components["schemas"]["CallPreview"];
             /** @description SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex. */

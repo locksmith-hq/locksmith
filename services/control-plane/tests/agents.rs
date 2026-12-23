@@ -929,6 +929,10 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
             json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
                    "payload_sha256": payload,
                    "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds",
+                               "query": {"text": "expand=all\nsig=[REDACTED]", "truncated": false,
+                                         "redacted": true},
+                               "headers": [{"name": "stripe-account", "text": "acct_12"}],
+                               "headers_truncated": true,
                                "body": {"text": "{\n  \"amount\": 4200\n}", "bytes": 15,
                                         "truncated": false, "redacted": false}}}),
         )
@@ -951,7 +955,7 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     assert!(first.starts_with("apv_") || first.len() == 36, "{first}");
     assert_eq!(hold(&one).await.body["approval_id"], first.as_str());
 
-    // People see it, with what the body says.
+    // People see it, with what the query, headers and body say.
     let list = call(
         &f.app,
         "GET",
@@ -968,7 +972,26 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         items[0]["preview"]["body"]["text"],
         "{\n  \"amount\": 4200\n}"
     );
+    assert_eq!(
+        items[0]["preview"]["query"]["text"],
+        "expand=all\nsig=[REDACTED]"
+    );
+    assert_eq!(
+        items[0]["preview"]["headers"],
+        json!([{"name": "stripe-account", "text": "acct_12"}])
+    );
+    assert_eq!(items[0]["preview"]["headers_truncated"], true);
     assert_eq!(items[0]["agent_name"], "careful");
+    // Only the column the database empties holds them.
+    let stored: String =
+        ls_control_plane::db::sql::query_scalar("SELECT preview::text FROM agent_approvals")
+            .fetch_one(&mut f.pg.admin().await)
+            .await
+            .unwrap();
+    assert!(
+        !stored.contains("acct_12") && !stored.contains("expand"),
+        "{stored}"
+    );
 
     // Let that exact call through once.
     let r = call(
@@ -984,8 +1007,10 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         (r.body["state"].as_str(), r.body["approve_scope"].as_str()),
         (Some("approved"), Some("call"))
     );
-    // The body goes the moment it is decided; the method, host and path stay.
-    assert!(r.body["preview"].get("body").is_none(), "{}", r.raw);
+    // What the call says goes the moment it is decided; the method, host and path stay.
+    for gone in ["query", "headers", "headers_truncated", "body"] {
+        assert!(r.body["preview"].get(gone).is_none(), "{gone}: {}", r.raw);
+    }
     assert_eq!(r.body["preview"]["path"], "/v1/refunds");
     // The same call with another key is another approval (review of V6).
     let other_key: Uuid = {
@@ -1023,6 +1048,7 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
     assert_eq!(kept.len(), 1);
     assert!(!kept[0].contains("request_body"), "{}", kept[0]);
     assert!(!kept[0].contains("4200"), "{}", kept[0]);
+    assert!(!kept[0].contains("acct_12"), "{}", kept[0]);
     let r = hold(&one).await;
     assert_eq!(
         (outcome(&r), r.body["approval_id"].as_str()),

@@ -87,6 +87,34 @@ test("whoever decides sees what the call sends, and what was left out of it", as
   expect(screen.getByText("512 bytes, not shown: it is not plain text, or holds files or XML")).toBeTruthy();
 });
 
+test("whoever decides sees the query and headers, and is told what is not shown in full", async () => {
+  const preview = {
+    ...row().preview,
+    truncated: true,
+    query: { text: "all=true\nsig=[REDACTED]", truncated: true, redacted: true },
+    headers: [
+      { name: "stripe-account", text: "acct_12" },
+      { name: "x-note", text: "long", truncated: true },
+    ],
+    headers_truncated: true,
+  };
+  render(<Approvals say={vi.fn()} load={async () => [row({ preview })]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  const shown = () => {
+    expect(screen.getByLabelText("Request query").textContent).toBe("all=true\nsig=[REDACTED]");
+    expect(screen.getByText("only the start is shown, credentials cut out")).toBeTruthy();
+    expect(screen.getByLabelText("Request headers").textContent).toBe("stripe-account: acct_12\nx-note: long…");
+    expect(screen.getByText(/there are more headers than are shown/)).toBeTruthy();
+    expect(screen.getByText(/too long to show in full/i)).toBeTruthy();
+  };
+  shown();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByLabelText("Request query")).toBeNull());
+  fireEvent.click(screen.getByText("POST api.stripe.com/v1/refunds"));
+  await screen.findByLabelText("Request query");
+  shown();
+});
+
 test("an answer for a filter the user has left is dropped", async () => {
   let late!: (rows: AgentApproval[]) => void;
   const load = vi

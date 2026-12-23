@@ -252,7 +252,7 @@ const sampleApi: Api = {
       url: body.url ?? "",
       auth: body.credential.auth,
       secret_id: body.credential.secret_id ?? null,
-      secret_version: body.credential.secret_version ?? (body.credential.auth === "none" ? null : 1),
+      secret_version: body.credential.secret_version ?? null,
       header: body.credential.header ?? null,
       template: body.credential.template ?? null,
       require_secret_grant: false,
@@ -293,7 +293,7 @@ const sampleApi: Api = {
         ? {
             auth: c.auth,
             secret_id: c.secret_id ?? null,
-            secret_version: c.auth === "none" ? null : (c.secret_version ?? 1),
+            secret_version: c.secret_version ?? null,
             header: c.header ?? null,
             template: c.template ?? null,
           }
@@ -575,7 +575,7 @@ function CredentialFields({
             <SecretPicker
               chosen={chosen}
               offered={offered}
-              onPick={(s) => set({ secretId: s.id, secretVersion: s.version || null })}
+              onPick={(s) => set({ secretId: s.id, secretVersion: null })}
               onClear={() => set({ secretId: "", secretVersion: null })}
             />
             {errs.secret ? (
@@ -2462,8 +2462,12 @@ function SettingsTab({
             offered={current && !offered.includes(current) ? [current, ...offered] : offered}
             fixedAuth={!!server.catalog_key}
           />
-          {f.auth === "secret_header" && f.secretVersion && (
-            <FieldDescription className="-mt-4">Uses version {f.secretVersion} of the secret.</FieldDescription>
+          {f.auth === "secret_header" && (
+            <FieldDescription className="-mt-4">
+              {f.secretVersion
+                ? `Always uses version ${f.secretVersion} of the secret.`
+                : "Always uses the newest version of the secret."}
+            </FieldDescription>
           )}
           <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
           <UserInputFields f={f} set={set} error={errs.linkHosts} />

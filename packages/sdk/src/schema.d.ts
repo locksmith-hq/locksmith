@@ -6814,7 +6814,10 @@ export interface components {
              *     nothing until a person sets another.
              */
             secret_id: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description The version always sent; `null` for the secret's newest one.
+             */
             secret_version: number | null;
             /** @description Unique in the org; the gateway serves the server at `/mcp/upstream/{slug}`. */
             slug: string;
@@ -9041,7 +9044,7 @@ export interface components {
             secret_id?: string | null;
             /**
              * Format: int32
-             * @description Defaults to 1.
+             * @description Leave out to always use the secret's newest version.
              */
             secret_version?: number | null;
             /** @description Defaults to the catalog entry's, or `Bearer {secret}`. */

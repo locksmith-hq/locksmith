@@ -45,7 +45,8 @@ its initials.
 A server that needs a credential takes one secret from your vault, sent in a header the gateway fills from a
 template such as `Bearer {secret}`. The gateway opens that secret and adds the header to each request it forwards;
 the agent never receives the value, and nothing in the agent's MCP file holds it. A secret is the credential of at
-most one server. If the secret is deleted, the server serves nothing until you pick another.
+most one server. The server uses the secret's newest version, so a new value reaches it within seconds. If the secret
+is deleted, the server serves nothing until you pick another.
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
 

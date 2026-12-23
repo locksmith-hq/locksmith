@@ -501,7 +501,7 @@ pub struct McpUpstream {
     pub default: ToolDecision,
     #[serde(default)]
     pub allow_private_hosts: bool,
-    /// Secret version injected (MCP requests carry none, as `[[git_binding]]`). Default 1.
+    /// Secret version injected (MCP requests carry none). The control plane names the newest; 1 in a bindings file.
     #[serde(default = "default_pg_version")]
     pub version: u32,
     /// Per-tool decisions (config-file upstreams); keys are exact, case-sensitive tool names.

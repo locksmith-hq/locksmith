@@ -951,16 +951,15 @@ async fn may_hand_on(
     principal: &McpPrincipal,
     org: OrgBinding,
     (project_id, environment_id, secret_id): (Uuid, Uuid, Uuid),
-) -> Result<Option<i32>, ApiError> {
+) -> Result<(), ApiError> {
     covers_environment(principal, project_id, environment_id)?;
-    let found: Option<(bool, Option<i32>)> = state
+    let found: Option<bool> = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 Ok::<_, ApiError>(
-                    sql::query_as(
-                        "SELECT e.production OR e.restricted OR s.restricted, \
-                         (SELECT max(v.version) FROM secret_versions v WHERE v.secret_id = s.id) FROM secrets s \
+                    sql::query_scalar(
+                        "SELECT e.production OR e.restricted OR s.restricted FROM secrets s \
                          JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
                          WHERE s.id = $1 AND s.project_id = $2 AND s.environment_id = $3",
                     )
@@ -975,12 +974,12 @@ async fn may_hand_on(
         .await?;
     match found {
         None => Err(ApiError::not_found()),
-        Some((true, _)) => Err(ApiError::new(
+        Some(true) => Err(ApiError::new(
             Kind::Forbidden,
             "secrets in production and restricted secrets are given and bound by a user in the Locksmith console, \
              never by an app",
         )),
-        Some((false, version)) => Ok(version),
+        Some(false) => Ok(()),
     }
 }
 
@@ -1163,18 +1162,17 @@ async fn create_mcp_server(
     a: NewServerArgs,
 ) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
-    let (auth, secret_version) = match (a.secret_id, a.project_id, a.environment_id) {
+    let auth = match (a.secret_id, a.project_id, a.environment_id) {
         (Some(secret), Some(project), Some(environment)) => {
-            let version =
-                may_hand_on(state, principal, org, (project, environment, secret)).await?;
-            (mcp_servers::ServerAuth::SecretHeader, version)
+            may_hand_on(state, principal, org, (project, environment, secret)).await?;
+            mcp_servers::ServerAuth::SecretHeader
         }
         (Some(_), _, _) => {
             return Err(ApiError::validation(
                 "`secret_id` takes its `project_id` and `environment_id` too",
             ));
         }
-        (None, _, _) => (mcp_servers::ServerAuth::None, None),
+        (None, _, _) => mcp_servers::ServerAuth::None,
     };
     let response = mcp_servers::create(
         State(state.clone()),
@@ -1187,7 +1185,7 @@ async fn create_mcp_server(
             credential: mcp_servers::ServerCredential {
                 auth,
                 secret_id: a.secret_id,
-                secret_version,
+                secret_version: None,
                 header: a.header,
                 template: a.template,
             },

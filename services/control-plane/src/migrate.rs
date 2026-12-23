@@ -772,6 +772,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "sign_in_email_lookup",
         include_str!("../migrations/0154_sign_in_email_lookup.sql"),
     ),
+    (
+        155,
+        "mcp_newest_secret_version",
+        include_str!("../migrations/0155_mcp_newest_secret_version.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

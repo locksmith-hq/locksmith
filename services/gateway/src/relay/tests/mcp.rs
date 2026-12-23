@@ -291,7 +291,11 @@ async fn mcp_relay_of_an_unknown_key_says_it_is_not_granted() {
     let h = harness(Setup::default()).await;
     h.grants.set(AGENT, vec![grant(SECRET, "STRIPE_KEY", None)]);
     let sid = session(&h).await;
-    for id in [json!("sec_unknown0000000"), json!(UNBOUND)] {
+    for id in [
+        json!("sec_unknown0000000"),
+        json!("sec_abc"),
+        json!(UNBOUND),
+    ] {
         let msg = call_tool(
             &h,
             &sid,

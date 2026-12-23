@@ -40,6 +40,9 @@ const LIST_PAGE: usize = 1000;
 /// Most pages of one list, so a control plane that never ends it is not read for ever.
 const MAX_LIST_PAGES: usize = 1000;
 
+/// Characters after `sec_` in a public id. The control plane refuses a read that names anything else.
+const PUBLIC_ID_CHARS: usize = 14;
+
 /// A secret as a caller names it: its id, or its public id (`sec_...`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum KeyName {
@@ -54,7 +57,7 @@ impl KeyName {
             return Some(Self::Id(id));
         }
         let tail = s.strip_prefix("sec_")?;
-        ((1..=64).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
+        (tail.len() == PUBLIC_ID_CHARS && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
             .then(|| Self::Public(s.to_owned()))
     }
 
@@ -1246,14 +1249,17 @@ mod tests {
             AGENT,
             vec![
                 Grant {
-                    secret_public_id: Some("sec_a".to_owned()),
+                    secret_public_id: Some("sec_83nuRe423j3Xn4".to_owned()),
                     ..grant(a, "relay", None)
                 },
                 grant(b, "relay", None),
             ],
         );
         let c = cache(src.clone(), 10);
-        let got = c.grants_on(AGENT, vec![public("sec_a")]).await.unwrap();
+        let got = c
+            .grants_on(AGENT, vec![public("sec_83nuRe423j3Xn4")])
+            .await
+            .unwrap();
         assert_eq!(got[0].secret_id, a);
         assert_eq!(c.grants_on(AGENT, key_names([a])).await.unwrap(), got);
         assert_eq!(src.calls(), 1, "known by its id");
@@ -1284,9 +1290,14 @@ mod tests {
         .unwrap()
     }
 
+    /// A public id for a made-up secret: `sec_` and 14 characters of its own.
+    fn public_of(secret: Uuid) -> String {
+        format!("sec_{}", &secret.simple().to_string()[18..])
+    }
+
     fn item(secret: Uuid) -> serde_json::Value {
         serde_json::json!({"grant_id": Uuid::now_v7(), "secret_id": secret,
-            "secret_public_id": format!("sec_{}", secret.simple()), "secret_name": "PAYMENTS_PROVIDER_API_KEY",
+            "secret_public_id": public_of(secret), "secret_name": "PAYMENTS_PROVIDER_API_KEY",
             "project_name": "storefront", "environment_name": "production", "mode": "relay", "scope": null,
             "expires_at": null, "current_version": 3, "limits": [], "agent_docs": 0, "limit_grants": []})
     }
@@ -1310,7 +1321,7 @@ mod tests {
                     .iter()
                     .filter(|s| {
                         names.contains(&s.to_string().as_str())
-                            || names.contains(&format!("sec_{}", s.simple()).as_str())
+                            || names.contains(&public_of(**s).as_str())
                     })
                     .chain([&stray])
                     .map(|s| item(*s))
@@ -1321,7 +1332,7 @@ mod tests {
             .mount(&cp)
             .await;
         let client = client(&cp);
-        let public = KeyName::parse(&format!("sec_{}", all[4_000].simple())).unwrap();
+        let public = KeyName::parse(&public_of(all[4_000])).unwrap();
         let got = client.grants_on(AGENT, vec![public]).await.unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].secret_id, all[4_000]);
@@ -1397,6 +1408,8 @@ mod tests {
         for bad in [
             "",
             "sec_",
+            "sec_abc",
+            "sec_83nuRe423j3Xn4x",
             "sec_a,sec_b",
             "sec_a&limit=1",
             "prj_a",

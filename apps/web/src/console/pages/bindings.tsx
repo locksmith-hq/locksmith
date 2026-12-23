@@ -145,7 +145,7 @@ function PartField<T extends string>({
   return (
     <Field data-invalid={!!error || undefined}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <FieldLabel htmlFor={id} id={`${id}-label`}>
+        <FieldLabel htmlFor={id} id={`${id}-label`} required={from !== "split"}>
           {name}
         </FieldLabel>
         <ToggleGroup
@@ -169,6 +169,7 @@ function PartField<T extends string>({
       {from === "value" && (
         <Input
           id={id}
+          aria-required
           className="mono"
           value={value}
           placeholder={placeholder}
@@ -179,7 +180,7 @@ function PartField<T extends string>({
         />
       )}
       {from === "secret" && (
-        <Dropdown id={id} aria-label={name} value={secretId || undefined} onChange={onSecret}>
+        <Dropdown id={id} aria-required aria-label={name} value={secretId || undefined} onChange={onSecret}>
           {secrets.map((x) => (
             <Option key={x.id} value={x.id}>
               {`${x.name} · ${x.project}/${x.env}`}
@@ -202,6 +203,7 @@ function TextField({
   onChange,
   placeholder,
   mono = true,
+  required,
 }: {
   id: string;
   label: string;
@@ -211,12 +213,17 @@ function TextField({
   onChange: (v: string) => void;
   placeholder?: string;
   mono?: boolean;
+  /** Must be filled in: a star follows the label. */
+  required?: boolean;
 }) {
   return (
     <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id}>{name}</FieldLabel>
+      <FieldLabel htmlFor={id} required={required}>
+        {name}
+      </FieldLabel>
       <Input
         id={id}
+        aria-required={required}
         className={mono ? "mono" : undefined}
         value={value}
         placeholder={placeholder}
@@ -455,7 +462,9 @@ function BindingPanel({
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           <Field data-invalid={!!err("secret") || undefined}>
-            <FieldLabel id="binding-secret">Secret</FieldLabel>
+            <FieldLabel required id="binding-secret">
+              Secret
+            </FieldLabel>
             <SecretPicker
               chosen={secret}
               offered={offered}
@@ -511,12 +520,15 @@ function BindingPanel({
 
               {f.kind === "http" && !at && (
                 <Field data-invalid={!!err("origin") || undefined}>
-                  <FieldLabel htmlFor="binding-origin">Address</FieldLabel>
+                  <FieldLabel required htmlFor="binding-origin">
+                    Address
+                  </FieldLabel>
                   <InputGroup>
                     <InputGroupAddon>
                       <InputGroupText>https://</InputGroupText>
                     </InputGroupAddon>
                     <InputGroupInput
+                      aria-required
                       id="binding-origin"
                       className="mono"
                       placeholder="api.example.com"
@@ -537,6 +549,7 @@ function BindingPanel({
               {f.kind === "mcp" && !at && (
                 <TextField
                   id="binding-url"
+                  required
                   label="Server URL"
                   placeholder="https://mcp.example.com/mcp"
                   value={f.url}
@@ -549,6 +562,7 @@ function BindingPanel({
                   {!at && (
                     <TextField
                       id="binding-host"
+                      required
                       label="Host"
                       placeholder="github.com"
                       value={f.host}
@@ -558,6 +572,7 @@ function BindingPanel({
                   )}
                   <TextField
                     id="binding-repos"
+                    required
                     label="Repositories"
                     placeholder="owner or owner/repo"
                     value={f.repoPrefix}
@@ -570,6 +585,7 @@ function BindingPanel({
                 <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
                   <TextField
                     id="binding-role"
+                    required
                     label="Role ARN"
                     placeholder="arn:aws:iam::123456789012:role/deploy"
                     value={f.roleArn}
@@ -578,6 +594,7 @@ function BindingPanel({
                   />
                   <TextField
                     id="binding-region"
+                    required
                     label="Region"
                     value={f.region}
                     error={err("region")}
@@ -603,6 +620,7 @@ function BindingPanel({
                   {f.auth === "header" && (
                     <TextField
                       id="binding-header"
+                      required
                       label="Header name"
                       placeholder="X-API-Key"
                       value={f.header}
@@ -615,6 +633,7 @@ function BindingPanel({
                     <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
                       <TextField
                         id="binding-header"
+                        required
                         label="Header"
                         value={f.header}
                         error={err("header")}
@@ -622,6 +641,7 @@ function BindingPanel({
                       />
                       <TextField
                         id="binding-template"
+                        required
                         label="Value"
                         value={f.template}
                         error={err("template")}
@@ -660,6 +680,7 @@ function BindingPanel({
                   {f.auth === "query" && (
                     <TextField
                       id="binding-param"
+                      required
                       label="Parameter name"
                       placeholder="api_key"
                       value={f.param}
@@ -672,6 +693,7 @@ function BindingPanel({
                     <>
                       <TextField
                         id="binding-token-url"
+                        required
                         label="Token URL"
                         placeholder="https://auth.example.com/oauth/token"
                         value={f.tokenUrl}
@@ -699,7 +721,7 @@ function BindingPanel({
                       />
                       <TextField
                         id="binding-scope"
-                        label="Scope (optional)"
+                        label="Scope"
                         placeholder="read write"
                         value={f.scope}
                         mono={false}
@@ -758,6 +780,7 @@ function BindingPanel({
 
               <TextField
                 id="binding-name"
+                required
                 label="Name"
                 value={f.name}
                 error={err("name")}

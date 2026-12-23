@@ -359,7 +359,9 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
           {step === 0 && (
             <>
               <Field data-invalid={tried && !!nameProblem}>
-                <FieldLabel htmlFor="agent-name">Name</FieldLabel>
+                <FieldLabel required htmlFor="agent-name">
+                  Name
+                </FieldLabel>
                 <Input
                   id="agent-name"
                   value={rawName}
@@ -383,7 +385,9 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                 )}
               </Field>
               <Field data-invalid={tried && !!purposeProblem}>
-                <FieldLabel htmlFor="agent-purpose">Purpose</FieldLabel>
+                <FieldLabel required htmlFor="agent-purpose">
+                  Purpose
+                </FieldLabel>
                 <Textarea
                   id="agent-purpose"
                   value={purpose}
@@ -426,7 +430,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                 ))}
               </div>
               <FieldDescription>
-                Optional. The next step offers access in these projects only. Pick none for a workspace-wide agent.
+                The next step offers access in these projects only. Pick none for a workspace-wide agent.
               </FieldDescription>
             </Field>
           )}
@@ -478,8 +482,8 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                   </CommandList>
                 </Command>
                 <FieldDescription>
-                  Optional. The agent uses these through the gateway and never sees a value. You can also give access
-                  later from Grants.
+                  The agent uses these through the gateway and never sees a value. You can also give access later from
+                  Grants.
                 </FieldDescription>
               </Field>
               {targets.length > 0 && (
@@ -529,6 +533,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                 {ENDS[ends]?.[1] === "date" && (
                   <DatePicker
                     label="End date"
+                    required
                     value={endDate}
                     min={day(NOW + DAY)}
                     onChange={setEndDate}
@@ -546,7 +551,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                 mono
                 placeholder="203.0.113.0/24"
                 validate={(v) => (cidrs.length >= 20 ? "At most 20 addresses or ranges." : cidrProblem(v))}
-                help="Optional. The access key works only from these addresses or ranges. Leave empty to allow any."
+                help="The access key works only from these addresses or ranges. Leave empty to allow any."
               />
             </>
           )}

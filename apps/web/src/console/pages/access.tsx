@@ -141,7 +141,9 @@ function Machines({ project, say }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Field>
-                <FieldLabel htmlFor="machine-name">Name</FieldLabel>
+                <FieldLabel required htmlFor="machine-name">
+                  Name
+                </FieldLabel>
                 <Input
                   id="machine-name"
                   name="name"
@@ -153,8 +155,13 @@ function Machines({ project, say }: PageProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel>Proves who it is with</FieldLabel>
-                <Dropdown value={kind} onChange={(e) => setKind(e as Kind)} aria-label="Proves who it is with">
+                <FieldLabel required>Proves who it is with</FieldLabel>
+                <Dropdown
+                  aria-required
+                  value={kind}
+                  onChange={(e) => setKind(e as Kind)}
+                  aria-label="Proves who it is with"
+                >
                   <Option>GitHub Actions</Option>
                   <Option>Kubernetes</Option>
                   {!live.on && <Option>Token</Option>}
@@ -162,8 +169,8 @@ function Machines({ project, say }: PageProps) {
               </Field>
               {live.on && (
                 <Field>
-                  <FieldLabel>Signs in as</FieldLabel>
-                  <Dropdown name="agent" aria-label="Signs in as">
+                  <FieldLabel required>Signs in as</FieldLabel>
+                  <Dropdown aria-required name="agent" aria-label="Signs in as">
                     {agentNames().map((g) => (
                       <Option key={g}>{g}</Option>
                     ))}
@@ -172,7 +179,9 @@ function Machines({ project, say }: PageProps) {
               )}
               {live.on && kind === "Kubernetes" && (
                 <Field>
-                  <FieldLabel htmlFor="machine-issuer">Cluster issuer</FieldLabel>
+                  <FieldLabel required htmlFor="machine-issuer">
+                    Cluster issuer
+                  </FieldLabel>
                   <Input
                     id="machine-issuer"
                     name="issuer"
@@ -185,7 +194,7 @@ function Machines({ project, say }: PageProps) {
               )}
               {kind !== "Token" && (
                 <Field>
-                  <FieldLabel htmlFor="machine-detail">
+                  <FieldLabel required htmlFor="machine-detail">
                     {kind === "Kubernetes" ? "Service account" : "Repository"}
                   </FieldLabel>
                   <Input
@@ -206,7 +215,9 @@ function Machines({ project, say }: PageProps) {
               )}
               {live.on && (
                 <Field>
-                  <FieldLabel htmlFor="machine-audience">Audience</FieldLabel>
+                  <FieldLabel required htmlFor="machine-audience">
+                    Audience
+                  </FieldLabel>
                   <Input
                     id="machine-audience"
                     name="audience"

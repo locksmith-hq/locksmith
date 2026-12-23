@@ -228,6 +228,7 @@ export function Settings({
           <Card variant="panel" className="panel block" role="region" aria-label="General">
             <SettingRow
               title="Workspace name"
+              required
               about={
                 selfHosted()
                   ? "Shown in the selector at the top right."

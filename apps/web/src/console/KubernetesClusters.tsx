@@ -134,12 +134,14 @@ function AddCluster({
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           <Field>
-            <FieldLabel htmlFor="cluster-name">Name</FieldLabel>
+            <FieldLabel required htmlFor="cluster-name">
+              Name
+            </FieldLabel>
             <Input id="cluster-name" name="name" required maxLength={100} autoComplete="off" />
           </Field>
           <Field>
-            <FieldLabel>Environment</FieldLabel>
-            <Dropdown name="env" aria-label="Environment">
+            <FieldLabel required>Environment</FieldLabel>
+            <Dropdown aria-required name="env" aria-label="Environment">
               {envsOf(project).map((e) => (
                 <Option key={e}>{e}</Option>
               ))}

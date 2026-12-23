@@ -86,11 +86,12 @@ export function ConfirmDialog(p: ConfirmDialogProps) {
         </AlertDialogHeader>
         {p.confirmText ? (
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={id}>
+            <Label required htmlFor={id}>
               Type <span className="font-mono">{p.confirmText}</span> to confirm
             </Label>
             <Input
               id={id}
+              aria-required
               className="font-mono"
               autoComplete="off"
               spellCheck={false}

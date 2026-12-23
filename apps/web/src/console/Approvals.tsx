@@ -400,7 +400,7 @@ function Decide({
           </p>
         )}
         <div className="grid gap-1.5">
-          <Label htmlFor="approval-note">Note (optional)</Label>
+          <Label htmlFor="approval-note">Note</Label>
           <Textarea
             id="approval-note"
             maxLength={500}

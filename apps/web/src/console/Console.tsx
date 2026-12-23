@@ -21,7 +21,7 @@ import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import {
   Sheet,
@@ -525,8 +525,12 @@ function Account({
           <h2>Profile</h2>
           <div className="add grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4 max-[640px]:grid-cols-1">
             <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-              Name
+              <span>
+                Name
+                <RequiredMark />
+              </span>
               <Input
+                aria-required
                 name="name"
                 value={name}
                 maxLength={100}
@@ -2657,7 +2661,10 @@ function Welcome({ create }: { create: (w: (typeof seed.workspaces)[number]) => 
       <Head title="Create a workspace" />
       <div className="add grid items-end gap-4" style={{ margin: "16px 0 20px", gridTemplateColumns: "auto 1fr" }}>
         <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-          Workspace name
+          <span>
+            Workspace name
+            <RequiredMark />
+          </span>
           <Input
             required
             autoFocus
@@ -3085,7 +3092,10 @@ function ProjectSettings({ p, db }: { p: seed.Project; db: Db }) {
           <div className="mt-3 flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Name
+                <span>
+                  Name
+                  <RequiredMark />
+                </span>
                 <Input
                   name="name"
                   required
@@ -3274,13 +3284,16 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                   name={id || "New project"}
                   src={avatar}
                   shape="square"
-                  hint="Optional. Shown in the project switcher and list."
+                  hint="Shown in the project switcher and list."
                   onChange={setAvatar}
                   onRemove={() => setAvatar(undefined)}
                 />
                 <div className="flex flex-col gap-1.5">
                   <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                    Name
+                    <span>
+                      Name
+                      <RequiredMark />
+                    </span>
                     <Input
                       name="name"
                       required
@@ -3842,7 +3855,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
             <ModalBody className="grid content-start gap-4">
               <div className="flex flex-col gap-1.5">
                 <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                  Name
+                  <span>
+                    Name
+                    <RequiredMark />
+                  </span>
                   <Input
                     name="name"
                     required

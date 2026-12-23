@@ -22,7 +22,7 @@ import { Facts } from "@locksmith-hq/ui/facts";
 import { FilterBar, type Filter, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
@@ -779,8 +779,17 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
             <>
               <div className="ct-row2">
                 <Label className="grid gap-1.5">
-                  Authority
-                  <Dropdown value={at} onChange={(v) => setPick(String(v))} aria-label="Authority" className="w-full">
+                  <span>
+                    Authority
+                    <RequiredMark />
+                  </span>
+                  <Dropdown
+                    aria-required
+                    value={at}
+                    onChange={(v) => setPick(String(v))}
+                    aria-label="Authority"
+                    className="w-full"
+                  >
                     {usable.map((x) => (
                       <Option key={x.id} value={x.id}>
                         {x.name}
@@ -789,8 +798,17 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
                   </Dropdown>
                 </Label>
                 <Label className="grid gap-1.5">
-                  Use
-                  <Dropdown value={profile} onChange={(v) => setProfile(String(v))} aria-label="Use" className="w-full">
+                  <span>
+                    Use
+                    <RequiredMark />
+                  </span>
+                  <Dropdown
+                    aria-required
+                    value={profile}
+                    onChange={(v) => setProfile(String(v))}
+                    aria-label="Use"
+                    className="w-full"
+                  >
                     {PROFILES.map(([id, l]) => (
                       <Option key={id} value={id}>
                         {l}
@@ -806,8 +824,12 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
                 </p>
               )}
               <Label className="grid gap-1.5">
-                Certificate request
+                <span>
+                  Certificate request
+                  <RequiredMark />
+                </span>
                 <Textarea
+                  aria-required
                   className="mono ct-csr"
                   value={csr}
                   onChange={(e) => setCsr(e.target.value)}
@@ -831,7 +853,7 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
               </div>
               <div className="ct-row2">
                 <TagsInput
-                  label="Names (optional)"
+                  label="Names"
                   value={names}
                   onChange={setNames}
                   mono
@@ -840,8 +862,12 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
                   help="Leave empty to use the names the request asks for."
                 />
                 <Label className="grid gap-1.5 content-start">
-                  Valid for (days)
+                  <span>
+                    Valid for (days)
+                    <RequiredMark />
+                  </span>
                   <Input
+                    aria-required
                     inputMode="numeric"
                     value={days}
                     onChange={(e) => setDays(e.target.value)}
@@ -1062,8 +1088,17 @@ function AuthorityDialog({
           </p>
           {!root && (
             <Label className="grid gap-1.5">
-              Signed by
-              <Dropdown value={at} onChange={(v) => setUnder(String(v))} aria-label="Signed by" className="w-full">
+              <span>
+                Signed by
+                <RequiredMark />
+              </span>
+              <Dropdown
+                aria-required
+                value={at}
+                onChange={(v) => setUnder(String(v))}
+                aria-label="Signed by"
+                className="w-full"
+              >
                 {parents.map((x) => (
                   <Option key={x.id} value={x.id}>
                     {x.name}
@@ -1074,8 +1109,12 @@ function AuthorityDialog({
           )}
           <div className="ct-row2">
             <Label className="grid gap-1.5 content-start">
-              Name
+              <span>
+                Name
+                <RequiredMark />
+              </span>
               <Input
+                aria-required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={root ? "Acme Root" : "Production TLS"}
@@ -1089,7 +1128,7 @@ function AuthorityDialog({
             </Label>
             <Label className="grid gap-1.5 content-start">
               Organization
-              <Input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="Optional" />
+              <Input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="Acme Ltd" />
             </Label>
             <Label className="grid gap-1.5 content-start">
               Country
@@ -1181,7 +1220,7 @@ function AuthorityDialog({
               placeholder="https://pki.acme.example/crl/production.crl"
             />
             <span className="text-muted-foreground small">
-              Optional. Written into what it signs, so systems know where to check.
+              Written into what it signs, so systems know where to check.
             </span>
           </Label>
           {error && (

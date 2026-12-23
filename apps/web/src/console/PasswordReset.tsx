@@ -82,7 +82,9 @@ export function ForgotPasswordPage({ client }: { client?: Client }) {
     >
       <form className="grid gap-4" onSubmit={submit}>
         <Field>
-          <FieldLabel htmlFor="reset-email">Email</FieldLabel>
+          <FieldLabel required htmlFor="reset-email">
+            Email
+          </FieldLabel>
           <Input
             id="reset-email"
             type="email"

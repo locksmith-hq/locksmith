@@ -277,7 +277,9 @@ export function InviteUsers({
           // Room for the 5px focus ring of the fields at its edges, which a scrolling box would clip.
           <div className="-m-1.5 grid max-h-[65vh] gap-5 overflow-y-auto p-1.5">
             <Field>
-              <FieldLabel htmlFor="invite-emails">Users</FieldLabel>
+              <FieldLabel required htmlFor="invite-emails">
+                Users
+              </FieldLabel>
               <Combobox
                 multiple
                 items={options}
@@ -303,6 +305,7 @@ export function InviteUsers({
                         ))}
                         <ComboboxChipsInput
                           id="invite-emails"
+                          aria-required
                           autoFocus
                           placeholder={values.length ? "" : "Search by name or email, or paste addresses"}
                           aria-describedby="invite-emails-help"

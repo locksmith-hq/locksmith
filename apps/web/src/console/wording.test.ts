@@ -8,6 +8,7 @@ import { expect, test } from "vitest";
 
 const root = import.meta.dirname;
 const WORD = /\b(person|persons|people|person's)\b/i;
+const OPTIONAL = /\boptional\b/i;
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -73,6 +74,13 @@ function visibleStrings(file: string, text: string): { line: number; text: strin
   return out;
 }
 
+const hits = (word: RegExp) =>
+  sources(root).flatMap((file) =>
+    visibleStrings(file, readFileSync(file, "utf8"))
+      .filter((s) => word.test(s.text))
+      .map((s) => `${relative(root, file)}:${s.line}: ${s.text.trim().slice(0, 120)}`),
+  );
+
 test("the words it reads are what is on screen, not comments, keys or comparisons", () => {
   const found = visibleStrings(
     "x.tsx",
@@ -89,10 +97,10 @@ test("the words it reads are what is on screen, not comments, keys or comparison
 });
 
 test('console text says "user", never "person" or "people"', () => {
-  const hits = sources(root).flatMap((file) =>
-    visibleStrings(file, readFileSync(file, "utf8"))
-      .filter((s) => WORD.test(s.text))
-      .map((s) => `${relative(root, file)}:${s.line}: ${s.text.trim().slice(0, 120)}`),
-  );
-  expect(hits).toEqual([]);
+  expect(hits(WORD)).toEqual([]);
+});
+
+// A field that must be filled in has a star (`required` on its label), and nothing says "optional".
+test('no field says "optional"', () => {
+  expect(hits(OPTIONAL)).toEqual([]);
 });

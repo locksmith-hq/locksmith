@@ -20,17 +20,17 @@ pub fn config_dir() -> PathBuf {
     if let Some(h) = std::env::var_os("LOCKSMITH_HOME") {
         return PathBuf::from(h);
     }
-    if cfg!(windows)
-        && let Some(a) = std::env::var_os("APPDATA")
-    {
+    #[cfg(windows)]
+    if let Some(a) = std::env::var_os("APPDATA") {
         return PathBuf::from(a).join("Locksmith");
     }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Locksmith")
-    } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
+    #[cfg(target_os = "macos")]
+    return home.join("Library/Application Support/Locksmith");
+    #[cfg(not(target_os = "macos"))]
+    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME") {
         PathBuf::from(x).join("locksmith")
     } else {
         home.join(".config/locksmith")

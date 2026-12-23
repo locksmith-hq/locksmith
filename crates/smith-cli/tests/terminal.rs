@@ -5,7 +5,6 @@
 mod common;
 
 use std::io::{Read as _, Write};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -127,6 +126,7 @@ fn a_secret_is_typed_unseen_and_shown_only_on_request() {
 #[cfg(target_os = "linux")] // the clipboard tool here is a stand-in for xclip
 #[test]
 fn a_copied_secret_goes_to_the_clipboard_and_not_to_the_screen() {
+    use std::os::unix::fs::PermissionsExt as _;
     let home = ready();
     let bin = home.0.join("bin");
     std::fs::create_dir(&bin).unwrap();

@@ -43,7 +43,7 @@ it("the two terminals type out, end complete with their counts, and run again on
   clock.frames(20);
   expect(terminal(0).querySelector(".leak-cursor")).not.toBeNull();
   expect(terminal(0).querySelectorAll("[data-wait]").length).toBeGreaterThan(0);
-  clock.frames(1500);
+  clock.frames(150, 160);
   expect(clock.waiting()).toBe(0);
   for (const [i, side] of [LEAK.without, LEAK.with].entries()) {
     const n = Number(side.lines.at(-1));

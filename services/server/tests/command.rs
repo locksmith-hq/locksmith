@@ -103,6 +103,29 @@ fn a_command_without_its_setting_names_the_setting() {
     );
 }
 
+#[test]
+fn the_kubernetes_operator_says_what_a_pod_lacks_and_ends() {
+    let token = format!("lskc_CANARY{}", "A".repeat(37));
+    let env = [
+        ("LOCKSMITH_CLUSTER_URL", "https://locksmith.example.test"),
+        ("LOCKSMITH_CLUSTER_TOKEN", token.as_str()),
+        ("LOCKSMITH_KUBERNETES_SECRET", "app-secrets"),
+    ];
+    let (code, out, err) = run(&["kubernetes-operator"], &[]);
+    let said = out + &err;
+    assert!(
+        code == 1 && said.contains("LOCKSMITH_CLUSTER_URL is not set"),
+        "{said}"
+    );
+    let (code, out, err) = run(&["kubernetes-operator"], &env);
+    let said = out + &err;
+    assert!(
+        code == 1 && said.contains("runs in a Kubernetes pod"),
+        "{said}"
+    );
+    assert!(!said.contains("CANARY"), "{said}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_operator_looks_after_the_database_from_the_terminal() {
     let pg = Pg::start().await;

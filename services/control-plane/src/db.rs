@@ -22,7 +22,7 @@ use tokio::sync::Semaphore;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::live::{self, LiveBus};
+use crate::live::{self, Live, LiveBus, Publisher};
 use crate::readiness::Readiness;
 
 /// The query API request code uses inside a transaction (from `sqlx-core` and `sqlx-postgres`;
@@ -98,7 +98,7 @@ pub struct Database {
     /// The slots of [`BACKGROUND_TRANSACTIONS`], shared by every clone.
     background_slots: Arc<Semaphore>,
     /// Told what each committed transaction changed; `None` where the server offers no live updates.
-    live: Option<LiveBus>,
+    live: Option<Live>,
 }
 
 /// When request code last opened a transaction, as milliseconds since the pool was built (0: never).
@@ -280,14 +280,20 @@ impl Database {
     }
 
     /// Tell `bus` what each transaction changed, once it has committed ([`crate::live`]). Set it before the handle is
-    /// cloned: a clone keeps what it was made with.
+    /// cloned.
     pub fn with_live(mut self, bus: LiveBus) -> Self {
-        self.live = Some(bus);
+        self.live = Some(Live::Bus(bus));
         self
     }
 
-    /// The live updates this server offers, if any.
-    pub fn live(&self) -> Option<&LiveBus> {
+    /// As [`Self::with_live`], for a build that sends changes its own way.
+    pub fn with_publisher(mut self, publisher: Arc<dyn Publisher>) -> Self {
+        self.live = Some(Live::Embedded(publisher));
+        self
+    }
+
+    /// How this server sends changes, if it does.
+    pub fn live(&self) -> Option<&Live> {
         self.live.as_ref()
     }
 
@@ -385,8 +391,8 @@ impl Database {
             Ok(value) => {
                 tx.commit().await.inspect_err(|_| mark_error())?;
                 // Only now: whoever is told reads what was just committed.
-                if let Some(bus) = &self.live {
-                    bus.publish(noted);
+                if let Some(live) = &self.live {
+                    live.publish(noted).await;
                 }
                 Ok(value)
             }

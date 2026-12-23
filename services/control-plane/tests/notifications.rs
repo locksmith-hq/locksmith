@@ -13,7 +13,9 @@ use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::audit;
 use ls_control_plane::db::sql;
 use ls_control_plane::notify::delivery::MAX_ATTEMPTS;
-use ls_control_plane::notify::mailer::{MailError, MailFuture, Mailer, OutboundMail};
+use ls_control_plane::notify::mailer::{
+    MailError, MailErrorCode, MailFuture, Mailer, OutboundMail,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -640,7 +642,10 @@ async fn the_background_pass_skips_a_deleted_org_without_an_error() {
     )
     .await;
     let db = w.pg.app_db(Default::default());
-    assert!(!ls_control_plane::notify::fanout::run_org(&db, bob.org, true).await);
+    assert_eq!(
+        ls_control_plane::notify::fanout::run_org(&db, bob.org, true).await,
+        ls_control_plane::notify::fanout::Reached::Deleted
+    );
     let mailer: Arc<dyn Mailer> = outbox.clone();
     ls_control_plane::notify::run_all(&db, Some(&mailer), None).await;
     assert!(outbox.sent().is_empty());
@@ -1118,4 +1123,83 @@ async fn every_owner_hears_of_a_custom_role_change_and_no_rule_turns_it_off() {
         w.as_("bob").get("/v1/notifications").await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// A build whose process sleeps between requests has a queue call this for the workspace that changed.
+#[tokio::test]
+async fn a_queued_job_notifies_one_org_and_says_when_a_failed_email_is_due_again() {
+    use ls_control_plane::work::{Job, run};
+    let outbox = Arc::new(Outbox::default());
+    let mailer = outbox.clone();
+    let mut kept = None;
+    let w = World::start_with(|s| {
+        let s = s.with_mailer(mailer);
+        kept = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.unwrap();
+    let (bob, alice) = (w.person("bob").await, w.person("alice").await);
+    ledger(&w, bob.org, paused(&bob, bob.org)).await;
+    ledger(&w, alice.org, paused(&alice, alice.org)).await;
+
+    assert_eq!(run(&state, bob.org, Job::Notify).await, Ok(None));
+    let to: Vec<String> = outbox.sent().into_iter().map(|m| m.to).collect();
+    assert_eq!(to, ["bob@acme.test"], "the other workspace has its own job");
+
+    *outbox.fail.lock().unwrap() = Some(MailError {
+        code: MailErrorCode::Unreachable,
+        permanent: false,
+    });
+    let wait = run(&state, alice.org, Job::Notify).await.unwrap().unwrap();
+    assert!(
+        (25..=30).contains(&wait.as_secs()),
+        "about 30 s, not {wait:?}"
+    );
+
+    w.exec(
+        "UPDATE orgs SET deleted_at = now() WHERE id = $1",
+        &[alice.org],
+    )
+    .await;
+    assert_eq!(run(&state, alice.org, Job::Notify).await, Ok(None));
+}
+
+/// A pass reads a limited number of ledger rows, and most of them tell nobody anything.
+#[tokio::test]
+async fn a_queued_job_comes_back_until_the_whole_ledger_is_read() {
+    use ls_control_plane::work::{Job, run};
+    let mut kept = None;
+    let w = World::start_with(|s| {
+        kept = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.unwrap();
+    let bob = w.person("bob").await;
+    let org = bob.org;
+    w.pg.app_db(Default::default())
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                for _ in 0..500 {
+                    let quiet = audit::project_created(Actor::User(bob.id), org, Uuid::now_v7());
+                    audit::append(c, org, &quiet).await?;
+                }
+                audit::append(
+                    c,
+                    org,
+                    &audit::agents_paused(Actor::User(bob.id), org, true),
+                )
+                .await
+            })
+        })
+        .await
+        .map_err(|e: sql::Error| e)
+        .unwrap();
+    let mut passes = 1;
+    while run(&state, org, Job::Notify).await.unwrap().is_some() {
+        passes += 1;
+    }
+    assert_eq!(passes, 2);
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
 }

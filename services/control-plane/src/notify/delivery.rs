@@ -7,14 +7,15 @@
 //! marks the row. Everything about it lives in the database, so it works the same in a process
 //! that sleeps between requests and in a long-running server.
 
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::Payload;
 use super::email;
 use super::mailer::{MailError, MailErrorCode, Mailer, OutboundMail};
 use crate::audit;
-use crate::db::Database;
 use crate::db::sql::{self, Row};
+use crate::db::{Database, OrgDeleted};
 use crate::problem::db_error_type;
 
 /// Final failure after this many tries (N1 decision 7).
@@ -73,6 +74,27 @@ pub async fn deliver_org(
         );
     }
     out
+}
+
+/// When the org's next email may be due; `None` when none waits or the org is deleted.
+pub async fn next_due(db: &Database, org_id: Uuid) -> Result<Option<OffsetDateTime>, sql::Error> {
+    let due = db
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                sql::query_scalar(
+                    "SELECT min(next_attempt_at) FROM notification_deliveries \
+                     WHERE org_id = $1 AND channel = 'email' AND state = 'pending'",
+                )
+                .bind(org_id)
+                .fetch_one(c)
+                .await
+            })
+        })
+        .await;
+    match due {
+        Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => Ok(None),
+        due => due,
+    }
 }
 
 async fn run(

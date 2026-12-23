@@ -691,6 +691,7 @@ async fn apply(
             .bind(row.try_get::<Option<String>, _>("new_description")?)
             .execute(&mut *c)
             .await?;
+            crate::live::note_syncs_due(org_id);
         }
         ChangeKind::Delete => {
             secrets::remove(c, org_id, actor, at).await?;

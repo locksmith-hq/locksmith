@@ -6340,10 +6340,10 @@ export interface components {
             successes: number;
         };
         /**
-         * @description A way to hear about changes.
+         * @description How a console connects to hear of changes, as `live_updates` of `GET /v1/me` says it.
          * @enum {string}
          */
-        LiveUpdates: "stream";
+        LiveUpdates: "stream" | "ticket";
         /** @description How the user signed in, for display. */
         LoginMethod: {
             /**

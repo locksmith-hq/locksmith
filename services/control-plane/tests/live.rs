@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream};
@@ -9,7 +10,9 @@ use axum::http::{Request, StatusCode};
 use common::people::{ORG, World};
 use futures_util::StreamExt as _;
 use ls_control_plane::agent_token::AgentTokenSigner;
-use ls_control_plane::live::{LiveBus, notify_on_change};
+use ls_control_plane::live::{
+    Change, LiveBus, LiveUpdates, Publisher, Publishing, Topic, notify_on_change,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -199,4 +202,103 @@ async fn me_says_whether_the_server_offers_it_and_one_that_does_not_answers_404(
         .get("/v1/live/stream")
         .await
         .expect(StatusCode::NOT_FOUND);
+}
+
+/// Stands in for a hosting build: keeps what it was given to send, and can be told to never finish.
+#[derive(Default)]
+struct Sent {
+    changes: Mutex<Vec<Change>>,
+    hang: std::sync::atomic::AtomicBool,
+}
+
+impl Publisher for Sent {
+    fn publish(&self, changes: Vec<Change>) -> Publishing<'_> {
+        Box::pin(async move {
+            // Kept after a wait, so a request that did not wait for it would be answered first.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            self.changes.lock().unwrap().extend(changes);
+        })
+    }
+
+    fn offers(&self) -> Option<LiveUpdates> {
+        Some(LiveUpdates::Ticket)
+    }
+}
+
+impl Sent {
+    fn take(&self) -> Vec<Change> {
+        std::mem::take(&mut self.changes.lock().unwrap())
+    }
+}
+
+#[tokio::test]
+async fn a_hosting_build_sends_changes_its_own_way_before_the_request_is_answered() {
+    let sent = Arc::new(Sent::default());
+    let publisher: Arc<dyn Publisher> = sent.clone();
+    let w = World::start_on(
+        |s| s,
+        move |pg| pg.app_db(Default::default()).with_publisher(publisher),
+    )
+    .await;
+    let alice = w.person("alice").await;
+    let me = w.as_("alice").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["live_updates"], "ticket");
+    w.as_("alice")
+        .get("/v1/live/stream")
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    let mut m = w.pg.make(alice.org).await;
+    let place = m.place("shop", "dev").await;
+    let secret = m.secret(place.env, "PAY_KEY").await;
+    let path = format!(
+        "/v1/projects/{}/environments/{}/secrets/{}",
+        w.public_id("projects", place.project).await,
+        w.public_id("environments", place.env).await,
+        w.public_id("secrets", secret).await,
+    );
+    sent.take();
+
+    // A pause is worth telling people about, and no sync depends on it.
+    w.as_("alice")
+        .org(alice.org)
+        .put("/v1/orgs/current/agent-pause", json!({ "paused": true }))
+        .await
+        .expect(StatusCode::OK);
+    let told = sent.take();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].org_id, alice.org);
+    assert!(told[0].topics.contains(&Topic::Holds));
+    assert!(told[0].notify && !told[0].syncs);
+    w.as_("alice")
+        .org(alice.org)
+        .put("/v1/orgs/current/agent-pause", json!({ "paused": false }))
+        .await
+        .expect(StatusCode::OK);
+    sent.take();
+
+    // A new name goes to the synced places too. A description does not.
+    w.as_("alice")
+        .org(alice.org)
+        .patch(&path, json!({ "name": "PAY_KEY_2" }))
+        .await
+        .expect(StatusCode::OK);
+    assert!(sent.take().iter().any(|c| c.syncs));
+    w.as_("alice")
+        .org(alice.org)
+        .patch(&path, json!({ "description": "for the shop" }))
+        .await
+        .expect(StatusCode::OK);
+    assert!(!sent.take().iter().any(|c| c.syncs));
+
+    // A sender that hangs does not hold the change back.
+    sent.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.as_("alice")
+        .org(alice.org)
+        .patch(&path, json!({ "name": "PAY_KEY_3" }))
+        .await
+        .expect(StatusCode::OK);
 }

@@ -9,17 +9,20 @@
 //! event calls [`note`] or [`note_user`]. A message nobody receives is lost, and that is fine: a console reads again
 //! whenever it connects.
 //!
-//! [`LiveBus`] is how a message travels in a server that runs all the time: a channel in this process, read by
-//! `GET /v1/live/stream` ([`crate::api::live`]). Everything above it does not know how messages travel.
+//! How a message travels is the [`Publisher`]'s part, and the rest does not know. [`LiveBus`] is the one of a server that
+//! runs all the time: a channel in this process, read by `GET /v1/live/stream` ([`crate::api::live`]). A build whose
+//! process sleeps between requests gives its own ([`crate::server::Embedded::publisher`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ls_audit::{Code, kind as k};
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -282,6 +285,17 @@ const KINDS: &[(&[Topic], &[Code])] = &[
 /// Kinds after which someone may no longer belong to the workspace: every open stream of it checks its user again.
 const LEAVES: &[Code] = &[k::MEMBER_REMOVED, k::MEMBER_LEFT, k::ORG_DELETED];
 
+/// Kinds after which a sync may have to run: they mark syncs stale, or change whether one runs by itself.
+const SYNC_WORK: &[Code] = &[
+    k::SECRET_CREATED,
+    k::SECRET_VERSION_CREATED,
+    k::SECRET_DELETED,
+    k::INTEGRATION_CONNECTION_CHANGED,
+    k::INTEGRATION_SYNC_CREATED,
+    k::INTEGRATION_SYNC_CHANGED,
+    k::PROJECT_RESTORED,
+];
+
 /// The topics of an event kind; empty for one no page follows.
 fn topics_of(kind: Code) -> &'static [Topic] {
     KINDS
@@ -299,8 +313,10 @@ pub struct Change {
     pub topics: BTreeSet<Topic>,
     /// Someone may have left the workspace.
     pub left: bool,
-    /// An event people are notified of was written: the notification pass has work.
+    /// An event people are notified of was written: the notification pass has work ([`crate::work::Job::Notify`]).
     pub notify: bool,
+    /// A sync may have become due: the automatic runs have work ([`crate::work::Job::Syncs`]).
+    pub syncs: bool,
 }
 
 /// The changes noted in the running transaction.
@@ -334,6 +350,7 @@ fn add(org_id: Uuid, user: Option<Uuid>, f: impl FnOnce(&mut Change)) {
                 topics: BTreeSet::new(),
                 left: false,
                 notify: false,
+                syncs: false,
             }));
     });
 }
@@ -352,6 +369,14 @@ pub fn note_user(org_id: Uuid, user: Uuid, topic: Topic) {
     });
 }
 
+/// Notes that a sync may have become due, for a change that writes no audit event.
+pub fn note_syncs_due(org_id: Uuid) {
+    add(org_id, None, |c| {
+        c.topics.insert(Topic::Syncs);
+        c.syncs = true;
+    });
+}
+
 /// Notes what an audit event of `kind` changes ([`crate::audit::append`] calls it for every event).
 pub(crate) fn note_event(org_id: Uuid, kind: Code) {
     let topics = topics_of(kind);
@@ -364,7 +389,68 @@ pub(crate) fn note_event(org_id: Uuid, kind: Code) {
         c.topics.extend(topics);
         c.left |= left;
         c.notify |= notify;
+        c.syncs |= SYNC_WORK.contains(&kind);
     });
+}
+
+/// How a console connects to hear of changes, as `live_updates` of `GET /v1/me` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveUpdates {
+    /// Server-sent events from `GET /v1/live/stream`.
+    Stream,
+    /// The hosting build's own connection, opened with a ticket its API gives.
+    Ticket,
+}
+
+/// The longest a request waits for its changes to be sent.
+pub const PUBLISH_LIMIT: Duration = Duration::from_secs(2);
+
+pub type Publishing<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+/// Carries committed changes to whoever has to know.
+pub trait Publisher: Send + Sync {
+    /// Sends the changes of one committed transaction. The request waits for it, because a process that sleeps between
+    /// requests may do nothing after its answer. It gets [`PUBLISH_LIMIT`], and a failure is its own to log.
+    fn publish(&self, changes: Vec<Change>) -> Publishing<'_>;
+
+    /// How consoles hear of them; `None` when they do not.
+    fn offers(&self) -> Option<LiveUpdates>;
+}
+
+/// The server's way to send changes.
+#[derive(Clone)]
+pub enum Live {
+    Bus(LiveBus),
+    Embedded(Arc<dyn Publisher>),
+}
+
+impl Live {
+    pub(crate) async fn publish(&self, noted: Noted) {
+        if noted.0.is_empty() {
+            return;
+        }
+        match self {
+            Self::Bus(bus) => bus.publish(noted),
+            Self::Embedded(p) => {
+                let changes = noted.0.into_values().collect();
+                if tokio::time::timeout(PUBLISH_LIMIT, p.publish(changes))
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("changes were not published in time");
+                }
+            }
+        }
+    }
+
+    /// How consoles hear of changes here; `None` when they do not.
+    pub fn offers(&self) -> Option<LiveUpdates> {
+        match self {
+            Self::Bus(_) => Some(LiveUpdates::Stream),
+            Self::Embedded(p) => p.offers(),
+        }
+    }
 }
 
 /// Changes a slow reader may fall behind before it is told to read everything again.

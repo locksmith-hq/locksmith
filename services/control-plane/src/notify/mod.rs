@@ -1016,17 +1016,18 @@ pub fn iso_millis(at: time::OffsetDateTime) -> String {
 }
 
 /// Brings one org up to date: fan-out, then the email that is due. Never fails: a failure is
-/// logged by name inside each step.
+/// logged by name inside each step. Answers how far the fan-out got.
 pub async fn catch_up(
     db: &Database,
     org_id: Uuid,
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
-) {
-    let live = fanout::run_org(db, org_id, mailer.is_some()).await;
-    if let (Some(mailer), true) = (mailer, live) {
+) -> fanout::Reached {
+    let reached = fanout::run_org(db, org_id, mailer.is_some()).await;
+    if let (Some(mailer), true) = (mailer, reached != fanout::Reached::Deleted) {
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;
     }
+    reached
 }
 
 /// One pass over every org: what a long-running server does every minute, so email goes out

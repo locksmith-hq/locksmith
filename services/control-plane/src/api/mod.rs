@@ -39,6 +39,7 @@ pub(crate) mod integration_oauth;
 pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
+mod live;
 mod mcp;
 pub mod mcp_probe;
 pub mod mcp_registry;
@@ -149,6 +150,7 @@ fn router_part_1() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_profiles::list))
         .routes(routes!(announcements::list))
         .routes(routes!(announcements::seen))
+        .routes(routes!(live::stream))
         .routes(routes!(notifications::list))
         .routes(routes!(notifications::read_all))
         .routes(routes!(notifications::read))

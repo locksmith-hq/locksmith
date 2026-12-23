@@ -5,8 +5,9 @@
 //! advance the cursor, all in one transaction. A rerun never duplicates, and a request that
 //! rolled back (whose ledger row never committed) notifies nobody.
 //!
-//! It runs when someone reads their inbox (the console polls while open, which suits a process
-//! that sleeps between requests) and every minute in a long-running server.
+//! It runs shortly after a change that may notify someone (`live::notify_on_change`), when someone
+//! reads their inbox (which suits a process that sleeps between requests), and every minute in a
+//! long-running server.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -16,6 +17,7 @@ use uuid::Uuid;
 use super::{ActorType, Channel, Kind, Payload, PayloadActor, iso_millis};
 use crate::db::sql::{self, PgConnection, Row};
 use crate::db::{Database, OrgDeleted};
+use crate::live::{self, Topic};
 use crate::problem::db_error_type;
 
 /// Ledger rows read per org and pass.
@@ -205,6 +207,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             .bind(&stored)
             .fetch_one(&mut *c)
             .await?;
+            live::note_user(org_id, user, Topic::Inbox);
             for channel in channels {
                 // The inbox row is its own delivery; email waits for the delivery pass.
                 let state = if channel == Channel::Inbox {

@@ -1,0 +1,202 @@
+//! `GET /v1/live/stream`: who hears of a change, when, and what the message says.
+
+mod common;
+
+use std::time::Duration;
+
+use axum::body::{Body, BodyDataStream};
+use axum::http::{Request, StatusCode};
+use common::people::{ORG, World};
+use futures_util::StreamExt as _;
+use ls_control_plane::agent_token::AgentTokenSigner;
+use ls_control_plane::live::{LiveBus, notify_on_change};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+async fn world() -> (World, LiveBus) {
+    let bus = LiveBus::default();
+    let given = bus.clone();
+    let w = World::start_on(
+        |s| s.with_agent_signer(AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()),
+        move |pg| pg.app_db(Default::default()).with_live(given),
+    )
+    .await;
+    (w, bus)
+}
+
+/// An open stream, read one message at a time.
+struct Ear(BodyDataStream);
+
+impl Ear {
+    async fn open(w: &World, who: &str, org: Uuid) -> Self {
+        let req = Request::get("/v1/live/stream")
+            .header("authorization", format!("Bearer {}", w.token(who)))
+            .header(ORG, w.public_id("orgs", org).await)
+            .body(Body::empty())
+            .unwrap();
+        let res = w.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["content-type"], "text/event-stream");
+        assert_eq!(res.headers()["x-accel-buffering"], "no");
+        let mut ear = Self(res.into_body().into_data_stream());
+        assert_eq!(ear.next().await, Some(json!({ "v": 1, "topics": [] })));
+        ear
+    }
+
+    /// The next message, or `None` when the stream ended.
+    async fn next(&mut self) -> Option<Value> {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), self.0.next())
+            .await
+            .expect("no message within 5 seconds")?
+            .unwrap();
+        let text = std::str::from_utf8(&chunk).unwrap();
+        let data = text.strip_prefix("data: ").unwrap().trim_end();
+        Some(serde_json::from_str(data).unwrap())
+    }
+
+    /// Asserts nothing is waiting: every message of a request is sent before the request is answered.
+    async fn hears_nothing(&mut self) {
+        let next = tokio::time::timeout(Duration::from_millis(200), self.0.next()).await;
+        assert!(next.is_err(), "{next:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_change_is_told_to_its_workspace_only_and_names_a_topic_and_nothing_else() {
+    let (w, _) = world().await;
+    let (alice, bob) = (w.person("alice").await, w.person("bob").await);
+    let carol = w.person("carol").await;
+    w.plant(alice.org, bob.id, "member").await;
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    let mut his = Ear::open(&w, "bob", alice.org).await;
+    let mut elsewhere = Ear::open(&w, "carol", carol.org).await;
+
+    w.as_("alice")
+        .org(alice.org)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let told = json!({ "v": 1, "topics": ["access"] });
+    assert_eq!(hers.next().await, Some(told.clone()));
+    assert_eq!(his.next().await, Some(told));
+    elsewhere.hears_nothing().await;
+
+    // A refused change is rolled back, and nobody hears of it.
+    w.as_("alice")
+        .org(alice.org)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await
+        .expect(StatusCode::CONFLICT);
+    hers.hears_nothing().await;
+}
+
+#[tokio::test]
+async fn a_removed_user_hears_nothing_more_and_the_others_stay() {
+    let (w, _) = world().await;
+    let (alice, bob) = (w.person("alice").await, w.person("bob").await);
+    w.plant(alice.org, bob.id, "member").await;
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    let mut his = Ear::open(&w, "bob", alice.org).await;
+    let id = w.user_public(bob.id).await;
+    w.as_("alice")
+        .org(alice.org)
+        .delete(&format!("/v1/orgs/current/members/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(his.next().await, None);
+    assert_eq!(
+        hers.next().await,
+        Some(json!({ "v": 1, "topics": ["sessions", "access"] }))
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_opens_or_gets_a_new_token_is_heard() {
+    let (w, _) = world().await;
+    let alice = w.person("alice").await;
+    let made = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({ "name": "bot" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let proof = json!({ "enrollment_secret": made.body["enrollment_secret"] });
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    for _ in ["opened", "renewed"] {
+        w.anonymous()
+            .post("/v1/agent-tokens", proof.clone())
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(
+            hers.next().await,
+            Some(json!({ "v": 1, "topics": ["sessions"] }))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_notification_reaches_the_inbox_of_its_user_without_anyone_reading() {
+    let (w, bus) = world().await;
+    let (alice, bob) = (w.person("alice").await, w.person("bob").await);
+    w.plant(alice.org, bob.id, "member").await;
+    let db = w.pg.app_db(Default::default()).with_live(bus.clone());
+    let pass = tokio::spawn(notify_on_change(db, bus, None, None));
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    let mut his = Ear::open(&w, "bob", alice.org).await;
+
+    w.as_("alice")
+        .org(alice.org)
+        .put("/v1/orgs/current/agent-pause", json!({ "paused": true }))
+        .await
+        .expect(StatusCode::OK);
+    let holds = json!({ "v": 1, "topics": ["holds"] });
+    assert_eq!(hers.next().await, Some(holds.clone()));
+    assert_eq!(his.next().await, Some(holds));
+    // Owners are told of a pause: alice's inbox, not bob's.
+    let inbox = json!({ "v": 1, "topics": ["inbox"] });
+    assert_eq!(hers.next().await, Some(inbox.clone()));
+    his.hears_nothing().await;
+
+    // Read in one tab, and her others hear it.
+    w.as_("alice")
+        .org(alice.org)
+        .post("/v1/notifications/read-all", json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(hers.next().await, Some(inbox));
+    his.hears_nothing().await;
+    pass.abort();
+}
+
+#[tokio::test]
+async fn a_stopping_server_ends_its_streams() {
+    let (w, bus) = world().await;
+    let alice = w.person("alice").await;
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    bus.close();
+    assert_eq!(hers.next().await, None);
+}
+
+#[tokio::test]
+async fn me_says_whether_the_server_offers_it_and_one_that_does_not_answers_404() {
+    let (w, _) = world().await;
+    w.person("alice").await;
+    let me = w.as_("alice").get("/v1/me").await.expect(StatusCode::OK);
+    assert_eq!(me.body["live_updates"], "stream");
+    w.anonymous()
+        .get("/v1/live/stream")
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+
+    let without = World::start().await;
+    without.person("alice").await;
+    let me = without.as_("alice").get("/v1/me").await;
+    assert_eq!(me.body["live_updates"], Value::Null);
+    without
+        .as_("alice")
+        .get("/v1/live/stream")
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}

@@ -129,6 +129,16 @@ server {
 For the gateway, also add `proxy_buffering off;` and `proxy_read_timeout 1h;` so streamed MCP responses reach agents
 as they are sent.
 
+## Live updates
+
+The console refreshes itself when something changes: each open tab keeps one request to `/v1/live/stream` open, and the
+server sends a line on it at least every 15 seconds. The Caddy and nginx examples above need nothing more, because the
+server asks the proxy not to buffer that answer. Another proxy must pass it on as it is sent, without buffering or
+compressing it, and must allow a response to be silent for longer than 15 seconds.
+
+When the stream cannot get through, the console shows "Live updates are off" at the top. Everything else keeps working,
+and a page reads again when it is opened or when you press that button.
+
 ## Other proxies and load balancers
 
 Any proxy works when it terminates TLS, passes the `Host` header and sends the three `X-Forwarded-*` headers. Answer

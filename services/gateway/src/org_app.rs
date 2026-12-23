@@ -58,6 +58,8 @@ pub struct Shared {
     pub short_lived_backend: Option<Arc<dyn crate::short_lived::TokenBackend>>,
     /// Credentials made when they are used ([`crate::credential`]); `None`: stored secrets only.
     pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
+    /// For the token endpoints of MCP servers' sign-ins: public addresses only.
+    pub oauth_http: reqwest::Client,
 }
 
 /// One org's router and what it runs in the background.
@@ -141,6 +143,13 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
             control_plane.clone(),
             &bindings.mcp_upstreams,
         ));
+    let mcp_accounts = Arc::new(crate::mcp_accounts::McpAccounts::new(
+        org,
+        control_plane.clone(),
+        shared.unwrapper.clone(),
+        decryptor.clone(),
+        shared.oauth_http.clone(),
+    ));
     let credentials = shared.credentials.as_ref().map(|s| {
         s.for_org(crate::credential::SourceParts {
             control_plane: control_plane.clone(),
@@ -169,6 +178,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_kms(kms)
     .with_approvals(approvals)
     .with_internal_hosts(shared.internal_hosts.clone())
+    .with_mcp_accounts(mcp_accounts)
     // Short-lived credentials live in the shared store when one is configured; otherwise in this
     // process's memory, and on AWS Lambda (where another instance would refuse them) minting is
     // refused instead.

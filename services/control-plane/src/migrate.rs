@@ -784,8 +784,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         157,
+        "mcp_oauth",
+        include_str!("../migrations/0157_mcp_oauth.sql"),
+    ),
+    (
+        158,
         "agent_approval_target",
-        include_str!("../migrations/0157_agent_approval_target.sql"),
+        include_str!("../migrations/0158_agent_approval_target.sql"),
     ),
 ];
 

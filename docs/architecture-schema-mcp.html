@@ -104,9 +104,9 @@
     </nav>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 1040" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-mcp-title architecture-schema-mcp-desc">
+      <svg viewBox="0 0 1280 1370" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-mcp-title architecture-schema-mcp-desc">
         <title id="architecture-schema-mcp-title">Locksmith schema: MCP servers and access</title>
-        <desc id="architecture-schema-mcp-desc">Database schema diagram of mcp_servers, the MCP servers an org connected, with mcp_server_tools (the tools each server offered and their reviewed risk), mcp_access_rules (who may call which tools: allow, approve or deny) and mcp_requests (asks for a new server, for access, or for one held tool call, with mcp_request_askers for everyone else who asked), each referencing mcp_servers with ON DELETE CASCADE; and mcp_server_checks (a server being connected, which the gateway tries before it is saved); and mcp_registry_servers (the MCP Registry's remote servers, mirrored for the directory, with no org); and mcp_server_check_jobs (one row per org with servers, when the daily re-check is due); with column types, keys and the main checks.</desc>
+        <desc id="architecture-schema-mcp-desc">Database schema diagram of mcp_servers, the MCP servers an org connected, with mcp_server_tools (the tools each server offered and their reviewed risk), mcp_access_rules (who may call which tools: allow, approve or deny) and mcp_requests (asks for a new server, for access, or for one held tool call, with mcp_request_askers for everyone else who asked), each referencing mcp_servers with ON DELETE CASCADE; and mcp_server_checks (a server being connected, which the gateway tries before it is saved); and mcp_registry_servers (the MCP Registry's remote servers, mirrored for the directory, with no org); and mcp_server_check_jobs (one row per org with servers, when the daily re-check is due); and, for servers users sign in to with OAuth, mcp_oauth_clients (the client Locksmith is there), mcp_server_accounts (one account of one user, with its sealed token set) and mcp_account_agents (an agent that uses another account than the default); with column types, keys and the main checks.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -297,7 +297,7 @@
         <text x="788" y="404" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → groups, SET NULL</text>
         <text x="492" y="428" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 26 more (status, failure counts, disconnect and alert times; default_user_*, default_agent_identity_*; input_forms, input_links, input_link_domains, dynamic_skills)</text>
         <text x="480" y="456" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
-        <text x="480" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source in catalog, custom; auth in none, secret_header</text>
+        <text x="480" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source in catalog, custom; auth in none, secret_header, oauth</text>
         <text x="480" y="486" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">source catalog exactly when catalog_key is set</text>
         <text x="480" y="500" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">auth none: no secret, header or template</text>
         <text x="480" y="514" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">auth secret_header: header, template, version</text>
@@ -420,7 +420,7 @@
         <text x="1228" y="752" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
         <text x="932" y="776" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 5 more columns</text>
         <text x="920" y="804" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CHECKS</text>
-        <text x="920" y="818" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">auth in none, secret_header (as on servers)</text>
+        <text x="920" y="818" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">auth in none, secret_header, oauth (as on servers)</text>
         <text x="920" y="832" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">served to the gateway once, within a minute</text>
         <!-- Table: public.mcp_registry_servers -->
         <rect x="480" y="588" width="320" height="196" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
@@ -494,18 +494,161 @@
         <text x="1078" y="921" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
         <text x="1228" y="920" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → memberships</text>
         <text x="920" y="946" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ org_id, reason, created_at; kept on delete</text>
+        <!-- Table: public.mcp_server_accounts -->
+        <rect x="40" y="980" width="320" height="244" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="40" y="980" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="40" y="1000" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="40" y1="1008" x2="360" y2="1008" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="52" y="998" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.mcp_server_accounts</text>
+        <rect x="308" y="988" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="328" y="997" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="40" y="1008" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="1024" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="188" y="1016" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1025" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="348" y="1024" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="52" y="1048" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">public_id</text>
+        <rect x="188" y="1040" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1049" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1048" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text, mca_…</text>
+        <rect x="40" y="1056" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="1072" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">server_id</text>
+        <rect x="188" y="1064" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1073" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="212" y="1064" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="222" y="1073" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1072" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → mcp_servers</text>
+        <text x="52" y="1096" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">user_id</text>
+        <rect x="188" y="1088" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1097" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="212" y="1088" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="222" y="1097" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1096" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → memberships</text>
+        <rect x="40" y="1104" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="1120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">client_id</text>
+        <rect x="188" y="1112" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1121" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="212" y="1112" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="222" y="1121" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">→ mcp_oauth_clients</text>
+        <text x="52" y="1144" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">name</text>
+        <rect x="188" y="1136" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1145" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1144" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="40" y="1152" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="1168" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">is_default</text>
+        <rect x="188" y="1160" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1169" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1168" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">boolean</text>
+        <text x="52" y="1192" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">status</text>
+        <rect x="188" y="1184" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1193" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">connected | needs_sign_in</text>
+        <rect x="40" y="1200" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="52" y="1216" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">credential_id</text>
+        <rect x="188" y="1208" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="198" y="1217" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="212" y="1208" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="222" y="1217" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="348" y="1216" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">→ integration_credentials</text>
+        <text x="40" y="1242" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">one user's sign-in; several per server, one default</text>
+        <text x="40" y="1256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the name is unique per user and server</text>
+        <text x="40" y="1270" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">goes with its user, server or client, its token set too</text>
+        <text x="40" y="1284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ org_id, refresh_lease_until, signed_in_at; kept on delete</text>
+        <!-- Table: public.mcp_oauth_clients -->
+        <rect x="480" y="980" width="320" height="244" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="480" y="980" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="480" y="1000" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="480" y1="1008" x2="800" y2="1008" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="492" y="998" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.mcp_oauth_clients</text>
+        <rect x="748" y="988" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="768" y="997" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="480" y="1008" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1024" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="628" y="1016" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1025" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="788" y="1024" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="492" y="1048" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">server_id</text>
+        <rect x="628" y="1040" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1049" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="788" y="1048" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → mcp_servers</text>
+        <rect x="480" y="1056" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1072" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">url</text>
+        <rect x="628" y="1064" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1073" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1072" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="492" y="1096" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">issuer</text>
+        <rect x="628" y="1088" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1097" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1096" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="480" y="1104" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">token_endpoint</text>
+        <rect x="628" y="1112" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1121" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="492" y="1144" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">client_id</text>
+        <rect x="628" y="1136" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1145" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1144" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="480" y="1152" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1168" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">secret_credential_id</text>
+        <text x="788" y="1168" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">→ integration_credentials</text>
+        <text x="492" y="1192" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">token_auth</text>
+        <rect x="628" y="1184" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1193" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">none | basic | post</text>
+        <rect x="480" y="1200" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1216" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">source</text>
+        <rect x="628" y="1208" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1217" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1216" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">registered | manual …</text>
+        <text x="480" y="1242" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">what Locksmith is to a server's authorization server</text>
+        <text x="480" y="1256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">no server until the sign-in's server is saved</text>
+        <text x="480" y="1270" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the newest client of a server is the one in use</text>
+        <text x="480" y="1284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ org_id, authorization_endpoint, scope, resource, …</text>
+        <!-- Table: public.mcp_account_agents -->
+        <rect x="920" y="980" width="320" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="920" y="980" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="920" y="1000" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="920" y1="1008" x2="1240" y2="1008" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="932" y="998" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.mcp_account_agents</text>
+        <rect x="1188" y="988" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1208" y="997" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="920" y="1008" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="932" y="1024" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">agent_id</text>
+        <rect x="1068" y="1016" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1078" y="1025" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="1092" y="1016" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1102" y="1025" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="1228" y="1024" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → agents</text>
+        <text x="932" y="1048" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">server_id</text>
+        <rect x="1068" y="1040" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1078" y="1049" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="1092" y="1040" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1102" y="1049" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="1228" y="1048" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → mcp_servers</text>
+        <rect x="920" y="1056" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="932" y="1072" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">account_id</text>
+        <rect x="1068" y="1064" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1078" y="1073" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="1092" y="1064" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1102" y="1073" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1228" y="1072" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">→ mcp_server_accounts</text>
+        <text x="920" y="1098" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">an agent that uses another account than the default</text>
+        <text x="920" y="1112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">the account is of the same server</text>
+        <text x="920" y="1126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ org_id, created_at; kept on delete</text>
         <!-- Legend strip -->
-        <line x1="40" y1="970" x2="1240" y2="970" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="40" y="990" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-        <rect x="40" y="1010" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="68" y="1019" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
-        <rect x="140" y="1010" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="150" y="1019" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
-        <text x="168" y="1019" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
-        <text x="420" y="1019" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
-        <text x="492" y="1019" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
-        <line x1="720" y1="1016" x2="748" y2="1016" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
-        <text x="756" y="1019" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key on this diagram, with its delete rule</text>
+        <line x1="40" y1="1300" x2="1240" y2="1300" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="1320" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="1340" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="1349" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <rect x="140" y="1340" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="150" y="1349" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="168" y="1349" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
+        <text x="420" y="1349" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
+        <text x="492" y="1349" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
+        <line x1="720" y1="1346" x2="748" y2="1346" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <text x="756" y="1349" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key on this diagram, with its delete rule</text>
       </svg>
     </div>
   </div>

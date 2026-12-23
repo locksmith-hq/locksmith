@@ -25,6 +25,7 @@ const server: McpServer = {
   check_problem: null,
   disconnected_at: null,
   credential_hidden: false,
+  my_sign_in: null,
   user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   default_access: {
     user_agents: { read: "hide", write: "hide", destructive: "hide" },
@@ -89,6 +90,7 @@ const fake = {
       summary: "Customers, products, payments, invoices and refunds.",
       category: "payments" as const,
       website_url: "https://docs.stripe.com/mcp",
+      oauth: true,
       oauth_only: false,
       credential_optional: false,
       popular_rank: 1,
@@ -97,7 +99,7 @@ const fake = {
       catalog_key: "notion",
       display_name: "Notion",
       url: "https://mcp.notion.com/mcp",
-      auth: "none" as const,
+      auth: "oauth" as const,
       header: null,
       template: null,
       docs_url: "https://developers.notion.com/docs/mcp",
@@ -106,6 +108,7 @@ const fake = {
       summary: "Search, read and update pages and databases.",
       category: "productivity" as const,
       website_url: "https://www.notion.com",
+      oauth: true,
       oauth_only: true,
       credential_optional: false,
       popular_rank: null,
@@ -123,6 +126,7 @@ const fake = {
       summary: "Current documentation and code examples for libraries.",
       category: "developer_tools" as const,
       website_url: "https://context7.com",
+      oauth: true,
       oauth_only: false,
       credential_optional: true,
       popular_rank: 2,
@@ -567,12 +571,14 @@ test("Add server opens the directory: search, a server's details, then its conne
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
   expect(within(panel).getByRole("region", { name: "Payments" })).toBeTruthy();
-  expect(within(panel).getByRole("button", { name: /Notion.*Soon/ })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: /Notion/ })).toBeTruthy();
   fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "invoice" } });
   expect(within(panel).queryByRole("button", { name: /Notion/ })).toBeNull();
   fireEvent.click(within(panel).getByRole("button", { name: /Stripe/ }));
   const detail = await screen.findByRole("dialog", { name: "Stripe" });
-  expect(within(detail).getByText(/A Stripe agent API key, kept as a secret in Locksmith/)).toBeTruthy();
+  expect(
+    within(detail).getByText(/own Stripe account \(OAuth\).*one key for everyone: a Stripe agent API key/),
+  ).toBeTruthy();
   expect(
     within(detail)
       .getByRole("link", { name: /Website/ })
@@ -584,17 +590,6 @@ test("Add server opens the directory: search, a server's details, then its conne
   expect(screen.queryByRole("button", { name: /Upload picture/ })).toBeNull();
 });
 
-test("a server that signs in only with OAuth says so and cannot be connected yet", async () => {
-  render(<McpServers say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
-  fireEvent.click(
-    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getByRole("button", { name: /Notion/ }),
-  );
-  const detail = await screen.findByRole("dialog", { name: "Notion" });
-  expect(within(detail).getByText(/signs in with OAuth/)).toBeTruthy();
-  expect(within(detail).getByRole("button", { name: "Connect" })).toBeDisabled();
-});
-
 test("a directory server that also works without a key connects with no sign-in, or with a key", async () => {
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
@@ -604,11 +599,13 @@ test("a directory server that also works without a key connects with no sign-in,
     })[0]!,
   );
   const detail = await screen.findByRole("dialog", { name: "Context7" });
-  expect(within(detail).getByText(/None needed.*connect it with a Context7 API key/)).toBeTruthy();
+  expect(
+    within(detail).getByText(/one key for everyone: a Context7 API key.*also works with no sign-in/i),
+  ).toBeTruthy();
   fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   const form = await screen.findByRole("form", { name: "Connect Context7" });
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
-  expect(within(form).getByRole("radio", { name: "No sign-in" })).toBeChecked();
+  expect(within(form).getByRole("radio", { name: "OAuth" })).toBeChecked();
   fireEvent.click(within(form).getByRole("radio", { name: "A secret in a header" }));
   expect(within(form).getByText(/A Context7 API key\. Agents never see it/)).toBeTruthy();
   fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
@@ -697,12 +694,34 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
   expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();
   expect(within(detail).getByText(/Locksmith has not reviewed this server/)).toBeTruthy();
   expect(within(detail).getByText(/The registry says: Your notes key/)).toBeTruthy();
+  fake.probeMcpServer.mockResolvedValueOnce({
+    url: "https://notes.example.com/mcp",
+    sign_in: "oauth",
+    tools: [],
+    catalog_key: null,
+    registry: null,
+    display_name: "Notes",
+    slug: "team-notes",
+  });
   fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   const form = await screen.findByRole("form", { name: "Connect Team Notes" });
+  expect(within(form).getByText("It signs users in with OAuth.")).toBeTruthy();
   expect((within(form).getByLabelText("Address", { exact: true }) as HTMLInputElement).value).toBe(
     "https://notes.example.com/mcp",
   );
   expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a registry server whose address cannot be tried still opens its form", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const section = await screen.findByRole("region", { name: "From the MCP Registry" });
+  fireEvent.click(await within(section).findByRole("button", { name: /Team Notes/ }));
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Team Notes" })).getByRole("button", { name: "Connect" }),
+  );
+  expect(await screen.findByRole("form", { name: "Connect Team Notes" })).toBeTruthy();
 });
 
 test("a pasted address is tried first, and opens a filled-in form with what the server offers", async () => {
@@ -719,7 +738,7 @@ test("a pasted address is tried first, and opens a filled-in form with what the 
   expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("notes");
 });
 
-test("a pasted address that signs in with OAuth says so, and one that cannot be reached says why", async () => {
+test("a pasted address that signs in with OAuth opens its form on that sign-in", async () => {
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
@@ -735,7 +754,19 @@ test("a pasted address that signs in with OAuth says so, and one that cannot be 
     slug: "docs",
   });
   fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
-  expect(await within(panel).findByText(/Docs signs users in with OAuth/)).toBeTruthy();
+  const form = await screen.findByRole("form", { name: "Connect Docs" });
+  expect(within(form).getByText("It signs users in with OAuth.")).toBeTruthy();
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
+  expect(within(form).getByRole("radio", { name: "OAuth" })).toBeChecked();
+  expect(within(form).getByRole("button", { name: "Sign in with Docs" })).toBeTruthy();
+});
+
+test("a pasted address that cannot be reached says why", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const box = within(panel).getByRole("textbox", { name: "Search servers" });
+  fireEvent.change(box, { target: { value: "https://mcp.docs.example.com/mcp" } });
   fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
   fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
   expect(await within(panel).findByText(/The gateway could not reach the server/)).toBeTruthy();

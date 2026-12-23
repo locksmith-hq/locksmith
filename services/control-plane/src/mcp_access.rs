@@ -540,6 +540,13 @@ pub fn reachable(caller: &Caller, enabled: bool, rules: &[Rule], now: OffsetDate
     reachable_with(caller, enabled, &Defaults::default(), rules, now)
 }
 
+/// Whether a live guardrail denies the caller every tool, whatever other rules or defaults open.
+pub fn denied_all(caller: &Caller, rules: &[Rule], now: OffsetDateTime) -> bool {
+    rules.iter().any(|r| {
+        r.live(now) && r.is_guardrail() && r.tools == Tools::All && r.subject.matches(caller)
+    })
+}
+
 /// Whether the agent may reach the server at all: it is on, and some live allow or approve rule is for this agent or
 /// the default for its kind opens a risk. A server the agent cannot reach answers 404, so its existence does not
 /// leak.

@@ -423,6 +423,10 @@ pub mod kind {
     pub const MCP_CALL_DENIED: Code = Code::new("mcp.call_denied");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
+    /// A user signed in to an MCP server with an account of theirs, or disconnected one: the server's id only, never
+    /// the account's name.
+    pub const MCP_ACCOUNT_CONNECTED: Code = Code::new("mcp.account_connected");
+    pub const MCP_ACCOUNT_REMOVED: Code = Code::new("mcp.account_removed");
     /// The gateway tried an MCP server with its credential before it was saved (Connect) or to check it: outcome
     /// `ok` or `error`, `secret_id` when the credential has one, `server_id` once saved, and `reason` (the gateway's
     /// fixed slug) when it failed. Never the URL, header or template.
@@ -684,6 +688,8 @@ pub mod kind {
         MCP_CALL_DENIED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
+        MCP_ACCOUNT_CONNECTED,
+        MCP_ACCOUNT_REMOVED,
         MCP_SERVER_CHECKED,
         MCP_SERVER_NEEDS_ATTENTION,
         MCP_SERVER_RECONNECTED,

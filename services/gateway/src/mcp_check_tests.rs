@@ -98,7 +98,19 @@ async fn app(
     local: bool,
     fixed_org: Option<Uuid>,
 ) -> Router {
-    let sealed = testkit::seal(ORG, SECRET, 2, VALUE.as_bytes());
+    app_holding(cp, spec, local, fixed_org, 2, VALUE.as_bytes()).await
+}
+
+/// The same, with what `SECRET` holds at `version`.
+async fn app_holding(
+    cp: &MockServer,
+    spec: Option<serde_json::Value>,
+    local: bool,
+    fixed_org: Option<Uuid>,
+    version: u32,
+    value: &[u8],
+) -> Router {
+    let sealed = testkit::seal(ORG, SECRET, version, value);
     let answer = match spec {
         Some(s) => ResponseTemplate::new(200).set_body_json(s),
         None => ResponseTemplate::new(404),
@@ -111,9 +123,9 @@ async fn app(
         .await;
     Mock::given(method("GET"))
         .and(path(format!(
-            "/internal/v1/secrets/{SECRET}/versions/2/material"
+            "/internal/v1/secrets/{SECRET}/versions/{version}/material"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, version)))
         .mount(cp)
         .await;
     let control_plane = ControlPlane::new(
@@ -131,6 +143,7 @@ async fn app(
         resolver: Arc::new(StubResolver::default()),
         internal_hosts: Arc::new(InternalHosts::default()),
         fixed_org,
+        oauth_http: crate::http_client::build(CONNECT_TIMEOUT, CHECK_LIMIT, None).unwrap(),
         local_test_upstream: local,
     })
 }
@@ -184,6 +197,69 @@ async fn lists_the_tools_with_the_credential_in_its_header() {
         auths
             .iter()
             .all(|a| a.as_deref() == Some(&*format!("Bearer {VALUE}")))
+    );
+}
+
+/// A server being added, with the token set the admin's sign-in just stored.
+async fn check_signed_in(url: &str, set: serde_json::Value) -> Checked {
+    let cp = MockServer::start().await;
+    let spec = serde_json::json!({
+        "check_id": CHECK,
+        "url": url,
+        "oauth": {
+            "account_id": null, "credential_id": SECRET,
+            "client": {
+                "issuer": "https://auth.example.com",
+                "authorization_endpoint": "https://auth.example.com/authorize",
+                "token_endpoint": "https://auth.example.com/token", "client_id": "c-1", "token_auth": "none",
+                "secret_credential_id": null, "scope": null, "resource": url, "iss_required": false,
+                "redirect_uri": "https://gw.example/oauth/callback", "manual": false,
+            },
+        },
+    });
+    let set = serde_json::to_vec(&set).unwrap();
+    let app = app_holding(&cp, Some(spec), true, None, 1, &set).await;
+    let (status, checked) = call(app, TOKEN).await;
+    assert_eq!(status, StatusCode::OK);
+    checked.unwrap()
+}
+
+#[tokio::test]
+async fn an_oauth_server_is_tried_with_the_sign_in_of_who_adds_it() {
+    let (url, seen) = server().await;
+    let checked = check_signed_in(
+        &url,
+        serde_json::json!({ "access_token": VALUE, "refresh_token": null, "expires_at": 99_999_999_999_i64 }),
+    )
+    .await;
+    assert_eq!(checked.error, None);
+    assert_eq!(checked.tools.unwrap().len(), 1);
+    let auths = seen.0.lock().unwrap().clone();
+    assert!(!auths.is_empty());
+    assert!(
+        auths
+            .iter()
+            .all(|a| a.as_deref() == Some(&*format!("Bearer {VALUE}")))
+    );
+}
+
+/// With nothing to renew it with, a refused token means signing in again.
+#[tokio::test]
+async fn an_oauth_server_that_refuses_the_sign_in_asks_for_another() {
+    let refusing = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&refusing)
+        .await;
+    let checked = check_signed_in(
+        &format!("{}/mcp", refusing.uri()),
+        serde_json::json!({ "access_token": VALUE, "refresh_token": null, "expires_at": 1 }),
+    )
+    .await;
+    assert_eq!(checked.tools, None);
+    assert_eq!(
+        checked.error.as_deref(),
+        Some(HopError::SignInNeeded.slug())
     );
 }
 

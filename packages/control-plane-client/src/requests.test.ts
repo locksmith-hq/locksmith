@@ -235,6 +235,32 @@ const CASES: Record<string, Case[]> = {
       { url: "https://mcp.example" },
       { ok: true },
     ],
+    [
+      (c) => c.startMcpSignIn({ url: "https://mcp.example" }),
+      "POST /v1/mcp-servers/oauth-flows",
+      { url: "https://mcp.example" },
+      { id: "oaf_1" },
+    ],
+    [(c) => c.listMcpAccounts("mcs_1"), "GET /v1/mcp-servers/mcs_1/accounts", undefined, { items: [], agents: [] }],
+    [
+      (c) => c.startMcpAccountSignIn("mcs_1", { name: "Work" }),
+      "POST /v1/mcp-servers/mcs_1/accounts/oauth-flows",
+      { name: "Work" },
+      { id: "oaf_1" },
+    ],
+    [
+      (c) => c.updateMcpAccount("mcs_1", "acc_1", { is_default: true }),
+      "PATCH /v1/mcp-servers/mcs_1/accounts/acc_1",
+      { is_default: true },
+      { id: "acc_1" },
+    ],
+    [(c) => c.deleteMcpAccount("mcs_1", "acc_1"), "DELETE /v1/mcp-servers/mcs_1/accounts/acc_1", undefined, undefined],
+    [
+      (c) => c.setMcpAgentAccount("mcs_1", "agt_1", null),
+      "PUT /v1/mcp-servers/mcs_1/agents/agt_1/account",
+      { account_id: null },
+      undefined,
+    ],
     [(c) => c.deleteMcpServer("mcs_1"), "DELETE /v1/mcp-servers/mcs_1", undefined, undefined],
     [(c) => c.listMcpRules("mcs_1"), "GET /v1/mcp-servers/mcs_1/rules", undefined, listed, items],
     [

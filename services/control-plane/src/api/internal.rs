@@ -143,6 +143,7 @@ pub async fn material(
                 // id, sealed to its environment's key, or to the workspace's own (bound to the org's id). An id is a secret's or a token's, never both (the token's
                 // store refuses a secret's id), and a secret comes first. A token is served only to a connection
                 // that names it, or to the check that runs just before one is saved: an unused one is never opened.
+                // An MCP server's sign-in (provider `mcp`) is served the same way: to an account, a client or a check.
                 let row = sql::query(AssertSqlSafe(format!(
                     "SELECT * FROM ( \
                        SELECT 0 AS pick, v.ciphertext, v.wrapped_dek, v.key_id, \
@@ -165,7 +166,15 @@ pub async fn material(
                                       WHERE n.org_id = t.org_id AND {conn_names}) \
                               OR EXISTS (SELECT 1 FROM integration_checks k \
                                       WHERE k.org_id = t.org_id AND k.created_at > now() - interval '2 minutes' \
-                                        AND {check_names})) \
+                                        AND {check_names}) \
+                              OR (t.provider = 'mcp' AND ( \
+                                  EXISTS (SELECT 1 FROM mcp_server_accounts a \
+                                          WHERE a.org_id = t.org_id AND a.credential_id = t.id) \
+                                  OR EXISTS (SELECT 1 FROM mcp_oauth_clients o \
+                                          WHERE o.org_id = t.org_id AND o.secret_credential_id = t.id) \
+                                  OR EXISTS (SELECT 1 FROM mcp_server_checks h \
+                                          WHERE h.org_id = t.org_id AND h.oauth_credential_id = t.id \
+                                            AND h.created_at > now() - interval '2 minutes')))) \
                      ) m ORDER BY pick LIMIT 1",
                     conn_names = super::integrations::names_token("n.credentials"),
                     check_names = super::integrations::names_token("k.credentials"),

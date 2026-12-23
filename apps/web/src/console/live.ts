@@ -50,9 +50,12 @@ import {
   type McpRule,
   type McpServerPatch,
   type McpToolRisk,
+  type McpAccountPatch,
+  type NewMcpAccountSignIn,
   type NewMcpRule,
   type McpAccessPreviewRequest,
   type NewMcpServer,
+  type NewMcpSignIn,
   type NewGatewayBinding,
   type Notification,
   type NotificationChannels,
@@ -766,6 +769,24 @@ export const remote = {
   },
   probeMcpServer(url: string) {
     return api!.probeMcpServer(url);
+  },
+  startMcpSignIn(body: NewMcpSignIn) {
+    return api!.startMcpSignIn(body);
+  },
+  listMcpAccounts(serverId: string) {
+    return api!.listMcpAccounts(serverId);
+  },
+  startMcpAccountSignIn(serverId: string, body: NewMcpAccountSignIn) {
+    return api!.startMcpAccountSignIn(serverId, body);
+  },
+  updateMcpAccount(serverId: string, accountId: string, body: McpAccountPatch) {
+    return api!.updateMcpAccount(serverId, accountId, body);
+  },
+  deleteMcpAccount(serverId: string, accountId: string) {
+    return api!.deleteMcpAccount(serverId, accountId);
+  },
+  setMcpAgentAccount(serverId: string, agentId: string, accountId: string | null) {
+    return api!.setMcpAgentAccount(serverId, agentId, accountId);
   },
   setMcpServerIcon(serverId: string, icon: string | null) {
     return api!.setMcpServerIcon(serverId, icon);

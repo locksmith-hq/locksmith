@@ -25,6 +25,10 @@
 //! same way and has it take the old one's place (`PUT /internal/v1/connections/{id}/oauth-credential`). A run that
 //! finds the lease held waits for the other run's token set.
 //!
+//! Signing in to an MCP server (provider `mcp`) takes the same steps, with two differences: there is no app to set
+//! up, because the gateway finds the server's authorization server and registers Locksmith there on the way out
+//! ([`crate::mcp_oauth`]), and the token set belongs to one user's account, sealed to the workspace's key.
+//!
 //! Every failure is a short code; nothing here logs or returns a token, a code, a state or a verifier.
 
 use std::collections::BTreeMap;
@@ -51,14 +55,17 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::decrypt::{ControlPlane, Decryptor, Unwrapper};
+use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Unwrapper};
 use crate::github_app::{self, GithubApp};
+use crate::mcp_oauth;
 use crate::reseal::ResealStore;
 use crate::sync_run::ManifestLookup;
 
 /// The routes, relative to the gateway's root.
 pub const START_PATH: &str = "/oauth/start";
 pub const CALLBACK_PATH: &str = "/oauth/callback";
+/// Where the popup goes when a sign-in ends before the provider's page.
+pub const ENDED_PATH: &str = "/oauth/ended";
 pub const APPS_PATH: &str = "/internal/v1/oauth/apps";
 
 /// Largest answer read from the control plane or a provider's token URL.
@@ -216,6 +223,8 @@ pub struct BrokerState {
     pub manifests: ManifestLookup,
     /// The client for the providers' token URLs: public addresses only (tests: a local fake provider).
     pub http: reqwest::Client,
+    /// Tests only: an MCP server and its authorization server may be plain `http` on this machine.
+    pub local_test_provider: bool,
 }
 
 pub fn router(state: BrokerState) -> Router {
@@ -223,6 +232,8 @@ pub fn router(state: BrokerState) -> Router {
         .route(APPS_PATH, get(apps))
         .route(START_PATH, get(start_page).post(start))
         .route(CALLBACK_PATH, get(callback))
+        .route(ENDED_PATH, get(ended))
+        .route(mcp_oauth::CLIENT_PATH, get(client_document))
         .with_state(state)
 }
 
@@ -240,12 +251,60 @@ async fn apps(State(state): State<BrokerState>, headers: HeaderMap) -> Response 
     if !presented.is_some_and(|t| state.control_plane.is_service_token(t)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let providers = if state.public_url.is_some() {
-        state.apps.ids()
-    } else {
-        Vec::new()
-    };
+    let mut providers = Vec::new();
+    if state.public_url.is_some() {
+        providers = state.apps.ids();
+        // Needs no app: the gateway registers at each server's own authorization server.
+        providers.push(mcp_oauth::PROVIDER.to_owned());
+        providers.sort();
+    }
     Json(AppList { providers }).into_response()
+}
+
+/// `GET /oauth/client.json`: who Locksmith is, for the authorization servers that read it instead of registering
+/// clients.
+async fn client_document(State(state): State<BrokerState>) -> Response {
+    let document = state.public_url.as_ref().and_then(|public| {
+        mcp_oauth::client_document(&at(public, mcp_oauth::CLIENT_PATH), &redirect_uri(public))
+    });
+    match document {
+        Some(body) => (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            body,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct EndedQuery {
+    #[serde(default)]
+    reason: String,
+}
+
+/// Why an MCP sign-in can end before the vendor's page.
+const EARLY_ENDS: &[&str] = &[
+    "no_oauth",
+    "no_pkce",
+    "needs_client",
+    "registration_refused",
+    "unreachable",
+    "store",
+];
+
+/// `GET /oauth/ended?reason=...`: the end page of a sign-in that never reached the provider. Only known reasons are
+/// repeated.
+async fn ended(State(state): State<BrokerState>, Query(q): Query<EndedQuery>) -> Response {
+    let reason = EARLY_ENDS
+        .iter()
+        .find(|r| **r == q.reason)
+        .copied()
+        .unwrap_or("provider_error");
+    page(&state, Err(reason))
 }
 
 #[derive(Deserialize)]
@@ -262,6 +321,9 @@ struct CallbackQuery {
     code: Option<String>,
     #[serde(default)]
     error: Option<String>,
+    /// The authorization server that answers (RFC 9207).
+    #[serde(default)]
+    iss: Option<String>,
     /// GitHub App installs: the installation GitHub says was made, and `install`, `update` or `request`.
     #[serde(default)]
     installation_id: Option<String>,
@@ -279,6 +341,20 @@ struct FlowStart {
     flow_id: Uuid,
     provider: String,
     code_challenge: String,
+    #[serde(default)]
+    mcp: Option<McpFlow>,
+}
+
+/// The MCP server a flow signs in to, as the control plane tells it.
+#[derive(Deserialize)]
+struct McpFlow {
+    url: String,
+    /// The client to use; none yet: find the authorization server and register.
+    client: Option<mcp_oauth::Client>,
+    /// The client an admin typed in, to use with what is found.
+    manual_client_id: Option<String>,
+    #[serde(default)]
+    manual_client_confidential: bool,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +363,8 @@ struct FlowExchange {
     provider: String,
     environment_id: Uuid,
     code_verifier: String,
+    #[serde(default)]
+    mcp: Option<McpFlow>,
 }
 
 /// The org a state names (its first 16 bytes), if it reads as a state.
@@ -400,6 +478,33 @@ async fn start(
         Err("expired") => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
+    if flow.provider == mcp_oauth::PROVIDER {
+        let sent = match &flow.mcp {
+            Some(mcp) => {
+                let go = start_mcp(&state, &cp, org, public, &flow, mcp, &open.state);
+                tokio::time::timeout(DISCOVERY_LIMIT, go)
+                    .await
+                    .unwrap_or(Err("unreachable"))
+            }
+            None => Err("store"),
+        };
+        tracing::info!(
+            org_id = %org,
+            flow_id = %flow.flow_id,
+            outcome = sent.as_ref().err().copied().unwrap_or("ok"),
+            "mcp sign-in started"
+        );
+        let location = match sent {
+            Ok(location) => location,
+            Err(reason) => {
+                finish(&cp, flow.flow_id, Err(reason)).await;
+                format!("{}?reason={reason}", at(public, ENDED_PATH))
+            }
+        };
+        let mut resp = Json(Location { location }).into_response();
+        no_store(resp.headers_mut());
+        return resp;
+    }
     if let (github_app::PROVIDER, Some(app)) = (flow.provider.as_str(), state.apps.github()) {
         let Ok(location) = app.install_url(&open.state) else {
             return StatusCode::CONFLICT.into_response();
@@ -437,8 +542,110 @@ async fn start(
     resp
 }
 
+fn at(public: &Url, path: &str) -> String {
+    format!("{}{path}", public.as_str().trim_end_matches('/'))
+}
+
 fn redirect_uri(public: &Url) -> String {
-    format!("{}{CALLBACK_PATH}", public.as_str().trim_end_matches('/'))
+    at(public, CALLBACK_PATH)
+}
+
+/// The longest finding a server's sign-in and registering there may take: the popup waits for it.
+const DISCOVERY_LIMIT: Duration = Duration::from_secs(25);
+
+/// The client the control plane keeps for an MCP server (`NewMcpOAuthClient` there).
+#[derive(Serialize)]
+struct NewClient<'a> {
+    source: mcp_oauth::Source,
+    issuer: &'a str,
+    authorization_endpoint: &'a str,
+    token_endpoint: &'a str,
+    client_id: &'a str,
+    token_auth: mcp_oauth::TokenAuth,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret: Option<SealedSet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret_expires_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
+    resource: &'a str,
+    iss_required: bool,
+    redirect_uri: &'a str,
+}
+
+/// Where to send the browser for an MCP server: with the client Locksmith already has there, else with one it gets
+/// now and the control plane keeps.
+async fn start_mcp(
+    state: &BrokerState,
+    cp: &ControlPlane,
+    org: Uuid,
+    public: &Url,
+    flow: &FlowStart,
+    mcp: &McpFlow,
+    flow_state: &str,
+) -> Result<String, &'static str> {
+    let redirect = redirect_uri(public);
+    // A client registered for another address of this gateway would be refused.
+    if let Some(client) = &mcp.client
+        && (client.manual || client.redirect_uri == redirect)
+    {
+        return mcp_oauth::authorize_url(client, flow_state, &flow.code_challenge, &redirect)
+            .ok_or("store");
+    }
+    let reach = mcp_oauth::Reach {
+        http: &state.http,
+        local: state.local_test_provider,
+    };
+    let found = reach.discover(&mcp.url).await?;
+    let got = match &mcp.manual_client_id {
+        Some(id) => mcp_oauth::manual(&found, id.clone(), mcp.manual_client_confidential),
+        None => {
+            reach
+                .register(&found, &redirect, &at(public, mcp_oauth::CLIENT_PATH))
+                .await?
+        }
+    };
+    let secret = match &got.secret {
+        Some(s) => {
+            let value = SecretBytes::new(s.expose_secret().as_bytes().to_vec());
+            Some(seal_value(cp, state.unwrapper.as_ref(), org, org, value).await?)
+        }
+        None => None,
+    };
+    let body = serde_json::to_vec(&NewClient {
+        source: got.source,
+        issuer: &found.issuer,
+        authorization_endpoint: &found.authorization_endpoint,
+        token_endpoint: &found.token_endpoint,
+        client_id: &got.client_id,
+        token_auth: got.token_auth,
+        secret,
+        secret_expires_at: got.secret_expires_at,
+        scope: found.scope.as_deref(),
+        resource: &found.resource,
+        iss_required: found.iss_required,
+        redirect_uri: &redirect,
+    })
+    .map_err(|_| "store")?;
+    let path = format!("internal/v1/oauth-flows/{}/mcp-client", flow.flow_id);
+    match cp.internal_put_json(&path, body, MAX_RESPONSE).await {
+        Ok((204, _)) => {}
+        _ => return Err("store"),
+    }
+    let client = mcp_oauth::Client {
+        issuer: found.issuer,
+        authorization_endpoint: found.authorization_endpoint,
+        token_endpoint: found.token_endpoint,
+        client_id: got.client_id,
+        token_auth: got.token_auth,
+        secret_credential_id: None,
+        scope: found.scope,
+        resource: found.resource,
+        iss_required: found.iss_required,
+        redirect_uri: redirect.clone(),
+        manual: got.source == mcp_oauth::Source::Manual,
+    };
+    mcp_oauth::authorize_url(&client, flow_state, &flow.code_challenge, &redirect).ok_or("store")
 }
 
 /// `GET /oauth/callback?code=...&state=...`: exchange the code and keep the sealed token set (step 3).
@@ -458,28 +665,7 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         Err(code) => return page(&state, Err(code)),
     };
     let outcome = exchange(&state, &cp, org, &public, &flow, &q).await;
-    let body = match &outcome {
-        Ok(set) => serde_json::to_vec(&FinishWire {
-            token_set: Some(set),
-            reason: None,
-        }),
-        Err(reason) => serde_json::to_vec(&FinishWire {
-            token_set: None,
-            reason: Some(reason),
-        }),
-    };
-    let stored = match body {
-        Ok(b) => cp
-            .internal_put_json(
-                &format!("internal/v1/oauth-flows/{}", flow.flow_id),
-                b,
-                MAX_RESPONSE,
-            )
-            .await
-            .ok()
-            .map(|(s, _)| s),
-        Err(_) => None,
-    };
+    let stored = finish(&cp, flow.flow_id, outcome.as_ref().map_err(|r| *r)).await;
     let result = match (outcome, stored) {
         (Ok(_), Some(204)) => Ok(()),
         (Ok(_), _) => Err("store"),
@@ -493,6 +679,27 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         "oauth sign-in finished"
     );
     page(&state, result)
+}
+
+/// Tells the control plane how a flow ended; its answer's status.
+async fn finish(
+    cp: &ControlPlane,
+    flow_id: Uuid,
+    outcome: Result<&SealedSet, &'static str>,
+) -> Option<u16> {
+    let body = serde_json::to_vec(&FinishWire {
+        token_set: outcome.ok(),
+        reason: outcome.err(),
+    })
+    .ok()?;
+    cp.internal_put_json(
+        &format!("internal/v1/oauth-flows/{flow_id}"),
+        body,
+        MAX_RESPONSE,
+    )
+    .await
+    .ok()
+    .map(|(s, _)| s)
 }
 
 #[derive(Serialize)]
@@ -520,8 +727,21 @@ async fn exchange(
     flow: &FlowExchange,
     q: &CallbackQuery,
 ) -> Result<SealedSet, &'static str> {
+    let client = match (flow.provider.as_str(), &flow.mcp) {
+        (mcp_oauth::PROVIDER, Some(mcp)) => Some(mcp.client.as_ref().ok_or("not_configured")?),
+        (mcp_oauth::PROVIDER, None) => return Err("not_configured"),
+        _ => None,
+    };
+    // Another authorization server's answer must not be taken for this one's (mix-up): checked before anything in it
+    // is used.
+    if client.is_some_and(|c| !mcp_oauth::issuer_holds(c, q.iss.as_deref())) {
+        return Err("provider_error");
+    }
     let code = match (&q.code, &q.error) {
         (_, Some(e)) if e == "access_denied" => return Err("denied"),
+        (_, Some(e)) if client.is_some() && e == "unauthorized_client" => {
+            return Err("client_refused");
+        }
         (_, Some(_)) | (None, None) => return Err("provider_error"),
         (Some(c), None) if !c.is_empty() && c.len() <= 2048 => c,
         _ => return Err("provider_error"),
@@ -529,25 +749,99 @@ async fn exchange(
     if flow.provider == github_app::PROVIDER {
         return install(state, cp, org, flow, q, code).await;
     }
-    let app = state.apps.get(&flow.provider).ok_or("not_configured")?;
-    let m = (state.manifests)(&flow.provider).ok_or("not_configured")?;
-    let ep = endpoints(&m).ok_or("not_configured")?;
-    let set = token_request(
-        &state.http,
-        &ep.token_url,
-        Some(app),
-        &[
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", &redirect_uri(public)),
-            ("code_verifier", &flow.code_verifier),
-            ("client_id", &app.client_id),
-        ],
-        None,
-    )
-    .await
-    .map_err(|e| if e == "auth" { "exchange" } else { e })?;
+    let redirect = redirect_uri(public);
+    let grant = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("code_verifier", flow.code_verifier.as_str()),
+    ];
+    let (manifest, secret);
+    let vendor = match client {
+        Some(client) => {
+            let decryptor = Decryptor::new(
+                org,
+                Arc::new(cp.for_org(org)),
+                state.unwrapper.clone(),
+                Arc::new(DekCache::new(CacheSettings::default())),
+            );
+            secret = client_secret(&decryptor, client).await?;
+            Vendor::Mcp {
+                client,
+                secret: secret.as_ref(),
+            }
+        }
+        None => {
+            manifest = (state.manifests)(&flow.provider).ok_or("not_configured")?;
+            Vendor::Provider {
+                apps: &state.apps,
+                manifest: &manifest,
+            }
+        }
+    };
+    let set = vendor
+        .ask(&state.http, &grant, None)
+        .await
+        .map_err(|e| if e == "auth" { "exchange" } else { e })?;
     seal_token_set(cp, state.unwrapper.as_ref(), org, flow.environment_id, &set).await
+}
+
+/// The secret of Locksmith's client at an MCP server's authorization server, when it has one.
+pub(crate) async fn client_secret(
+    decryptor: &Decryptor,
+    client: &mcp_oauth::Client,
+) -> Result<Option<SecretString>, &'static str> {
+    let Some(id) = client.secret_credential_id else {
+        return Ok(None);
+    };
+    let raw = decryptor.decrypt(id, 1).await.map_err(|_| "decrypt")?;
+    let text = std::str::from_utf8(raw.expose()).map_err(|_| "invalid")?;
+    Ok(Some(SecretString::from(text)))
+}
+
+/// Who gives the tokens: a provider this install has an app for, or an MCP server's authorization server.
+#[derive(Clone, Copy)]
+pub enum Vendor<'a> {
+    Provider {
+        apps: &'a Apps,
+        manifest: &'a Manifest,
+    },
+    Mcp {
+        client: &'a mcp_oauth::Client,
+        secret: Option<&'a SecretString>,
+    },
+}
+
+impl Vendor<'_> {
+    /// Asks the token URL with `grant`, signed in as the client. `auth`: the code or refresh token was refused;
+    /// `client_refused` (MCP servers only): the client was.
+    async fn ask(
+        &self,
+        http: &reqwest::Client,
+        grant: &[(&str, &str)],
+        keep_refresh: Option<&Zeroizing<String>>,
+    ) -> Result<TokenSet, &'static str> {
+        let mut form = grant.to_vec();
+        match self {
+            Self::Provider { apps, manifest } => {
+                let app = apps.get(&manifest.id).ok_or("not_configured")?;
+                let ep = endpoints(manifest).ok_or("not_configured")?;
+                form.push(("client_id", &app.client_id));
+                token_request(http, &ep.token_url, Some(app), &form, keep_refresh).await
+            }
+            Self::Mcp { client, secret } => {
+                let basic = mcp_oauth::client_auth(client, *secret, &mut form)?;
+                ask_token(
+                    http,
+                    &client.token_endpoint,
+                    basic.as_ref(),
+                    &form,
+                    keep_refresh,
+                )
+                .await
+            }
+        }
+    }
 }
 
 /// A GitHub App install coming back: keep the installation the user can reach (see [`crate::github_app`]).
@@ -695,6 +989,19 @@ pub(crate) async fn token_request(
     form: &[(&str, &str)],
     keep_refresh: Option<&Zeroizing<String>>,
 ) -> Result<TokenSet, &'static str> {
+    ask_token(http, token_url, app, form, keep_refresh)
+        .await
+        .map_err(|e| if e == "client_refused" { "auth" } else { e })
+}
+
+/// [`token_request`], telling a refused client (`client_refused`) from a refused code or refresh token.
+async fn ask_token(
+    http: &reqwest::Client,
+    token_url: &str,
+    app: Option<&App>,
+    form: &[(&str, &str)],
+    keep_refresh: Option<&Zeroizing<String>>,
+) -> Result<TokenSet, &'static str> {
     let body = Zeroizing::new(
         url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(form)
@@ -721,7 +1028,15 @@ pub(crate) async fn token_request(
     }
     match status.as_u16() {
         200 => {}
-        400 | 401 => return Err("auth"),
+        400 | 401 => {
+            #[derive(Deserialize)]
+            struct Refusal {
+                error: String,
+            }
+            let refused = serde_json::from_slice::<Refusal>(&raw)
+                .is_ok_and(|r| r.error == "invalid_client" || r.error == "unauthorized_client");
+            return Err(if refused { "client_refused" } else { "auth" });
+        }
         429 => return Err("rate_limited"),
         _ => return Err("transient"),
     }
@@ -816,12 +1131,40 @@ pub struct Refresher<'a> {
     pub cp: &'a ControlPlane,
     pub unwrapper: &'a dyn Unwrapper,
     pub decryptor: &'a Decryptor,
-    pub apps: &'a Apps,
-    pub manifest: &'a Manifest,
+    pub vendor: Vendor<'a>,
     pub org: Uuid,
-    /// The saved connection, when the run signs in as one; without it an expired token is used as it is.
-    pub connection_id: Option<Uuid>,
+    /// What signs in with the token set, when it is saved; without it an expired token is used as it is.
+    pub holder: Option<Holder>,
     pub http: &'a reqwest::Client,
+}
+
+/// What a token set belongs to: where the control plane gives its refresh lease and takes the new one.
+#[derive(Debug, Clone, Copy)]
+pub enum Holder {
+    Connection(Uuid),
+    /// One user's account at an MCP server.
+    McpAccount(Uuid),
+}
+
+impl Holder {
+    fn path(self, what: &str) -> String {
+        match self {
+            Self::Connection(id) => format!("internal/v1/connections/{id}/{what}"),
+            Self::McpAccount(id) => format!("internal/v1/mcp-accounts/{id}/{what}"),
+        }
+    }
+
+    fn id(self) -> Uuid {
+        match self {
+            Self::Connection(id) | Self::McpAccount(id) => id,
+        }
+    }
+}
+
+/// A working access token, and the id of the token set it is from. No `Debug`.
+pub struct Signed {
+    pub access_token: Zeroizing<String>,
+    pub credential_id: Uuid,
 }
 
 #[derive(Serialize)]
@@ -865,16 +1208,40 @@ pub async fn access_token(
     credential_id: Uuid,
     raw: SecretBytes,
 ) -> Result<Zeroizing<String>, &'static str> {
+    signed(r, credential_id, raw, false)
+        .await
+        .map(|s| s.access_token)
+}
+
+/// [`access_token`] with the id of its token set. `refused`: the server turned this access token down, so it is
+/// refreshed whatever its expiry says, unless another run already did.
+pub async fn signed(
+    r: &Refresher<'_>,
+    credential_id: Uuid,
+    raw: SecretBytes,
+    mut refused: bool,
+) -> Result<Signed, &'static str> {
     let mut set = TokenSet::parse(raw.expose()).ok_or("invalid")?;
     drop(raw);
     let mut current = credential_id;
     for _ in 0..LEASE_WAITS {
-        if !set.expiring(now_secs()) || set.refresh_token.is_none() {
-            return Ok(set.access_token);
-        }
-        let Some(connection_id) = r.connection_id else {
-            return Ok(set.access_token);
+        let (Some(holder), true) = (r.holder, set.refresh_token.is_some()) else {
+            // Nothing to refresh with.
+            return if refused {
+                Err("auth")
+            } else {
+                Ok(Signed {
+                    access_token: set.access_token,
+                    credential_id: current,
+                })
+            };
         };
+        if !refused && !set.expiring(now_secs()) {
+            return Ok(Signed {
+                access_token: set.access_token,
+                credential_id: current,
+            });
+        }
         let current_ref = to_ref(current);
         let body = serde_json::to_vec(&LeaseAsk {
             credential_ref: &current_ref,
@@ -882,11 +1249,7 @@ pub async fn access_token(
         .map_err(|_| "spec")?;
         let lease: Lease = match r
             .cp
-            .internal_post_json(
-                &format!("internal/v1/connections/{connection_id}/oauth-refresh"),
-                body,
-                MAX_RESPONSE,
-            )
+            .internal_post_json(&holder.path("oauth-refresh"), body, MAX_RESPONSE)
             .await
         {
             Ok((200, b)) => serde_json::from_slice(&b).map_err(|_| "spec")?,
@@ -899,12 +1262,13 @@ pub async fn access_token(
             lease.environment_id,
         ) {
             ("granted", _, Some(environment_id)) => {
-                return refresh(r, connection_id, &current_ref, environment_id, &set).await;
+                return refresh(r, holder, &current_ref, environment_id, &set).await;
             }
             ("replaced", Some(next), _) => {
                 let raw = r.decryptor.decrypt(next, 1).await.map_err(|_| "decrypt")?;
                 set = TokenSet::parse(raw.expose()).ok_or("invalid")?;
                 current = next;
+                refused = false;
             }
             ("busy", _, _) => tokio::time::sleep(LEASE_WAIT).await,
             _ => return Err("spec"),
@@ -915,15 +1279,18 @@ pub async fn access_token(
 
 async fn refresh(
     r: &Refresher<'_>,
-    connection_id: Uuid,
+    holder: Holder,
     current_ref: &str,
     environment_id: Uuid,
     set: &TokenSet,
-) -> Result<Zeroizing<String>, &'static str> {
+) -> Result<Signed, &'static str> {
     match fetch_fresh(r, environment_id, set).await {
         Ok((fresh, sealed)) => {
-            store_fresh(r, connection_id, current_ref, &sealed).await;
-            Ok(fresh.access_token)
+            store_fresh(r, holder, current_ref, &sealed).await;
+            Ok(Signed {
+                access_token: fresh.access_token,
+                credential_id: sealed.credential_id,
+            })
         }
         Err(e) => {
             // Give the lease up, so the next run tries now (and reads the real reason) instead of waiting it out.
@@ -932,12 +1299,8 @@ async fn refresh(
                 release: true,
             }) {
                 let _ =
-                    r.cp.internal_post_json(
-                        &format!("internal/v1/connections/{connection_id}/oauth-refresh"),
-                        body,
-                        MAX_RESPONSE,
-                    )
-                    .await;
+                    r.cp.internal_post_json(&holder.path("oauth-refresh"), body, MAX_RESPONSE)
+                        .await;
             }
             Err(e)
         }
@@ -950,33 +1313,25 @@ async fn fetch_fresh(
     environment_id: Uuid,
     set: &TokenSet,
 ) -> Result<(TokenSet, SealedSet), &'static str> {
-    let app = r.apps.get(&r.manifest.id).ok_or("not_configured")?;
-    let ep = endpoints(r.manifest).ok_or("not_configured")?;
     let refresh_token = set.refresh_token.as_ref().ok_or("auth")?;
-    let fresh = token_request(
-        r.http,
-        &ep.token_url,
-        Some(app),
-        &[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", &app.client_id),
-        ],
-        Some(refresh_token),
-    )
-    .await?;
+    let fresh = r
+        .vendor
+        .ask(
+            r.http,
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ],
+            Some(refresh_token),
+        )
+        .await?;
     let sealed = seal_token_set(r.cp, r.unwrapper, r.org, environment_id, &fresh).await?;
     Ok((fresh, sealed))
 }
 
 /// Keeps the refreshed token set in the old one's place, trying again on a failure that may pass. This run signs in
 /// with the new token either way.
-async fn store_fresh(
-    r: &Refresher<'_>,
-    connection_id: Uuid,
-    current_ref: &str,
-    sealed: &SealedSet,
-) {
+async fn store_fresh(r: &Refresher<'_>, holder: Holder, current_ref: &str, sealed: &SealedSet) {
     let Ok(body) = serde_json::to_vec(&Refreshed {
         replaces: current_ref,
         token_set: sealed,
@@ -987,15 +1342,11 @@ async fn store_fresh(
         tokio::time::sleep(wait).await;
         match r
             .cp
-            .internal_put_json(
-                &format!("internal/v1/connections/{connection_id}/oauth-credential"),
-                body.clone(),
-                MAX_RESPONSE,
-            )
+            .internal_put_json(&holder.path("oauth-credential"), body.clone(), MAX_RESPONSE)
             .await
         {
             Ok((204, _)) => {
-                tracing::info!(connection_id = %connection_id, "oauth access token refreshed");
+                tracing::info!(holder_id = %holder.id(), "oauth access token refreshed");
                 return;
             }
             // The connection signs in with another token set now (changed or removed): nothing to keep.
@@ -1003,7 +1354,7 @@ async fn store_fresh(
             _ => {}
         }
     }
-    tracing::warn!(connection_id = %connection_id, "refreshed oauth token set not stored");
+    tracing::warn!(holder_id = %holder.id(), "refreshed oauth token set not stored");
 }
 
 fn no_store(h: &mut HeaderMap) {
@@ -1034,6 +1385,18 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
         Err("not_configured") => (
             "Sign-in not set up",
             "This install has no OAuth app for this provider. Use a token instead.",
+        ),
+        Err("no_oauth" | "no_pkce") => (
+            "Sign-in not available",
+            "This MCP server does not offer a sign-in Locksmith can use. Use a key instead.",
+        ),
+        Err("needs_client" | "registration_refused") => (
+            "Sign-in needs a client ID",
+            "This MCP server does not register new clients by itself. Add a client ID in Locksmith.",
+        ),
+        Err("unreachable") => (
+            "Not signed in",
+            "The MCP server did not answer. Try again in a few minutes.",
         ),
         Err("requested") => (
             "Install requested",

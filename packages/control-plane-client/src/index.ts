@@ -240,6 +240,15 @@ export type McpProbe = components["schemas"]["McpProbe"];
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
 export type McpServerPatch = components["schemas"]["McpServerPatch"];
+/** Locksmith as an admin registered it at a server's vendor by hand. Its secret is named by a sealed ref, never sent. */
+export type McpManualClient = components["schemas"]["McpManualClient"];
+export type NewMcpSignIn = components["schemas"]["NewMcpSignIn"];
+export type NewMcpAccountSignIn = components["schemas"]["NewMcpAccountSignIn"];
+/** One of the caller's own accounts at an MCP server. Never a token. */
+export type McpAccount = components["schemas"]["McpAccount"];
+export type McpAccountAgent = components["schemas"]["McpAccountAgent"];
+export type McpAccountList = components["schemas"]["McpAccountList"];
+export type McpAccountPatch = components["schemas"]["McpAccountPatch"];
 export type McpServerCredential = components["schemas"]["ServerCredential"];
 export type McpGrantMax = components["schemas"]["GrantMax"];
 /** One tool the gateway saw on a server, with its reviewed risk. */
@@ -675,6 +684,16 @@ export interface Client {
   setMcpServerIcon(serverId: string, icon: string | null): Promise<McpServer>;
   deleteMcpServer(serverId: string): Promise<void>;
   /** The tools the gateway saw on a server. */
+  /** Starts signing in to a server being connected; the server is then saved with the finished flow's id. */
+  startMcpSignIn(body: NewMcpSignIn): Promise<OAuthFlowStarted>;
+  /** The caller's own accounts at a server, and which of their agents use them. */
+  listMcpAccounts(serverId: string): Promise<McpAccountList>;
+  /** Starts signing in with a new account, or again with one the caller has. */
+  startMcpAccountSignIn(serverId: string, body: NewMcpAccountSignIn): Promise<OAuthFlowStarted>;
+  updateMcpAccount(serverId: string, accountId: string, body: McpAccountPatch): Promise<McpAccount>;
+  deleteMcpAccount(serverId: string, accountId: string): Promise<void>;
+  /** The account one of the caller's agents uses; null for the default one. */
+  setMcpAgentAccount(serverId: string, agentId: string, accountId: string | null): Promise<void>;
   listMcpServerTools(serverId: string): Promise<McpServerTool[]>;
   reviewMcpTool(serverId: string, tool: string, risk: McpToolRisk): Promise<McpServerTool>;
   listMcpRules(serverId: string): Promise<McpRule[]>;
@@ -1517,6 +1536,33 @@ export function createClient(
       await run(
         c.DELETE("/v1/mcp-servers/{server_id}", {
           params: { path: { server_id } },
+        }),
+      );
+    },
+    startMcpSignIn: (body) => run(c.POST("/v1/mcp-servers/oauth-flows", { body })),
+    listMcpAccounts: (server_id) =>
+      run(c.GET("/v1/mcp-servers/{server_id}/accounts", { params: { path: { server_id } } })),
+    startMcpAccountSignIn: (server_id, body) =>
+      run(c.POST("/v1/mcp-servers/{server_id}/accounts/oauth-flows", { params: { path: { server_id } }, body })),
+    updateMcpAccount: (server_id, account_id, body) =>
+      run(
+        c.PATCH("/v1/mcp-servers/{server_id}/accounts/{account_id}", {
+          params: { path: { server_id, account_id } },
+          body,
+        }),
+      ),
+    deleteMcpAccount: async (server_id, account_id) => {
+      await run(
+        c.DELETE("/v1/mcp-servers/{server_id}/accounts/{account_id}", {
+          params: { path: { server_id, account_id } },
+        }),
+      );
+    },
+    setMcpAgentAccount: async (server_id, agent_id, account_id) => {
+      await run(
+        c.PUT("/v1/mcp-servers/{server_id}/agents/{agent_id}/account", {
+          params: { path: { server_id, agent_id } },
+          body: { account_id },
         }),
       );
     },

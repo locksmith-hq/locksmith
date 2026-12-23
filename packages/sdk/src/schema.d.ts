@@ -249,6 +249,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/mcp-servers/{server_id}/agents/{agent_id}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The account an agent uses at an MCP server: its user's (gateway only) */
+        get: operations["get_mcp_agent_account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/mcp-servers/{server_id}/decisions": {
         parameters: {
             query?: never;
@@ -468,6 +485,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/mcp-accounts/{account_id}/oauth-credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store an MCP account's refreshed token set (gateway only) */
+        put: operations["store_refreshed_mcp_account"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/mcp-accounts/{account_id}/oauth-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to refresh an MCP account's access token (gateway only) */
+        post: operations["lease_mcp_account_refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/mcp-accounts/{account_id}/sign-in-ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** An MCP account's sign-in no longer works: its user has to sign in again (gateway only) */
+        post: operations["end_mcp_account_sign_in"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/mcp-checks/{check_id}": {
         parameters: {
             query?: never;
@@ -629,6 +697,23 @@ export interface paths {
         get?: never;
         /** Store a sign-in's sealed token set, or why it failed (gateway only) */
         put: operations["finish_oauth_flow"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/oauth-flows/{flow_id}/mcp-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Keep the client the gateway signs a user in to an MCP server with (gateway only) */
+        put: operations["store_mcp_oauth_client"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2269,6 +2354,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp-servers/oauth-flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in with OAuth to an MCP server being connected (owners and admins) */
+        post: operations["start_mcp_server_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mcp-servers/probe": {
         parameters: {
             query?: never;
@@ -2319,6 +2421,75 @@ export interface paths {
         put?: never;
         /** Preview what a change to a server's access would do */
         post: operations["preview_mcp_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your accounts at an MCP server, and which of your agents use them */
+        get: operations["list_mcp_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/accounts/oauth-flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start signing in to an MCP server with an account of yours */
+        post: operations["start_mcp_account_oauth_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect an account of yours from an MCP server */
+        delete: operations["delete_mcp_account"];
+        options?: never;
+        head?: never;
+        /** Rename an account of yours at an MCP server, or make it your default */
+        patch: operations["update_mcp_account"];
+        trace?: never;
+    };
+    "/v1/mcp-servers/{server_id}/agents/{agent_id}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Pick which of your accounts one of your agents uses at an MCP server */
+        put: operations["set_mcp_agent_account"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5754,6 +5925,7 @@ export interface components {
             environment_id: string;
             /** Format: uuid */
             flow_id: string;
+            mcp?: components["schemas"]["McpFlow"] | null;
             provider: string;
         };
         /** @description The state and the binding the console handed the popup. */
@@ -5773,6 +5945,7 @@ export interface components {
             code_challenge: string;
             /** Format: uuid */
             flow_id: string;
+            mcp?: components["schemas"]["McpFlow"] | null;
             provider: string;
         };
         /** @description The state the popup carried back to the gateway. */
@@ -6635,6 +6808,66 @@ export interface components {
             /** @description More agents matched than the map lists (200). */
             truncated: boolean;
         };
+        /** @description One of the caller's accounts at a server. Never a token. */
+        McpAccount: {
+            id: string;
+            /** @description The account the caller's agents use when none is picked for them. */
+            is_default: boolean;
+            name: string;
+            /** Format: date-time */
+            signed_in_at: string;
+            status: components["schemas"]["McpAccountStatus"];
+        };
+        /** @description One of the caller's agents, and the account picked for it. */
+        McpAccountAgent: {
+            /** @description `null`: it uses the default account. */
+            account_id: string | null;
+            agent_id: string;
+            name: string;
+        };
+        McpAccountChoice: {
+            /** @description One of the caller's accounts at the server; `null` for the default one. */
+            account_id: string | null;
+        };
+        McpAccountList: {
+            /** @description The agents the caller connected, by name. */
+            agents: components["schemas"]["McpAccountAgent"][];
+            /** @description The default first, then by name. */
+            items: components["schemas"]["McpAccount"][];
+        };
+        McpAccountPatch: {
+            /** @description `true` makes it the default. To stop it being the default, make another one the default. */
+            is_default?: boolean | null;
+            name?: string | null;
+        };
+        /** @description The sign-in the gateway uses at a server: a sealed token set by id, and the client it was made with. */
+        McpAccountSignIn: {
+            /**
+             * Format: uuid
+             * @description The account, whose token set the gateway may refresh; `null` for a sign-in whose server is not saved yet.
+             */
+            account_id: string | null;
+            client: components["schemas"]["McpOAuthClient"];
+            /**
+             * Format: uuid
+             * @description The sealed token set (version 1 of this id).
+             */
+            credential_id: string;
+        };
+        /**
+         * @description Whether an account works.
+         * @enum {string}
+         */
+        McpAccountStatus: "connected" | "needs_sign_in";
+        McpAgentAccount: {
+            account: components["schemas"]["McpAccountSignIn"] | null;
+            status: components["schemas"]["McpAgentAccountStatus"];
+        };
+        /**
+         * @description Whether an agent has an account to use at a server.
+         * @enum {string}
+         */
+        McpAgentAccountStatus: "connected" | "needs_sign_in" | "not_connected" | "no_user";
         /**
          * @description The outcome of an agent MCP call.
          * @enum {string}
@@ -6659,7 +6892,9 @@ export interface components {
             display_name: string;
             docs_url: string;
             header: string | null;
-            /** @description Listed but not connectable yet: the server signs in only with OAuth. */
+            /** @description The server signs its users in with OAuth: offer it first, and the credential `auth` describes as the other way. */
+            oauth: boolean;
+            /** @description OAuth is its only sign-in. */
             oauth_only: boolean;
             /** @description Its place among the popular servers, 1 the most popular; `null` for one that is not among them. */
             popular_rank: number | null;
@@ -6690,6 +6925,11 @@ export interface components {
             revoked_at?: string | null;
         };
         /**
+         * @description How the gateway got a client.
+         * @enum {string}
+         */
+        McpClientSource: "registered" | "metadata_document" | "manual";
+        /**
          * @description A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`
          *     hides everything: no access until an admin opens it.
          */
@@ -6704,6 +6944,15 @@ export interface components {
          * @enum {string}
          */
         McpDefaultEffect: "allow" | "approve" | "hide";
+        /** @description What the gateway signs a user in to an MCP server with. */
+        McpFlow: {
+            client: components["schemas"]["McpOAuthClient"] | null;
+            /** @description The typed-in client has a secret. */
+            manual_client_confidential: boolean;
+            /** @description The client id an admin typed in, to use with what the gateway discovers. */
+            manual_client_id: string | null;
+            url: string;
+        };
         /**
          * @description What the user did with a relayed question.
          * @enum {string}
@@ -6731,6 +6980,12 @@ export interface components {
          * @enum {string}
          */
         McpLayer: "hub" | "agent";
+        /** @description Locksmith as an admin registered it at the vendor by hand, for a server that registers no client by itself. */
+        McpManualClient: {
+            client_id: string;
+            /** @description The client's secret, stored sealed first (`POST /v1/integrations/credentials`). Leave out for a public client. */
+            secret_ref?: string | null;
+        };
         /** @description An agent on the map. */
         McpMapAgent: {
             agent_id: string;
@@ -6758,6 +7013,30 @@ export interface components {
             hidden: number;
             reachable: boolean;
             server_id: string;
+        };
+        /**
+         * @description How the caller stands with a server whose users sign in with OAuth.
+         * @enum {string}
+         */
+        McpMySignIn: "connected" | "needs_sign_in" | "not_connected" | "no_access";
+        /** @description Locksmith's client at a server's authorization server. Its secret by id only. */
+        McpOAuthClient: {
+            authorization_endpoint: string;
+            client_id: string;
+            iss_required: boolean;
+            issuer: string;
+            /** @description An admin registered it by hand, so the gateway never replaces it. */
+            manual: boolean;
+            redirect_uri: string;
+            resource: string;
+            scope: string | null;
+            /**
+             * Format: uuid
+             * @description The sealed client secret (version 1 of this id); `null` for a public client.
+             */
+            secret_credential_id: string | null;
+            token_auth: components["schemas"]["McpTokenAuth"];
+            token_endpoint: string;
         };
         McpProbe: {
             /** @description The curated directory's entry for this URL: connect it with this `catalog_key`. */
@@ -6887,6 +7166,7 @@ export interface components {
              */
             icon: string | null;
             id: string;
+            my_sign_in: components["schemas"]["McpMySignIn"] | null;
             project_grant_max: components["schemas"]["GrantMax"];
             /** @description Moved from an old binding: an agent also needs a relay grant on the secret. */
             require_secret_grant: boolean;
@@ -6929,6 +7209,7 @@ export interface components {
             /** Format: uuid */
             check_id: string;
             header: string | null;
+            oauth?: components["schemas"]["McpAccountSignIn"] | null;
             /** Format: uuid */
             secret_id: string | null;
             /** @description Holds `{secret}` once; never the secret. */
@@ -6972,12 +7253,23 @@ export interface components {
          * @enum {string}
          */
         McpSignIn: "none" | "key" | "oauth";
+        /** @description The token set the server or its authorization server refused. */
+        McpSignInEnded: {
+            /** @description The authorization server no longer knows the client either: the next sign-in registers another. */
+            client_refused?: boolean;
+            credential_ref: string;
+        };
         /** @description A default for each reviewed risk. A tool nobody reviewed is always hidden by default. */
         McpTierDefaults: {
             destructive: components["schemas"]["McpDefaultEffect"];
             read: components["schemas"]["McpDefaultEffect"];
             write: components["schemas"]["McpDefaultEffect"];
         };
+        /**
+         * @description How a client proves itself at the token endpoint.
+         * @enum {string}
+         */
+        McpTokenAuth: "none" | "basic" | "post";
         McpTool: {
             /**
              * Format: date-time
@@ -7488,6 +7780,12 @@ export interface components {
             /** @description The cluster key's X-Wing public half, base64 (1216 bytes). */
             public_key: string;
         };
+        NewMcpAccountSignIn: {
+            /** @description One of the caller's accounts at this server, to sign in to it again. */
+            account_id?: string | null;
+            /** @description What to call the new account; "Account", "Account 2"... without one. */
+            name?: string | null;
+        };
         /**
          * @description One agent MCP call, as the gateway records it: who, which tool, and how it ended. There is no
          *     field for arguments or a result.
@@ -7511,6 +7809,25 @@ export interface components {
              *     `unknown`.
              */
             tool: string;
+        };
+        /** @description The client the gateway will sign the user in with. */
+        NewMcpOAuthClient: {
+            authorization_endpoint: string;
+            client_id: string;
+            iss_required?: boolean;
+            issuer: string;
+            redirect_uri: string;
+            resource: string;
+            scope?: string | null;
+            secret?: components["schemas"]["SealedTokenSet"] | null;
+            /**
+             * Format: int64
+             * @description When that secret ends (Unix seconds).
+             */
+            secret_expires_at?: number | null;
+            source: components["schemas"]["McpClientSource"];
+            token_auth: components["schemas"]["McpTokenAuth"];
+            token_endpoint: string;
         };
         /** @description A rule as a client sends it: [`NewMcpRule`] with `subject_id` as text, since a person is named by public id. */
         NewMcpRuleBody: {
@@ -7545,6 +7862,12 @@ export interface components {
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             slug: string;
             /** @description Required for a custom server: an https URL with no credentials, query or fragment. */
+            url?: string | null;
+        };
+        NewMcpSignIn: {
+            /** @description A catalog entry, or the server's `url`. */
+            catalog_key?: string | null;
+            client?: components["schemas"]["McpManualClient"] | null;
             url?: string | null;
         };
         /**
@@ -7891,6 +8214,8 @@ export interface components {
         };
         /** @description How a sign-in went. Never a token. */
         OAuthFlow: {
+            /** @description Once done, for a sign-in to a saved MCP server (provider `mcp`): the caller's account there. */
+            account_id?: string | null;
             /** @description Once done: the token set, for the connection's sign-in field (`{"credential_ref": ...}`). */
             credential_ref?: string | null;
             id: string;
@@ -9120,10 +9445,15 @@ export interface components {
             title?: string | null;
         };
         /** @enum {string} */
-        ServerAuth: "none" | "secret_header";
+        ServerAuth: "none" | "secret_header" | "oauth";
         /** @description How the gateway signs in to a server. */
         ServerCredential: {
             auth: components["schemas"]["ServerAuth"];
+            /**
+             * @description Required for `oauth`: the caller's finished sign-in to this address (`POST /v1/mcp-servers/oauth-flows`). It
+             *     becomes their own account there.
+             */
+            flow_id?: string | null;
             /** @description Defaults to the catalog entry's, or `Authorization`. */
             header?: string | null;
             /** @description Required for `secret_header`; a secret that no gateway binding and no other server uses. */
@@ -10476,6 +10806,70 @@ export interface operations {
             };
         };
     };
+    get_mcp_agent_account: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Agent id */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAgentAccount"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     decide_mcp_tools: {
         parameters: {
             query?: never;
@@ -11370,6 +11764,234 @@ export interface operations {
             };
         };
     };
+    store_refreshed_mcp_account: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Account id */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshedTokenSet"];
+            };
+        };
+        responses: {
+            /** @description The account signs in with it from now on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account no longer signs in with `replaces` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lease_mcp_account_refresh: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Account id */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshAsk"];
+            };
+        };
+        responses: {
+            /** @description Granted, busy or replaced */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshLease"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_mcp_account_sign_in: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Account id */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpSignInEnded"];
+            };
+        };
+        responses: {
+            /** @description Noted, or the account signs in with another token set by now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_mcp_server_check: {
         parameters: {
             query?: never;
@@ -12066,6 +12688,104 @@ export interface operations {
                 };
             };
             /** @description No such sign-in being exchanged in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    store_mcp_oauth_client: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Flow id */
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpOAuthClient"];
+            };
+        };
+        responses: {
+            /** @description Stored: the flow uses it */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such MCP sign-in under way in this org */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -19604,6 +20324,84 @@ export interface operations {
             };
         };
     };
+    start_mcp_server_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpSignIn"];
+            };
+        };
+        responses: {
+            /** @description Started: open `start_url`, then read the flow (`GET /v1/integrations/oauth-flows/{flow_id}`) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlowStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway, or it did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     probe_mcp_server: {
         parameters: {
             query?: never;
@@ -19939,6 +20737,414 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AccessPreview"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's own accounts only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccountList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_mcp_account_oauth_flow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMcpAccountSignIn"];
+            };
+        };
+        responses: {
+            /** @description Started: open `start_url`, then read the flow (`GET /v1/integrations/oauth-flows/{flow_id}`) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthFlowStarted"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway, or it did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Account id */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected: no agent uses it from now on */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_mcp_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description Account id */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpAccountPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccount"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_mcp_agent_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server id */
+                server_id: string;
+                /** @description An agent the caller connected */
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpAccountChoice"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {

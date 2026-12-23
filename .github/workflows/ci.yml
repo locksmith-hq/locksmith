@@ -160,9 +160,11 @@ jobs:
       # which needs the relocation flag), not at exit, because the end-to-end tests end their daemons with SIGKILL.
       - name: measure coverage
         run: |
-          cargo llvm-cov show-env | sed -E "s/^([A-Z_]+)='(.*)'\$/\1=\2/" >>"$GITHUB_ENV"
-          echo "LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/target/locksmith-%c%8m.profraw" >>"$GITHUB_ENV"
-          echo "RUSTFLAGS=-Cllvm-args=-runtime-counter-relocation" >>"$GITHUB_ENV"
+          {
+            cargo llvm-cov show-env | sed -E "s/^([A-Z_]+)='(.*)'\$/\1=\2/"
+            echo "LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/target/locksmith-%c%8m.profraw"
+            echo "RUSTFLAGS=-Cllvm-args=-runtime-counter-relocation"
+          } >>"$GITHUB_ENV"
       # Profile `ci` (.config/nextest.toml): one retry and a JUnit report. The report becomes check-run annotations,
       # the one place cloud agents can read a failure (job logs are blocked by their proxy).
       # A pull request tests the crates it changes and every crate that depends on them

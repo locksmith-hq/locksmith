@@ -82,6 +82,7 @@ import {
   KIND_CHOICES,
   RISKS,
   SAMPLE_CATALOG,
+  SAMPLE_REGISTRY,
   SUBJECTS,
   blankRule,
   decisionLabel,
@@ -240,7 +241,11 @@ const now = () => new Date().toISOString();
 
 const sampleApi: Api = {
   listMcpCatalog: async () => SAMPLE_CATALOG,
-  listMcpRegistry: async () => [],
+  listMcpRegistry: async (search) => ({
+    items: SAMPLE_REGISTRY.filter((e) => e.title.toLowerCase().includes((search ?? "").toLowerCase())),
+    next_cursor: null,
+    mirrored_at: null,
+  }),
   listMcpServers: async () => [...sampleRows().servers],
   getMcpServer: async (id) => sampleRows().servers.find((s) => s.id === id) ?? notFound(),
   createMcpServer: async (body) => {
@@ -531,7 +536,8 @@ function TextField({
   );
 }
 
-/** How the gateway signs in: a secret in a header, or nothing. A catalog server's shape is fixed. */
+/** How the gateway signs in: a secret in a header, or nothing. A catalog server's shape is fixed, unless it
+ * also works without a key. */
 function CredentialFields({
   f,
   set,
@@ -952,7 +958,7 @@ function ConnectModal({
                 secrets={all}
                 offered={offered}
                 hint={entry?.credential_hint}
-                fixedAuth={!!entry}
+                fixedAuth={!!entry && !entry.credential_optional}
               />
             ),
           },
@@ -991,7 +997,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [browsing, setBrowsing] = useState(false);
   const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
   const [probed, setProbed] = useState<McpProbe | null>(null);
-  const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
+  const searchRegistry = useCallback((q: string, cursor?: string) => call((r) => r.listMcpRegistry(q, cursor)), []);
   const probe = useCallback((url: string) => call((r) => r.probeMcpServer(url)), []);
   const [secs] = useSecrets();
   const [q, setQ] = useState("");
@@ -2325,6 +2331,15 @@ function SettingsTab({
   useEffect(() => {
     call((r) => r.listMcpServers()).then(setServers, () => undefined);
   }, []);
+  // What the directory says about a server that came from it: whether it also works without a key.
+  const [entry, setEntry] = useState<McpCatalogEntry>();
+  useEffect(() => {
+    if (!server.catalog_key) return;
+    call((r) => r.listMcpCatalog()).then(
+      (c) => setEntry(c.find((e) => e.catalog_key === server.catalog_key)),
+      () => undefined,
+    );
+  }, [server.catalog_key]);
   const { all, offered } = useCredentialSecrets(servers, server.id);
   const set = (p: Partial<ServerForm>) => setF((x) => ({ ...x, ...p }));
   const errs = tried ? formProblems(f, true) : {};
@@ -2460,7 +2475,8 @@ function SettingsTab({
             errs={errs}
             secrets={all}
             offered={current && !offered.includes(current) ? [current, ...offered] : offered}
-            fixedAuth={!!server.catalog_key}
+            fixedAuth={!!server.catalog_key && !entry?.credential_optional}
+            hint={entry?.credential_hint}
           />
           {f.auth === "secret_header" && (
             <FieldDescription className="-mt-4">

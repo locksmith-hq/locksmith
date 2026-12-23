@@ -24,7 +24,9 @@ export async function show(page: Page, at: string) {
 
 /** Every step of the open form that is taller than its room, as "Limits: 812px of fields in 475px". */
 const tooLong = (page: Page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    // A step not shown yet has not asked for its fonts, and the fallback ones are wider: a cold browser measured those.
+    await Promise.all([...document.fonts].map((f) => f.load()));
     const body = [...document.querySelectorAll<HTMLElement>("[data-slot=modal-body]")].at(-1);
     // A form on the kit's plain dialog, with no body that scrolls: the dialog itself must fit the window.
     if (!body) {

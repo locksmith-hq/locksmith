@@ -1,7 +1,8 @@
 //! Smith MCP's curated directory: the hosted MCP servers the console offers to connect. Each entry was checked
 //! against its vendor's own documentation and its entry in the official MCP Registry when it was added. An entry the
 //! gateway can sign in to takes a credential in a header; an `oauth_only` entry is listed so people find it, but
-//! cannot be connected until the gateway signs in with OAuth. A custom server covers anything else.
+//! cannot be connected until the gateway signs in with OAuth. A `credential_optional` entry also answers with no
+//! credential at all. A custom server covers anything else.
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -30,6 +31,8 @@ pub struct Entry {
     pub website_url: &'static str,
     /// The server signs in only with OAuth, which the gateway cannot do yet: listed, not connectable.
     pub oauth_only: bool,
+    /// The server also lists and runs its tools with no credential (`auth: none`); a key adds the caller's account.
+    pub credential_optional: bool,
 }
 
 /// The directory's groups, in the order the console lists them.
@@ -70,7 +73,41 @@ const fn bearer(
         category,
         website_url,
         oauth_only: false,
+        credential_optional: false,
     }
+}
+
+/// A server that also works with no credential at all.
+const fn or_without_credential(mut entry: Entry) -> Entry {
+    entry.credential_optional = true;
+    entry
+}
+
+/// A server that takes no credential.
+#[allow(clippy::too_many_arguments)]
+const fn open(
+    key: &'static str,
+    display_name: &'static str,
+    url: &'static str,
+    docs_url: &'static str,
+    publisher: &'static str,
+    summary: &'static str,
+    category: Category,
+    website_url: &'static str,
+) -> Entry {
+    let mut entry = oauth(
+        key,
+        display_name,
+        url,
+        docs_url,
+        publisher,
+        summary,
+        category,
+        website_url,
+    );
+    entry.credential_hint = "No sign-in";
+    entry.oauth_only = false;
+    entry
 }
 
 /// A server that signs in only with OAuth.
@@ -99,6 +136,7 @@ const fn oauth(
         category,
         website_url,
         oauth_only: true,
+        credential_optional: false,
     }
 }
 
@@ -140,7 +178,8 @@ const ENTRIES: &[Entry] = &[
         "https://mcp.apify.com",
     ),
     // MCP Registry co.huggingface/hf-mcp-server: `Authorization` with a Hugging Face API token.
-    bearer(
+    // Without a token it searches public content (tried 2026-12-23: initialize and tools/list answer).
+    or_without_credential(bearer(
         "huggingface",
         "Hugging Face",
         "https://huggingface.co/mcp",
@@ -150,7 +189,7 @@ const ENTRIES: &[Entry] = &[
         "Search models, datasets and papers, and run Spaces.",
         Category::AiAndAutomation,
         "https://github.com/huggingface/hf-mcp-server",
-    ),
+    )),
     // https://linear.app/docs/mcp: "supports passing OAuth token and API keys directly in the Authorization: Bearer"
     bearer(
         "linear",
@@ -212,7 +251,8 @@ const ENTRIES: &[Entry] = &[
         "https://render.com",
     ),
     // https://context7.com/docs/resources/all-clients: `Authorization: Bearer YOUR_API_KEY`.
-    bearer(
+    // Without a key it answers with lower rate limits (tried 2026-12-23: initialize and tools/list answer).
+    or_without_credential(bearer(
         "context7",
         "Context7",
         "https://mcp.context7.com/mcp",
@@ -222,6 +262,28 @@ const ENTRIES: &[Entry] = &[
         "Current documentation and code examples for libraries.",
         Category::DeveloperTools,
         "https://context7.com",
+    )),
+    // https://learn.microsoft.com/en-us/training/support/mcp: no authentication required.
+    open(
+        "microsoft-learn",
+        "Microsoft Learn",
+        "https://learn.microsoft.com/api/mcp",
+        "https://learn.microsoft.com/en-us/training/support/mcp",
+        "Microsoft",
+        "Search and read Microsoft's official documentation and code samples.",
+        Category::DeveloperTools,
+        "https://github.com/microsoftdocs/mcp",
+    ),
+    // MCP Registry io.draw/mcp: no header (tried 2026-12-23: initialize and tools/list answer).
+    open(
+        "drawio",
+        "draw.io",
+        "https://mcp.draw.io/mcp",
+        "https://github.com/jgraph/drawio-mcp",
+        "draw.io",
+        "Turn Mermaid, XML or CSV into editable diagrams.",
+        Category::Productivity,
+        "https://www.drawio.com",
     ),
     // MCP Registry com.notion/mcp: no header; signs in with OAuth.
     oauth(
@@ -269,6 +331,20 @@ const ENTRIES: &[Entry] = &[
     ),
 ];
 
+/// The directory's popular servers, most popular first: the connectable entries whose own repository has the most
+/// GitHub stars, as GitHub's MCP Registry (api.mcp.github.com) listed them on 2026-12-23. The official registry keeps
+/// no popularity.
+const POPULAR: &[&str] = &[
+    "context7",
+    "github",
+    "apify",
+    "drawio",
+    "supabase",
+    "stripe",
+    "microsoft-learn",
+    "neon",
+];
+
 /// The entry served at this URL, a trailing `/` either way.
 pub fn by_url(url: &str) -> Option<&'static Entry> {
     let want = url.trim_end_matches('/');
@@ -301,6 +377,11 @@ pub struct McpCatalogEntry {
     pub website_url: &'static str,
     /// Listed but not connectable yet: the server signs in only with OAuth.
     pub oauth_only: bool,
+    /// The server also works with no credential: connect it with `auth: none`, or with the key `auth` describes.
+    pub credential_optional: bool,
+    /// Its place among the popular servers, 1 the most popular; `null` for one that is not among them.
+    #[schema(required = true)]
+    pub popular_rank: Option<usize>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -325,6 +406,8 @@ pub fn catalog() -> McpCatalog {
             category: e.category,
             website_url: e.website_url,
             oauth_only: e.oauth_only,
+            credential_optional: e.credential_optional,
+            popular_rank: POPULAR.iter().position(|k| *k == e.key).map(|i| i + 1),
         })
         .collect();
     items.sort_by_key(|e| (e.category, e.display_name));
@@ -334,6 +417,15 @@ pub fn catalog() -> McpCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_popular_server_is_listed_once_and_can_be_connected() {
+        let mut seen = std::collections::BTreeSet::new();
+        for key in POPULAR {
+            assert!(seen.insert(key), "{key} twice");
+            assert!(find(key).is_some_and(|e| !e.oauth_only), "{key}");
+        }
+    }
 
     #[test]
     fn every_entry_is_well_formed() {
@@ -369,6 +461,12 @@ mod tests {
             } else {
                 assert!(e.auth == ServerAuth::None || e.header.is_some() && e.template.is_some());
             }
+            // "Also works without a key" only means something for an entry that takes one.
+            assert!(
+                !e.credential_optional || e.auth == ServerAuth::SecretHeader,
+                "{}",
+                e.key
+            );
         }
     }
 }

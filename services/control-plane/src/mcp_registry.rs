@@ -61,7 +61,8 @@ pub struct Entry {
 #[derive(Deserialize)]
 struct Page {
     // Both required: a 200 with another shape (an error page, a format change) is not an empty registry.
-    servers: Vec<Item>,
+    // Each read on its own, so one odd server does not lose its page.
+    servers: Vec<serde_json::Value>,
     metadata: Metadata,
 }
 
@@ -297,12 +298,22 @@ fn any_uuid(e: &Entry) -> bool {
     .any(|t| has_uuid(t))
 }
 
-/// One page of the registry: the servers it keeps and the cursor of the next page.
+/// One page of the registry: the servers it keeps and the cursor of the next page. A server of an unexpected shape is
+/// left out; a page of nothing else is an error, so a format change is not taken for an empty registry.
 pub fn parse_page(body: &[u8]) -> Result<(Vec<Entry>, Option<String>), serde_json::Error> {
     let page: Page = serde_json::from_slice(body)?;
     let next = page.metadata.next_cursor.filter(|c| !c.is_empty());
+    let any = !page.servers.is_empty();
+    let items: Vec<Item> = page
+        .servers
+        .into_iter()
+        .filter_map(|s| serde_json::from_value(s).ok())
+        .collect();
+    if any && items.is_empty() {
+        return Err(serde::de::Error::custom("no server could be read"));
+    }
     Ok((
-        page.servers
+        items
             .into_iter()
             .filter_map(entry)
             .filter(|e| !any_uuid(e))

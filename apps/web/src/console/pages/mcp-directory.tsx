@@ -1,8 +1,8 @@
 // Smith MCP's directory: the side panel behind Add server. It lists the curated servers by category, each with its
 // company's mark, publisher and what it does, plus a custom server by address. Picking one opens its detail panel:
 // what it does, how the gateway signs in to it, its links, and Connect. A server that signs in only with OAuth is
-// listed so people find it, but says it cannot be connected yet. After the curated list come the remote servers the
-// API mirrors from the MCP Registry, searched on the API and marked "From the MCP Registry": Locksmith has not
+// listed so people find it, but says it cannot be connected yet. After the curated list come the MCP Registry's remote
+// servers, a page at a time, searched on the API and marked "From the MCP Registry": Locksmith has not
 // reviewed them, and connecting one checks it like any custom server.
 import { DocsLink } from "../docs";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -10,10 +10,16 @@ import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import type { McpCatalogEntry, McpProbe, McpRegistryServer, McpServer } from "@locksmith/control-plane-client";
+import type {
+  McpCatalogEntry,
+  McpProbe,
+  McpRegistryList,
+  McpRegistryServer,
+  McpServer,
+} from "@locksmith/control-plane-client";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ExternalLink } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../kit";
 import { ServerLogo } from "./mcp-logo";
 
@@ -27,6 +33,9 @@ const CATEGORY_LABELS: Record<Category, string> = {
   productivity: "Productivity",
   ai_and_automation: "AI and automation",
 };
+
+/** The registry refuses a shorter search. */
+const MIN_SEARCH = 3;
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
 
@@ -55,8 +64,8 @@ export function McpDirectory({
   servers: readonly McpServer[];
   /** Connect this entry: the caller opens its form. */
   onConnect: (e: McpCatalogEntry) => void;
-  /** The MCP Registry's servers matching a search; leave out to list the curated servers only. */
-  searchRegistry?: (q: string) => Promise<McpRegistryServer[]>;
+  /** A page of the MCP Registry's servers, all of them or those matching a search; leave out to list the curated servers only. */
+  searchRegistry?: (q: string, cursor?: string) => Promise<McpRegistryList>;
   /** Connect a registry server: the caller opens a custom server's form, filled in. */
   onConnectRegistry?: (e: McpRegistryServer) => void;
   /** Try an address pasted in the search box: how the server signs in, and what is known about it. */
@@ -71,28 +80,62 @@ export function McpDirectory({
   const [picked, setPicked] = useState<McpCatalogEntry | null>(null);
   const [pickedRegistry, setPickedRegistry] = useState<McpRegistryServer | null>(null);
   const [registry, setRegistry] = useState<McpRegistryServer[]>([]);
-  // The registry is searched on the API, a moment after the last key press. Nobody at Locksmith reviewed its servers, so
-  // they are never offered unasked: only a search shows them.
+  const [next, setNext] = useState<string | null>(null);
+  const [reading, setReading] = useState<"first" | "more" | null>(null);
+  const [registryFailed, setRegistryFailed] = useState(false);
+  const asked = useRef(0);
+  const readRegistry = useCallback(
+    (search: string, cursor?: string) => {
+      if (!searchRegistry) return;
+      // An answer to an earlier search is dropped.
+      const mine = ++asked.current;
+      setReading(cursor ? "more" : "first");
+      setRegistryFailed(false);
+      searchRegistry(search, cursor).then(
+        (page) => {
+          if (mine !== asked.current) return;
+          setReading(null);
+          setNext(page.next_cursor);
+          setRegistry((had) => {
+            const kept = cursor ? had : [];
+            const seen = new Set(kept.map((e) => e.listing_id));
+            return [...kept, ...page.items.filter((e) => !seen.has(e.listing_id))];
+          });
+        },
+        () => {
+          if (mine !== asked.current) return;
+          setReading(null);
+          setRegistryFailed(true);
+          if (!cursor) {
+            setRegistry([]);
+            setNext(null);
+          }
+        },
+      );
+    },
+    [searchRegistry],
+  );
+  const address = /^https:\/\/\S+$/i.test(q.trim()) ? q.trim() : null;
+  const search = address ? null : q.trim();
+  const tooShort = !!search && search.length < MIN_SEARCH;
+  // All of the registry when the panel opens, then what matches, a moment after the last key press.
   useEffect(() => {
-    if (!searchRegistry) return;
-    if (!q.trim()) return setRegistry([]);
-    let live = true;
-    const t = setTimeout(
-      () =>
-        searchRegistry(q.trim()).then(
-          (l) => live && setRegistry(l),
-          () => live && setRegistry([]),
-        ),
-      250,
-    );
+    if (search === null) return;
+    if (tooShort) {
+      setRegistry([]);
+      setNext(null);
+      setReading(null);
+      setRegistryFailed(false);
+      return;
+    }
+    const t = setTimeout(() => readRegistry(search), search ? 250 : 0);
     return () => {
-      live = false;
       clearTimeout(t);
+      asked.current++;
     };
-  }, [q, searchRegistry]);
+  }, [search, tooShort, readRegistry]);
   const [trying, setTrying] = useState(false);
   const [tried, setTried] = useState<{ url: string; problem?: string; oauth?: string } | null>(null);
-  const address = /^https:\/\/\S+$/i.test(q.trim()) ? q.trim() : null;
   const tryAddress = (url: string) => {
     if (!probe) return;
     setTrying(true);
@@ -113,6 +156,31 @@ export function McpDirectory({
   };
   const shown = address ? [] : catalog.filter((e) => matches(e, q));
   const connected = (e: McpCatalogEntry) => servers.filter((s) => s.catalog_key === e.catalog_key).length;
+  // A place to start, before anyone searches. Each server is in its category too.
+  const popular = q.trim()
+    ? []
+    : [...catalog].filter((e) => e.popular_rank !== null).sort((a, b) => a.popular_rank! - b.popular_rank!);
+  const row = (e: McpCatalogEntry) => (
+    <li key={e.catalog_key} className="min-w-0">
+      <Button
+        type="button"
+        variant="ghost"
+        className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
+        onClick={() => setPicked(e)}
+      >
+        <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate font-medium text-foreground">{e.display_name}</span>
+          <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
+        </span>
+        {connected(e) > 0 ? (
+          <Badge variant="secondary">Connected</Badge>
+        ) : (
+          e.oauth_only && <Badge variant="outline">Soon</Badge>
+        )}
+      </Button>
+    </li>
+  );
   return (
     <>
       {!picked && !pickedRegistry && (
@@ -123,18 +191,21 @@ export function McpDirectory({
             <DocsLink topic="mcp" />
           </ModalHeader>
           <ModalBody className="grid content-start gap-5">
-            <InputGroup>
-              <InputGroupAddon>
-                <Icon name="search" />
-              </InputGroupAddon>
-              <InputGroupInput
-                autoFocus
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search servers, or paste an https address"
-                aria-label="Search servers"
-              />
-            </InputGroup>
+            {/* The list is long: the search stays in reach while it scrolls. */}
+            <div className="sticky top-0 z-10 bg-background py-1">
+              <InputGroup>
+                <InputGroupAddon>
+                  <Icon name="search" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  autoFocus
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search servers, or paste an https address"
+                  aria-label="Search servers"
+                />
+              </InputGroup>
+            </div>
             {address && probe && (
               <section aria-label="This address" className="grid gap-2">
                 <Button
@@ -162,10 +233,22 @@ export function McpDirectory({
                 )}
               </section>
             )}
-            {!address && shown.length === 0 && registry.length === 0 && (
-              <EmptyState kind="no-results" size="compact" title="No server matches">
-                Try another name, or add a custom server.
-              </EmptyState>
+            {!address &&
+              shown.length === 0 &&
+              registry.length === 0 &&
+              !reading &&
+              !next &&
+              !registryFailed &&
+              !tooShort && (
+                <EmptyState kind="no-results" size="compact" title="No server matches">
+                  Try another name, or add a custom server.
+                </EmptyState>
+              )}
+            {popular.length > 0 && (
+              <section aria-label="Popular" className="grid gap-1">
+                <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">Popular</h3>
+                <ul className="m-0 grid list-none gap-0.5 p-0 sm:grid-cols-2">{popular.map(row)}</ul>
+              </section>
             )}
             {CATEGORIES.map((c) => {
               const list = shown.filter((e) => e.category === c);
@@ -173,33 +256,38 @@ export function McpDirectory({
               return (
                 <section key={c} aria-label={CATEGORY_LABELS[c]} className="grid gap-1">
                   <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">{CATEGORY_LABELS[c]}</h3>
-                  <ul className="m-0 grid list-none gap-0.5 p-0">
-                    {list.map((e) => (
-                      <li key={e.catalog_key}>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
-                          onClick={() => setPicked(e)}
-                        >
-                          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
-                          <span className="grid min-w-0 flex-1 gap-0.5">
-                            <span className="truncate font-medium text-foreground">{e.display_name}</span>
-                            <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
-                          </span>
-                          {connected(e) > 0 ? (
-                            <Badge variant="secondary">Connected</Badge>
-                          ) : (
-                            e.oauth_only && <Badge variant="outline">Soon</Badge>
-                          )}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
+                  <ul className="m-0 grid list-none gap-0.5 p-0">{list.map(row)}</ul>
                 </section>
               );
             })}
-            {!address && registry.length > 0 && (
+            <section aria-label="Custom" className="grid gap-1">
+              <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">Custom</h3>
+              <Button
+                type="button"
+                variant="ghost"
+                className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
+                onClick={onCustom}
+              >
+                <span
+                  aria-hidden="true"
+                  className="grid size-6 flex-none place-items-center rounded-[5px] bg-muted text-muted-foreground"
+                >
+                  <Icon name="plus" />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="truncate font-medium text-foreground">Custom server</span>
+                  <span className="truncate text-[12px] text-muted-foreground">
+                    Any remote MCP server, by its https address.
+                  </span>
+                </span>
+              </Button>
+            </section>
+            {tooShort && searchRegistry && (
+              <p role="status" className="m-0 px-2 text-[12px] text-muted-foreground">
+                Type at least {MIN_SEARCH} characters to search the MCP Registry.
+              </p>
+            )}
+            {!address && (registry.length > 0 || reading || next || registryFailed) && (
               <section aria-label="From the MCP Registry" className="grid gap-1">
                 <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">From the MCP Registry</h3>
                 <p className="m-0 px-2 text-[12px] text-muted-foreground">
@@ -226,30 +314,26 @@ export function McpDirectory({
                     </li>
                   ))}
                 </ul>
+                {registryFailed && (
+                  <p role="alert" className="m-0 px-2 text-[13px] text-destructive">
+                    The MCP Registry could not be read.
+                  </p>
+                )}
+                {(reading || next || registryFailed) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mx-2 mt-1 justify-self-start"
+                    disabled={!!reading}
+                    onClick={() => readRegistry(q.trim(), next ?? undefined)}
+                  >
+                    {reading && <Spinner />}
+                    {reading ? "Loading servers…" : registryFailed ? "Try again" : "Show more"}
+                  </Button>
+                )}
               </section>
             )}
-            <section aria-label="Custom" className="grid gap-1">
-              <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">Custom</h3>
-              <Button
-                type="button"
-                variant="ghost"
-                className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
-                onClick={onCustom}
-              >
-                <span
-                  aria-hidden="true"
-                  className="grid size-6 flex-none place-items-center rounded-[5px] bg-muted text-muted-foreground"
-                >
-                  <Icon name="plus" />
-                </span>
-                <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate font-medium text-foreground">Custom server</span>
-                  <span className="truncate text-[12px] text-muted-foreground">
-                    Any remote MCP server, by its https address.
-                  </span>
-                </span>
-              </Button>
-            </section>
           </ModalBody>
         </Modal>
       )}
@@ -394,6 +478,12 @@ function ServerDetail({
               <>{e.display_name} signs in with OAuth. Connecting it through the gateway is coming soon.</>
             ) : e.auth === "none" ? (
               "None. The server takes no credential."
+            ) : e.credential_optional ? (
+              <>
+                None needed. To use your own account, connect it with{" "}
+                {e.credential_hint.charAt(0).toLowerCase() + e.credential_hint.slice(1)}, kept as a secret in Locksmith
+                so agents never hold it.
+              </>
             ) : (
               <>
                 {e.credential_hint}, kept as a secret in Locksmith. The gateway sends it in the{" "}

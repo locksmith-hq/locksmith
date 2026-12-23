@@ -370,7 +370,7 @@ pub async fn list_all(
     responses(
         (status = 200, description = "OK", body = Secret),
         WriteErrors,
-        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
@@ -487,7 +487,7 @@ pub(crate) async fn remove(
     responses(
         (status = 204, description = "Deleted"),
         DeleteErrors,
-        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]

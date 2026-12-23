@@ -285,8 +285,11 @@ function AddPlatform({
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           <Field data-invalid={error?.field === "name" || undefined}>
-            <FieldLabel htmlFor="platform-name">Name</FieldLabel>
+            <FieldLabel required htmlFor="platform-name">
+              Name
+            </FieldLabel>
             <Input
+              aria-required
               id="platform-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -297,8 +300,11 @@ function AddPlatform({
             {error?.field === "name" && <FieldError>{error.message}</FieldError>}
           </Field>
           <Field data-invalid={error?.field === "issuer" || undefined}>
-            <FieldLabel htmlFor="platform-issuer">Issuer URL</FieldLabel>
+            <FieldLabel required htmlFor="platform-issuer">
+              Issuer URL
+            </FieldLabel>
             <Input
+              aria-required
               id="platform-issuer"
               value={issuer}
               onChange={(e) => setIssuer(e.target.value)}
@@ -315,7 +321,7 @@ function AddPlatform({
             )}
           </Field>
           <Field>
-            <FieldLabel htmlFor="platform-workspace">Platform workspace (optional)</FieldLabel>
+            <FieldLabel htmlFor="platform-workspace">Platform workspace</FieldLabel>
             <Input
               id="platform-workspace"
               value={workspace}

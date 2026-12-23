@@ -209,16 +209,16 @@ function Syncs({ project, say }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Field>
-                <FieldLabel>Copy from</FieldLabel>
-                <Dropdown name="env" aria-label="Copy from">
+                <FieldLabel required>Copy from</FieldLabel>
+                <Dropdown aria-required name="env" aria-label="Copy from">
                   {envs.map((e) => (
                     <Option key={e}>{e}</Option>
                   ))}
                 </Dropdown>
               </Field>
               <Field>
-                <FieldLabel>To connection</FieldLabel>
-                <Dropdown name="conn" aria-label="To connection">
+                <FieldLabel required>To connection</FieldLabel>
+                <Dropdown aria-required name="conn" aria-label="To connection">
                   {syncTargets.map((c) => (
                     <Option key={c.id} value={c.id}>
                       {c.name} ({dest(c)})
@@ -227,7 +227,9 @@ function Syncs({ project, say }: PageProps) {
                 </Dropdown>
               </Field>
               <Field>
-                <FieldLabel htmlFor="sync-target">Target</FieldLabel>
+                <FieldLabel required htmlFor="sync-target">
+                  Target
+                </FieldLabel>
                 <Input id="sync-target" name="target" required placeholder="acme/api-service" autoComplete="off" />
                 <FieldDescription>The repository, project or path the secrets are written to.</FieldDescription>
               </Field>

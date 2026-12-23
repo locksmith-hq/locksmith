@@ -19,7 +19,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { DataTable } from "@locksmith-hq/ui/data-table";
 import { DatePicker } from "@locksmith-hq/ui/date-picker";
 import { DateRangePicker } from "@locksmith-hq/ui/date-range-picker";
-import { FieldError } from "@locksmith-hq/ui/field";
+import { FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { FileUpload } from "@locksmith-hq/ui/file-upload";
 import { FilterBar } from "@locksmith-hq/ui/filter-bar";
 import { HoldToConfirm } from "@locksmith-hq/ui/hold-to-confirm";
@@ -27,6 +27,7 @@ import { LabelsProvider } from "@locksmith-hq/ui/labels";
 import { NumberField } from "@locksmith-hq/ui/number-field";
 import { PasswordField } from "@locksmith-hq/ui/password-field";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import {
   Sidebar,
   SidebarMenu,
@@ -258,6 +259,26 @@ test("NumberField steps by its step, stops at its limits, and says NaN when empt
   expect(onChange).toHaveBeenLastCalledWith(25);
   fireEvent.change(screen.getByLabelText("Days"), { target: { value: "" } });
   expect(onChange).toHaveBeenLastCalledWith(NaN);
+});
+
+test("a required field has a star that is not part of its name, and any other field has none", () => {
+  const { container } = render(
+    <>
+      <FieldLabel htmlFor="host" required>
+        Host
+      </FieldLabel>
+      <input id="host" />
+      <FieldLabel htmlFor="note">Note</FieldLabel>
+      <input id="note" />
+      <NumberField label="Days" required />
+      <SettingRow title="Workspace name" required />
+    </>,
+  );
+  const starred = [...container.querySelectorAll('[data-slot="required-mark"]')].map(
+    (m) => m.parentElement?.textContent,
+  );
+  expect(starred).toEqual(["Host", "Days", "Workspace name"]);
+  expect(screen.getByRole("textbox", { name: "Host" }).id).toBe("host");
 });
 
 test("PasswordField is masked until its lock is opened, and masks again", () => {

@@ -76,7 +76,9 @@ export function SecretValueField({
   }, []);
   return (
     <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel required htmlFor={id}>
+        {label}
+      </FieldLabel>
       <InputGroup data-sentry-block>
         <InputGroupTextarea
           ref={field}

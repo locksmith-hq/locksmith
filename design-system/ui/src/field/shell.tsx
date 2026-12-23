@@ -16,13 +16,8 @@ export interface LabeledFieldProps extends ComponentProps<typeof Field> {
 export function LabeledField({ id, label, help, error, required, disabled, children, ...props }: LabeledFieldProps) {
   return (
     <Field data-invalid={error ? true : undefined} data-disabled={disabled || undefined} {...props}>
-      <FieldLabel htmlFor={id}>
+      <FieldLabel htmlFor={id} required={required}>
         {label}
-        {required ? (
-          <span aria-hidden="true" className="text-(--destructive-text)">
-            *
-          </span>
-        ) : null}
       </FieldLabel>
       {children}
       {error ? (

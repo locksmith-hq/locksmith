@@ -87,7 +87,9 @@ export function Waitlist({ joined, onJoined, field, layout = "row" }: WaitlistPr
         }
       }}
     >
-      <Label htmlFor={id}>Email address</Label>
+      <Label required htmlFor={id}>
+        Email address
+      </Label>
       <div className="waitlist-row">
         <Input
           id={id}

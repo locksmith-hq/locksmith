@@ -43,7 +43,7 @@ pub struct Environment {
     /// Restricted: only the workspace's owners and admins, the project's admins and those
     /// granted it reach its secrets (PK-3).
     pub restricted: bool,
-    /// Changes to its secrets wait for another user's approval.
+    /// Changes to its secrets wait for approval.
     pub require_approval: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]

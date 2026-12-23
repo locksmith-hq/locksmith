@@ -1,6 +1,6 @@
 // Security product: findings, sources, rules and settings. Sample data only; nothing is scanned or saved.
 // All four pages (and the finding view in securityDetail.tsx) read one shared store in securityStore.ts.
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
@@ -255,16 +255,22 @@ function Sources({ say }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Repository
-                <Dropdown name="repo" autoFocus>
+                <span>
+                  Repository
+                  <RequiredMark />
+                </span>
+                <Dropdown aria-required name="repo" autoFocus>
                   {free.map((r) => (
                     <Option key={r}>{r}</Option>
                   ))}
                 </Dropdown>
               </Label>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Scan
-                <Dropdown name="what">
+                <span>
+                  Scan
+                  <RequiredMark />
+                </span>
+                <Dropdown aria-required name="what">
                   <Option value="code">The code</Option>
                   <Option value="ci">Its build logs</Option>
                 </Dropdown>

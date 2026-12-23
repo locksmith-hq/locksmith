@@ -177,6 +177,7 @@ export function useAgentBlock({
             <div className="grid grid-cols-[minmax(0,1fr)_120px] items-start gap-3">
               <DatePicker
                 label="Day"
+                required
                 value={day}
                 min={ymd(new Date())}
                 max={ymd(late)}
@@ -184,7 +185,9 @@ export function useAgentBlock({
                 onChange={setDay}
               />
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="block-time">Time</Label>
+                <Label required htmlFor="block-time">
+                  Time
+                </Label>
                 <Input id="block-time" type="time" value={time} required onChange={(e) => setTime(e.target.value)} />
               </div>
             </div>

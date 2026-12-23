@@ -459,7 +459,9 @@ export function LiveKeys({ say, sub }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Field>
-                <FieldLabel htmlFor="kms-key-name">Name</FieldLabel>
+                <FieldLabel required htmlFor="kms-key-name">
+                  Name
+                </FieldLabel>
                 <Input
                   id="kms-key-name"
                   name="name"
@@ -471,16 +473,16 @@ export function LiveKeys({ say, sub }: PageProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel>Project</FieldLabel>
-                <Dropdown name="project" aria-label="Project">
+                <FieldLabel required>Project</FieldLabel>
+                <Dropdown aria-required name="project" aria-label="Project">
                   {projectNames.map((p) => (
                     <Option key={p}>{p}</Option>
                   ))}
                 </Dropdown>
               </Field>
               <Field>
-                <FieldLabel>Key type</FieldLabel>
-                <Dropdown aria-label="Key type" value={spec} onChange={setSpec}>
+                <FieldLabel required>Key type</FieldLabel>
+                <Dropdown aria-required aria-label="Key type" value={spec} onChange={setSpec}>
                   {SPECS.map((s) => (
                     <Option key={s.spec} value={s.spec}>
                       {s.name} · {USAGE_LABEL[s.usage]}

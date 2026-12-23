@@ -72,7 +72,7 @@ test("each way to sign in shows the request the upstream gets, never a value", a
   await user.click(within(form).getByRole("radio", { name: /OAuth/ }));
   await replace(user, within(form).getByLabelText("Token URL"), "https://auth.example.com/token");
   await replace(user, within(form).getByLabelText("Client id"), "abc");
-  await user.type(within(form).getByLabelText("Scope (optional)"), "read");
+  await user.type(within(form).getByLabelText("Scope"), "read");
   expect(request()).toContain("The gateway gets a token from auth.example.com");
 
   await user.click(within(form).getByRole("radio", { name: /Custom/ }));

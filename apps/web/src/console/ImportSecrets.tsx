@@ -110,7 +110,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     setProgress({ done: 0, total });
     const done: Imported[] = [];
     const failed: string[] = [];
-    // Kept for another user to approve.
+    // Kept until it is approved.
     const waiting: string[] = [];
     let tried = 0;
     for (const r of todo) {

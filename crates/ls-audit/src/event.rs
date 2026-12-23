@@ -240,7 +240,7 @@ pub mod kind {
     /// A secret was deleted (with all its versions). Targets the secret and records `project_id` and
     /// `environment_id`; never its name or value.
     pub const SECRET_DELETED: Code = Code::new("secret.deleted");
-    /// A change to a secret waits for another user's approval. Targets the secret and records `request_id` and `change`
+    /// A change to a secret waits for approval. Targets the secret and records `request_id` and `change`
     /// (`value`, `restore`, `rename` or `delete`); never a name or anything of the value.
     pub const SECRET_CHANGE_REQUESTED: Code = Code::new("secret.change_requested");
     /// A waiting change was decided or closed: as above, with `decision` (`approved`, `denied`, `withdrawn`, `expired` or

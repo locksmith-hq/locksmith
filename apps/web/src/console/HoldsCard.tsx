@@ -10,7 +10,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Input } from "@locksmith-hq/ui/input";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { useState } from "react";
 import { ADMIN_PAUSE, STOPS, adminHold } from "./holds";
@@ -172,7 +172,10 @@ export function HoldsCard({
                 in Agent Gateway policies.
               </p>
               <Label className="grid gap-1.5">
-                Reason
+                <span>
+                  Reason
+                  <RequiredMark />
+                </span>
                 <Input
                   placeholder="Reason for the pause"
                   value={reason}

@@ -238,15 +238,16 @@ export function AddConnection({
 /** One field of a provider's form: a plain input, or a choice. */
 function PlainField({ f, prefix, id, error }: { f: ProviderField; prefix: string; id: string; error?: string }) {
   const name = `${prefix}.${f.name}`;
+  // One with a default may be left empty: the API fills it in.
+  const required = f.required && !f.default;
   const note = `${id}-${name}-note`;
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={`${id}-${name}`}>
+      <FieldLabel htmlFor={`${id}-${name}`} required={required}>
         {f.label}
-        {!f.required && <span className="text-muted-foreground"> (optional)</span>}
       </FieldLabel>
       {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-label={f.label}>
+        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={required} aria-label={f.label}>
           {f.choices.map((c) => (
             <Option key={c}>{c}</Option>
           ))}
@@ -255,7 +256,7 @@ function PlainField({ f, prefix, id, error }: { f: ProviderField; prefix: string
         <Input
           id={`${id}-${name}`}
           name={name}
-          required={f.required && !f.default}
+          required={required}
           defaultValue={f.default ?? ""}
           placeholder={f.example ?? ""}
           autoComplete="off"
@@ -555,8 +556,9 @@ function ConnectDialog({
             ))}
             {!workspace && (
               <Field>
-                <FieldLabel>Project</FieldLabel>
+                <FieldLabel required>Project</FieldLabel>
                 <Dropdown
+                  aria-required
                   value={project}
                   onChange={(x) => {
                     setProject(x);
@@ -575,7 +577,9 @@ function ConnectDialog({
               </Field>
             )}
             <Field data-invalid={problems.name ? true : undefined}>
-              <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
+              <FieldLabel required htmlFor={`${id}-name`}>
+                Name
+              </FieldLabel>
               <Input
                 id={`${id}-name`}
                 name="name"

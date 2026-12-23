@@ -258,8 +258,11 @@ function AddEnvironment({
             <DocsLink topic="environments" />
           </DialogHeader>
           <Field data-invalid={(tried && !!error) || undefined}>
-            <FieldLabel htmlFor="env-name">Name</FieldLabel>
+            <FieldLabel required htmlFor="env-name">
+              Name
+            </FieldLabel>
             <Input
+              aria-required
               id="env-name"
               value={raw}
               onChange={(e) => {
@@ -654,8 +657,11 @@ function EnvironmentSettings({
               : "Changes apply to projects made from now on."}
           </p>
           <Field className="mt-4 max-w-md" data-invalid={!!error || undefined}>
-            <FieldLabel htmlFor="env-name">Name</FieldLabel>
+            <FieldLabel required htmlFor="env-name">
+              Name
+            </FieldLabel>
             <Input
+              aria-required
               id="env-name"
               value={raw}
               onChange={(e) => setRaw(e.target.value)}

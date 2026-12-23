@@ -82,7 +82,7 @@ test("an exception for one agent on named tools is added, decides for that agent
   await user.click(within(form).getByRole("checkbox", { name: /get_issue/ }));
   await user.click(within(form).getByRole("radio", { name: /^Deny/ }));
   await user.click(within(form).getByRole("checkbox", { name: /^Always deny/ }));
-  await user.type(within(form).getByLabelText("Reason (optional)"), "Not this laptop");
+  await user.type(within(form).getByLabelText("Reason"), "Not this laptop");
   await user.click(within(form).getByRole("button", { name: "Add exception" }));
   await waitFor(() => expect(say).toHaveBeenCalledWith(expect.stringMatching(/^Deny: get_issue for .*claude-laptop/)));
   const row = () =>

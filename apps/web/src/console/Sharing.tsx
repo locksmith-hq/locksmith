@@ -271,8 +271,10 @@ export function ShareSheet({
               </Card>
             ) : what === "secret" ? (
               <Field>
-                <FieldLabel htmlFor="share-secret">Secret</FieldLabel>
-                <Dropdown id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
+                <FieldLabel required htmlFor="share-secret">
+                  Secret
+                </FieldLabel>
+                <Dropdown aria-required id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
                   {secrets.map((x) => (
                     <Option key={x.id} value={x.id}>
                       {ref(x)}
@@ -289,7 +291,9 @@ export function ShareSheet({
               />
             )}
             <Field>
-              <FieldLabel htmlFor="share-label">Name</FieldLabel>
+              <FieldLabel required htmlFor="share-label">
+                Name
+              </FieldLabel>
               <Input
                 id="share-label"
                 name="label"
@@ -307,6 +311,7 @@ export function ShareSheet({
               <div className="grid grid-cols-[minmax(0,1fr)_120px] items-start gap-3">
                 <DatePicker
                   label="Expiration date"
+                  required={!noExpiry}
                   value={noExpiry ? "" : day}
                   min={ymd(new Date())}
                   max={ymd(latest)}
@@ -315,11 +320,12 @@ export function ShareSheet({
                   onChange={setDay}
                 />
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="share-time" className={noExpiry ? "opacity-50" : undefined}>
+                  <Label required={!noExpiry} htmlFor="share-time" className={noExpiry ? "opacity-50" : undefined}>
                     Time
                   </Label>
                   <Input
                     id="share-time"
+                    aria-required={!noExpiry}
                     type="time"
                     value={noExpiry ? "" : time}
                     disabled={busy || noExpiry}
@@ -345,6 +351,7 @@ export function ShareSheet({
             <div className="grid gap-2">
               <NumberField
                 label="Maximum views"
+                required={!noViewLimit}
                 value={noViewLimit ? Number.NaN : views}
                 min={1}
                 max={MAX_VIEWS}
@@ -367,8 +374,11 @@ export function ShareSheet({
             </div>
             {s && prod && (
               <Field>
-                <FieldLabel htmlFor="share-confirm">Type {s.name} to confirm</FieldLabel>
+                <FieldLabel required htmlFor="share-confirm">
+                  Type {s.name} to confirm
+                </FieldLabel>
                 <Input
+                  aria-required
                   id="share-confirm"
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}

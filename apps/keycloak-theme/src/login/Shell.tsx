@@ -68,7 +68,9 @@ export function TextField({
 }: { label: string; error?: string; hint?: string; id: string } & ComponentProps<typeof Input>) {
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id} required={input.required}>
+        {label}
+      </FieldLabel>
       <Input
         id={id}
         name={id}

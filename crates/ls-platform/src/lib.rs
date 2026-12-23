@@ -150,4 +150,103 @@ mod tests {
         let _locked = super::mlock(buf.as_ptr(), 32);
         super::munlock(buf.as_ptr(), 32);
     }
+
+    /// What a person at a terminal goes through, run in a child whose terminal is the parent's pty.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "child process of at_a_terminal; needs a pty as its terminal"]
+    fn terminal_child() {
+        use super::prompt::{Native, Outcome, Prompter as _, Request};
+        assert_eq!(super::term_size(), Some((40, 120)));
+        let echo = || {
+            // SAFETY: tcgetattr fills a zeroed termios for fd 0, our terminal.
+            let mut t: libc::termios = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::tcgetattr(0, &mut t) }, 0);
+            t.c_lflag & libc::ECHO != 0
+        };
+        assert!(echo());
+        let raw = super::RawMode::enable().unwrap();
+        assert!(!echo());
+        drop(raw);
+        assert!(echo(), "the terminal is as it was");
+        let asked = Native.ask_secret(&Request {
+            key: "GITHUB_TOKEN".into(),
+            purpose: "ci".into(),
+        });
+        let Outcome::Created(v) = asked.unwrap() else {
+            panic!("declined");
+        };
+        assert!(v.expose() == b"typed-by-hand");
+        assert!(echo(), "typing shows again");
+        println!("child-done");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn at_a_terminal() {
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::{FromRawFd as _, OwnedFd};
+        use std::os::unix::process::CommandExt as _;
+        let (mut master, mut slave) = (0, 0);
+        let size = libc::winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: openpty writes two new descriptors, which we then own; the size is a live struct.
+        let (mut master, slave) = unsafe {
+            let null = std::ptr::null_mut();
+            assert_eq!(
+                libc::openpty(&mut master, &mut slave, null, null.cast(), &size),
+                0
+            );
+            (
+                std::fs::File::from_raw_fd(master),
+                OwnedFd::from_raw_fd(slave),
+            )
+        };
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        c.args([
+            "--exact",
+            "tests::terminal_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave);
+        // SAFETY: setsid and ioctl are async-signal-safe; they make fd 0 the child's own terminal.
+        unsafe {
+            c.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = c.spawn().unwrap();
+        drop(c); // our copies of the terminal, so reading ends with the child
+        let (mut shown, mut typed) = (String::new(), false);
+        let mut buf = [0u8; 1024];
+        // The read fails (EIO) once the child has closed the terminal.
+        while let Ok(n @ 1..) = master.read(&mut buf) {
+            shown.push_str(&String::from_utf8_lossy(&buf[..n]));
+            if !typed && shown.contains("empty line declines: ") {
+                master.write_all(b"typed-by-hand\n").unwrap();
+                typed = true;
+            }
+        }
+        assert!(child.wait().unwrap().success(), "{shown}");
+        assert!(
+            shown.contains("agent says") && shown.contains("child-done"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("typed-by-hand"),
+            "the value is never echoed"
+        );
+    }
 }

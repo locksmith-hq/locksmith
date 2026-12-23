@@ -713,18 +713,32 @@ mod tests {
         let (k, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
         live(&k, "1").await;
         let big = vec![b'x'; MAX_SECRET_BYTES + 1];
-        for (reply, want) in [
-            (ResponseTemplate::new(404), Failure::Removed),
-            (ResponseTemplate::new(503), Failure::LocksmithRefused(503)),
+        for (reply, want, says) in [
+            (
+                ResponseTemplate::new(404),
+                Failure::Removed,
+                "it was removed, or the token is wrong",
+            ),
+            (
+                ResponseTemplate::new(503),
+                Failure::LocksmithRefused(503),
+                "Locksmith answered 503",
+            ),
             (
                 ResponseTemplate::new(200).set_body_string("<html>"),
                 Failure::BadAnswer,
+                "could not be read",
             ),
             (
                 answer(&[sealed("A", 2, b"1", KEY), sealed("B", 3, b"2", [8; 32])]),
                 Failure::CannotOpen,
+                "does not open with this cluster's token",
             ),
-            (answer(&[sealed("A", 2, &big, KEY)]), Failure::TooLarge),
+            (
+                answer(&[sealed("A", 2, &big, KEY)]),
+                Failure::TooLarge,
+                "(1 MiB)",
+            ),
         ] {
             let l = MockServer::start().await;
             Mock::given(method("POST"))
@@ -732,6 +746,7 @@ mod tests {
                 .mount(&l)
                 .await;
             assert_eq!(operator(&l, &k, dir.path()).round().await, Err(want));
+            assert!(want.to_string().contains(says), "{want}");
         }
         assert!(writes(&k).await.is_empty());
     }
@@ -739,22 +754,73 @@ mod tests {
     #[tokio::test]
     async fn kubernetes_refusals_name_what_to_fix() {
         let (l, dir) = (MockServer::start().await, tempfile::tempdir().unwrap());
-        for (status, want) in [
-            (403, Failure::KubernetesNoAccess),
-            (404, Failure::SecretMissing),
-            (500, Failure::KubernetesRefused(500)),
+        for (status, want, says) in [
+            (403, Failure::KubernetesNoAccess, "needs get and patch"),
+            (404, Failure::SecretMissing, "run helm upgrade"),
+            (500, Failure::KubernetesRefused(500), "answered 500"),
+            (200, Failure::KubernetesUnreachable, "did not answer"),
         ] {
             let k = MockServer::start().await;
             Mock::given(method("GET"))
                 .respond_with(ResponseTemplate::new(status))
                 .mount(&k)
                 .await;
-            assert_eq!(operator(&l, &k, dir.path()).round().await, Err(want));
+            let mut op = operator(&l, &k, dir.path());
+            assert_eq!(op.round().await, Err(want));
+            assert!(want.to_string().contains(says), "{want}");
+            // Kubernetes gives the pod no token: the same as no access.
+            op.kubernetes.token_file = dir.path().join("gone");
+            assert_eq!(op.round().await, Err(Failure::KubernetesNoAccess));
         }
         assert!(
             l.received_requests().await.unwrap().is_empty(),
             "nothing is asked of Locksmith"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failing_sync_keeps_asking_and_writes_once_locksmith_answers() {
+        let (l, k, dir) = (
+            MockServer::start().await,
+            MockServer::start().await,
+            tempfile::tempdir().unwrap(),
+        );
+        live(&k, "1").await;
+        Mock::given(method("PATCH"))
+            .respond_with(object("2"))
+            .mount(&k)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(2)
+            .with_priority(1)
+            .mount(&l)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(answer(&[
+                sealed("A", 2, b"1", KEY),
+                sealed("not a key", 3, b"2", KEY),
+            ]))
+            .mount(&l)
+            .await;
+        let mut op = operator(&l, &k, dir.path());
+        op.every = Duration::from_millis(5);
+        let written = async {
+            while writes(&k).await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let done = async {
+            tokio::select! {
+                () = op.run() => {}
+                () = written => {}
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), done)
+            .await
+            .expect("it wrote after two refusals");
+        assert!(l.received_requests().await.unwrap().len() >= 3);
+        assert_eq!(writes(&k).await[0]["data"], json!({ "A": B64.encode("1") }));
     }
 
     #[test]
@@ -793,5 +859,39 @@ mod tests {
             }
         };
         assert!(error(Operator::from_lookup(slow, dir.path())).contains(ENV_INTERVAL));
+        for (setting, value) in [
+            (ENV_URL, "locksmith.example.test"),
+            (ENV_SECRET, "App Secrets"),
+        ] {
+            let wrong = |k: &str| {
+                if k == setting {
+                    Some(value.to_owned())
+                } else {
+                    good(k)
+                }
+            };
+            assert!(error(Operator::from_lookup(wrong, dir.path())).contains(setting));
+        }
+
+        // A pod with everything in place, on a cluster with IPv6 addresses.
+        let ca = rcgen::generate_simple_self_signed(vec!["kubernetes".to_owned()]).unwrap();
+        std::fs::write(dir.path().join("ca.crt"), ca.cert.pem()).unwrap();
+        let v6 = |k: &str| match k {
+            "KUBERNETES_SERVICE_HOST" => Some("fd00::1".to_owned()),
+            ENV_INTERVAL => Some("30".to_owned()),
+            _ => good(k),
+        };
+        let op = Operator::from_lookup(v6, dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            op.kubernetes.url(),
+            "https://[fd00::1]:443/api/v1/namespaces/shop/secrets/app-secrets"
+        );
+        assert_eq!(
+            op.pull_url,
+            "https://locksmith.example.test/v1/kubernetes-clusters/pull"
+        );
+        assert_eq!(op.every, Duration::from_secs(30));
+        std::fs::write(dir.path().join("namespace"), "../other").unwrap();
+        assert!(error(Operator::from_lookup(good, dir.path())).contains("namespace"));
     }
 }

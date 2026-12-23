@@ -13,7 +13,7 @@
     "typecheck": "node gen-api.mjs && tsc",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json .",
-    "test": "node gen-api.mjs && vitest run"
+    "test": "node gen-api.mjs && vitest run --coverage"
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",

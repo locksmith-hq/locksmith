@@ -788,4 +788,106 @@ mod tests {
             assert!(started.elapsed() < Duration::from_millis(200), "{mode:?}");
         }
     }
+
+    /// A store on this machine that hands each connection to `answer`: given the connection's number and what the
+    /// client sent, the bytes to reply, or `None` to close the connection.
+    async fn fake_store(
+        answer: impl Fn(usize, &str) -> Option<&'static str> + Send + Sync + 'static,
+    ) -> u16 {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let answer = Arc::new(answer);
+        tokio::spawn(async move {
+            for n in 0..usize::MAX {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let answer = answer.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    while let Ok(len @ 1..) = sock.read(&mut buf).await {
+                        let sent = String::from_utf8_lossy(&buf[..len]).into_owned();
+                        // The handshake's commands (AUTH, SELECT, CLIENT SETINFO) are one reply each.
+                        if !sent.contains("PING") {
+                            let commands = sent.lines().filter(|l| l.starts_with('*')).count();
+                            assert!(answer(n, &sent).is_some());
+                            let _ = sock.write_all("+OK\r\n".repeat(commands).as_bytes()).await;
+                            continue;
+                        }
+                        match answer(n, &sent) {
+                            Some(reply) => drop(sock.write_all(reply.as_bytes()).await),
+                            None => return,
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn ping(s: &Store) -> Result<String, Unavailable> {
+        s.run(|mut c| async move { redis::cmd("PING").query_async(&mut c).await })
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_password_with_encoded_characters_is_sent_as_it_is() {
+        let heard = Arc::new(std::sync::Mutex::new(String::new()));
+        let h = heard.clone();
+        let port = fake_store(move |_, sent| {
+            h.lock().unwrap().push_str(sent);
+            Some("+PONG\r\n")
+        })
+        .await;
+        let url = format!("redis://us%65r:p%40ss%2Fword@127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        assert_eq!(ping(&s).await.as_deref(), Ok("PONG"));
+        let heard = heard.lock().unwrap();
+        assert!(heard.contains("\r\nuser\r\n") && heard.contains("\r\np@ss/word\r\n"));
+        for bad in [
+            "redis://u:%4@localhost",
+            "redis://u:%zz@localhost",
+            "redis://%ff@localhost",
+        ] {
+            assert_eq!(check_url(bad, Mode::Plain), Err(Invalid::Url), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_the_store_closed_is_replaced_once() {
+        // The first connection dies on use, as after a frozen Lambda; the second works.
+        let port =
+            fake_store(|n, sent| (n > 0 || !sent.contains("PING")).then_some("+PONG\r\n")).await;
+        let url = format!("redis://127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        assert_eq!(ping(&s).await.as_deref(), Ok("PONG"));
+        assert_eq!(s.connection().await.unwrap().0, 2, "a second connection");
+    }
+
+    #[tokio::test]
+    async fn a_refused_command_is_not_tried_again() {
+        let asked = Arc::new(AtomicU64::new(0));
+        let a = asked.clone();
+        let port = fake_store(move |_, sent| {
+            if sent.contains("PING") {
+                a.fetch_add(1, Ordering::SeqCst);
+            }
+            Some("-NOPERM not allowed\r\n")
+        })
+        .await;
+        let url = format!("redis://127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        assert_eq!(ping(&s).await, Err(Unavailable));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_store_that_never_answers_fails_closed_in_time_and_is_left_for_a_new_connection() {
+        let port = fake_store(|n, _| Some(if n == 0 { "" } else { "+PONG\r\n" })).await;
+        let url = format!("redis://127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        let started = Instant::now();
+        assert_eq!(ping(&s).await, Err(Unavailable));
+        assert!(started.elapsed() < OP_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(ping(&s).await.as_deref(), Ok("PONG"));
+    }
 }

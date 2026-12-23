@@ -47,3 +47,20 @@ fn every_rule_has_flow_priority_and_runbook_labels() {
         );
     }
 }
+
+/// CI runs the binary with `--check`: it must pass on the committed file and leave it alone.
+#[test]
+fn the_generator_agrees_with_the_committed_file() {
+    let before = committed(ls_flows::rules::RULES_PATH);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_flow-rules"))
+        .arg("--check")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("is up to date"));
+    assert!(committed(ls_flows::rules::RULES_PATH) == before);
+}

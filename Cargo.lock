@@ -3743,6 +3743,7 @@ dependencies = [
  "ls-pg-test",
  "ls-pki",
  "ls-service",
+ "rcgen",
  "reqwest",
  "secrecy",
  "serde",
@@ -6028,6 +6029,7 @@ dependencies = [
  "url",
  "webpki-roots",
  "wiremock",
+ "zbus 6.5.0",
  "zeroize",
 ]
 

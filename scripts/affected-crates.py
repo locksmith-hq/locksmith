@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which workspace crates a pull request needs to test: the crates that own a changed file, plus every workspace
-crate that depends on them (normal, dev or build dependency, directly or not). Prints cargo package arguments
-("-p a -p b") or "--workspace" when a changed file can affect any crate (Cargo.lock, the workspace Cargo.toml,
+crate that depends on them (normal, dev or build dependency, directly or not) or is tested together with them
+(TOGETHER). Prints cargo package arguments ("-p a -p b") or "--workspace" when a changed file can affect any crate (Cargo.lock, the workspace Cargo.toml,
 .config, scripts, a path that belongs to no crate, ...), and nothing when only files no crate reads changed (the
 console, docs). An empty diff prints "--workspace".
 
@@ -16,6 +16,10 @@ IGNORE = re.compile(
     r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/playwright/.*\.(ts|md|json)$"
     r"|docs/.*\.(md|html|svg|png)$|[^/]+\.md$|package(-lock)?\.json$)"
 )
+
+# Crates whose tests run another crate's program, which no Cargo.toml says. Each pair is tested, and its coverage
+# measured, together: smith-cli's tests start the daemon, and most of the daemon's lines run only there.
+TOGETHER = [{"smith-cli", "locksmithd"}]
 
 def main() -> int:
     args = sys.argv[1:]
@@ -58,7 +62,8 @@ def main() -> int:
                 users[dep["name"]].add(p["name"])
     todo, seen = list(owners), set(owners)
     while todo:
-        for u in users[todo.pop()]:
+        crate = todo.pop()
+        for u in users[crate].union(*(pair for pair in TOGETHER if crate in pair)):
             if u not in seen:
                 seen.add(u)
                 todo.append(u)

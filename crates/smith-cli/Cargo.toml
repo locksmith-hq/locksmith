@@ -68,3 +68,7 @@ wiremock = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 regex = "1.13.1"
+
+# A stand-in for the desktop's keystore on a private D-Bus, for the signed-in commands (`tests/signed_in.rs`).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.3", default-features = false, features = ["default-rt", "service"] }

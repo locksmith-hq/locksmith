@@ -1,0 +1,13 @@
+# The Rust coverage gate (scripts/coverage.py, the `rust-coverage` CI job). Each crate, not only the whole, keeps this
+# share of its product lines run by tests. Never lower it to make a change pass: write the test.
+minimum = 85
+
+# Crates with no number of their own, each with its reason.
+[exclude_crates]
+ls-e2e = "the end-to-end tests themselves; they need the `just up` stack"
+ls-pg-test = "test support: a throwaway Postgres for the integration tests"
+ls-seal-wasm = "runs only as WebAssembly (its errors are JavaScript errors); packages/seal tests the compiled module"
+
+# Files left out, each with its reason. Code that is hard to test is no reason: only code that no test on this
+# machine can run (another system's API) or that is generated belongs here.
+[exclude]

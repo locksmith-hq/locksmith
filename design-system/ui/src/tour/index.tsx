@@ -102,7 +102,8 @@ function TourCard({
             Back
           </Button>
         )}
-        <Button {...primaryProps} size="xs">
+        {/* Its own words name it: joyride's label says "Last" where the button reads Done. */}
+        <Button {...primaryProps} aria-label={undefined} title={undefined} size="xs">
           {isLastStep ? "Done" : "Next"}
         </Button>
       </footer>

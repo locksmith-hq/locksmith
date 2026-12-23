@@ -186,3 +186,66 @@ fn foreign_peer_client() {
         ),
     }
 }
+
+/// An older or newer daemon left running after an update: the person is told what to do.
+#[test]
+fn a_daemon_of_another_version_is_named_and_not_misread() {
+    // The frame of protocol v999: {"v": 999, "body": "Ok"} in CBOR.
+    let body = b"\xa2\x61v\x19\x03\xe7\x64body\x62Ok";
+    let (stream, mut daemon) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::io::Write::write_all(&mut daemon, &(body.len() as u32).to_be_bytes()).unwrap();
+    std::io::Write::write_all(&mut daemon, body).unwrap();
+    let e = Client { stream }.recv().err().unwrap().to_string();
+    assert!(
+        e.contains("v999") && e.contains("restart the daemon"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_frame_over_the_limit_is_refused_on_both_ends() {
+    let big = Request::Unlock {
+        passphrase: Passphrase::new(vec![b'x'; ls_ipc::MAX_FRAME as usize]),
+    };
+    let mut wire = Vec::new();
+    let sent = write_frame(&mut wire, &big).unwrap_err();
+    assert_eq!(sent.to_string(), "frame too large");
+    assert!(wire.is_empty(), "nothing of it is sent");
+    // A length the peer claims is refused before any of it is read or allocated.
+    let claimed = (ls_ipc::MAX_FRAME + 1).to_be_bytes();
+    let read = read_frame::<Response>(&mut &claimed[..]).err().unwrap();
+    assert_eq!(read.kind(), io::ErrorKind::InvalidData);
+}
+
+/// Prints the socket's path in a child process with its own environment. Ignored so it only runs through the test
+/// below.
+#[test]
+#[ignore = "child process of the_socket_is_in_the_folder_the_environment_names"]
+fn print_socket_path() {
+    println!("\nsocket={}", ls_ipc::socket_path().display());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_socket_is_in_the_folder_the_environment_names() {
+    let socket = |env: &[(&str, &str)]| {
+        let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact", "print_socket_path", "--ignored", "--nocapture"]);
+        for k in ["LOCKSMITH_RUNTIME_DIR", "LOCKSMITH_HOME", "XDG_RUNTIME_DIR"] {
+            c.env_remove(k);
+        }
+        let out = c.envs(env.iter().copied()).output().unwrap();
+        let out = String::from_utf8(out.stdout).unwrap();
+        out.lines()
+            .find_map(|l| l.strip_prefix("socket="))
+            .unwrap()
+            .to_owned()
+    };
+    let xdg = ("XDG_RUNTIME_DIR", "/run/user/1");
+    assert_eq!(socket(&[xdg]), "/run/user/1/locksmith/locksmithd.sock");
+    // A home of its own never shares the login session's daemon.
+    let home = ("LOCKSMITH_HOME", "/lh");
+    assert_eq!(socket(&[xdg, home]), "/lh/run/locksmithd.sock");
+    let dir = ("LOCKSMITH_RUNTIME_DIR", "/rt");
+    assert_eq!(socket(&[xdg, home, dir]), "/rt/locksmithd.sock");
+}

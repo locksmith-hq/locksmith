@@ -758,3 +758,100 @@ fn doctor_reports_relay_and_policy() {
         "1 profile(s); policy: 1 allow, 0 deny, 2 resource pattern(s)"
     );
 }
+
+/// With `role_arn`, a run's requests are signed with that role's short-lived credentials. The role is assumed once per
+/// session, not per request.
+#[test]
+fn a_profile_with_a_role_signs_with_the_roles_credentials() {
+    need_aws!();
+    let e = Env::new(&format!(
+        "{PROFILE}role_arn = \"{ROLE}\"\nexternal_id = \"ext-7\"\n"
+    ));
+    e.session("smith run --aws dev -- aws sts get-caller-identity; smith run --aws dev -- aws sts get-caller-identity");
+    let calls = e.sts.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let p = |k: &str| {
+        calls[0]
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(p("RoleArn"), Some(ROLE));
+    assert_eq!(p("ExternalId"), Some("ext-7"));
+    // The fake AWS knows only the stored key, so it names what it saw: another key, and not the dummy.
+    let seen = e.upstream_requests();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    for r in seen {
+        assert!(
+            r.problem.contains("not signed with the upstream key"),
+            "{r:?}"
+        );
+        assert!(!r.problem.contains("dummy"), "{r:?}");
+    }
+}
+
+/// The dummy key a run got is refused for every process outside that run's session, and once the vault is locked.
+#[test]
+fn a_copied_dummy_key_works_only_in_its_session_with_an_unlocked_vault() {
+    need_aws!();
+    let e = Env::new(PROFILE);
+    let call = "while IFS='=' read -r k v; do export \"$k=$v\"; done < awsenv.txt; aws sts get-caller-identity 2>&1";
+    let script = format!(
+        "smith run --aws dev -- sh -c 'env | grep ^AWS_ > awsenv.txt'\n{}\n{call}",
+        e.gate("a")
+    );
+    let owner = e.session_with(&[], &script);
+    wait_for(&e.work.join("a.ready"));
+    let mut c = e.smith(&[]);
+    let mut outside = Command::new("sh");
+    outside.args(["-c", call]).current_dir(&e.work);
+    for (k, v) in c.stdin(Stdio::null()).get_envs() {
+        match v {
+            Some(v) => outside.env(k, v),
+            None => outside.env_remove(k),
+        };
+    }
+    let o = outside.output().unwrap();
+    assert!(
+        !o.status.success() && s(&o.stdout).contains("refused the AWS request"),
+        "{}",
+        s(&o.stdout)
+    );
+    let (out, _) = e.session(call);
+    assert!(out.contains("belongs to another session"), "{out}");
+    assert!(has(&e.audit(), "BLOCKED", "aws_other_session"));
+
+    assert!(e.out(&["lock"]).status.success());
+    std::fs::write(e.work.join("a.go"), "").unwrap();
+    let out = s(&owner.wait_with_output().unwrap().stdout);
+    assert!(out.contains("vault is locked"), "{out}");
+    assert!(e.upstream_requests().is_empty());
+}
+
+/// What is wrong with the profile is said before any credential is made.
+#[test]
+fn a_profile_that_cannot_work_says_why() {
+    let e = Env::new(&format!(
+        "{PROFILE}[aws.profiles.gone]\nkey = \"NOPE\"\nregion = \"us-east-1\"\nrole_arn = \"{ROLE}\"\n"
+    ));
+    let creds = "smith aws creds --contained --profile";
+    let (out, err) = e.session(&format!(
+        "smith run --aws typo -- true; echo $?\nsmith run --aws gone -- true; echo $?\n{creds} typo -- true; echo $?\n{creds} gone -- true; echo $?"
+    ));
+    assert!(!out.lines().any(|l| l == "0"), "{out} {err}");
+    assert_eq!(err.matches("no [aws.profiles.typo]").count(), 2, "{err}");
+    assert!(
+        err.contains("vault key NOPE for [aws.profiles.gone] is missing"),
+        "{err}"
+    );
+    let o = e.session_with(
+        &["run"],
+        &format!("sed -i s/gone/x/ .locksmith.toml; {creds} dev -- true"),
+    );
+    assert!(!o.wait_with_output().unwrap().status.success());
+
+    let e = Env::new(&format!("{PROFILE}[aws.policy]\nallow = 3\n"));
+    let (_, err) = e.session("smith run --aws dev -- true");
+    assert!(err.contains("[aws.policy]"), "{err}");
+    assert!(e.sts.lock().unwrap().is_empty() && !has(&e.audit(), "AWS_ISSUE", ""));
+}

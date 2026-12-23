@@ -27,6 +27,10 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/web-coverage.ts"
       ]
     },
     "e2e": {

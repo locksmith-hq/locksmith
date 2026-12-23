@@ -240,4 +240,46 @@ mod tests {
         }
         assert_eq!(Iam::from_setting("cache", ""), None);
     }
+
+    /// Checks the token in a child process that has its own AWS environment (the workspace forbids `unsafe`, which
+    /// `set_var` needs). Ignored so it only runs through the test below.
+    #[test]
+    #[ignore = "child process of a_token_is_signed_with_the_process_credentials"]
+    fn token_child() {
+        let token = |setting| {
+            Iam::from_setting(setting, "us-east-1")
+                .unwrap()
+                .token("api")
+        };
+        if std::env::var("AWS_SECRET_ACCESS_KEY").unwrap().is_empty() {
+            assert!(token("sessions") == Err(NoCredentials));
+            return;
+        }
+        let serverless = token("sessions").unwrap();
+        assert!(serverless.starts_with("sessions/?Action=connect&ResourceType=ServerlessCache&"));
+        assert!(serverless.contains("&X-Amz-Credential=AKIDEXAMPLE%2F"));
+        assert!(serverless.contains("&X-Amz-Security-Token=session%2Fexample&"));
+        assert!(!serverless.contains("example-signing-key"));
+        let group = token("replication-group:sessions").unwrap();
+        assert!(!group.contains("ResourceType"));
+    }
+
+    #[test]
+    fn a_token_is_signed_with_the_process_credentials() {
+        for secret in ["example-signing-key", ""] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "iam::tests::token_child", "--ignored"])
+                .env("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+                .env("AWS_SECRET_ACCESS_KEY", secret)
+                .env("AWS_SESSION_TOKEN", "session/example")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+        }
+    }
 }

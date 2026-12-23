@@ -54,6 +54,8 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 tempfile = "3.27"
 wiremock = { workspace = true }
+# A certificate authority for the pod the Kubernetes operator reads (`kubernetes_operator.rs`).
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # The Postgres test (`tests/sealed_pg.rs`): the API stores what the core in this process made.
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 # The upgrade test (`tests/upgrades_pg.rs`) holds sqlx's migration lock and writes a newer migration row.

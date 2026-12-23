@@ -361,4 +361,46 @@ mod tests {
             Outcome::Declined
         ));
     }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dialog_gives_the_value_or_a_decline() {
+        let r = dialog(sh("printf 's3cr3t\\n'"), 1, b"").unwrap();
+        assert!(matches!(&r, Outcome::Created(v) if v.expose() == b"s3cr3t"));
+        // Save with nothing typed, and the Decline button.
+        for declined in ["echo", "exit 1"] {
+            assert!(matches!(
+                dialog(sh(declined), 1, b"").unwrap(),
+                Outcome::Declined
+            ));
+        }
+        // macOS says "cancelled" with -128; exit 1 alone is a broken script there.
+        assert!(matches!(
+            dialog(sh("echo 'User canceled. (-128)' >&2; exit 1"), 1, b"-128").unwrap(),
+            Outcome::Declined
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_dialog_is_an_error_without_what_was_typed() {
+        for (script, marker) in [
+            ("echo s3cr3t; exit 5", &b""[..]),
+            ("echo s3cr3t; exit 1", b"-128"),
+        ] {
+            let e = dialog(sh(script), 1, marker).err().unwrap();
+            assert!(!e.to_string().contains("s3cr3t"), "{e}");
+        }
+        let gone = dialog(Command::new("/no/such/dialog"), 1, b"")
+            .err()
+            .unwrap();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+    }
 }

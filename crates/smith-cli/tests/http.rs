@@ -1031,3 +1031,195 @@ smith run --only TEST -- sh probe.sh; echo "relayed=$?"
         .unwrap();
     assert!(s(&o.stdout).contains("HUMAN_INJECTED"), "{}", s(&o.stderr));
 }
+
+/// What is shown about live tokens names the key and where it may go, and holds no whole token.
+#[test]
+fn live_tokens_are_listed_without_being_usable() {
+    let binding = format!("[http.keys]\nAPI_KEY = {{ hosts = [\"{HOST}\"] }}\n");
+    let e = Env::new("API_KEY", &[HOST], &binding);
+    let o = e.out(&["token", "ls"]);
+    assert_eq!(s(&o.stdout), "no tokens\n");
+    let script = format!("smith token issue API_KEY > tok.txt\n{}", e.gate("p"));
+    let agent = e.session(&script);
+    wait_for(&e.work.join("p.ready"));
+    let token = std::fs::read_to_string(e.work.join("tok.txt")).unwrap();
+    let token = token.trim();
+    let o = e.out(&["token", "ls"]);
+    let shown = s(&o.stdout);
+    assert!(
+        shown.contains(&token[..12]) && !shown.contains(token),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("/API_KEY") && shown.contains(HOST),
+        "{shown}"
+    );
+    let o = e.out(&["--json", "token", "ls"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["tokens"][0]["hosts"][0], HOST);
+    assert!(!v.to_string().contains(token));
+    let o = e.out(&["token", "revoke", "--all"]);
+    assert_eq!(s(&o.stdout), "revoked 1 token(s)\n");
+    std::fs::write(e.work.join("p.go"), "").unwrap();
+    assert!(agent.wait_with_output().unwrap().status.success());
+
+    let o = e.out(&["http", "status"]);
+    let port = e.port();
+    assert!(s(&o.stdout).contains(&format!("relay: http://127.0.0.1:{port}/h/")));
+    assert!(s(&o.stdout).contains("explicit proxy: off"));
+}
+
+/// The local CA reaches the system's trust store only through the system's own tools, and leaves it again. The tools
+/// here are stand-ins that note what they were asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_local_ca_is_trusted_and_untrusted_with_the_systems_tools() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !Path::new("/usr/local/share/ca-certificates").is_dir() {
+        eprintln!("not a Debian-family system; skipping");
+        return;
+    }
+    let e = Env::new("API_KEY", &[HOST], "");
+    let (fake, log) = (e.h.0.join("fake"), e.h.0.join("asked.log"));
+    std::fs::create_dir(&fake).unwrap();
+    for tool in ["sudo", "install", "rm", "update-ca-certificates"] {
+        let f = fake.join(tool);
+        let name = if tool == "sudo" { "" } else { tool };
+        let body = format!("#!/bin/sh\necho {name} \"$@\" >> {}\n", log.display());
+        std::fs::write(&f, body).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let ca = |args: &[&str]| {
+        let mut c = e.smith(&[&["--passphrase-stdin", "http", "ca"], args].concat());
+        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+        let mut c = c.env("PATH", path).spawn().unwrap();
+        let mut stdin = c.stdin.take().unwrap();
+        let _ = stdin.write_all(format!("{PW}\n").as_bytes());
+        drop(stdin);
+        c.wait_with_output().unwrap()
+    };
+    let asked = || std::fs::read_to_string(&log).unwrap_or_default();
+    let o = ca(&["install"]);
+    assert!(!o.status.success() && s(&o.stderr).contains("no hosts to enable"));
+    let o = ca(&["install", "--host", HOST, "--yes"]);
+    assert!(o.status.success(), "{}", s(&o.stderr));
+    let trusted = "/usr/local/share/ca-certificates/locksmith-local-ca.crt";
+    let pem = e.h.0.join("http/ca.pem");
+    let want = format!(
+        "install -m 0644 {} {trusted}\nupdate-ca-certificates\n",
+        pem.display()
+    );
+    assert_eq!(asked(), want);
+    let out = s(&o.stdout);
+    assert!(out.contains(&format!("constrained to: {HOST}")) && out.contains("HTTPS_PROXY="));
+    let o = ca(&["install", "--host", "other.example.com", "--yes"]);
+    assert!(!o.status.success() && s(&o.stderr).contains("already installed"));
+    let o = ca(&["status"]);
+    assert!(
+        s(&o.stdout).contains(&format!("critical, DNS {HOST} only, no IPs")),
+        "{}",
+        s(&o.stdout)
+    );
+
+    std::fs::remove_file(&log).unwrap();
+    let o = ca(&["uninstall", "--yes"]);
+    assert!(o.status.success(), "{}", s(&o.stderr));
+    assert_eq!(
+        asked(),
+        format!("rm -f {trusted}\nupdate-ca-certificates --fresh\n")
+    );
+    assert!(!pem.exists());
+    let o = ca(&["uninstall", "--yes"]);
+    assert!(s(&o.stdout).contains("no local CA is installed"));
+}
+
+/// A token is worth nothing to anyone but its session: not to another process of the same user, not to another
+/// session, not once its key is gone, and not while the vault is locked. No refused request leaves the machine, and
+/// what was refused while locked is in the ledger after the next unlock.
+#[test]
+fn a_copied_token_works_only_in_its_session_with_an_unlocked_vault() {
+    need_curl!();
+    let binding = format!("[http.keys]\nAPI_KEY = {{ hosts = [\"{HOST}\"] }}\n");
+    let e = Env::new("API_KEY", &[HOST], &binding);
+    let port = e.port();
+    let call = |name: &str| {
+        format!(
+            "curl -sS -w ' {name}=%{{http_code}}\\n' -H \"Authorization: Bearer $(cat tok.txt)\" http://127.0.0.1:{port}/h/{HOST}/x"
+        )
+    };
+    let script = format!(
+        "smith token issue API_KEY > tok.txt\n{}\n{}\n{}\n{}\n{}",
+        call("own"),
+        e.gate("a"),
+        call("gone"),
+        e.gate("b"),
+        call("locked")
+    );
+    let owner = e.session(&script);
+    wait_for(&e.work.join("a.ready"));
+    assert_eq!(e.seen.requests.load(SeqCst), 1);
+
+    let mut c = Command::new("sh");
+    c.args(["-c", &call("outside")]).current_dir(&e.work);
+    for p in PROXIES {
+        c.env_remove(p);
+    }
+    let o = c.output().unwrap();
+    assert!(s(&o.stdout).contains("outside=403"), "{}", s(&o.stdout));
+    let o = e.session(&call("other")).wait_with_output().unwrap();
+    assert!(
+        s(&o.stdout).contains("another session\n other=403"),
+        "{}",
+        s(&o.stdout)
+    );
+    assert!(has(&e.audit(), "BLOCKED", "http_other_session"));
+
+    assert!(e.h.smith_in(&e.work, &["rm", "API_KEY"]).status.success());
+    std::fs::write(e.work.join("a.go"), "").unwrap();
+    wait_for(&e.work.join("b.ready"));
+    assert!(e.out(&["lock"]).status.success());
+    std::fs::write(e.work.join("b.go"), "").unwrap();
+    let out = s(&owner.wait_with_output().unwrap().stdout);
+    assert!(out.contains("own=200"), "{out}");
+    assert!(
+        out.contains("API_KEY is missing") && out.contains("gone=403"),
+        "{out}"
+    );
+    assert!(
+        out.contains("vault is locked") && out.contains("locked=403"),
+        "{out}"
+    );
+    assert_eq!(e.seen.requests.load(SeqCst), 1);
+
+    assert!(e.session("true").wait().unwrap().success());
+    let ev = e.audit();
+    assert!(has(&ev, "BLOCKED", "http_credential_missing"), "{ev:?}");
+    assert!(has(&ev, "BLOCKED", "vault_locked"), "{ev:?}");
+}
+
+/// The explicit proxy opens HTTPS only for a process in a session that may use HTTP.
+#[test]
+fn the_explicit_proxy_serves_only_sessions_with_the_http_scope() {
+    need_curl!();
+    let binding = format!("[http.keys]\nAPI_KEY = {{ hosts = [\"{HOST}\"] }}\n");
+    let e = Env::new("API_KEY", &[HOST], &binding);
+    let o = e.with_pw(&["http", "ca", "install", "--no-trust-store"]);
+    assert!(o.status.success(), "{}", s(&o.stderr));
+    let proxy = format!("http://127.0.0.1:{}", e.port());
+    let ca = e.h.0.join("http/ca.pem");
+    let curl = |more: &[&str]| {
+        let mut args = vec!["--passphrase-stdin", "session", "start"];
+        args.extend(more);
+        let url = format!("https://{HOST}/v1/echo");
+        let ca = ca.display().to_string();
+        args.extend(["--", "curl", "-sS", "--cacert", &ca, "-x", &proxy, &url]);
+        let mut c = e.smith(&args).spawn().unwrap();
+        let mut stdin = c.stdin.take().unwrap();
+        stdin.write_all(format!("{PW}\n").as_bytes()).unwrap();
+        drop(stdin);
+        c.wait_with_output().unwrap()
+    };
+    assert!(!curl(&["--scope", "run"]).status.success());
+    assert_eq!(e.seen.requests.load(SeqCst), 0);
+    assert!(has(&e.audit(), "BLOCKED", "http_connect_no_session"));
+}

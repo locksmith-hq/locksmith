@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
 
+import { coverage } from "../../scripts/web-coverage";
+
 // The kit is read from source, so the site never waits for its build.
 const ui = resolve(import.meta.dirname, "../ui");
 
@@ -15,7 +17,18 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: "jsdom", setupFiles: ["./src/setup.ts"] },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/setup.ts"],
+    // The kit's components are tested here, so this gate covers both, each on its own: neither hides behind the other.
+    coverage: {
+      ...coverage,
+      allowExternal: true,
+      include: [...coverage.include, "**/design-system/ui/src/**/*.{ts,tsx}"],
+      // Thresholds match paths from this folder; a pattern that matches no file passes without a word.
+      thresholds: { "src/**": coverage.thresholds, "../ui/src/**": coverage.thresholds },
+    },
+  },
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: [

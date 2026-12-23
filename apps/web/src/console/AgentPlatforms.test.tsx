@@ -1,0 +1,45 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { AgentPlatforms } from "./AgentPlatforms";
+
+test("a platform is added with its default access, then removed after a question", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  const say = vi.fn();
+  render(<AgentPlatforms say={say} />);
+  await user.click(screen.getByRole("button", { name: "Add platform" }));
+  const form = await screen.findByRole("form", { name: "Add platform" });
+  const add = within(form).getByRole("button", { name: "Add platform" });
+
+  await user.type(within(form).getByLabelText("Name"), "Claude agents");
+  await user.type(within(form).getByLabelText("Issuer URL"), "http://identity.anthropic.com");
+  await user.click(add);
+  expect(await within(form).findByText("The issuer URL must start with https://")).toBeInTheDocument();
+  await user.clear(within(form).getByLabelText("Issuer URL"));
+  await user.type(within(form).getByLabelText("Issuer URL"), "https://identity.anthropic.com/issuers/acme");
+
+  // Picking the whole project takes the place of its environments.
+  const search = within(form).getByPlaceholderText("Search projects and environments");
+  await user.type(search, "acme-api staging");
+  await user.click(within(form).getAllByRole("option")[0]!);
+  const chosen = () => within(within(form).getByRole("list", { name: "Chosen projects and environments" }));
+  expect(chosen().getAllByRole("listitem")).toHaveLength(1);
+  await user.clear(search);
+  await user.type(search, "acme-api every environment");
+  await user.click(within(form).getAllByRole("option")[0]!);
+  expect(chosen().getAllByRole("listitem")).toHaveLength(1);
+  await user.click(add);
+
+  expect(say).toHaveBeenLastCalledWith("Added Claude agents");
+  const row = (await screen.findAllByRole("row")).find((r) => r.textContent!.includes("Claude agents"))!;
+  expect(row).toHaveTextContent("All of acme-api");
+  expect(row).toHaveTextContent("Production");
+  expect(row).toHaveTextContent("Not yet");
+
+  await user.click(within(row).getByRole("button", { name: /Claude agents/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const ask = await screen.findByRole("alertdialog", { name: "Remove Claude agents?" });
+  expect(ask).toHaveTextContent("The agents it already created stay");
+  await user.click(within(ask).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.getByText("No agent platforms yet")).toBeInTheDocument());
+});

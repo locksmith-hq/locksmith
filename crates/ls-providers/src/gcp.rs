@@ -29,12 +29,38 @@ const MAX_VALUE: usize = 64 * 1024;
 /// Pages a listing follows at most.
 const MAX_PAGES: usize = 50;
 
+/// The sign-in without a key, as the manifest names it: the gateway acts as a service account of the customer's.
+pub const IMPERSONATION: &str = "gcp-impersonation";
+/// Its one field: that account's address.
+pub const ACCOUNT_FIELD: &str = "service_account_email";
+
 /// What the name of a service account that signs a workspace in without a key must end with (`-<suffix>`). Google has
 /// no external id, so the name says which workspace the account is for: ten hex digits of a hash of its public id.
 pub fn account_suffix(org_public_id: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(format!("locksmith-gcp:{org_public_id}"));
     hex::encode(&hash[..5])
+}
+
+/// `name@project.iam.gserviceaccount.com`, whose name ends with `-<suffix>`.
+pub fn is_workspace_account(email: &str, suffix: &str) -> bool {
+    let Some((name, project)) = email
+        .strip_suffix(".iam.gserviceaccount.com")
+        .and_then(|e| e.split_once('@'))
+    else {
+        return false;
+    };
+    let plain = |s: &str, more: &[u8]| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || more.contains(&b))
+    };
+    plain(name, b"-")
+        && plain(project, b"-.")
+        && !suffix.is_empty()
+        && name
+            .strip_suffix(suffix)
+            .is_some_and(|n| n.len() > 1 && n.ends_with('-'))
 }
 
 /// Secret Manager for one connection's token.
@@ -255,5 +281,34 @@ impl Provider for GcpSecretManagerProvider {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_is_the_workspace_s_only_with_its_suffix() {
+        let suffix = account_suffix("org_7Hq2Lm");
+        assert_eq!(suffix.len(), 10);
+        assert_ne!(suffix, account_suffix("org_other"));
+        let ours = format!("locksmith-{suffix}@acme-production.iam.gserviceaccount.com");
+        assert!(is_workspace_account(&ours, &suffix));
+        for wrong in [
+            format!("{suffix}@acme.iam.gserviceaccount.com"),
+            format!("-{suffix}@acme.iam.gserviceaccount.com"),
+            format!("x{suffix}@acme.iam.gserviceaccount.com"),
+            format!("sync@x-{suffix}.iam.gserviceaccount.com"),
+            format!("sync-{suffix}@evil.test"),
+            format!("sync-{suffix}@a/../b.iam.gserviceaccount.com"),
+            format!("other@acme.iam.gserviceaccount.com/sync-{suffix}@a.iam.gserviceaccount.com"),
+        ] {
+            assert!(!is_workspace_account(&wrong, &suffix), "{wrong}");
+        }
+        assert!(!is_workspace_account(
+            "sync-@acme.iam.gserviceaccount.com",
+            ""
+        ));
     }
 }

@@ -1585,6 +1585,125 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         assert!(sts_calls(&server.received_requests().await.unwrap()).is_empty());
     }
 
+    /// Runs a check that signs in as `account` without a key, for the workspace `org_public_id`. Google (the metadata
+    /// server, the IAM Credentials API and Secret Manager) is answered on `server`.
+    async fn impersonation_check(
+        server: &MockServer,
+        org_public_id: &str,
+        account: &str,
+    ) -> serde_json::Value {
+        let uri = server.uri();
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "org_public_id": org_public_id,
+                "provider": "gcp-secret-manager",
+                "auth_method": crate::gcp_trust::METHOD,
+                "config": {},
+                "credentials": [{ "field": crate::gcp_trust::FIELD, "text": account }],
+                "scope": { "project_id": "acme-production" },
+            })))
+            .mount(server)
+            .await;
+        Mock::given(path(
+            "/computeMetadata/v1/instance/service-accounts/default/token",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "own-token", "expires_in": 3599
+        })))
+        .mount(server)
+        .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/v1/projects/-/serviceAccounts/{account}:generateAccessToken"
+            )))
+            .and(header("authorization", "Bearer own-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "accessToken": "customer-token"
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/projects/acme-production/secrets"))
+            .and(header("authorization", "Bearer customer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(server)
+            .await;
+        let text = ls_providers::registry::BUILTIN
+            .iter()
+            .find(|(id, _)| *id == "gcp-secret-manager")
+            .unwrap()
+            .1
+            .replace("https://secretmanager.googleapis.com", &uri)
+            .replace("*.rep.googleapis.com", "127.0.0.1");
+        let manifest = Arc::new(Manifest::parse(&text).unwrap());
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: None,
+                calls: Default::default(),
+            }),
+            None,
+        );
+        // `GatewayKeys` has no Google credentials, so the gateway's identity is the metadata server's.
+        state.gcp_trust = crate::gcp_trust::GcpTrust::new(
+            Arc::new(GatewayKeys),
+            crate::gcp_key::GoogleEndpoints {
+                iam_credentials: uri.clone(),
+                metadata: uri,
+                ..Default::default()
+            },
+        );
+        state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_google_account_signs_in_only_for_the_run_s_own_workspace() {
+        let account = format!(
+            "locksmith-{}@acme-production.iam.gserviceaccount.com",
+            ls_providers::gcp::account_suffix("org_7Hq2Lm")
+        );
+        let server = MockServer::start().await;
+        let r = impersonation_check(&server, "org_7Hq2Lm", &account).await;
+        assert_eq!(r, serde_json::json!({ "check_id": CHECK }));
+
+        // The same account in another workspace's connection, or in a run that names no workspace.
+        for org in ["org_other", ""] {
+            let server = MockServer::start().await;
+            let r = impersonation_check(&server, org, &account).await;
+            assert!(r["error"].is_string(), "{r}");
+            let google = server.received_requests().await.unwrap();
+            assert!(
+                google
+                    .iter()
+                    .all(|q| q.url.path().starts_with("/internal/")),
+                "Google was asked"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_check_signs_in_with_the_sealed_credential_and_writes_nothing() {
         let server = MockServer::start().await;

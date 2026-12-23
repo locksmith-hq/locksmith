@@ -1075,6 +1075,35 @@ pub(crate) async fn record_health(
     Ok(())
 }
 
+/// A Google Cloud service account that signs in without a key must carry this workspace's suffix in its name. The
+/// gateway refuses any other; here the refusal can say what is wrong with it.
+async fn check_gcp_account(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    method: &str,
+    creds: &BTreeMap<String, CredentialRef>,
+) -> Result<(), ApiError> {
+    if method != ls_providers::gcp::IMPERSONATION {
+        return Ok(());
+    }
+    let email = creds
+        .get(ls_providers::gcp::ACCOUNT_FIELD)
+        .and_then(|f| f.text.as_deref())
+        .unwrap_or_default();
+    let public_id: String = sql::query_scalar("SELECT public_id FROM orgs WHERE id = $1")
+        .bind(org_id)
+        .fetch_one(&mut *c)
+        .await?;
+    let suffix = ls_providers::gcp::account_suffix(&public_id);
+    if ls_providers::gcp::is_workspace_account(email, &suffix) {
+        return Ok(());
+    }
+    Err(ApiError::validation(format!(
+        "the service account's name must end with -{suffix}, which shows it was made for this workspace: \
+         create one named locksmith-{suffix}"
+    )))
+}
+
 /// Has the gateway sign in with `draft` (CV-1): `Ok` when it did, a 422 naming what to fix when the provider refused,
 /// a 503 when no gateway answered. The try is kept in `integration_checks`.
 async fn verify(
@@ -1112,6 +1141,7 @@ async fn verify(
                     },
                 )
                 .await?;
+                check_gcp_account(c, org_id, &draft.auth_method, &draft.credentials).await?;
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO integration_checks (org_id, project_id, connection_id, provider, auth_method, \
                          config, credentials, scope, target_by_admin, created_by, options_field) \

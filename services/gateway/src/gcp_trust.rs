@@ -26,15 +26,17 @@ use crate::aws_role::{Env, ProcessEnv};
 use crate::gcp_key::{self, GoogleEndpoints, SCOPE};
 use crate::oauth_broker::token_request;
 
-pub const METHOD: &str = "gcp-impersonation";
+pub const METHOD: &str = ls_providers::gcp::IMPERSONATION;
 /// The connection's field.
-pub const FIELD: &str = "service_account_email";
+pub const FIELD: &str = ls_providers::gcp::ACCOUNT_FIELD;
 pub const ENV_CREDENTIALS: &str = "LOCKSMITH_GATEWAY_GCP_CREDENTIALS";
 const ENV_CREDENTIALS_FILE: &str = "GOOGLE_APPLICATION_CREDENTIALS";
 /// A run takes under a minute.
 const LIFETIME: &str = "900s";
-/// How long the gateway's own token is used again. Google gives at least this much more.
+/// How long the gateway's own token is used again, at most. One made here lasts longer than this.
 const OWN_TOKEN_FOR: Duration = Duration::from_secs(600);
+/// The metadata server hands out a token it has had for a while: this long before its end it is not used again.
+const OWN_TOKEN_MARGIN: Duration = Duration::from_secs(60);
 const MAX_ANSWER: usize = 64 * 1024;
 
 type Cached = Option<(Zeroizing<String>, tokio::time::Instant)>;
@@ -74,27 +76,6 @@ struct ExternalAccount {
 
 const AWS_TOKEN_TYPE: &str = "urn:ietf:params:aws:token-type:aws4_request";
 
-/// `name@project.iam.gserviceaccount.com`, whose name ends with `-<suffix>`.
-pub fn is_workspace_account(email: &str, suffix: &str) -> bool {
-    let Some((name, project)) = email
-        .strip_suffix(".iam.gserviceaccount.com")
-        .and_then(|e| e.split_once('@'))
-    else {
-        return false;
-    };
-    let plain = |s: &str, more: &[u8]| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || more.contains(&b))
-    };
-    plain(name, b"-")
-        && plain(project, b"-.")
-        && !suffix.is_empty()
-        && name
-            .strip_suffix(suffix)
-            .is_some_and(|n| n.len() > 1 && n.ends_with('-'))
-}
-
 async fn read(resp: reqwest::Response) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let mut resp = resp;
     let mut out = Zeroizing::new(Vec::new());
@@ -120,7 +101,8 @@ struct Generated {
     access_token: String,
 }
 
-/// A token of the service account `email`, made with `token`.
+/// A token of the service account `email`, made with `token`. `not_configured` when Google refuses `token` itself, so
+/// a bad identity of the gateway's is never blamed on the account.
 async fn impersonate(
     http: &reqwest::Client,
     google: &GoogleEndpoints,
@@ -140,6 +122,7 @@ async fn impersonate(
         .map_err(|_| "transient")?;
     match resp.status().as_u16() {
         200 => {}
+        401 => return Err("not_configured"),
         429 => return Err("rate_limited"),
         // No such account, or one that does not let this gateway in.
         400..=499 => return Err("auth"),
@@ -232,14 +215,15 @@ async fn from_aws(
     impersonate(http, &trust.google, &federated, email).await
 }
 
-/// The metadata server's token of the machine this gateway runs on.
+/// The metadata server's token of the machine this gateway runs on, and how long it still lasts.
 async fn from_metadata(
     http: &reqwest::Client,
     google: &GoogleEndpoints,
-) -> Result<Zeroizing<String>, &'static str> {
+) -> Result<(Zeroizing<String>, Duration), &'static str> {
     #[derive(Deserialize)]
     struct Answer {
         access_token: String,
+        expires_in: u64,
     }
     let resp = http
         .get(format!(
@@ -256,10 +240,14 @@ async fn from_metadata(
     }
     let body = read(resp).await?;
     let a: Answer = serde_json::from_slice(&body).map_err(|_| "not_configured")?;
-    Ok(Zeroizing::new(a.access_token))
+    Ok((
+        Zeroizing::new(a.access_token),
+        Duration::from_secs(a.expires_in),
+    ))
 }
 
-/// The gateway's own Google access token. `not_configured` when it has no Google identity.
+/// The gateway's own Google access token. `not_configured` when it has no Google identity, or one Google refuses: the
+/// operator fixes that, not the owner of the connection.
 async fn own_token(
     http: &reqwest::Client,
     trust: &GcpTrust,
@@ -276,16 +264,21 @@ async fn own_token(
         None => trust.env.var(ENV_CREDENTIALS),
     }
     .map(Zeroizing::new);
-    let token = match &file {
-        None => from_metadata(http, &trust.google).await?,
+    let made = match &file {
+        None => from_metadata(http, &trust.google)
+            .await
+            .map(|(t, left)| (t, left.saturating_sub(OWN_TOKEN_MARGIN).min(OWN_TOKEN_FOR))),
         Some(text) => match serde_json::from_str::<ExternalAccount>(text) {
-            Ok(account) => from_aws(http, trust, &account).await?,
-            Err(_) => gcp_key::token(http, &trust.google, text, now)
-                .await
-                .map_err(|e| if e == "invalid" { "not_configured" } else { e })?,
-        },
+            Ok(account) => from_aws(http, trust, &account).await,
+            Err(_) => gcp_key::token(http, &trust.google, text, now).await,
+        }
+        .map(|t| (t, OWN_TOKEN_FOR)),
     };
-    *own = Some((token.clone(), tokio::time::Instant::now() + OWN_TOKEN_FOR));
+    let (token, reuse) = made.map_err(|e| match e {
+        "auth" | "invalid" => "not_configured",
+        e => e,
+    })?;
+    *own = Some((token.clone(), tokio::time::Instant::now() + reuse));
     Ok(token)
 }
 
@@ -298,11 +291,20 @@ pub async fn sign_in(
     now: i64,
 ) -> Result<AuthContext, &'static str> {
     let suffix = ls_providers::gcp::account_suffix(org_public_id);
-    if org_public_id.is_empty() || !is_workspace_account(email, &suffix) {
+    if org_public_id.is_empty() || !ls_providers::gcp::is_workspace_account(email, &suffix) {
         return Err("invalid");
     }
     let own = own_token(http, trust, now).await?;
-    let token = impersonate(http, &trust.google, &own, email).await?;
+    let token = match impersonate(http, &trust.google, &own, email).await {
+        Ok(t) => t,
+        Err(e) => {
+            if e == "not_configured" {
+                // Google no longer takes the gateway's token: the next run gets a new one.
+                *trust.own.lock().await = None;
+            }
+            return Err(e);
+        }
+    };
     Ok(AuthContext::new(METHOD).with("token", token))
 }
 
@@ -368,40 +370,22 @@ mod tests {
     }
 
     async fn metadata(google: &MockServer) {
+        metadata_for(google, 3599, 1).await;
+    }
+
+    /// The metadata server, whose token has `expires_in` seconds left; asked `times` times.
+    async fn metadata_for(google: &MockServer, expires_in: u64, times: u64) {
         Mock::given(method("GET"))
             .and(path(
                 "/computeMetadata/v1/instance/service-accounts/default/token",
             ))
             .and(header("metadata-flavor", "Google"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "access_token": "own-token", "expires_in": 3599, "token_type": "Bearer"
+                "access_token": "own-token", "expires_in": expires_in, "token_type": "Bearer"
             })))
-            .expect(1)
+            .expect(times)
             .mount(google)
             .await;
-    }
-
-    #[test]
-    fn an_account_is_the_workspace_s_only_with_its_suffix() {
-        let suffix = ls_providers::gcp::account_suffix(ORG);
-        assert_eq!(suffix.len(), 10);
-        assert_ne!(suffix, ls_providers::gcp::account_suffix("org_other"));
-        assert!(is_workspace_account(&account(), &suffix));
-        for wrong in [
-            format!("{suffix}@acme.iam.gserviceaccount.com"),
-            format!("-{suffix}@acme.iam.gserviceaccount.com"),
-            format!("x{suffix}@acme.iam.gserviceaccount.com"),
-            format!("sync@x-{suffix}.iam.gserviceaccount.com"),
-            format!("sync-{suffix}@evil.test"),
-            format!("sync-{suffix}@a/../b.iam.gserviceaccount.com"),
-            format!("other@acme.iam.gserviceaccount.com/sync-{suffix}@a.iam.gserviceaccount.com"),
-        ] {
-            assert!(!is_workspace_account(&wrong, &suffix), "{wrong}");
-        }
-        assert!(!is_workspace_account(
-            "sync-@acme.iam.gserviceaccount.com",
-            ""
-        ));
     }
 
     #[tokio::test]
@@ -442,6 +426,62 @@ mod tests {
                 .await
                 .err(),
             Some("auth")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_own_token_near_its_end_is_not_used_again() {
+        let google = MockServer::start().await;
+        metadata_for(&google, 30, 2).await;
+        generates(&google, &account(), "own-token", "customer-token").await;
+        let t = trust(&google, &[]);
+        for _ in 0..2 {
+            sign_in(&t, &http(), &account(), ORG, 0).await.unwrap();
+        }
+    }
+
+    /// The connection's health must not turn bad for what only the operator can fix.
+    #[tokio::test]
+    async fn a_refused_gateway_identity_is_not_the_connection_s_fault_and_is_not_kept() {
+        let google = MockServer::start().await;
+        metadata_for(&google, 3599, 2).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&google)
+            .await;
+        let t = trust(&google, &[]);
+        for _ in 0..2 {
+            assert_eq!(
+                sign_in(&t, &http(), &account(), ORG, 0).await.err(),
+                Some("not_configured")
+            );
+        }
+
+        // Google refuses the exchange of the gateway's AWS identity.
+        let google = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/sts"))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&google)
+            .await;
+        let config = json!({
+            "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/aws",
+            "subject_token_type": AWS_TOKEN_TYPE,
+            "service_account_impersonation_url": format!("https://x.test/v1/projects/-/serviceAccounts/{OWN}:generateAccessToken"),
+        });
+        let t = trust(
+            &google,
+            &[
+                (ENV_CREDENTIALS, config.to_string()),
+                ("AWS_ACCESS_KEY_ID", "AKIDGATEWAY".into()),
+                ("AWS_SECRET_ACCESS_KEY", "gateway-secret".into()),
+                ("AWS_REGION", "eu-west-1".into()),
+            ],
+        );
+        assert_eq!(
+            sign_in(&t, &http(), &account(), ORG, 0).await.err(),
+            Some("not_configured")
         );
     }
 

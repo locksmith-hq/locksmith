@@ -225,6 +225,47 @@ fn connection(s: &Setup) -> Value {
     })
 }
 
+/// The account's name says which workspace it was made for: a wrong one is refused with the name to use, before the
+/// gateway is asked.
+#[tokio::test]
+async fn a_google_account_without_the_workspace_s_suffix_is_refused_by_name() {
+    let s = setup("int-gcp-name").await;
+    let as_org = || s.w.anonymous().dev(s.org);
+    let named = as_org()
+        .get("/v1/integrations/gcp-service-account")
+        .await
+        .expect(StatusCode::OK)
+        .body["account_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let body = |account: &str| {
+        json!({
+            "project_id": s.project,
+            "name": "Google Cloud",
+            "provider": "gcp-secret-manager",
+            "auth_method": "gcp-impersonation",
+            "credentials": { "service_account_email": {
+                "text": format!("{account}@acme-production.iam.gserviceaccount.com")
+            } },
+            "check_scope": { "project_id": "acme-production" },
+        })
+    };
+    let refused = as_org()
+        .post("/v1/connections", body("deploy-bot"))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(detail.contains(&named), "{detail}");
+    assert!(s.checks.asked.lock().unwrap().is_empty());
+
+    as_org()
+        .post("/v1/connections", body(&named))
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(s.checks.asked.lock().unwrap().len(), 1);
+}
+
 async fn make_connection(s: &Setup) -> Uuid {
     let r =
         s.w.anonymous()

@@ -282,6 +282,19 @@ where
         .gateway_internal_url
         .as_ref()
         .or(config.gateway_url.as_ref());
+    // Smith MCP's directory reads the MCP Registry itself, a page at a time; the daily mirror below answers when the
+    // registry can't be reached.
+    if config.mcp_registry {
+        match crate::mcp_registry_live::Live::new(
+            crate::mcp_registry::REGISTRY_URL,
+            gateway_for_api
+                .map(String::as_str)
+                .zip(config.gateway_service_token.as_ref()),
+        ) {
+            Ok(live) => state = state.with_mcp_registry(Arc::new(live)),
+            Err(_) => tracing::warn!("mcp registry: no HTTP client, so no live directory"),
+        }
+    }
     if let (Some(url), Some(token)) = (gateway_for_api, &config.gateway_service_token) {
         match crate::share_rewrap::GatewayRewrap::new(url, token) {
             Ok(g) => state = state.with_share_rewrap(Arc::new(g)),

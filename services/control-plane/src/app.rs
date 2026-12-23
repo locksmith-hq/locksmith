@@ -202,6 +202,7 @@ pub struct AppState {
     cluster_rewrap: Option<Arc<dyn ClusterRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
+    mcp_registry: Option<Arc<crate::mcp_registry_live::Live>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
     oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
     aws_trust: crate::api::aws_role::AwsTrustSetup,
@@ -252,6 +253,7 @@ impl AppState {
             cluster_rewrap: None,
             version_reseal: None,
             mcp_check: None,
+            mcp_registry: None,
             integration_check: None,
             oauth_apps: None,
             aws_trust: Default::default(),
@@ -554,6 +556,16 @@ impl AppState {
 
     pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
         self.mcp_check.as_ref()
+    }
+
+    /// Reads the MCP Registry live for Smith MCP's directory. Without it the directory lists the daily mirror only.
+    pub fn with_mcp_registry(mut self, live: Arc<crate::mcp_registry_live::Live>) -> Self {
+        self.mcp_registry = Some(live);
+        self
+    }
+
+    pub fn mcp_registry(&self) -> Option<&Arc<crate::mcp_registry_live::Live>> {
+        self.mcp_registry.as_ref()
     }
 
     /// The gateway that signs in with a connection before it is saved (CV-1). Without one, no connection can be made.

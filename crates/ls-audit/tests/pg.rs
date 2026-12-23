@@ -427,3 +427,47 @@ async fn owner_edit_is_detected_at_its_seq() {
     owner.close().await.unwrap();
     pool.close().await;
 }
+
+/// The outcome lookup runs at every relayed call under the org's head lock, so it must search an index as the app
+/// role: row-level security keeps an index on a JSON expression from being used, whatever a superuser's plan says.
+#[tokio::test]
+async fn the_outcome_and_session_lookups_search_an_index_as_the_app_role() {
+    let pg = Pg::migrated().await;
+    let pool = app_pool(&pg, 1).await;
+    let org = create_org(&pool, "acme").await;
+    let mut tx = pool.begin().await.unwrap();
+    pg::bind_org(&mut tx, org).await.unwrap();
+    query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for (filter, index) in [
+        (
+            "kind = 'relay.outcome' AND outcome_of = $2",
+            "audit_events_outcome_of_uidx",
+        ),
+        ("session_id = $2", "audit_events_session_idx"),
+    ] {
+        let plan: Vec<String> = query_scalar(AssertSqlSafe(format!(
+            "EXPLAIN SELECT seq FROM audit_events WHERE org_id = $1 AND {filter}"
+        )))
+        .bind(org)
+        .bind(Uuid::now_v7())
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        let plan = plan.join("\n");
+        let cond = plan
+            .lines()
+            .find(|l| l.contains("Index Cond"))
+            .unwrap_or_default();
+        let column = filter
+            .rsplit(" AND ")
+            .next()
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap();
+        assert!(plan.contains(index) && cond.contains(column), "{plan}");
+    }
+}

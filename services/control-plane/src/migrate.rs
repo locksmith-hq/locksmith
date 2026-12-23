@@ -762,6 +762,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "kubernetes_clusters",
         include_str!("../migrations/0152_kubernetes_clusters.sql"),
     ),
+    (
+        153,
+        "audit_event_links",
+        include_str!("../migrations/0153_audit_event_links.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

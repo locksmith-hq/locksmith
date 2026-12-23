@@ -319,7 +319,7 @@ const LIST_SQL: &str = "\
                 AND strpos(e.attrs::text, p.id::text) > 0) \
            OR EXISTS (SELECT 1 FROM environments v WHERE ($16::uuid[] IS NULL OR v.project_id = ANY($16)) \
                 AND strpos(e.attrs::text, v.id::text) > 0)) \
-      AND (cardinality($18::text[]) = 0 OR (attrs ? 'session_id' AND attrs -> 'session_id' ->> 'id' = ANY($18))) \
+      AND (cardinality($18::uuid[]) = 0 OR session_id = ANY($18)) \
       AND (cardinality($19::text[]) = 0 OR (CASE \
            WHEN EXISTS (SELECT 1 FROM unnest($20::text[]) c WHERE kind = c OR (right(c, 1) = '.' AND starts_with(kind, c))) \
              THEN 'secrets' \
@@ -507,7 +507,12 @@ pub async fn list_events(
                 // Filters name rows by public id; the ledger holds uuids.
                 f.actors = to_ledger_refs(c, f.actors).await?;
                 f.targets = to_ledger_refs(c, f.targets).await?;
-                f.sessions = to_ledger_ids(c, PublicKind::Session, f.sessions).await?;
+                // A session that names no row matches no event.
+                let sessions: Vec<Uuid> = to_ledger_ids(c, PublicKind::Session, f.sessions)
+                    .await?
+                    .iter()
+                    .map(|id| Uuid::try_parse(id).unwrap_or(Uuid::nil()))
+                    .collect();
                 let rows = sql::query(LIST_SQL)
                     .bind(before)
                     .bind(i64::from(limit) + 1)
@@ -526,7 +531,7 @@ pub async fn list_events(
                     .bind(org.user)
                     .bind(visible)
                     .bind(own_agents)
-                    .bind(f.sessions)
+                    .bind(sessions)
                     .bind(f.categories)
                     .bind(SECRETS_CODES)
                     .bind(GATEWAY_CODES)

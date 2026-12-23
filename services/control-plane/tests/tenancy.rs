@@ -1278,3 +1278,84 @@ async fn gateway_audit_is_isolated_and_read_only() {
     assert_eq!(count(a).await, 1);
     db.close().await;
 }
+
+/// Indexes of row-secured tables that a query of the app role can never search, because row-level security lets
+/// Postgres evaluate only leakproof functions and operators before the tenant policy has passed. Each entry says why
+/// the index is still right. To look rows up by a computed value, store it in a (generated) column and index that.
+const NOT_SEARCHED_BY_THE_APP: &[(&str, &str)] = &[
+    (
+        "agent_sessions_earlier_jtis_idx",
+        "the lookup also names the agent, whose own index narrows it",
+    ),
+    (
+        "deleted_rows_xact_idx",
+        "searched by its leading columns; the row's id only filters within one transaction",
+    ),
+    (
+        "gateway_binding_defs_secret",
+        "keeps one binding of a kind per secret; a lookup by secret reads the workspace's bindings",
+    ),
+    (
+        "mcp_registry_servers_live_idx",
+        "the public catalog's policy is `true`, which holds nothing back",
+    ),
+    (
+        "users_verified_email_idx",
+        "to replace: a first sign-in reads every user to find a matching address",
+    ),
+];
+
+/// Under row-level security an index on `lower(email)` or `attrs ->> 'x'` looks right, works as a superuser and is
+/// ignored for the app role: the query then reads every row of the workspace, and slows down as the table grows. The
+/// catalog says which indexes are like that, so no data or query plan is needed.
+#[tokio::test]
+async fn every_index_of_a_row_secured_table_can_be_searched_by_the_app() {
+    let pg = Pg::migrated().await;
+    let mut admin = pg.admin().await;
+    let found: Vec<(String, String, String)> = sql::query_as(
+        "WITH ix AS (
+             SELECT i.indexrelid, i.indrelid, i.indclass, i.indnkeyatts, i.indexprs::text AS exprs
+             FROM pg_index i
+             JOIN pg_class t ON t.oid = i.indrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = 'public' AND t.relrowsecurity
+         ), used (indexrelid, fn) AS (
+             -- The functions and operators an indexed expression computes.
+             SELECT indexrelid, (regexp_matches(exprs, ':funcid (\\d+)', 'g'))[1]::oid FROM ix
+             UNION
+             SELECT x.indexrelid, o.oprcode::oid
+             FROM (SELECT indexrelid, (regexp_matches(exprs, ':opno (\\d+)', 'g'))[1]::oid AS op FROM ix) x
+             JOIN pg_operator o ON o.oid = x.op
+             UNION
+             -- The operators a search of the index uses.
+             SELECT ix.indexrelid, o.oprcode::oid
+             FROM ix, unnest(ix.indclass::oid[]) AS c (opclass)
+             JOIN pg_opclass oc ON oc.oid = c.opclass
+             JOIN pg_amop am ON am.amopfamily = oc.opcfamily AND am.amoplefttype = oc.opcintype
+                            AND am.amoprighttype = oc.opcintype
+             JOIN pg_operator o ON o.oid = am.amopopr
+         )
+         SELECT ix.indrelid::regclass::text, ix.indexrelid::regclass::text,
+                string_agg(DISTINCT p.proname, ', ' ORDER BY p.proname)
+         FROM ix JOIN used USING (indexrelid) JOIN pg_proc p ON p.oid = used.fn
+         WHERE NOT p.proleakproof
+         GROUP BY 1, 2 ORDER BY 1, 2",
+    )
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    let unexpected: Vec<_> = found
+        .iter()
+        .filter(|(_, index, _)| !NOT_SEARCHED_BY_THE_APP.iter().any(|(i, _)| i == index))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "row-level security keeps the app from searching these indexes (table, index, functions): {unexpected:#?}"
+    );
+    for (index, _) in NOT_SEARCHED_BY_THE_APP {
+        assert!(
+            found.iter().any(|(_, i, _)| i == index),
+            "{index} is listed but can be searched, or is gone: take it off the list"
+        );
+    }
+}

@@ -161,10 +161,11 @@ pub enum Once {
 /// `(id, seq, hash, actor, target, outcome, attrs)` of a stored `relay.outcome`.
 type StoredOutcome = (Uuid, i64, Vec<u8>, String, Option<String>, String, String);
 
-/// Append a `relay.outcome` `event` unless one is already stored for `attempt_id` (S5 design
+/// Append a `relay.outcome` or `mcp.upstream_outcome` `event` unless one is already stored for `attempt_id` (S5 design
 /// decision 5: the gateway retries outcomes, so a retry after a lost response must not append a
 /// second one). Takes the org's head lock first, so the check and the append see no concurrent
-/// append; the partial unique index from migration 0009 is the backstop. An existing outcome
+/// append; the unique index on `outcome_of` (migration 0153) is the backstop. The lookup reads that
+/// column, not `attrs`: row-level security keeps an index on a JSON expression from being searched. An existing outcome
 /// with the same actor, target, outcome and attributes is returned as [`Once::Existing`], one
 /// that differs is [`Once::Conflict`].
 pub async fn append_outcome_once(
@@ -176,11 +177,11 @@ pub async fn append_outcome_once(
     let head = lock_head(c, org_id).await?;
     let existing: Option<StoredOutcome> = query_as(
         "SELECT id, seq, hash, actor, target, outcome, attrs::text FROM audit_events \
-             WHERE org_id = $1 AND kind = $2 AND (attrs -> 'attempt_id' ->> 'id') = $3",
+             WHERE org_id = $1 AND kind = $2 AND outcome_of = $3",
     )
     .bind(org_id)
     .bind(event.kind.as_str())
-    .bind(attempt_id.hyphenated().to_string())
+    .bind(attempt_id)
     .fetch_optional(&mut *c)
     .await?;
     let Some((id, seq, hash, actor, target, outcome, attrs)) = existing else {

@@ -5,6 +5,7 @@
 // changes only the page's own copy.
 import { codeApi, type CodeApi, type CodeStatus, stepUpApi } from "./EmailCode";
 import { withFreshCode } from "./stepUp";
+import { agentAddresses } from "./agentLogin";
 import { inUse, liveOffered, onLive, startLive, stopLive } from "./live-updates";
 import { selfHosted, setting } from "./runtimeSettings";
 import { detectService } from "@locksmith/service-catalog";
@@ -32,6 +33,7 @@ import {
   type ConnectionChoice,
   type KmsGrant,
   type KmsKey,
+  type KubernetesCluster,
   type KmsKeyUpdate,
   type KmsDefaults,
   type KmsKeyVersion,
@@ -222,6 +224,9 @@ export const projectNameOf = (id: string): string | undefined => {
   return undefined;
 };
 // Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.
+/** A Kubernetes cluster that pulls an environment, with the environment's name. */
+export type LiveCluster = KubernetesCluster & { env: string };
+
 type GrantKind = { mode: AgentGrant["mode"]; scope: AgentGrant["scope"] };
 const grantKind = new Map<string, GrantKind>();
 // Workload identities (the Machines page), as the control plane lists them; empty on sample data.
@@ -1151,6 +1156,35 @@ export const remote = {
     return api!.connectionOptions(connectionId, field);
   },
   /** A project's syncs, each with its environment's name. */
+  async listClusters(project: string): Promise<LiveCluster[]> {
+    return (await api!.listKubernetesClusters(id("project", project))).map((k) => ({
+      ...k,
+      env: envName(project, k.environment_id) ?? "",
+    }));
+  },
+  /**
+   * Adds a cluster that pulls an environment. Its token is made here and returned once: the API gets a hash to find
+   * the cluster by and the public half of its key, and nothing keeps the token.
+   */
+  async addCluster(
+    project: string,
+    env: string,
+    name: string,
+  ): Promise<{ cluster: LiveCluster; token: string; url: string }> {
+    const { newShareLink } = await loadSealer();
+    const { key, publicKey, lookup } = await newShareLink();
+    const cluster = await api!.createKubernetesCluster({
+      project_id: id("project", project),
+      environment_id: id("env", `${project}/${env}`),
+      name,
+      lookup,
+      public_key: publicKey,
+    });
+    return { cluster: { ...cluster, env }, token: `lskc_${key}`, url: agentAddresses().controlPlane };
+  },
+  removeCluster(clusterId: string): Promise<void> {
+    return api!.removeKubernetesCluster(clusterId);
+  },
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
     return (await api!.listSyncs(id("project", project))).map((y) => ({
       ...y,

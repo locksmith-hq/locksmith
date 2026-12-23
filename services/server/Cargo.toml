@@ -30,8 +30,13 @@ ls-core-service = { path = "../core" }
 ls-pki = { path = "../../crates/ls-pki" }
 # The gateway as a library, for `locksmith serve gateway` and `serve all` (self-hosted, SH-3).
 ls-gateway = { path = "../gateway" }
+# The Kubernetes operator (`kubernetes_operator.rs`): the pull, the Kubernetes API, and opening the values.
+ls-envelope = { path = "../../crates/ls-envelope" }
+ls-http = { path = "../../crates/ls-http" }
+ls-service = { path = "../../crates/ls-service" }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 axum = "0.8.9"
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "fs"] }
 # The console's public settings (`/config.json`) and files.
 base64 = "0.23"
 bytes = "1"
@@ -48,11 +53,11 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3.27"
+wiremock = { workspace = true }
 # The Postgres test (`tests/sealed_pg.rs`): the API stores what the core in this process made.
 ls-pg-test = { path = "../../crates/ls-pg-test" }
 # The upgrade test (`tests/upgrades_pg.rs`) holds sqlx's migration lock and writes a newer migration row.
 sqlx-core = { version = "0.9.0", default-features = false, features = ["migrate"] }
-ls-envelope = { path = "../../crates/ls-envelope" }
 ls-crypto = { path = "../../crates/ls-crypto" }
 http = "1"
 http-body-util = "0.1"

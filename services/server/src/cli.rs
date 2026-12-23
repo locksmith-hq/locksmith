@@ -8,6 +8,7 @@
 //! locksmith sign-in-rules reset       every sign-in method on, no email code required (lost mail server)
 //! locksmith password-reset-link <email>  a one-time link for a user to choose a new password
 //! locksmith audit-login on|off        give the audit verifier a fresh login (printed once) or take it away
+//! locksmith kubernetes-operator         in a cluster: keep a Kubernetes Secret equal to an environment
 //! locksmith healthcheck [URL]         exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
 //! locksmith version
 //! ```
@@ -45,6 +46,8 @@ pub enum Command {
     PasswordResetLink(String),
     /// `audit-login on|off`: give `audit_verifier` a fresh random password, or take its login away.
     AuditLogin(bool),
+    /// `kubernetes-operator`: runs in a cluster ([`crate::kubernetes_operator`]).
+    KubernetesOperator,
     Healthcheck(String),
     Version,
     Help,
@@ -79,6 +82,8 @@ pub const USAGE: &str = "usage: locksmith <command>
                            when nobody else can make one in the console
   audit-login on|off       on: give the audit verifier role a new random password and print its database URL
                            once, for `locksmith-audit verify --db` and `export`; off: take its login away
+  kubernetes-operator      run in a Kubernetes cluster and keep one Kubernetes Secret equal to one environment
+                           (the locksmith-operator Helm chart runs it)
   healthcheck [URL]        exit 0 when URL answers 200 (default http://127.0.0.1:8080/readyz)
   version                  print the version
 
@@ -113,6 +118,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, Usage> {
         ["audit-login", "on"] => Ok(Command::AuditLogin(true)),
         ["audit-login", "off"] => Ok(Command::AuditLogin(false)),
         ["audit-login", ..] => Err(Usage("usage: locksmith audit-login on|off".to_owned())),
+        ["kubernetes-operator"] => Ok(Command::KubernetesOperator),
         ["healthcheck"] => Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned())),
         ["healthcheck", url] => Ok(Command::Healthcheck((*url).to_owned())),
         ["version" | "--version" | "-V"] => Ok(Command::Version),
@@ -193,6 +199,7 @@ pub async fn run_extended(
         Command::SignInRulesReset => sign_in_rules_reset().await,
         Command::PasswordResetLink(email) => password_reset_link(&email).await,
         Command::AuditLogin(on) => audit_login(on).await,
+        Command::KubernetesOperator => crate::kubernetes_operator::run().await,
         Command::KeysExport(file) => keys_command(&file, true),
         Command::KeysImport(file) => keys_command(&file, false),
         Command::Healthcheck(url) => match healthcheck(&url).await {
@@ -512,6 +519,8 @@ mod tests {
         assert_eq!(p(&["audit-login", "on"]), Ok(Command::AuditLogin(true)));
         assert_eq!(p(&["audit-login", "off"]), Ok(Command::AuditLogin(false)));
         assert!(p(&["audit-login"]).is_err());
+        assert_eq!(p(&["kubernetes-operator"]), Ok(Command::KubernetesOperator));
+        assert!(p(&["kubernetes-operator", "x"]).is_err());
         assert_eq!(
             p(&["healthcheck"]),
             Ok(Command::Healthcheck(DEFAULT_HEALTH_URL.to_owned()))

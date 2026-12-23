@@ -1,0 +1,49 @@
+# The Locksmith operator: one install keeps one Kubernetes Secret equal to one Locksmith environment. For a second
+# environment install the chart again under another release name.
+#
+# Add the cluster in the console first (a project's Integrations tab, Add Kubernetes cluster). It shows the token once:
+#   kubectl create secret generic locksmith-token --from-file=token=/dev/stdin   # paste the token, then Ctrl-D
+#   helm install locksmith-operator oci://ghcr.io/locksmith-hq/charts/locksmith-operator --version <release> \
+#     --set url=https://locksmith.example.com --set secretName=app-secrets
+# Then use the Secret as any other, for example with `envFrom: [{secretRef: {name: app-secrets}}]`.
+
+# The address of Locksmith's API: the console's address on a self-hosted install. Required.
+url: ""
+
+# The Kubernetes Secret the operator keeps, in the release's namespace. The chart makes it, and it stays when the
+# release is uninstalled. Required.
+secretName: ""
+
+# The Secret that holds the cluster's token, made by you (above). The token never goes in the chart's values.
+tokenSecret:
+  name: locksmith-token
+  key: token
+
+# Seconds between two looks at Locksmith (at least 10). A look that finds no change is one small request.
+intervalSeconds: 60
+
+# Your own certificate authorities, when Locksmith's certificate comes from one: the name of a ConfigMap in this
+# namespace whose keys are PEM certificates. Empty: the public roots only.
+caConfigMap: ""
+
+image:
+  repository: ghcr.io/locksmith-hq/locksmith
+  # Empty: the chart's appVersion, the release the chart was published with.
+  tag: ""
+  # Empty: Kubernetes' default, Always for the tag latest and IfNotPresent for a release tag.
+  pullPolicy: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 128Mi}
+
+# Extra environment variables, as a list of Kubernetes EnvVar (LOCKSMITH_LOG, for example).
+extraEnv: []
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

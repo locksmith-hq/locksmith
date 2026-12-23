@@ -85,6 +85,23 @@ jobs:
           meta="$(tar -xzOf "$RUNNER_TEMP/locksmith-1.2.3-beta.4.tgz" locksmith/Chart.yaml)"
           grep -qx 'version: 1.2.3-beta.4' <<<"$meta"
           grep -qE '^appVersion: "?1.2.3-beta.4"?$' <<<"$meta"
+      - name: Lint and render the operator's chart
+        run: |
+          chart=infra/helm/locksmith-operator
+          set=(--set url=https://locksmith.example.test --set secretName=app-secrets)
+          helm lint "$chart" --strict "${set[@]}"
+          helm template op "$chart" "${set[@]}" --set caConfigMap=ca --set image.pullPolicy=Always > /dev/null
+          for missing in url secretName; do
+            if helm template op "$chart" "${set[@]}" --set "$missing=" > /dev/null 2>&1; then
+              echo "the chart rendered without $missing" >&2; exit 1
+            fi
+          done
+          # The operator may read and change its own Secret and nothing else.
+          rules="$(helm template op "$chart" "${set[@]}" | sed -n '/^rules:/,/^---/p')"
+          grep -q 'resourceNames: \["app-secrets"\]' <<<"$rules"
+          grep -q 'verbs: \[get, patch\]' <<<"$rules"
+          [ "$(grep -c 'verbs:' <<<"$rules")" = 1 ]
+          helm package "$chart" --version 1.2.3-beta.4 --app-version 1.2.3-beta.4 -d "$RUNNER_TEMP" > /dev/null
 
   image:
     needs: changes

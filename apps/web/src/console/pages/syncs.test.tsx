@@ -51,6 +51,7 @@ const fake = {
       updated_at: "2026-12-10T08:00:00Z",
     },
   ]),
+  listClusters: vi.fn(async () => []),
   listSyncs: vi.fn(async () => [sync]),
   runSync: vi.fn(async () => ({ ...sync, state: "failed", stale: false, last_error: "auth" })),
   setAutoSync: vi.fn(async (_p: string, _id: string, on: boolean) => ({ ...sync, auto_sync: on })),

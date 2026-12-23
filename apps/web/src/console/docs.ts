@@ -11,6 +11,7 @@ const TOPICS = {
   secrets: "secrets/add-and-edit-secrets",
   share: "secrets/share-links",
   integrations: "reference/integrations",
+  kubernetes: "secrets/kubernetes-sync",
   grants: "agent-gateway/agent-policy",
   mcp: "agent-gateway/mcp-servers",
   connect: "get-started/connect-an-agent",

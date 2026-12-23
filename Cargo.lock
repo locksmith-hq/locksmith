@@ -3739,8 +3739,11 @@ dependencies = [
  "ls-crypto",
  "ls-envelope",
  "ls-gateway",
+ "ls-http",
  "ls-pg-test",
  "ls-pki",
+ "ls-service",
+ "reqwest",
  "secrecy",
  "serde",
  "serde_json",
@@ -3751,6 +3754,7 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+ "wiremock",
  "zeroize",
 ]
 

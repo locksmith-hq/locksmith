@@ -1410,7 +1410,7 @@ export function GiveAccess({
               filter={everyWord}
               className="h-auto rounded-md border shadow-none"
             >
-              <CommandInput ref={search} placeholder="Search users and agents" />
+              <CommandInput aria-required ref={search} placeholder="Search users and agents" />
               <CommandList className="max-h-64">
                 <CommandEmpty>No user or agent matches.</CommandEmpty>
                 {userRows.length > 0 && (
@@ -1467,7 +1467,7 @@ export function GiveAccess({
               filter={everyWord}
               className="h-auto rounded-md border shadow-none"
             >
-              <CommandInput placeholder="Search keys, environments and projects" />
+              <CommandInput aria-required placeholder="Search keys, environments and projects" />
               <CommandList className="max-h-64">
                 <CommandEmpty>Nothing matches.</CommandEmpty>
                 {projects.some((p) => free(`project:${p.id}`)) && (

@@ -140,13 +140,15 @@ export function runSummary(r: { created?: number; updated?: number; deleted?: nu
 /** One field of a provider's form: a plain input, or a choice. */
 function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
   const name = `${prefix}.${f.name}`;
+  // One with a default may be left empty: the API fills it in.
+  const required = f.required && !f.default;
   return (
     <Field>
-      <FieldLabel htmlFor={name} required={f.required}>
+      <FieldLabel htmlFor={name} required={required}>
         {f.label}
       </FieldLabel>
       {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={f.required} aria-label={f.label}>
+        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={required} aria-label={f.label}>
           {f.choices.map((c) => (
             <Option key={c}>{c}</Option>
           ))}
@@ -155,7 +157,7 @@ function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
         <Input
           id={name}
           name={name}
-          required={f.required && !f.default}
+          required={required}
           defaultValue={f.default ?? ""}
           placeholder={f.example ?? ""}
           autoComplete="off"

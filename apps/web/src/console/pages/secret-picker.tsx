@@ -59,7 +59,7 @@ export function SecretPicker({
     );
   return (
     <Command label="Search secrets" className="h-auto border shadow-none">
-      <CommandInput autoFocus={autoFocus} placeholder="Search secrets" />
+      <CommandInput aria-required autoFocus={autoFocus} placeholder="Search secrets" />
       <CommandList className="max-h-72">
         <CommandEmpty>No secret matches.</CommandEmpty>
         <CommandGroup>

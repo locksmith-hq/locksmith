@@ -238,14 +238,16 @@ export function AddConnection({
 /** One field of a provider's form: a plain input, or a choice. */
 function PlainField({ f, prefix, id, error }: { f: ProviderField; prefix: string; id: string; error?: string }) {
   const name = `${prefix}.${f.name}`;
+  // One with a default may be left empty: the API fills it in.
+  const required = f.required && !f.default;
   const note = `${id}-${name}-note`;
   return (
     <Field data-invalid={error ? true : undefined}>
-      <FieldLabel htmlFor={`${id}-${name}`} required={f.required}>
+      <FieldLabel htmlFor={`${id}-${name}`} required={required}>
         {f.label}
       </FieldLabel>
       {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={f.required} aria-label={f.label}>
+        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={required} aria-label={f.label}>
           {f.choices.map((c) => (
             <Option key={c}>{c}</Option>
           ))}
@@ -254,7 +256,7 @@ function PlainField({ f, prefix, id, error }: { f: ProviderField; prefix: string
         <Input
           id={`${id}-${name}`}
           name={name}
-          required={f.required && !f.default}
+          required={required}
           defaultValue={f.default ?? ""}
           placeholder={f.example ?? ""}
           autoComplete="off"

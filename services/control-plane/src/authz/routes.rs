@@ -159,6 +159,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_entitlements",
             "get_hub_access_limits",
             "get_integration_aws_role",
+            "get_integration_gcp_service_account",
             "get_kms_defaults",
             "get_mcp_server",
             "get_member",

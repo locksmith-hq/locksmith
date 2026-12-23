@@ -8,6 +8,10 @@ import { sampleProviders } from "./sampleProviders";
 // next answer from `oauth.reads` (the last one repeats).
 type Read = { status: string; credential_ref?: string; reason?: string } | { error: number };
 const sealed = vi.hoisted(() => [] as string[]);
+// The install's Google Cloud trust settings (`gcpServiceAccount`): `null` is a gateway with no Google identity.
+const gcp = vi.hoisted(() => ({
+  setup: null as null | { available: boolean; principal: string; account_id: string },
+}));
 // The install's AWS trust settings (`awsRole`): `null` is an install whose gateway has no AWS identity.
 const aws = vi.hoisted(() => ({
   setup: null as null | {
@@ -32,6 +36,7 @@ vi.mock("./live", async (importOriginal) => ({
         sealed.push(`${project}:${value}`);
         return "sealed-ref";
       },
+      gcpServiceAccount: async () => gcp.setup ?? { available: false, account_id: "locksmith-test" },
       awsRole: async () => aws.setup ?? { available: false, external_id: "org_test", template: "" },
       listOAuthApps: async () => {
         await oauth.appsGate;
@@ -61,6 +66,7 @@ beforeEach(() => {
   oauth.started = [];
   sealed.length = 0;
   aws.setup = null;
+  gcp.setup = null;
 });
 
 const open = (onConnect = vi.fn(async () => {})) =>
@@ -427,6 +433,40 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
   expect(draft.body.auth_method).toBe("aws-role");
   expect(draft.body.credentials).toEqual({ role_arn: { text: "arn:aws:iam::444455556666:role/locksmith-sync" } });
   expect(sealed).toEqual([]);
+});
+
+it("connects Google Cloud without a key: shows the account's name and whom it trusts, and sends only its email", async () => {
+  gcp.setup = {
+    available: true,
+    principal: "gateway@locksmith-test.iam.gserviceaccount.com",
+    account_id: "locksmith-1a2b3c4d5e",
+  };
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/Google Cloud Secret Manager/));
+  expect(await screen.findByLabelText("Service account ID")).toHaveProperty("value", "locksmith-1a2b3c4d5e");
+  const trust = screen.getByTestId("gcp-service-account-trust").textContent!;
+  expect(trust).toContain("gcloud iam service-accounts create locksmith-1a2b3c4d5e");
+  expect(trust).toContain("serviceAccount:gateway@locksmith-test.iam.gserviceaccount.com");
+  expect(screen.queryByLabelText(/Service account key/)).toBeNull();
+  const email = "locksmith-1a2b3c4d5e@acme-production.iam.gserviceaccount.com";
+  fireEvent.change(screen.getByLabelText(/Service account email/), { target: { value: email } });
+  fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "acme-production" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Google Cloud/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [
+    { body: { auth_method: string; credentials: Record<string, unknown> } },
+  ];
+  expect(draft.body.auth_method).toBe("gcp-impersonation");
+  expect(draft.body.credentials).toEqual({ service_account_email: { text: email } });
+  expect(sealed).toEqual([]);
+});
+
+it("offers only the key file when the gateway has no Google identity", async () => {
+  open();
+  fireEvent.click(system(/Google Cloud Secret Manager/));
+  expect(await screen.findByLabelText(/Service account key/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByLabelText("Sign in with")).toBeNull());
 });
 
 it("offers only the access key when the gateway has no AWS identity", async () => {

@@ -19,6 +19,7 @@ const SOURCES = [
   "services/control-plane/src/install.rs",
   "services/core/src/config.rs",
   "services/gateway/src/config.rs",
+  "services/gateway/src/gcp_trust.rs",
   "services/gateway/src/ssm_env.rs",
   "services/gateway/src/short_lived_redis.rs",
   ...readdirSync(join(ROOT, "services/server/src"))

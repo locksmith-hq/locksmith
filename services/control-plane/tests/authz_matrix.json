@@ -102,6 +102,7 @@
   "get_hub_consent missing": [400,400,400,400],
   "get_install_update missing": [200,200,403,401],
   "get_integration_aws_role missing": [200,200,200,200],
+  "get_integration_gcp_service_account missing": [200,200,200,200],
   "get_integration_github_app missing": [200,200,403,200],
   "get_jwks missing": [200,200,200,200],
   "get_kms_defaults missing": [200,200,200,200],

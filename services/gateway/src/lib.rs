@@ -24,6 +24,7 @@ pub mod decrypt;
 pub mod delivery;
 pub mod egress;
 pub mod gcp_key;
+pub mod gcp_trust;
 pub mod git;
 pub mod github_app;
 pub mod github_app_setup;

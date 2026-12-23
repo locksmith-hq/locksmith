@@ -68,8 +68,8 @@ pub struct SyncState {
     pub oauth_apps: Arc<crate::oauth_broker::Apps>,
     /// Where an `aws-role` sign-in's STS calls go.
     pub aws_trust: crate::aws_role::AwsTrust,
-    /// Where a Google Cloud sign-in is traded for a token.
-    pub google: crate::gcp_key::GoogleEndpoints,
+    /// The gateway's Google identity, and where Google Cloud sign-ins are traded for a token.
+    pub gcp_trust: crate::gcp_trust::GcpTrust,
 }
 
 impl SyncState {
@@ -87,7 +87,7 @@ impl SyncState {
             internal_hosts: Arc::new(InternalHosts::default()),
             oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
             aws_trust: crate::aws_role::AwsTrust::default(),
-            google: crate::gcp_key::GoogleEndpoints::default(),
+            gcp_trust: crate::gcp_trust::GcpTrust::default(),
         }
     }
 
@@ -542,6 +542,21 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
         return crate::aws_role::sign_in(&state.aws_trust, &http, role_arn, region, org_public_id)
             .await;
     }
+    // The customer's service account, whose name carries the run's workspace; the gateway's own Google identity signs.
+    if auth_method == crate::gcp_trust::METHOD {
+        let email = credentials
+            .iter()
+            .find(|c| c.field == crate::gcp_trust::FIELD)
+            .and_then(|c| c.text.as_deref())
+            .ok_or("spec")?;
+        let http = client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        return crate::gcp_trust::sign_in(&state.gcp_trust, &http, email, org_public_id, now).await;
+    }
     let oauth = auth_method == ls_providers::manifest::AuthMode::Oauth2.as_str();
     let github_app = auth_method == ls_providers::manifest::AuthMode::GithubApp.as_str();
     let http = if oauth || github_app {
@@ -598,7 +613,7 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
         )?;
         if !client_credentials {
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
-            return crate::gcp_key::sign_in(&http, &state.google, &auth, now).await;
+            return crate::gcp_key::sign_in(&http, &state.gcp_trust.google, &auth, now).await;
         }
         return crate::client_credentials::sign_in(
             &http,
@@ -1421,7 +1436,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             }),
             None,
         );
-        state.google.token_url = format!("{uri}/google/token");
+        state.gcp_trust.google.token_url = format!("{uri}/google/token");
         state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
         state.local_test_provider = true;
         let resp = router(state)

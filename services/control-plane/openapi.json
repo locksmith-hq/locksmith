@@ -3833,6 +3833,33 @@
         ],
         "type": "object"
       },
+      "GcpServiceAccountSetup": {
+        "description": "How to make the service account a connection signs in with.",
+        "properties": {
+          "account_id": {
+            "description": "What the name of the customer's account must be: it ends with this workspace's suffix.",
+            "example": "locksmith-1a2b3c4d5e",
+            "type": "string"
+          },
+          "available": {
+            "description": "Whether this install's gateway has a Google identity: without one this sign-in is not offered.",
+            "type": "boolean"
+          },
+          "principal": {
+            "description": "The service account that must hold the Service Account Token Creator role on the customer's account.",
+            "example": "locksmith-gateway@locksmith-prod.iam.gserviceaccount.com",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "account_id"
+        ],
+        "type": "object"
+      },
       "GithubAppSetupStarted": {
         "description": "A setup started: open `start_url` in a popup and hand it `binding`.",
         "properties": {
@@ -23556,6 +23583,75 @@
           }
         ],
         "summary": "Store the token of a connection with no project, sealed in the browser to the workspace's seal key (owners and admins)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integrations/gcp-service-account": {
+      "get": {
+        "operationId": "get_integration_gcp_service_account",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcpServiceAccountSetup"
+                }
+              }
+            },
+            "description": "The trust settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What a service account for a Google Cloud connection must be named, and whom it must trust",
         "tags": [
           "integrations"
         ]

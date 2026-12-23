@@ -1668,6 +1668,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/gcp-service-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a service account for a Google Cloud connection must be named, and whom it must trust */
+        get: operations["get_integration_gcp_service_account"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/github-app": {
         parameters: {
             query?: never;
@@ -5581,6 +5598,21 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        /** @description How to make the service account a connection signs in with. */
+        GcpServiceAccountSetup: {
+            /**
+             * @description What the name of the customer's account must be: it ends with this workspace's suffix.
+             * @example locksmith-1a2b3c4d5e
+             */
+            account_id: string;
+            /** @description Whether this install's gateway has a Google identity: without one this sign-in is not offered. */
+            available: boolean;
+            /**
+             * @description The service account that must hold the Service Account Token Creator role on the customer's account.
+             * @example locksmith-gateway@locksmith-prod.iam.gserviceaccount.com
+             */
+            principal?: string | null;
         };
         /** @description A setup started: open `start_url` in a popup and hand it `binding`. */
         GithubAppSetupStarted: {
@@ -16431,6 +16463,62 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integration_gcp_service_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trust settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GcpServiceAccountSetup"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

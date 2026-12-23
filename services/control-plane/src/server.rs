@@ -182,6 +182,7 @@ where
         principal: config.aws_trust_principal.clone(),
         template_url: config.aws_template_url.clone(),
     });
+    state = state.with_gcp_trust_principal(config.gcp_trust_principal.clone());
     if let Some(terms) = &config.terms {
         state = state.with_terms(terms.clone());
     }

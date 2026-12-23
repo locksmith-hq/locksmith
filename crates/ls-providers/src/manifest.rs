@@ -142,7 +142,8 @@ pub enum AuthMode {
     GithubApp,
     AwsRole,
     GcpServiceAccountKey,
-    GcpWorkloadIdentity,
+    /// The gateway's own Google identity makes tokens for the customer's service account.
+    GcpImpersonation,
     AzureFederated,
     VaultJwt,
 }

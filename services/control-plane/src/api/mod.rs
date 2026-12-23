@@ -30,6 +30,7 @@ pub(crate) mod environments;
 pub mod extract;
 mod flags;
 pub(crate) mod gateway_bindings;
+pub mod gcp_service_account;
 pub(crate) mod github_app;
 pub(crate) mod grant_batch;
 mod holds;
@@ -352,6 +353,7 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(sealed::workspace_key))
         .routes(routes!(integration_oauth::oauth_apps))
         .routes(routes!(aws_role::aws_role))
+        .routes(routes!(gcp_service_account::gcp_service_account))
         .routes(routes!(github_app::github_app))
         .routes(routes!(github_app::start_setup))
         .routes(routes!(integration_oauth::start_flow))

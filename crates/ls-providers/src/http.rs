@@ -323,7 +323,7 @@ impl AuthMode {
             Self::GithubApp => "github-app",
             Self::AwsRole => "aws-role",
             Self::GcpServiceAccountKey => "gcp-service-account-key",
-            Self::GcpWorkloadIdentity => "gcp-workload-identity",
+            Self::GcpImpersonation => "gcp-impersonation",
             Self::AzureFederated => "azure-federated",
             Self::VaultJwt => "vault-jwt",
         }

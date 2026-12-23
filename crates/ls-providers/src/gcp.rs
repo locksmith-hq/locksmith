@@ -29,6 +29,14 @@ const MAX_VALUE: usize = 64 * 1024;
 /// Pages a listing follows at most.
 const MAX_PAGES: usize = 50;
 
+/// What the name of a service account that signs a workspace in without a key must end with (`-<suffix>`). Google has
+/// no external id, so the name says which workspace the account is for: ten hex digits of a hash of its public id.
+pub fn account_suffix(org_public_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(format!("locksmith-gcp:{org_public_id}"));
+    hex::encode(&hash[..5])
+}
+
 /// Secret Manager for one connection's token.
 pub struct GcpSecretManagerProvider {
     rest: Rest,

@@ -27,7 +27,8 @@ function quickCreateUrl(setup: AwsRoleSetup, provider: string, region?: string):
   return `https://console.aws.amazon.com/cloudformation/home?${r}#/stacks/quickcreate?${q}`;
 }
 
-function Copyable({ id, label, value }: { id: string; label: string; value: string }) {
+/** A read-only value to copy into the other company's console. */
+export function Copyable({ id, label, value }: { id: string; label: string; value: string }) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>

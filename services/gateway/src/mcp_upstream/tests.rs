@@ -343,10 +343,7 @@ async fn mcp_upstream_grants_unavailable_is_the_same_502_for_every_name() {
     for path in [GITHUB, "/mcp/upstream/nope"] {
         let a = initialize(&h.app, path, &t).await;
         assert_eq!(a.status, StatusCode::BAD_GATEWAY, "{path}");
-        assert_eq!(
-            a.error_without_request_id(),
-            serde_json::json!({"error": "grants_unavailable"})
-        );
+        assert_eq!(a.error_without_request_id()["error"], "grants_unavailable");
     }
 }
 

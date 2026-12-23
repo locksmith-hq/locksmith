@@ -73,7 +73,7 @@ export interface InviteInfo {
   ssoOnly?: boolean;
 }
 
-const ROLE_NAMES: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
+export const ROLE_NAMES: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member" };
 
 /** The invite page's title: the workspace by name when the API told it. */
 function inviteTitle(invite?: InviteInfo): string | undefined {

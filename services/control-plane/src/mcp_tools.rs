@@ -1004,7 +1004,7 @@ async fn create_agent(
     Ok(
         json!({"agent_id": agent.id, "name": agent.name, "description": agent.description,
               "created_at": ts(agent.created_at),
-              "next_step": "Ask a user to open this agent in the Locksmith console and choose Reset access key: \
+              "next_step": "Ask a user to open this agent in the Locksmith console and choose Create access key: \
                             the key it shows is what the agent signs in with."}),
     )
 }

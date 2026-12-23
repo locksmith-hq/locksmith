@@ -368,7 +368,17 @@ export function Onboarding({
     addEventListener("hashchange", moved);
     return () => removeEventListener("hashchange", moved);
   }, []);
-  const view: OnboardingState = state === "open" && !isHome(page) && openedOn !== page ? "folded" : state;
+  // On Home it folds too once the reader scrolls on, so it never sits on the charts and lists further down.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    // The page scrolls inside the shell's work area; on a phone the window does.
+    const look = () => setScrolled((document.querySelector(".work")?.scrollTop ?? 0) + window.scrollY > 120);
+    look();
+    const how = { capture: true, passive: true };
+    document.addEventListener("scroll", look, how);
+    return () => document.removeEventListener("scroll", look, how);
+  }, []);
+  const view: OnboardingState = state === "open" && (!isHome(page) || scrolled) && openedOn !== page ? "folded" : state;
   // "leaving" plays the way out before the state changes: folding into the ring, or going for good.
   const [leaving, setLeaving] = useState<OnboardingState | null>(null);
   // With "Do not show again" ticked, closing turns it off for good instead of folding it into the ring.

@@ -724,6 +724,23 @@ async fn a_first_use_pin_and_a_blocked_relay_name_the_secret_the_host_and_the_re
         blocked["body"]
     );
     assert_eq!(blocked["payload"]["reason"], "denied_address");
+
+    // What refused the call, when the gateway says it, is told in place of the plain outcome.
+    let limited = Event {
+        kind: ls_audit::Code::new("relay.denied"),
+        actor: Actor::Agent(agent),
+        target: Some(ls_audit::Target::Secret(secret)),
+        outcome: ls_audit::Code::new("denied"),
+        attrs: Attrs::new().code(attr::REASON, ls_audit::Code::new("rate_limited")),
+    };
+    ledger(&w, bob.org, limited).await;
+    let page = inbox(&w, "bob").await;
+    assert!(
+        items(&page)
+            .iter()
+            .any(|i| i["kind"] == "relay.denied" && i["payload"]["reason"] == "rate_limited"),
+        "{page}"
+    );
 }
 
 #[tokio::test]

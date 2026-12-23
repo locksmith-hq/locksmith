@@ -41,7 +41,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
-import { send, write } from "../live";
+import { learnNew, send, write } from "../live";
 import { setting } from "../runtimeSettings";
 import { can } from "../permissions";
 import { Empty, Head, Icon, NOW, ago, type PageProps, type Pages, warn } from "../kit";
@@ -885,7 +885,7 @@ function DomainPanel({
             {d.bindings.map((b) => {
               const ids = secretsOf(b);
               const key = secretOf(ids[0] ?? "");
-              const parts = ids.slice(1).map((id) => secretOf(id)?.name ?? "A removed secret");
+              const parts = ids.slice(1).map((id) => secretOf(id)?.name ?? "Unknown secret");
               return (
                 <li key={b.id}>
                   <Item variant="outline" className="flex-nowrap items-start gap-3 px-3 py-2.5">
@@ -894,7 +894,7 @@ function DomainPanel({
                     </span>
                     <span className="grid min-w-0 flex-1 gap-1">
                       <span className="mono truncate text-sm font-medium">
-                        {key?.name ?? "A removed secret"}
+                        {key?.name ?? "Unknown secret"}
                         {parts.length > 0 && <span className="text-muted-foreground"> + {parts.join(" + ")}</span>}
                       </span>
                       <span className="truncate text-xs text-muted-foreground">
@@ -974,12 +974,17 @@ function Bindings({ say }: PageProps) {
       on = false;
     };
   }, [setList]);
+  // A binding of a secret this console has not met: an app or another user made it since the console opened.
+  const unmet = list.some((b) => secretsOf(b).some((id) => !secs.some((s) => s.id === id)));
+  useEffect(() => {
+    if (unmet) learnNew().catch(() => {}); // it stays "Unknown secret" until the next look
+  }, [unmet]);
   const [open, setOpen] = useState<Open | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const secretOf = (id: string) => secs.find((x) => x.id === id);
   const secretName = (id: unknown) => {
     const s = secs.find((x) => x.id === id);
-    return s ? label(s) : "A removed secret";
+    return s ? label(s) : "Unknown secret";
   };
   const domains = domainsOf(list);
   const [q, setQ] = useState("");
@@ -1212,7 +1217,7 @@ function Bindings({ say }: PageProps) {
                     <TableCell>
                       <span className="flex flex-wrap items-center gap-1.5">
                         {shown.map((id, i) => (
-                          <SecretChip key={`${id}-${i}`} s={secretOf(id)} fallback="A removed secret" />
+                          <SecretChip key={`${id}-${i}`} s={secretOf(id)} fallback="Unknown secret" />
                         ))}
                         {more > 0 && (
                           <Badge variant="secondary" aria-label={`${more} more`}>

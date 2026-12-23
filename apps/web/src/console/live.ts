@@ -33,6 +33,7 @@ import {
   type KmsKeyUpdate,
   type KmsDefaults,
   type KmsKeyVersion,
+  type KmsPublicKey,
   type AgentApproval,
   type Limits,
   type ConnectionUpdate,
@@ -61,7 +62,7 @@ import {
 import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
 import { ADMIN_PAUSE } from "./holds";
-import { setPermissions } from "./permissions";
+import { setManagedProjects, setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live } from "./paid";
@@ -1228,6 +1229,14 @@ export const remote = {
   cancelKmsKeyDeletion(keyId: string): Promise<KmsKey> {
     return api!.cancelKmsKeyDeletion(keyId);
   },
+  /** The public half of a signing key's version (the current one when left out), standard base64. */
+  kmsPublicKey(keyId: string, version?: number): Promise<KmsPublicKey> {
+    return api!.getKmsPublicKey(keyId, version);
+  },
+  /** How the audit log names these agents, for its actor filter (which takes 50 at most). */
+  agentRefs(names: string[]): string[] {
+    return names.flatMap((n) => (ids.agent.has(n) ? [`agent:${ids.agent.get(n)}`] : [])).slice(0, 50);
+  },
   listKmsKeyVersions(keyId: string): Promise<KmsKeyVersion[]> {
     return api!.listKmsKeyVersions(keyId);
   },
@@ -1890,6 +1899,256 @@ export async function accountEvents(
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];
 
+type ApiOf<K extends keyof Client> = Awaited<ReturnType<Extract<Client[K], (...a: never[]) => unknown>>>;
+type AgentProfileOf = ApiOf<"listAgentProfiles">["items"][number];
+
+/** An agent as the pages read it. */
+function toAgent(a: ApiOf<"listAgents">[number], p: AgentProfileOf | undefined) {
+  const seen = p?.usage.last_seen_at;
+  return {
+    name: a.name,
+    description: a.description,
+    icon: "s_claude" as const,
+    machine: p?.product ? [p.product, p.mcp?.version].filter(Boolean).join(" ") : "",
+    enrolled: secs(a.created_at),
+    // Null until its first call through the gateway. An API that sends no profile leaves the last change.
+    lastSeen: seen ? secs(seen) : p ? null : secs(a.updated_at),
+    limits: a.limits,
+    ...(p ? { profile: p } : {}),
+  };
+}
+
+/** A secret as the pages read it, with the grants on it. */
+const toSecret = (
+  p: { name: string },
+  e: { name: string; restricted?: boolean },
+  s: ApiOf<"listSecrets">[number],
+  grants: ApiOf<"listGrants">,
+  agentName: ReadonlyMap<string, string>,
+): seed.Secret => ({
+  id: s.id,
+  project: p.name,
+  env: e.name,
+  name: s.name,
+  version: s.version_count,
+  updated: secs(s.updated_at),
+  lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
+  restricted: s.restricted || e.restricted,
+  // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
+  decoy: s.decoy === true || undefined,
+  grants: grants.map((g) => ({
+    agent: agentName.get(g.agent_id) ?? g.agent_id,
+    expires: g.expires_at ? secs(g.expires_at) : null,
+    mode: g.mode,
+    given: secs(g.created_at),
+  })),
+});
+
+/** A project as the pages read it, with its environments. */
+const toProject = (p: ApiOf<"listProjects">[number], envs: ApiOf<"listEnvironments">) =>
+  Object.assign(
+    seed.newProject(
+      p.name,
+      envs.map((e) => ({ name: e.name, production: e.production })),
+    ),
+    { description: p.description, avatar: p.avatar ?? undefined },
+  );
+
+/** Learns a grant's id and kind, so the pages can change it. */
+function learnGrant(g: ApiOf<"listGrants">[number], agent: string | undefined) {
+  ids.grant.set(`${g.secret_id}|${agent}`, g.id);
+  grantKind.set(`${g.secret_id}|${agent}`, { mode: g.mode, scope: g.scope ?? null });
+}
+
+/** The viewer's role in a project, as the API enforces it; undefined when they cannot open it. */
+function ownRole(
+  p: { id: string; name: string },
+  reach: ApiOf<"projectRoles">,
+  email: string,
+): seed.ProjectRole | undefined {
+  const rank = { viewer: 1, developer: 2, admin: 3 } as const;
+  const one = reach.projects.find((x) => x.project_id === p.id)?.role;
+  const best = [reach.everywhere, one].reduce<keyof typeof rank | null | undefined>(
+    (a, b) => (!a ? b : !b ? a : rank[a] >= rank[b] ? a : b),
+    undefined,
+  );
+  // Without a role, a grant to the viewer (or to a group of theirs) in the project still opens it (PK-2): they
+  // see the granted secrets only, so they open it as a viewer.
+  const granted = seed.personGrants.some((g) => g.project === p.name && (g.who === email || (g.group && !g.canManage)));
+  const role = best ?? (granted ? "viewer" : undefined);
+  return role && (cap(role) as seed.ProjectRole);
+}
+
+/** Tells the pages which projects the viewer manages by a role on the project itself. */
+function learnManaged(projects: { id: string; name: string }[], reach: ApiOf<"projectRoles">) {
+  const admin = new Set(reach.projects.filter((x) => x.role === "admin").map((x) => x.project_id));
+  setManagedProjects(projects.filter((p) => admin.has(p.id)).map((p) => p.name));
+}
+
+/** What {@link learnNew} looks for: things an app, another user or another tab made while this console was open. */
+const NEW_KINDS = ["project.created", "environment.created", "secret.created", "agent.created", "grant.created"];
+/** The newest event read, so {@link learnNew} looks only at what came after it. */
+let newestSeq = 0;
+let learning: Promise<Learned | null> | undefined;
+export interface Learned {
+  agents: seed.Agent[];
+  projectMembers: typeof seed.projectMembers;
+}
+
+/**
+ * Adds what was made elsewhere since the console opened (by a connected app, another user, another tab): its projects,
+ * environments, secrets, agents and grants. One small read of the audit log when nothing is new; then only the lists
+ * that hold something this console does not know. Answers what the shell keeps in its own state, or null for nothing new.
+ */
+export function learnNew(): Promise<Learned | null> {
+  learning ??= readNew()
+    .then((found) => {
+      if (found) shell?.(found);
+      return found;
+    })
+    .finally(() => (learning = undefined));
+  return learning;
+}
+
+let shell: ((found: Learned) => void) | undefined;
+/** The shell takes what any page's {@link learnNew} finds: it is read once, so a result nobody took would be lost. */
+export function onLearned(take: (found: Learned) => void): () => void {
+  shell = take;
+  return () => {
+    if (shell === take) shell = undefined;
+  };
+}
+
+async function readNew(): Promise<Learned | null> {
+  if (!api) return null;
+  const client = api;
+  const page = await client.listAuditEvents({ limit: 100, filter: { kind: NEW_KINDS } });
+  const events = page.items.filter((e) => e.seq > newestSeq);
+  if (!events.length) return null;
+  const { useSecrets } = await import("./pages/gateway-data");
+  const attr = (e: AuditEvent, k: string) => {
+    const v = (e.attrs as Record<string, { id?: unknown } | undefined> | null)?.[k]?.id;
+    return typeof v === "string" ? v : undefined;
+  };
+  const known = {
+    project: new Set(ids.project.values()),
+    env: new Set(ids.env.values()),
+    agent: new Set(ids.agent.values()),
+    grant: new Set(ids.grant.values()),
+    secret: new Set(useSecrets.get().map((s) => s.id)),
+  };
+  const projectsToRead = new Set<string>();
+  const envsToRead = new Set<string>();
+  const agentsToRead = new Set<string>();
+  let newAgent = false;
+  for (const e of events) {
+    const target = e.target?.split(":")[1] ?? "";
+    const project = attr(e, "project_id");
+    const env = attr(e, "environment_id");
+    const agent = attr(e, "agent_id");
+    if (e.kind === "project.created" && project && !known.project.has(project)) projectsToRead.add(project);
+    if (e.kind === "environment.created" && project && env && !known.env.has(env)) projectsToRead.add(project);
+    if (e.kind === "secret.created" && project && env && !known.secret.has(target)) {
+      if (!known.env.has(env)) projectsToRead.add(project);
+      envsToRead.add(env);
+    }
+    if (e.kind === "agent.created" && !known.agent.has(target)) newAgent = true;
+    if (e.kind === "grant.created" && agent && !known.grant.has(target)) {
+      if (!known.agent.has(agent)) newAgent = true;
+      agentsToRead.add(agent);
+    }
+  }
+
+  // Read everything first and show it after: a read that fails half-way leaves nothing marked as known, so the next look
+  // finds all of it again.
+  let projects: ApiOf<"listProjects"> = [];
+  let reach: ApiOf<"projectRoles"> | undefined;
+  if (projectsToRead.size || envsToRead.size)
+    [projects, reach] = await Promise.all([client.listProjects(), client.projectRoles()]);
+  // One this viewer may not open is not in the list, and stays unknown. A project whose environment holds something new
+  // is read too, for the environment's name and whether it is restricted.
+  const touched = new Set(events.flatMap((e) => attr(e, "project_id") ?? []));
+  const found = projects.filter((p) => projectsToRead.has(p.id) || touched.has(p.id));
+  const envs = await mapLimit(found, FAN_OUT, (p) => client.listEnvironments(p.id));
+  for (const e of envs.flat()) if (!known.env.has(e.id)) envsToRead.add(e.id);
+
+  let fresh: ApiOf<"listAgents"> = [];
+  let profiles: AgentProfileOf[] = [];
+  if (newAgent) {
+    const [list, read] = await Promise.all([
+      client.listAgents(),
+      client.listAgentProfiles().catch(() => ({ items: [] as AgentProfileOf[] })),
+    ]);
+    fresh = list.filter((a) => !known.agent.has(a.id));
+    profiles = read.items;
+  }
+  const agentName = new Map([...ids.agent].map(([name, id]) => [id, name]));
+  for (const a of fresh) agentName.set(a.id, a.name);
+  const grants = (
+    await mapLimit(
+      [...agentsToRead].filter((a) => agentName.has(a)),
+      FAN_OUT,
+      (a) => client.listGrants(a),
+    )
+  ).flat();
+
+  const places = found.flatMap((project, i) =>
+    envs[i]!.filter((e) => envsToRead.has(e.id)).map((env) => ({ project, env })),
+  );
+  const lists = await mapLimit(places, FAN_OUT, async (at) => ({
+    at,
+    secrets: await client.listSecrets(at.project.id, at.env.id),
+  }));
+
+  let members = seed.projectMembers;
+  if (reach) learnManaged(projects, reach);
+  found.forEach((p, i) => {
+    ids.project.set(p.name, p.id);
+    for (const e of envs[i]!) ids.env.set(`${p.name}/${e.name}`, e.id);
+    const row = toProject(p, envs[i]!);
+    const at = seed.projects.findIndex((x) => x.id === p.name);
+    if (at < 0) seed.projects.push(row);
+    else seed.projects[at] = row;
+    const email = seed.account.email;
+    const role = email && reach ? ownRole(p, reach, email) : undefined;
+    if (email && role) members = { ...members, [p.name]: { ...members[p.name], [email]: role } };
+  });
+  for (const a of fresh) ids.agent.set(a.name, a.id);
+  const agents: seed.Agent[] = fresh.map((a) =>
+    toAgent(
+      a,
+      profiles.find((p) => p.agent_id === a.id),
+    ),
+  );
+  for (const g of grants) learnGrant(g, agentName.get(g.agent_id));
+  useSecrets.set((now) => {
+    const have = new Set(now.map((s) => s.id));
+    const added = lists.flatMap(({ at, secrets }) =>
+      secrets.filter((s) => !have.has(s.id)).map((s) => toSecret(at.project, at.env, s, [], agentName)),
+    );
+    return [...now, ...added].map((s) => {
+      const given = grants.filter((g) => g.secret_id === s.id);
+      if (!given.length) return s;
+      const who = new Set(given.map((g) => agentName.get(g.agent_id)));
+      return {
+        ...s,
+        grants: [
+          ...s.grants.filter((g) => !who.has(g.agent)),
+          ...given.map((g) => ({
+            agent: agentName.get(g.agent_id) ?? g.agent_id,
+            expires: g.expires_at ? secs(g.expires_at) : null,
+            mode: g.mode,
+            given: secs(g.created_at),
+          })),
+        ],
+      };
+    });
+  });
+  // Only once everything was read: after a failure the next look finds the same events again.
+  newestSeq = Math.max(newestSeq, ...events.map((e) => e.seq));
+  return { agents, projectMembers: members };
+}
+
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
 export async function load(
   client: Client,
@@ -1981,24 +2240,7 @@ export async function load(
     projects.flatMap((p, i) => envs[i]!.map((e) => ({ p, e }))),
     FAN_OUT,
     async ({ p, e }) =>
-      (await api.listSecrets(p.id, e.id)).map((s): seed.Secret => ({
-        id: s.id,
-        project: p.name,
-        env: e.name,
-        name: s.name,
-        version: s.version_count,
-        updated: secs(s.updated_at),
-        lastUsed: s.last_used_at ? secs(s.last_used_at) : null,
-        restricted: s.restricted || e.restricted,
-        // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
-        decoy: s.decoy === true || undefined,
-        grants: (grantsBySecret.get(s.id) ?? []).map((g) => ({
-          agent: agentName.get(g.agent_id) ?? g.agent_id,
-          expires: g.expires_at ? secs(g.expires_at) : null,
-          mode: g.mode,
-          given: secs(g.created_at),
-        })),
-      })),
+      (await api.listSecrets(p.id, e.id)).map((s) => toSecret(p, e, s, grantsBySecret.get(s.id) ?? [], agentName)),
   );
 
   seed.live.on = true;
@@ -2011,47 +2253,20 @@ export async function load(
   for (const a of agents) ids.agent.set(a.name, a.id);
   identities = workloads;
   for (const w of workloads) ids.machine.set(w.name, w.id);
-  for (const g of grants) {
-    ids.grant.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, g.id);
-    grantKind.set(`${g.secret_id}|${agentName.get(g.agent_id)}`, {
-      mode: g.mode,
-      scope: g.scope ?? null,
-    });
-  }
+  for (const g of grants) learnGrant(g, agentName.get(g.agent_id));
   put(seed.defaults.envs, defaultEnvs);
   put(
     seed.projects,
-    projects.map((p, i) =>
-      Object.assign(
-        seed.newProject(
-          p.name,
-          envs[i]!.map((e) => ({ name: e.name, production: e.production })),
-        ),
-        { description: p.description, avatar: p.avatar ?? undefined },
-      ),
-    ),
+    projects.map((p, i) => toProject(p, envs[i]!)),
   );
   put(seed.secrets, secretLists.flat());
   put(
     seed.agents,
-    agents.map((a) => {
-      const p = profileOf.get(a.id);
-      const seen = p?.usage.last_seen_at;
-      return {
-        name: a.name,
-        description: a.description,
-        icon: "s_claude" as const,
-        machine: p?.product ? [p.product, p.mcp?.version].filter(Boolean).join(" ") : "",
-        enrolled: secs(a.created_at),
-        // Null until its first call through the gateway. An API that sends no profile leaves the last change.
-        lastSeen: seen ? secs(seen) : p ? null : secs(a.updated_at),
-        limits: a.limits,
-        ...(p ? { profile: p } : {}),
-      };
-    }),
+    agents.map((a) => toAgent(a, profileOf.get(a.id))),
   );
   put(seed.events, audit.items.map(toEvent));
   older = audit.next ?? null;
+  newestSeq = Math.max(0, ...audit.items.map((e) => e.seq));
   // Every organization the person is in, so the switcher can offer them; with the dev org header, just this one.
   if (own) {
     orgs = own.orgs;
@@ -2203,25 +2418,12 @@ export async function load(
   for (const k of Object.keys(seed.projectMembers)) delete seed.projectMembers[k];
   // The viewer's own project roles, as the API enforces them. The open build makes every member a project admin;
   // with groups and project roles (Team) a member opens only the projects they were added to.
+  learnManaged(projects, reach);
   if (viewer?.email) {
-    const rank = { viewer: 1, developer: 2, admin: 3 } as const;
-    projects.forEach((p) => {
-      const one = reach.projects.find((x) => x.project_id === p.id)?.role;
-      const best = [reach.everywhere, one].reduce<keyof typeof rank | null | undefined>(
-        (a, b) => (!a ? b : !b ? a : rank[a] >= rank[b] ? a : b),
-        undefined,
-      );
-      // Without a role, a grant to the viewer (or to a group of theirs) in the project still opens it (PK-2): they
-      // see the granted secrets only, so they open it as a viewer.
-      const granted = seed.personGrants.some(
-        (g) => g.project === p.name && (g.who === viewer.email || (g.group && !g.canManage)),
-      );
-      const role = best ?? (granted ? "viewer" : undefined);
-      if (role)
-        seed.projectMembers[p.name] = {
-          [viewer.email]: cap(role) as seed.ProjectRole,
-        };
-    });
+    for (const p of projects) {
+      const role = ownRole(p, reach, viewer.email);
+      if (role) seed.projectMembers[p.name] = { [viewer.email]: role };
+    }
   }
 
   // The stores copy ./data when their modules are first evaluated, so they are imported only now.

@@ -400,6 +400,10 @@ struct ErrorBody {
     /// For `approval_required` and `approval_denied`: the approval a person decides (`apv_...`).
     #[serde(skip_serializing_if = "Option::is_none")]
     approval_id: Option<String>,
+    /// What the refusal means and what to do next, for a person or an agent. Fixed text, plus the origin the key is
+    /// bound to for a call to another host; never upstream text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
     request_id: String,
 }
 
@@ -423,7 +427,23 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
 
 #[track_caller]
 pub(crate) fn error(status: StatusCode, slug: &'static str, request_id: &str) -> Response {
-    error_with(status, slug, None, request_id)
+    error_with(
+        status,
+        slug,
+        None,
+        ls_mcp_server::explain::sentence(slug),
+        request_id,
+    )
+}
+
+/// [`error`] without a sentence, where the slug's own would be about something else.
+#[track_caller]
+pub(crate) fn error_slug_only(
+    status: StatusCode,
+    slug: &'static str,
+    request_id: &str,
+) -> Response {
+    error_with(status, slug, None, None, request_id)
 }
 
 #[track_caller]
@@ -431,6 +451,7 @@ fn error_with(
     status: StatusCode,
     slug: &'static str,
     reason: Option<&'static str>,
+    sentence: Option<String>,
     request_id: &str,
 ) -> Response {
     let mut r = (
@@ -439,6 +460,7 @@ fn error_with(
             error: slug,
             reason,
             approval_id: None,
+            message: sentence,
             request_id: request_id.to_owned(),
         }),
     )
@@ -530,6 +552,8 @@ struct Failure {
     upstream_status: Option<u16>,
     /// The approval a held call waits on or was denied by (`apv_...`), for the agent to tell its person.
     approval_id: Option<String>,
+    /// Said in place of the slug's own sentence.
+    message: Option<String>,
 }
 
 impl Failure {
@@ -540,6 +564,7 @@ impl Failure {
             slug,
             upstream_status: None,
             approval_id: None,
+            message: None,
         }
     }
 
@@ -553,8 +578,19 @@ impl Failure {
             )
     }
 
+    /// What refused the call, when the ledger's `denied` stands for more than a host the secret is not bound to.
+    fn refused_by(&self) -> Option<&'static str> {
+        (self.outcome == Outcome::Denied && self.slug != Outcome::Denied.as_str())
+            .then_some(self.slug)
+    }
+
     fn with_approval(mut self, approval_id: Option<String>) -> Self {
         self.approval_id = approval_id;
+        self
+    }
+
+    fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
         self
     }
 
@@ -568,6 +604,16 @@ impl Failure {
             )
         }
     }
+}
+
+/// The words of a refusal of a host the key is not bound to, saying how to bind it.
+pub(crate) fn not_bound_here(origin: &str) -> String {
+    format!(
+        "This key can be sent only to {origin}, the host it is bound to. To use it with another host, such as a self-hosted GitLab, a workspace \
+         owner or admin binds the key to that host on the Bindings page of the Locksmith \
+         console. On a self-hosted install, an internal host must also be listed in \
+         LOCKSMITH_INTERNAL_HOSTS. Do not retry with another URL."
+    )
 }
 
 fn denied() -> Failure {
@@ -623,6 +669,7 @@ impl CallAudit {
             issued: None,
             token_jti: self.token_jti,
             internal: host_ok && self.internal.load(std::sync::atomic::Ordering::Relaxed),
+            refused_by: None,
         }
     }
 }
@@ -816,6 +863,7 @@ async fn handle_scoped(
                 StatusCode::BAD_REQUEST,
                 "bad_request",
                 Some(reason),
+                ls_mcp_server::explain::sentence("bad_request"),
                 &request_id,
             );
         }
@@ -880,11 +928,9 @@ async fn handle_scoped(
             }
             None if outcome.is_denial() => {
                 // One try: the call is refused whether or not the event lands.
-                if let Err(e) = relay
-                    .audit
-                    .append(call.event(EventKind::Denied(outcome), None, None))
-                    .await
-                {
+                let mut event = call.event(EventKind::Denied(outcome), None, None);
+                event.refused_by = result.as_ref().err().and_then(Failure::refused_by);
+                if let Err(e) = relay.audit.append(event).await {
                     tracing::error!(error.message = %e, "relay denied event not appended");
                 }
                 true
@@ -946,25 +992,32 @@ async fn handle_scoped(
                 } else {
                     tracing::warn!(reason = f.slug, "relay failed");
                 }
-                match f.approval_id {
-                    Some(id) => {
-                        let mut r = (
-                            f.status,
-                            Json(ErrorBody {
-                                error: f.slug,
-                                reason: None,
-                                approval_id: Some(id),
-                                request_id: request_id.clone(),
-                            }),
-                        )
-                            .into_response();
-                        if let Ok(v) = HeaderValue::from_str(&request_id) {
-                            r.headers_mut().insert("x-request-id", v);
-                        }
-                        r
-                    }
-                    None => error(f.status, f.slug, &request_id),
+                if f.approval_id.is_none() && f.message.is_none() {
+                    return error(f.status, f.slug, &request_id);
                 }
+                let mut r = (
+                    f.status,
+                    Json(ErrorBody {
+                        error: f.slug,
+                        reason: None,
+                        approval_id: f.approval_id,
+                        message: f
+                            .message
+                            .or_else(|| ls_mcp_server::explain::sentence(f.slug)),
+                        request_id: request_id.clone(),
+                    }),
+                )
+                    .into_response();
+                ls_service::telemetry::Refusal {
+                    error_type: f.slug,
+                    message: None,
+                    at: None,
+                }
+                .note(&mut r);
+                if let Ok(v) = HeaderValue::from_str(&request_id) {
+                    r.headers_mut().insert("x-request-id", v);
+                }
+                r
             }
         }
     }
@@ -1173,7 +1226,15 @@ async fn run(
                     crate::grants::LimitRefusal::RateLimited => StatusCode::TOO_MANY_REQUESTS,
                     _ => StatusCode::FORBIDDEN,
                 };
-                return Err(Failure::new(Outcome::Denied, status, refused.as_str()));
+                let failure = Failure::new(Outcome::Denied, status, refused.as_str());
+                // Held, and nobody was asked: do not say that someone was.
+                return Err(match refused {
+                    crate::grants::LimitRefusal::ApprovalRequired { .. } => failure.with_message(
+                        ls_mcp_server::explain::sentence("approval_unavailable")
+                            .unwrap_or_default(),
+                    ),
+                    _ => failure,
+                });
             }
         }
     }
@@ -1191,7 +1252,7 @@ async fn run(
     let target = egress::check_with(&binding, &req.url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|e| match e {
-            EgressError::HostNotAllowed => denied(),
+            EgressError::HostNotAllowed => denied().with_message(not_bound_here(&binding.origin)),
             EgressError::AddressNotAllowed => Failure::new(
                 Outcome::DeniedAddress,
                 StatusCode::FORBIDDEN,
@@ -2243,6 +2304,7 @@ mod tests {
                 issued: None,
                 token_jti: attempt.token_jti,
                 internal: false,
+                refused_by: None,
             }
         );
         assert_eq!(
@@ -2730,10 +2792,9 @@ mod tests {
         assert_eq!(outcomes.last(), Some(&"denied_address"));
         let ev = h.audit.events();
         assert_eq!(ev.len(), 7, "a `relay.denied` event each, no attempt");
-        assert!(
-            ev.iter()
-                .all(|e| matches!(e.kind, EventKind::Denied(_)) && e.status.is_none())
-        );
+        assert!(ev.iter().all(|e| matches!(e.kind, EventKind::Denied(_))
+            && e.status.is_none()
+            && e.refused_by.is_none()));
         assert!(ev.iter().all(|e| e.agent_id == AGENT));
         // A host the binding did not match is caller input and is not recorded; the binding's
         // own host (refused by the address guard) is.
@@ -3131,6 +3192,22 @@ mod tests {
             reason(&raw).contains("\"rate_limited\""),
             "{}",
             reason(&raw)
+        );
+        // The ledger is told which of them it was.
+        let refused: Vec<_> = h
+            .audit
+            .events()
+            .into_iter()
+            .filter(|e| matches!(e.kind, EventKind::Denied(_)))
+            .map(|e| e.refused_by)
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                Some("limit_denied"),
+                Some("approval_required"),
+                Some("rate_limited"),
+            ]
         );
     }
 
@@ -3930,6 +4007,7 @@ mod tests {
             issued: None,
             token_jti: Some(Uuid::from_u128(9)),
             internal: false,
+            refused_by: None,
         };
         let attempt = sink.append(base.clone()).await.unwrap();
         let outcome = RelayEvent {

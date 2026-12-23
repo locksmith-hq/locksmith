@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, test } from "vitest";
 import * as seed from "./data";
 import { paid, registerPaid } from "./paid";
-import { can, opensPaid, setPermissions } from "./permissions";
+import { can, managesProject, opensPaid, setManagedProjects, setPermissions } from "./permissions";
 
 afterEach(() => {
   setPermissions(null);
+  setManagedProjects(null);
   delete paid.needs;
 });
 
@@ -52,4 +53,13 @@ test("a paid page opens for whoever holds the permission its build names, and is
   registerPaid({ needs: { "settings/other": "other.view" } });
   expect(opensPaid("settings/made")).toBe(true);
   expect(opensPaid("settings/other")).toBe(false);
+});
+
+test("a member manages only the projects they are an admin of, an owner or admin all of them", () => {
+  setPermissions([]);
+  setManagedProjects(["shop"]);
+  expect(managesProject("shop")).toBe(true);
+  expect(managesProject("billing")).toBe(false);
+  setPermissions(["projects.all"]);
+  expect(managesProject("billing")).toBe(true);
 });

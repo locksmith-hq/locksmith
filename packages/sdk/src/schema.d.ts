@@ -7371,6 +7371,7 @@ export interface components {
              */
             port?: number | null;
             reason?: components["schemas"]["SessionCloseReason"] | null;
+            refused_by?: components["schemas"]["RelayRefusal"] | null;
             /** @description AWS region of the binding (`aws.credentials.*` only, required there), e.g. `us-east-1`. */
             region?: string | null;
             /**
@@ -8107,8 +8108,8 @@ export interface components {
             /** @description RFC 3339, UTC. */
             occurred_at: string;
             /**
-             * @description Why the gateway refused a request: the ledger's outcome code (`no_grant`, `denied`,
-             *     `denied_address`).
+             * @description Why the gateway refused a request: what refused it (`rate_limited`, `approval_required`), else the ledger's
+             *     outcome code (`no_grant`, `denied`, `denied_address`).
              */
             reason?: string | null;
             /** @description The secret a gateway event was about, by name (`production / STRIPE_KEY`). */
@@ -8474,6 +8475,11 @@ export interface components {
          * @enum {string}
          */
         RelayOutcome: "pending" | "ok" | "no_grant" | "grants_unavailable" | "denied" | "denied_address" | "material_error" | "decrypt_failed" | "credential_unavailable" | "inject_failed" | "upstream_unreachable" | "upstream_timeout" | "upstream_error" | "redaction_failed";
+        /**
+         * @description What refused a relayed call, when `denied` alone does not say it: the error slug the agent got.
+         * @enum {string}
+         */
+        RelayRefusal: "limit_denied" | "rate_limited" | "approval_required" | "approval_denied" | "approvals_busy" | "binding_required" | "binding_unavailable";
         /** @description A one-call pass the gateway set aside and didn't use. */
         ReleasePass: {
             /** Format: uuid */

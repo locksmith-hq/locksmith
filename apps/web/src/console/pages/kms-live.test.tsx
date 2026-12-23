@@ -32,6 +32,7 @@ const usage = { keys: 2, keysLimit: 3, operations: 10, operationsLimit: 1000 };
 
 const fake = {
   listKmsKeys: vi.fn(async () => [key, signing]),
+  kmsPublicKey: vi.fn(async () => ({ key_id: "k2", version: 2, spec: "ed25519", public_key: "cHVibGljLWtleQ==" })),
   createKmsKey: vi.fn(async (project: string, body: { name: string; spec: string }) => ({
     ...key,
     id: "k3",
@@ -79,9 +80,11 @@ vi.mock("../live", () => ({
   send: (call: (r: typeof fake) => Promise<unknown>) => call(fake),
   isLive: () => true,
   agentNames: () => ["ci", "reviewer"],
+  projectNameOf: () => "acme-api",
   refName: (ref: string) => (ref === "agent:a1" ? "ci" : ref),
 }));
 
+const { setManagedProjects, setPermissions } = await import("../permissions");
 const { LiveKeys, LiveClients, LiveActivity, LiveSettings } = await import("./kms-live");
 
 beforeEach(() => {
@@ -257,4 +260,29 @@ test("a key's activity tab lists only that key's events", async () => {
   render(<LiveKeys sub="k1" say={vi.fn()} />);
   fireEvent.mouseDown(await screen.findByRole("tab", { name: /Activity/ }));
   expect(await screen.findByText("The agent's access does not include this operation")).toBeTruthy();
+});
+
+test("a signing key's page copies its public key and says what rotating does to signatures", async () => {
+  fake.getKmsKey.mockResolvedValueOnce(signing);
+  fake.listKmsKeyVersions.mockResolvedValueOnce([
+    { version: 2, has_public_key: true, retired: false, created_at: "2026-12-01T00:00:00Z" },
+  ] as never);
+  render(<LiveKeys sub="k2" say={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Copy the public key of version 2" })).toBeTruthy();
+  expect(fake.kmsPublicKey).toHaveBeenCalledWith("k2", 2);
+  expect(screen.getByText(/Signatures made with older versions can still be verified/)).toBeTruthy();
+});
+
+test("who does not manage the project reads its keys and is offered no change", async () => {
+  setPermissions([]);
+  setManagedProjects([]);
+  const { unmount } = render(<LiveKeys say={vi.fn()} />);
+  expect(await screen.findByText("orders")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Create key/ })).toBeNull();
+  unmount();
+  render(<LiveKeys sub="k1" say={vi.fn()} />);
+  expect(await screen.findByText("Key id")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Rotate now|Schedule deletion/ })).toBeNull();
+  setPermissions(null);
+  setManagedProjects(null);
 });

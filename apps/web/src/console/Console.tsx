@@ -92,6 +92,8 @@ import { signOut } from "./auth";
 import {
   failure,
   isLive,
+  learnNew,
+  onLearned,
   pollingAllowed,
   projectNameOf,
   refName,
@@ -1160,6 +1162,28 @@ export function Console() {
     return () => window.removeEventListener("focus", reread);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
   }, [address]);
+  // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
+  // back to the tab, at most every 5 seconds.
+  const learnedAt = useRef(0);
+  useEffect(
+    () =>
+      onLearned((found) => {
+        setAgents((as) => [...as, ...found.agents.filter((n) => !as.some((a) => a.name === n.name))]);
+        setPm((now) => ({ ...now, ...found.projectMembers }));
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!seed.live.on) return;
+    const learn = () => {
+      if (document.visibilityState === "hidden" || Date.now() - learnedAt.current < 5_000) return;
+      learnedAt.current = Date.now();
+      learnNew().catch(() => {}); // a failed read keeps what is shown; the next page or focus tries again
+    };
+    learn();
+    window.addEventListener("focus", learn);
+    return () => window.removeEventListener("focus", learn);
+  }, [address]);
   const db: Db = {
     sessions,
     secrets,
@@ -1788,6 +1812,12 @@ function Hub({ db, name }: { db: Db; name: string }) {
         members={seed.members.map((m) => (m.email === seed.viewer()?.email ? { ...m, seen: NOW } : m))}
         paused={db.paused}
         now={NOW}
+        // A member sees their own sessions only, so the counts of blocked calls are about their agents too.
+        ownAgents={
+          can("agents.view")
+            ? undefined
+            : db.agents.filter((a) => a.profile?.person?.email === seed.viewer()?.email).map((a) => a.name)
+        }
       />
     </section>
   );
@@ -4606,6 +4636,13 @@ export function Agents({ db }: { db: Db }) {
     );
   };
   const grantsOf = (name: string) => db.secrets.filter((s) => s.grants.some((g) => g.agent === name));
+  // Only owners and admins enroll an agent, give it a new key or remove it; the API refuses anyone else at the end.
+  const enrolls = can("agents.manage");
+  // The one a member connected from their own client is theirs to block, sign out and remove.
+  const own = (a: Agent) => a.profile?.person !== undefined && a.profile.person?.email === seed.viewer()?.email;
+  const signedIn = (a: Agent) => a.lastSeen !== null || db.sessions.some((s) => s.agent === a.name);
+  // A service that never signed in has no key in use yet: the button makes its first one.
+  const firstKey = (a: Agent | undefined) => a !== undefined && !isUserAgent(a) && !signedIn(a);
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
   const isLiveAgent = (name: string) => db.sessions.some((s) => s.agent === name && s.state === "active");
@@ -4658,7 +4695,7 @@ export function Agents({ db }: { db: Db }) {
           )
         }
       >
-        {db.agents.length ? (
+        {db.agents.length && enrolls ? (
           <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
             <Icon name="plus" />
             New agent
@@ -4690,13 +4727,17 @@ export function Agents({ db }: { db: Db }) {
           <EmptyState
             title="No agents yet"
             action={
-              <Button type="button" onClick={() => setAdding(true)}>
-                <Icon name="plus" />
-                New agent
-              </Button>
+              enrolls && (
+                <Button type="button" onClick={() => setAdding(true)}>
+                  <Icon name="plus" />
+                  New agent
+                </Button>
+              )
             }
           >
-            A user's coding tool shows up here when it connects. For a service, create an agent and enroll it.
+            {enrolls
+              ? "A user's coding tool shows up here when it connects. For a service, create an agent and enroll it."
+              : "Your coding tool shows up here when it connects. For a service, ask an owner or admin to create an agent."}
           </EmptyState>
         )
       ) : shown.length === 0 ? (
@@ -4747,7 +4788,11 @@ export function Agents({ db }: { db: Db }) {
                   <span className="grid justify-items-end gap-0.5 text-muted-foreground small min-[761px]:contents">
                     <span>{plural(gs.length, "secret")}</span>
                     <span className="text-right nowrap">
-                      {a.lastSeen === null ? "Waiting for first sign-in" : `Last seen ${ago(a.lastSeen)}`}
+                      {a.lastSeen !== null
+                        ? `Last seen ${ago(a.lastSeen)}`
+                        : signedIn(a) || !(can("agents.view") || own(a)) // another agent's sign-ins are not theirs to see
+                          ? "No calls yet"
+                          : "Not signed in yet"}
                     </span>
                   </span>
                   <span className="hidden min-[761px]:block" />
@@ -4833,25 +4878,35 @@ export function Agents({ db }: { db: Db }) {
                 )}
               </SheetBody>
               <SheetFooter className="mt-auto flex-row flex-wrap items-center gap-2 border-t border-border">
-                <AgentBlockButton
-                  name={agentTitle(a.name, a)}
-                  block={blockOf(a)}
-                  icon={agentIcon(a)}
-                  onBlock={(d) => db.block(a.name, d)}
-                />
-                <Button variant="outline" size="sm" type="button" onClick={() => setSigningOut(a.name)}>
-                  <Icon name="rotate" />
-                  {isUserAgent(a) ? "Revoke authentication" : "Reset access key"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto text-(--destructive-text)"
-                  type="button"
-                  onClick={() => setRemoving(a.name)}
-                >
-                  Remove agent
-                </Button>
+                {(can("agents.stop") || own(a)) && (
+                  <AgentBlockButton
+                    name={agentTitle(a.name, a)}
+                    block={blockOf(a)}
+                    icon={agentIcon(a)}
+                    onBlock={(d) => db.block(a.name, d)}
+                  />
+                )}
+                {(enrolls || own(a)) && (
+                  <>
+                    <Button variant="outline" size="sm" type="button" onClick={() => setSigningOut(a.name)}>
+                      <Icon name="rotate" />
+                      {isUserAgent(a)
+                        ? "Revoke authentication"
+                        : firstKey(a)
+                          ? "Create access key"
+                          : "Reset access key"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-auto text-(--destructive-text)"
+                      type="button"
+                      onClick={() => setRemoving(a.name)}
+                    >
+                      Remove agent
+                    </Button>
+                  </>
+                )}
               </SheetFooter>
             </>
           )}
@@ -4865,13 +4920,23 @@ export function Agents({ db }: { db: Db }) {
         title={
           leaving && isUserAgent(leaving)
             ? `Revoke the authentication of ${agentTitle(leaving.name, leaving)}?`
-            : `Reset the access key of ${leaving ? agentTitle(leaving.name, leaving) : ""}?`
+            : firstKey(leaving)
+              ? `Create an access key for ${agentTitle(leaving?.name ?? "", leaving)}?`
+              : `Reset the access key of ${leaving ? agentTitle(leaving.name, leaving) : ""}?`
         }
-        confirmLabel={leaving && isUserAgent(leaving) ? "Revoke authentication" : "Reset access key"}
+        confirmLabel={
+          leaving && isUserAgent(leaving)
+            ? "Revoke authentication"
+            : firstKey(leaving)
+              ? "Create access key"
+              : "Reset access key"
+        }
       >
         {leaving && isUserAgent(leaving)
           ? "Within 10 seconds its live sessions end and its sign-in stops working. To use Locksmith again, its user signs in from the client once more. Its grants are kept."
-          : "The old key stops working right away. A new key is shown once, to set up on the agent's machine. Its grants are kept."}
+          : firstKey(leaving)
+            ? "The key is shown once, to set up on the agent's machine. A key made for it before stops working."
+            : "The old key stops working right away. A new key is shown once, to set up on the agent's machine. Its grants are kept."}
       </ConfirmDialog>
       <ConfirmDialog
         danger

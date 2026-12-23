@@ -24,11 +24,20 @@ import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
-import { refusedSignInPage, SignIn, type InviteInfo } from "./SignIn";
+import { previewInvite } from "./invite";
+import { refusedSignInPage, SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
-import { codeApi, EmailCodePage, InviteRefusedPage, METHOD_NOT_ALLOWED, problemType, SECOND_STEP } from "./EmailCode";
+import {
+  codeApi,
+  EmailCodePage,
+  InviteConfirmPage,
+  InviteRefusedPage,
+  METHOD_NOT_ALLOWED,
+  problemType,
+  SECOND_STEP,
+} from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
@@ -67,39 +76,6 @@ await startTelemetry({
   tags: { "ls.session_id": session },
 });
 globalThis.fetch = sessionBaggageFetch(globalThis.fetch.bind(globalThis), traceTargets, session);
-
-/**
- * Who an open invite is for, and to which workspace and role; undefined for an unknown, used or expired link, or when
- * the API is unreachable.
- */
-async function previewInvite(base: string, token: string): Promise<InviteInfo | undefined> {
-  try {
-    const r = await fetch(`${base}/v1/invites/preview`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token }),
-      cache: "no-store",
-    });
-    const body = r.ok
-      ? ((await r.json()) as {
-          email?: unknown;
-          workspace?: unknown;
-          role?: unknown;
-          sign_in?: unknown;
-        })
-      : undefined;
-    if (typeof body?.email !== "string") return undefined;
-    const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-    return {
-      email: body.email,
-      workspace: text(body.workspace),
-      role: text(body.role),
-      ssoOnly: body.sign_in === "single_sign_on",
-    };
-  } catch {
-    return undefined;
-  }
-}
 
 /** The build has single sign-on: its paid pages include the setup page (git-ignored and empty in the open build). */
 const hasSingleSignOn = Object.keys(import.meta.glob("./paid/sso.tsx")).length > 0;
@@ -146,9 +122,15 @@ async function open(): Promise<boolean> {
   // An invite link's page names the address it is for and hands it to the issuer's page (no sign-in needed to ask).
   const inviteToken = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   const invited = inviteToken ? previewInvite(base, inviteToken) : Promise.resolve(undefined);
+  // The sign-in page says what the invite is for, so whoever signs in from it has agreed to join.
+  const INVITE_SHOWN = "ls.invite-shown";
   const signIn = (notice?: string) => {
     root.render(<SignIn auth={auth} notice={notice} />);
-    void invited.then((invite) => invite && root.render(<SignIn auth={auth} notice={notice} invite={invite} />));
+    void invited.then((invite) => {
+      if (!inviteToken || typeof invite !== "object") return;
+      sessionStorage.setItem(INVITE_SHOWN, inviteToken);
+      root.render(<SignIn auth={auth} notice={notice} invite={invite} />);
+    });
   };
   // A build with a gate (the cloud's waiting list) shows it to a signed-out visitor first. An invite link and an MCP
   // client signing its agent in go straight to the sign-in page.
@@ -186,10 +168,34 @@ async function open(): Promise<boolean> {
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
+    const told = sessionStorage.getItem(INVITE_SHOWN) === invite;
+    sessionStorage.removeItem(INVITE_SHOWN);
+    // Signed in before the link was opened: ask first. A link the API no longer knows gets its refusal below.
+    // (Back from the issuer, the link was not in the address yet when this page loaded, so it is read now.)
+    const early = await invited;
+    const read = told ? "gone" : early && early !== "failed" ? early : await previewInvite(base, invite);
+    // Never joined unasked: the link stays in the address, so opening it again tries again.
+    if (read === "failed") throw new Error("This invite link could not be opened. Reload the page to try again.");
+    const open = read === "gone" ? undefined : read;
+    const join =
+      !open ||
+      (await new Promise<boolean>((answer) => {
+        const who = auth.getState();
+        root.render(
+          <InviteConfirmPage
+            invite={open}
+            email={who.status === "signed-in" ? who.user.email : undefined}
+            join={() => answer(true)}
+            notNow={() => answer(false)}
+            signOut={() => void auth.signOut()}
+          />,
+        );
+      }));
+    root.render(<Loader fill label="Signing in" />);
     // A new member starts on Home, not on User Management (self-host trial 8).
     history.replaceState(null, "", `${location.pathname}#/home`);
     try {
-      rememberOrg((await account.acceptInvite(invite)).org_id); // open the organization just joined
+      if (join) rememberOrg((await account.acceptInvite(invite)).org_id); // open the organization just joined
     } catch (e) {
       // The API answers every refused invite the same way (404, or not-invited for a user it has not met). Anything
       // else (network, expired session, server error) is not about the account, so it keeps the general message.

@@ -537,6 +537,40 @@ impl RelayNetwork {
     }
 }
 
+/// What refused a relayed call, when `denied` alone does not say it: the error slug the agent got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayRefusal {
+    /// A limit of the grant or the agent does not allow the call.
+    LimitDenied,
+    /// The limit's rate is used up.
+    RateLimited,
+    /// The call waits for a person's approval.
+    ApprovalRequired,
+    /// A person denied the call.
+    ApprovalDenied,
+    /// Too many approvals are open.
+    ApprovalsBusy,
+    /// A production secret with no binding yet.
+    BindingRequired,
+    /// The first-use binding could not be written.
+    BindingUnavailable,
+}
+
+impl RelayRefusal {
+    fn code(self) -> Code {
+        match self {
+            Self::LimitDenied => Code::new("limit_denied"),
+            Self::RateLimited => Code::new("rate_limited"),
+            Self::ApprovalRequired => Code::new("approval_required"),
+            Self::ApprovalDenied => Code::new("approval_denied"),
+            Self::ApprovalsBusy => Code::new("approvals_busy"),
+            Self::BindingRequired => Code::new("binding_required"),
+            Self::BindingUnavailable => Code::new("binding_unavailable"),
+        }
+    }
+}
+
 /// One relay event from the gateway. Ids, codes, a host and numbers only: there is no field
 /// for a URL, path, query string, header, body or value.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -586,6 +620,9 @@ pub struct NewRelayEvent {
     /// `internal` when the upstream is one of a self-hosted install's internal hosts. Only with
     /// `host`.
     pub network: Option<RelayNetwork>,
+    /// What refused the call (`relay.denied` with outcome `denied` only). Without it the URL's host is not the
+    /// secret's.
+    pub refused_by: Option<RelayRefusal>,
 }
 
 impl RelayEventKind {
@@ -695,6 +732,13 @@ impl NewRelayEvent {
         {
             return Err(ApiError::validation(
                 "`duration_ms`, `bytes_in` and `bytes_out` are for `db.session.closed` only",
+            ));
+        }
+        if self.refused_by.is_some()
+            && (self.kind != RelayEventKind::Denied || self.outcome != RelayOutcome::Denied)
+        {
+            return Err(ApiError::validation(
+                "`refused_by` is for `relay.denied` with outcome `denied` only",
             ));
         }
         // An issue names the credential and its expiry and nothing about an upstream call; no
@@ -807,6 +851,9 @@ impl NewRelayEvent {
             attrs = attrs.id(attr::ATTEMPT_ID, a);
         }
         if let Some(r) = self.reason {
+            attrs = attrs.code(attr::REASON, r.code());
+        }
+        if let Some(r) = self.refused_by {
             attrs = attrs.code(attr::REASON, r.code());
         }
         for (key, v) in [

@@ -43,6 +43,7 @@ const OWNERS_ONLY: ReadonlySet<string> = new Set<PermissionKey>([
 ]);
 
 let answered: ReadonlySet<string> | null = null;
+let managed: ReadonlySet<string> | null = null;
 
 /** The API's answer for the workspace on screen; `null` when it could not be read. */
 export function setPermissions(keys: Iterable<string> | null) {
@@ -56,6 +57,22 @@ export function setPermissions(keys: Iterable<string> | null) {
 export function can(permission: PermissionKey | (string & {}), who: seed.Member | undefined = seed.viewer()): boolean {
   if (answered && who === seed.viewer()) return answered.has(permission);
   return who?.role === "Owner" || (who?.role === "Admin" && !OWNERS_ONLY.has(permission));
+}
+
+/** The projects (by name) the viewer is an admin of by a role on that project itself; `null` on sample data. */
+export function setManagedProjects(names: Iterable<string> | null) {
+  managed = names && new Set(names);
+}
+
+/**
+ * Whether the viewer manages `project`, as the API decides it for encryption keys and connections: a workspace owner or
+ * admin, or an admin of that project. The role every member has on every project in the open build does not count.
+ */
+export function managesProject(project: string): boolean {
+  if (can("projects.all")) return true;
+  if (managed) return managed.has(project);
+  const email = seed.viewer()?.email;
+  return email !== undefined && seed.projectMembers[project]?.[email] === "Admin";
 }
 
 /**

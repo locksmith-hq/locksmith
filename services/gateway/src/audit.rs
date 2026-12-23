@@ -255,6 +255,9 @@ pub struct RelayEvent {
     /// The upstream is one of the install's internal hosts ([`crate::internal_hosts`]): recorded
     /// as `network: internal`. Only with a host.
     pub internal: bool,
+    /// What refused the call when `denied` alone does not say it (a limit, an approval, a missing binding): the
+    /// answer's error slug. Only with [`EventKind::Denied`].
+    pub refused_by: Option<&'static str>,
 }
 
 /// What a `credential.issued` event records about the credential: its id and expiry, never the
@@ -606,6 +609,8 @@ struct WireEvent {
     token_jti: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     network: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused_by: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -661,7 +666,7 @@ impl HttpAudit {
             _ => None,
         };
         let network = (ev.internal && ev.host.is_some()).then_some("internal");
-        let body = serde_json::to_vec(&WireEvent {
+        let mut wire = WireEvent {
             kind,
             outcome,
             agent_id: ev.agent_id,
@@ -681,10 +686,17 @@ impl HttpAudit {
             expires_at: ev.issued.map(|i| i.expires_at),
             token_jti: ev.token_jti,
             network,
-        })
-        .map_err(|_| AuditError::Rejected)?;
+            refused_by: ev.refused_by,
+        };
+        let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
         // 201 appended; 200 an outcome already stored for this attempt (a retry).
-        self.append_to(EVENTS_PATH, body, &[200, 201]).await
+        let sent = self.append_to(EVENTS_PATH, body, &[200, 201]).await;
+        // An API older than this gateway does not know the field: the refusal is recorded without it, never lost.
+        if sent == Err(AuditError::Rejected) && wire.refused_by.take().is_some() {
+            let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
+            return self.append_to(EVENTS_PATH, body, &[200, 201]).await;
+        }
+        sent
     }
 }
 
@@ -969,6 +981,7 @@ mod append_tests {
             issued: None,
             token_jti: Some(Uuid::from_u128(4)),
             internal: false,
+            refused_by: None,
         }
     }
 
@@ -1011,6 +1024,33 @@ mod append_tests {
             a.post_mcp_call(mcp_event()).await,
             Err(AuditError::Rejected)
         );
+    }
+
+    /// An API that does not know `refused_by` still records the refusal.
+    #[tokio::test]
+    async fn a_refusal_is_recorded_without_its_cause_by_an_older_api() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"outcome": "denied", "refused_by": "rate_limited"}),
+            ))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_string(appended()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ev = RelayEvent {
+            kind: EventKind::Denied(Outcome::Denied),
+            version: 1,
+            refused_by: Some("rate_limited"),
+            ..relay_event()
+        };
+        let a = sink(&format!("{}/", server.uri()));
+        assert_eq!(a.post(ev).await, Ok(ID));
     }
 
     /// `network: internal` goes on the wire only for a marked event that names a host.

@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import {
   EmailCodeForm,
   EmailCodePage,
+  InviteConfirmPage,
   InviteRefusedPage,
   STEP_UP,
   stepUpApi,
@@ -139,4 +140,20 @@ test("with an authenticator app no email is sent, and a recovery code works in i
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(api.verify).toHaveBeenCalledWith("ABCD-EFGH-JKLM-NPQR");
   expect(api.send).not.toHaveBeenCalled();
+});
+
+test("an invite opened while signed in asks before joining, and one for another address cannot be joined", () => {
+  const act = { join: vi.fn(), notNow: vi.fn(), signOut: vi.fn() };
+  const invite = { email: "mia@acme.test", workspace: "Acme", role: "member" };
+  const { unmount } = render(<InviteConfirmPage invite={invite} email="Mia@acme.test" {...act} />);
+  expect(screen.getByText(/You are signed in as Mia@acme.test. You will join as a member/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(act.notNow).toHaveBeenCalled();
+  expect(act.join).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Join Acme" }));
+  expect(act.join).toHaveBeenCalledTimes(1);
+  unmount();
+  render(<InviteConfirmPage invite={invite} email="eve@acme.test" {...act} />);
+  expect(screen.getByText(/The invite is for mia@acme.test/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Join Acme" })).toBeNull();
 });

@@ -29,7 +29,15 @@ import { refusedSignIn, refusedSignInPage, SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
-import { codeApi, EmailCodePage, InviteConfirmPage, InviteRefusedPage, problemType, SECOND_STEP } from "./EmailCode";
+import {
+  codeApi,
+  EmailCodePage,
+  InviteConfirmPage,
+  InviteRefusedPage,
+  type OtherWorkspace,
+  problemType,
+  SECOND_STEP,
+} from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
@@ -232,8 +240,8 @@ async function open(): Promise<boolean> {
   };
   // A workspace that refuses this sign-in's method (such as one that requires single sign-on) or its network (an IP
   // allowlist) says what to do.
-  const notAllowed = (e: unknown, openOther?: () => void) =>
-    root.render(refusedSignInPage(e, () => void auth.signOut(), openOther));
+  const notAllowed = (e: unknown, others?: OtherWorkspace[]) =>
+    root.render(refusedSignInPage(e, () => void auth.signOut(), others));
   let listed;
   try {
     // The user's own 2FA setting gates every workspace, the one the list is read through included.
@@ -303,16 +311,20 @@ async function open(): Promise<boolean> {
         continue;
       }
       if (refusedSignIn(e)) {
-        // The way out: the workspace a single sign-on user signed in through, or another workspace they are in.
-        const own = mine.find((o) => o.id === ssoWorkspace) ?? mine.find((o) => o.id !== chosen?.id);
+        // The way out: the user's other workspaces, the one they signed in through (single sign-on) first.
+        const others = mine
+          .filter((o) => o.id !== chosen?.id)
+          .sort((a, b) => Number(b.id === ssoWorkspace) - Number(a.id === ssoWorkspace));
         notAllowed(
           e,
-          own && own.id !== chosen?.id
-            ? () => {
-                rememberOrg(own.id);
-                location.reload();
-              }
-            : undefined,
+          others.map((o) => ({
+            id: o.id,
+            name: o.name,
+            open: () => {
+              rememberOrg(o.id);
+              location.reload();
+            },
+          })),
         );
         return false;
       }

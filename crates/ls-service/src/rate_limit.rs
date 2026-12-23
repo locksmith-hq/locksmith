@@ -152,9 +152,11 @@ impl RateLimiter {
 pub fn is_local(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(a) => {
-            // 100.64.0.0/10 (RFC 6598): carrier-grade NAT, also used by cluster networks and overlay VPNs.
-            let shared = a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64;
-            a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || shared
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || is_shared(ip)
         }
         IpAddr::V6(a) => {
             a.is_loopback()
@@ -163,6 +165,12 @@ pub fn is_local(ip: IpAddr) -> bool {
                 || a.is_unspecified()
         }
     }
+}
+
+/// Whether `ip` is in 100.64.0.0/10 (RFC 6598): carrier-grade NAT, also used by cluster networks and overlay VPNs, so
+/// it may be a proxy of ours or a caller.
+pub fn is_shared(ip: IpAddr) -> bool {
+    matches!(ip.to_canonical(), IpAddr::V4(a) if a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64)
 }
 
 /// The right-most `X-Forwarded-For` address, across every such header.

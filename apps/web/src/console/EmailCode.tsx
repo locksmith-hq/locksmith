@@ -323,19 +323,26 @@ export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () =
 }
 
 /** The workspace does not accept how the user signed in, or the network they are on (`tryAgain`: they may change it). */
+/** Another workspace the user is in, and what opens it. */
+export interface OtherWorkspace {
+  id: string;
+  name: string;
+  open: () => void;
+}
+
 export function NotAllowedPage({
   title = "Sign in another way",
   detail,
   signOut,
-  openOther,
+  others = [],
   tryAgain,
 }: {
   title?: string;
   detail: string;
   signOut: () => void;
   tryAgain?: () => void;
-  /** Opens another workspace the user is in, which may accept this sign-in. */
-  openOther?: () => void;
+  /** Every other workspace the user is in, by name: some may refuse them too, so no single one is picked for them. */
+  others?: OtherWorkspace[];
 }) {
   return (
     <CardPage title={title} lede={detail}>
@@ -348,12 +355,19 @@ export function NotAllowedPage({
         <Button size="lg" variant={tryAgain ? "outline" : "default"} className="w-full" onClick={signOut}>
           Sign out
         </Button>
-        {openOther && (
-          <Button size="lg" variant="outline" className="w-full" onClick={openOther}>
-            Open another workspace
-          </Button>
-        )}
       </div>
+      {others.length > 0 && (
+        <section className="mt-6 w-full" aria-label="Your other workspaces">
+          <h2 className="m-0 mb-2.5 text-sm font-semibold">Your other workspaces</h2>
+          <div className="flex max-h-60 w-full flex-col gap-2.5 overflow-y-auto">
+            {others.map((o) => (
+              <Button key={o.id} size="lg" variant="outline" className="w-full shrink-0" onClick={o.open}>
+                <span className="truncate">Open {o.name}</span>
+              </Button>
+            ))}
+          </div>
+        </section>
+      )}
     </CardPage>
   );
 }

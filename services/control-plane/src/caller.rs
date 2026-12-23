@@ -10,6 +10,8 @@
 //! when the install sets one, otherwise in the right-most `X-Forwarded-For` entry, the one the
 //! nearest proxy appended. No other header is believed, because a proxy passes on what the caller
 //! wrote in it. A forged header therefore counts only from inside the network the API runs in.
+//! A peer in 100.64.0.0/10 is a proxy only when `LOCKSMITH_CLIENT_IP_HEADER` is set: users of an
+//! overlay VPN come from there too, and could otherwise name their own address.
 //! CloudFront's viewer city and country, when forwarded, give a location, for display only.
 
 use std::net::{IpAddr, SocketAddr};
@@ -17,7 +19,7 @@ use std::net::{IpAddr, SocketAddr};
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderName};
-use ls_service::rate_limit::client_ip_from;
+use ls_service::rate_limit::{client_ip_from, is_shared};
 
 use crate::agent_profile::{USER_AGENT_MAX, clean};
 use crate::app::AppState;
@@ -50,7 +52,19 @@ fn peer(extensions: &Extensions) -> Option<IpAddr> {
 
 /// The address a request came from (see the module docs), or `None` when nothing names it.
 pub fn address(state: &AppState, extensions: &Extensions, headers: &HeaderMap) -> Option<IpAddr> {
-    client_ip_from(peer(extensions), headers, state.client_ip_header()).map(|a| a.to_canonical())
+    resolve(peer(extensions), headers, state.client_ip_header())
+}
+
+fn resolve(
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    trusted: Option<&HeaderName>,
+) -> Option<IpAddr> {
+    let ip = match peer {
+        Some(p) if trusted.is_none() && is_shared(p) => Some(p),
+        _ => client_ip_from(peer, headers, trusted),
+    };
+    ip.map(|a| a.to_canonical())
 }
 
 /// The last value of a header, as text.
@@ -96,7 +110,7 @@ fn location(headers: &HeaderMap) -> Option<String> {
 impl Caller {
     pub fn of(peer: Option<IpAddr>, headers: &HeaderMap, trusted: Option<&HeaderName>) -> Self {
         Self {
-            ip: client_ip_from(peer, headers, trusted).map(|a| a.to_canonical().to_string()),
+            ip: resolve(peer, headers, trusted).map(|a| a.to_string()),
             user_agent: header(headers, "user-agent").and_then(|v| clean(v, USER_AGENT_MAX)),
             location: location(headers),
         }
@@ -136,6 +150,21 @@ mod tests {
     fn a_public_socket_peer_wins_over_any_header() {
         let got = ip(Some("203.0.113.7"), &[("x-forwarded-for", "1.2.3.4")]);
         assert_eq!(got.as_deref(), Some("203.0.113.7"));
+    }
+
+    #[test]
+    fn a_shared_range_peer_is_a_proxy_only_when_the_install_names_its_header() {
+        let own = [
+            ("x-forwarded-for", "203.0.113.7"),
+            ("x-real-ip", "203.0.113.7"),
+        ];
+        assert_eq!(ip(Some("100.64.0.9"), &own).as_deref(), Some("100.64.0.9"));
+        let name = HeaderName::from_static("x-real-ip");
+        let peer = "100.64.0.9".parse().ok();
+        assert_eq!(
+            Caller::of(peer, &headers(&own), Some(&name)).ip.as_deref(),
+            Some("203.0.113.7")
+        );
     }
 
     #[test]

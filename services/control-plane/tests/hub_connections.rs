@@ -1366,26 +1366,9 @@ async fn authorized(
     (access, s)
 }
 
-/// A workspace that opens to nobody once `0` is set, whatever their address.
-#[derive(Default)]
-struct Closed(std::sync::atomic::AtomicBool);
-
-impl ls_control_plane::sign_in_policy::SignInPolicy for Closed {
-    fn network_allowed<'a>(
-        &'a self,
-        _db: &'a ls_control_plane::db::Database,
-        _org_id: Uuid,
-        _user_id: Uuid,
-        _ip: Option<std::net::IpAddr>,
-    ) -> ls_control_plane::sign_in_policy::PolicyFuture<'a, bool> {
-        let open = !self.0.load(std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move { Ok(open) })
-    }
-}
-
 #[tokio::test]
 async fn an_app_is_refused_from_a_network_its_users_workspace_is_closed_to() {
-    let policy = Arc::new(Closed::default());
+    let policy = Arc::new(common::mcp::Closed::default());
     let installed = policy.clone();
     let w = World::start_with(move |s| configure(s).with_sign_in_policy(installed)).await;
     let alice = w.person("alice").await;

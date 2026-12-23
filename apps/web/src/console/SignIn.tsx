@@ -12,7 +12,7 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import type { AuthService, Provider } from "./auth";
 import { selfHosted } from "./runtimeSettings";
-import { METHOD_NOT_ALLOWED, NETWORK_NOT_ALLOWED, NotAllowedPage, problemType } from "./EmailCode";
+import { METHOD_NOT_ALLOWED, NETWORK_NOT_ALLOWED, NotAllowedPage, type OtherWorkspace, problemType } from "./EmailCode";
 
 const CHOICES: Record<Provider, string> = {
   github: "Continue with GitHub",
@@ -284,7 +284,7 @@ export const refusedSignIn = (e: unknown) => [METHOD_NOT_ALLOWED, NETWORK_NOT_AL
 export function refusedSignInPage(
   e: unknown,
   signOut: () => void,
-  openOther?: () => void,
+  others?: OtherWorkspace[],
   tryAgain = () => location.reload(),
 ) {
   if (!refusedSignIn(e)) return undefined;
@@ -294,9 +294,9 @@ export function refusedSignInPage(
         title="Not available from this network"
         detail={(e as Error).message}
         signOut={signOut}
-        openOther={openOther}
+        others={others}
         tryAgain={tryAgain}
       />
     );
-  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openOther={openOther} />;
+  return <NotAllowedPage detail={(e as Error).message} signOut={signOut} others={others} />;
 }

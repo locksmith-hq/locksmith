@@ -837,6 +837,25 @@ async fn a_workspace_closed_to_the_callers_network_refuses_it_and_leaves_their_o
         .map(|o| o["id"].as_str().unwrap())
         .collect();
     assert!(ids.contains(&acme.as_str()) && ids.len() == 2, "{ids:?}");
+    // So does an invite to another one, whatever workspace the request names.
+    let bob = w.person("bob").await;
+    let invite = w
+        .as_("bob")
+        .org(bob.org)
+        .post(
+            "/v1/orgs/current/invites",
+            json!({ "email": "alice@acme.test", "role": "member" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    from("198.51.100.9")
+        .org(org)
+        .post(
+            "/v1/invites/accept",
+            json!({ "token": invite.body["token"] }),
+        )
+        .await
+        .expect(StatusCode::OK);
     from("198.51.100.9")
         .org(alice.org)
         .get("/v1/orgs/current")

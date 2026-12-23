@@ -587,14 +587,20 @@ async fn require_token(
                 Ok(false) => {}
                 Ok(true) | Err(_) => return unauthorized(Some(&endpoint), true),
             }
-            // A user no workspace can be found for is left to the tools, which refuse them with the reason.
-            if let Ok((user, org)) = mcp_tools::caller(&state, &principal).await {
-                let ip = crate::caller::address(&state, request.extensions(), request.headers());
-                if let Err(e) =
-                    crate::auth::network_gate(&state, org.org_id, user.user_id, ip).await
-                {
-                    return e.into_response();
+            // A user refused before a workspace is found is left to the tools, which refuse them with the reason. When
+            // the lookup itself fails the address was not checked, so the request stops here.
+            match mcp_tools::caller(&state, &principal).await {
+                Ok((user, org)) => {
+                    let ip =
+                        crate::caller::address(&state, request.extensions(), request.headers());
+                    if let Err(e) =
+                        crate::auth::network_gate(&state, org.org_id, user.user_id, ip).await
+                    {
+                        return e.into_response();
+                    }
                 }
+                Err(e) if e.kind.status().is_client_error() => {}
+                Err(e) => return e.into_response(),
             }
             request.extensions_mut().insert(principal);
             next.run(request).await

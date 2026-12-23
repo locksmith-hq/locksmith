@@ -162,6 +162,10 @@ const fake = {
         header_is_credential: true,
         header_hint: "Your notes key",
         icon: null,
+        publisher_proof: "domain" as const,
+        updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+        deprecated: false,
+        deprecation_note: null as string | null,
       },
     ].filter((e) => !search || e.title.toLowerCase().includes(search.toLowerCase())),
   })),
@@ -710,6 +714,34 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
     "https://notes.example.com/mcp",
   );
   expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+});
+
+test("a registry server shows who published it, its last update, a deprecation and its tools before connecting", async () => {
+  const [one] = (await fake.listMcpRegistry()).items;
+  fake.listMcpRegistry.mockResolvedValueOnce({
+    next_cursor: null,
+    mirrored_at: null,
+    items: [{ ...one!, deprecated: true, deprecation_note: "Renamed to com.example/new" }],
+  });
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Team Notes/ }));
+  const detail = await screen.findByRole("dialog", { name: "Team Notes" });
+  expect(within(detail).getByText("Domain verified")).toBeTruthy();
+  expect(within(detail).getByText("Last updated")).toBeTruthy();
+  expect(within(detail).getByText(/deprecated. They say: Renamed to com.example\/new/)).toBeTruthy();
+
+  // Nothing is asked of the server until the admin says so; one that fails can be asked again.
+  fake.probeMcpServer.mockClear();
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("It did not answer."));
+  fireEvent.click(within(detail).getByRole("button", { name: "Show tools" }));
+  expect(await within(detail).findByText("It did not answer.")).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "Show tools" }));
+  expect(within(await within(detail).findByRole("list", { name: "Tools" })).getByText("list_notes")).toBeTruthy();
+  // Connect uses that answer, and does not ask again.
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
+  expect(await screen.findByRole("form", { name: "Connect Team Notes" })).toBeTruthy();
+  expect(fake.probeMcpServer).toHaveBeenCalledTimes(2);
 });
 
 test("a registry server whose address cannot be tried still opens its form", async () => {

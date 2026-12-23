@@ -311,6 +311,10 @@ fn titles(list: &Value) -> Vec<&str> {
 
 #[tokio::test]
 async fn the_directory_pages_through_the_whole_registry_live() {
+    let mut old = server("io.github.acme/tickets", "Tickets", "Tickets.", None);
+    let said = &mut old["_meta"]["io.modelcontextprotocol.registry/official"];
+    said["status"] = json!("deprecated");
+    said["statusMessage"] = json!("Renamed to io.github.acme/desk");
     let mock = registry(&[
         (
             None,
@@ -323,16 +327,7 @@ async fn the_directory_pages_through_the_whole_registry_live() {
             json!([{ "server": { "name": "com.example/local", "version": "1.0.0" } }]),
             Some("com.example/local:1.0.0"),
         ),
-        (
-            Some("com.example/local:1.0.0"),
-            json!([server(
-                "io.github.acme/tickets",
-                "Tickets",
-                "Tickets.",
-                None
-            )]),
-            None,
-        ),
+        (Some("com.example/local:1.0.0"), json!([old]), None),
     ])
     .await;
     let w = live_world(&mock, None).await;
@@ -343,11 +338,22 @@ async fn the_directory_pages_through_the_whole_registry_live() {
     };
     let first = get(String::new()).await.expect(StatusCode::OK).body;
     assert_eq!(titles(&first), ["Notes"]);
-    assert_eq!(first["items"][0]["publisher"], "example.com");
+    let notes = &first["items"][0];
+    assert_eq!(notes["publisher"], "example.com");
+    assert_eq!(notes["publisher_proof"], "domain");
+    assert_eq!(notes["updated_at"], "2026-12-13T05:34:20Z");
+    assert_eq!(notes["deprecated"], false);
     let cursor = first["next_cursor"].as_str().unwrap();
     let second = get(format!("?cursor={cursor}")).await;
     let second = second.expect(StatusCode::OK).body;
     assert_eq!(titles(&second), ["Tickets"]);
+    let tickets = &second["items"][0];
+    assert_eq!(tickets["publisher_proof"], "github");
+    assert_eq!(tickets["deprecated"], true);
+    assert_eq!(
+        tickets["deprecation_note"],
+        "Renamed to io.github.acme/desk"
+    );
     assert_eq!(second["next_cursor"], Value::Null);
     for bad in ["x", "r:", "m:-1", &"r".repeat(600)] {
         get(format!("?cursor={bad}"))

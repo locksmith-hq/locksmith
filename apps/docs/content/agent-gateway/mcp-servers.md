@@ -23,7 +23,9 @@ productivity, AI and automation), with a search box.
   time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
   from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the
   panel shows the servers the API copied on its last daily read. Locksmith has not reviewed these: each is marked
-  **From the MCP Registry**, with its publisher and a link to its source. Connect tries the address and fills in
+  **From the MCP Registry**, with its publisher, whether the registry verified their domain or GitHub account, when its
+  entry was last updated and a link to its source. A server its publisher gave up is marked **Deprecated**, with what
+  they say about it. **Show tools** asks a server that needs no sign-in for its tools before you connect it. Connect tries the address and fills in
   a custom server with its address, sign-in and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn all of this off; an install without internet shows
   the curated list only.
 - **Paste an address.** Paste a server's `https` address in the search box and choose **Try this address**. The

@@ -53,6 +53,7 @@ pub struct McpRegistryServer {
     pub title: String,
     /// Who published it: the GitHub account of an `io.github.*` name, else its domain.
     pub publisher: String,
+    pub publisher_proof: McpPublisherProof,
     pub description: String,
     pub version: String,
     /// Its streamable HTTP endpoint.
@@ -72,6 +73,33 @@ pub struct McpRegistryServer {
     /// Its logo as a data URL (PNG, JPEG or WebP, checked by the API), or `null`.
     #[schema(required = true)]
     pub icon: Option<String>,
+    /// When its entry in the registry last changed.
+    #[schema(required = true, value_type = Option<String>, format = DateTime)]
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub updated_at: Option<time::OffsetDateTime>,
+    /// Its publisher marked it deprecated.
+    pub deprecated: bool,
+    /// What the publisher says about that, such as the server that replaces it.
+    #[schema(required = true)]
+    pub deprecation_note: Option<String>,
+}
+
+/// What the publisher proved to the registry before it could publish under its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpPublisherProof {
+    /// That it owns the domain.
+    Domain,
+    /// That it owns the GitHub account or organization.
+    Github,
+}
+
+fn proof_of(name: &str) -> McpPublisherProof {
+    if mcp_registry::on_github(name) {
+        McpPublisherProof::Github
+    } else {
+        McpPublisherProof::Domain
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -90,7 +118,7 @@ pub struct McpRegistryList {
 
 /// The columns [`server_of`] reads.
 pub(crate) const COLUMNS: &str = "key, name, title, description, version, url, website_url, repository_url, header, \
-                                  header_secret, header_hint, icon, icon_type";
+                                  header_secret, header_hint, icon, icon_type, registry_updated_at";
 
 /// One mirrored row as the API serves it.
 pub(crate) fn server_of(r: &PgRow) -> Result<McpRegistryServer, ApiError> {
@@ -100,6 +128,7 @@ pub(crate) fn server_of(r: &PgRow) -> Result<McpRegistryServer, ApiError> {
     Ok(McpRegistryServer {
         listing_id: r.try_get("key")?,
         publisher: mcp_registry::publisher(&name),
+        publisher_proof: proof_of(&name),
         name,
         title: r.try_get("title")?,
         description: r.try_get("description")?,
@@ -114,6 +143,10 @@ pub(crate) fn server_of(r: &PgRow) -> Result<McpRegistryServer, ApiError> {
             (Some(b), Some(t)) => Some(data_url(&t, &b)),
             _ => None,
         },
+        updated_at: r.try_get("registry_updated_at")?,
+        // The mirror keeps no deprecated server.
+        deprecated: false,
+        deprecation_note: None,
     })
 }
 
@@ -150,6 +183,7 @@ async fn with_icons(
             icon: icons.remove(&e.key),
             listing_id: e.key,
             publisher: mcp_registry::publisher(&e.name),
+            publisher_proof: proof_of(&e.name),
             name: e.name,
             title: e.title,
             description: e.description,
@@ -160,6 +194,9 @@ async fn with_icons(
             header: e.header,
             header_is_credential: e.header_secret,
             header_hint: e.header_hint,
+            updated_at: e.updated_at,
+            deprecated: e.deprecated,
+            deprecation_note: e.deprecation_note,
         })
         .collect())
 }
@@ -270,7 +307,7 @@ pub async fn list(
                     .collect();
                 let rows = sql::query(
                     "SELECT key, name, title, description, version, url, website_url, repository_url, header, \
-                       header_secret, header_hint, icon, icon_type FROM mcp_registry_servers \
+                       header_secret, header_hint, icon, icon_type, registry_updated_at FROM mcp_registry_servers \
                      WHERE removed_at IS NULL AND NOT EXISTS ( \
                        SELECT 1 FROM unnest($1::text[]) AS w(p) \
                        WHERE lower(title || ' ' || name || ' ' || description) NOT LIKE w.p) \

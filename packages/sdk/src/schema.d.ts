@@ -7053,6 +7053,11 @@ export interface components {
             read_only_hint: boolean | null;
             title: string | null;
         };
+        /**
+         * @description What the publisher proved to the registry before it could publish under its name.
+         * @enum {string}
+         */
+        McpPublisherProof: "domain" | "github";
         McpRegistryList: {
             items: components["schemas"]["McpRegistryServer"][];
             /**
@@ -7068,6 +7073,10 @@ export interface components {
         };
         /** @description One server from the MCP Registry. Its text is the registry's, shown as text. */
         McpRegistryServer: {
+            /** @description Its publisher marked it deprecated. */
+            deprecated: boolean;
+            /** @description What the publisher says about that, such as the server that replaces it. */
+            deprecation_note: string | null;
             description: string;
             /** @description The header it asks for, when it asks for one. */
             header: string | null;
@@ -7083,8 +7092,14 @@ export interface components {
             name: string;
             /** @description Who published it: the GitHub account of an `io.github.*` name, else its domain. */
             publisher: string;
+            publisher_proof: components["schemas"]["McpPublisherProof"];
             repository_url: string | null;
             title: string;
+            /**
+             * Format: date-time
+             * @description When its entry in the registry last changed.
+             */
+            updated_at: string | null;
             /** @description Its streamable HTTP endpoint. */
             url: string;
             version: string;

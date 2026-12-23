@@ -40,7 +40,7 @@ pub enum McpSignIn {
     None,
     /// It refused the try (HTTP 401 or 403): it takes a key in a header.
     Key,
-    /// It asked for an OAuth sign-in, which Locksmith does not support yet.
+    /// It asked for an OAuth sign-in: connect it with `auth: oauth`.
     Oauth,
 }
 

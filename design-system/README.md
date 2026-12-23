@@ -78,6 +78,8 @@ npx turbo run build test --filter='./design-system/**'
 - **Locksmith-only components** document each prop on an exported `<Name>Props` interface. The docs build its API tables from those comments (`docs/gen-api.mjs`) and fails when a prop has none. A new class in `components.css` starts with `ls-`.
 - **Every component has a demo** in `docs/src/demos.tsx`. `docs/src/demos.test.tsx` renders each one and runs axe on it, so a component is tested for rendering and accessibility as soon as it has a page.
 
+Class strings several components share are in `ui/src/classes`; it is not a public subpath.
+
 What the tests do not cover: nothing compares screenshots, so a change to the theme is checked by eye on the docs site.
 
 ## Releases

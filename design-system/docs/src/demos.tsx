@@ -1,5 +1,5 @@
 // One live demo per page, keyed by package folder. Each is the smallest honest use of the component.
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Bot,
@@ -208,6 +208,26 @@ import { Toggle } from "@locksmith-hq/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { Tumblers } from "@locksmith-hq/ui/tumblers";
+import { AccessRequest } from "@locksmith-hq/ui/access-request";
+import { ToolPolicy } from "@locksmith-hq/ui/tool-policy";
+import { LiveStrip } from "@locksmith-hq/ui/live-strip";
+import { FlowMap } from "@locksmith-hq/ui/flow-map";
+import { KeyNameField } from "@locksmith-hq/ui/key-name-field";
+import { SyncTargets, type SyncTarget } from "@locksmith-hq/ui/sync-targets";
+import { ReferenceField } from "@locksmith-hq/ui/reference-field";
+import { UsageStrip } from "@locksmith-hq/ui/usage-strip";
+import { EventGroup } from "@locksmith-hq/ui/event-group";
+import { LiveTail } from "@locksmith-hq/ui/live-tail";
+import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { PagerBar } from "@locksmith-hq/ui/pager-bar";
+import { InlineEdit } from "@locksmith-hq/ui/inline-edit";
+import { SaveBar } from "@locksmith-hq/ui/save-bar";
+import { RecoveryCodes } from "@locksmith-hq/ui/recovery-codes";
+import { RoleCompare } from "@locksmith-hq/ui/role-compare";
+import { KeyValueEditor } from "@locksmith-hq/ui/key-value-editor";
+import { EnvironmentSwitcher } from "@locksmith-hq/ui/environment-switcher";
+import { ConnectionTest } from "@locksmith-hq/ui/connection-test";
+import type { Rule } from "@locksmith-hq/ui/tool-policy";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 
 // On its own page an overlay demo opens on arrival, so the panel is seen without a click. The gallery turns
@@ -1178,6 +1198,137 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
   "lease-timer": [
     "How long a short-lived credential has left. The dial ring drains clockwise, amber in the last third and red in the last sixth.",
     <LeaseDemo />,
+  ],
+  "access-request": [
+    "A held agent call to decide, on one card: who asks, for which secret, for what and for how long. The agent's reason is a quote, marked as not verified.",
+    <AccessRequestDemo />,
+  ],
+  "tool-policy": [
+    "A rule per tool of a server: Allow, Ask or Deny. Set a whole group at once, then change the exceptions.",
+    <ToolPolicyDemo />,
+  ],
+  "live-strip": [
+    "Who is working, the last call and the button that stops them, in one line for the top of a page.",
+    <LiveStripDemo />,
+  ],
+  "flow-map": [
+    "Which agent reaches which host, and how much. Point at one, or press it to hold it. A dashed red line was refused every time.",
+    <FlowMap
+      period="in the last 24 hours"
+      flows={[
+        { agent: "claude-laptop", logo: "claude", host: "api.openai.com", calls: 412 },
+        { agent: "claude-laptop", logo: "claude", host: "api.github.com", calls: 96, refused: 1 },
+        { agent: "codex-billing", logo: "openai", host: "api.stripe.com", calls: 58 },
+        { agent: "ci-deploy", host: "api.github.com", calls: 230 },
+        { agent: "ci-deploy", host: "paste.example", calls: 3, refused: 3 },
+      ]}
+    />,
+  ],
+  "sync-targets": [
+    "The places one secret is synced to: which have the current version, which are behind, and why one failed.",
+    <SyncTargetsDemo />,
+  ],
+  "environment-switcher": [
+    "Says which environment is open and switches it. Production turns the bar amber, so nobody mistakes it for staging.",
+    <EnvironmentSwitcherDemo />,
+  ],
+  "connection-test": [
+    "A connection checked one step at a time. It stops at the step that fails and says how to fix it; the first run here does.",
+    <ConnectionTestDemo />,
+  ],
+  "role-compare": [
+    "Roles side by side, with what each may do. Under the table: exactly what this person gains or loses.",
+    <RoleCompareDemo />,
+  ],
+  "recovery-codes": [
+    "Two-factor recovery codes, shown once. Done stays off until you say they are stored.",
+    <RecoveryCodes
+      codes={["demo-0001", "demo-0002", "demo-0003", "demo-0004", "demo-0005", "demo-0006", "demo-0007", "demo-0008"]}
+      onDone={() => {}}
+    />,
+  ],
+  "key-name-field": [
+    "A secret's name, typed any way and saved as an environment variable's. A name that is taken offers a new version on the spot.",
+    <KeyNameFieldDemo />,
+  ],
+  "reference-field": [
+    "A text made of other secrets, by name. Type {{ to pick one. The field never holds a value.",
+    <ReferenceFieldDemo />,
+  ],
+  "key-value-editor": [
+    "Rows of names and values, such as headers. Paste a block to fill them. A name that is there twice is pointed out. Not for secret values: they show as typed.",
+    <KeyValueEditorDemo />,
+  ],
+  "inline-edit": [
+    "A value edited where it stands. Enter saves, Escape puts it back, and a refusal is explained under the field: clear the name here to see one.",
+    <InlineEditDemo />,
+  ],
+  "save-bar": [
+    "The foot of a settings form. It names what is not saved, and keeps the changes when saving fails, as the first try here does.",
+    <SaveBarDemo />,
+  ],
+  "pager-bar": [
+    "A table's footer on one line: the rows on screen, rows per page, previous and next. A new page size keeps your place.",
+    <PagerBarDemo />,
+  ],
+  "event-group": [
+    "Repeats of one event, folded into a row that keeps the count, the time span and any refusals in sight.",
+    <div className="rounded-xl border bg-card">
+      <EventGroup
+        icon={<AgentLogo logo="openai" size={28} />}
+        title="codex-billing called api.stripe.com"
+        span="2:31 to 2:58 PM"
+        events={[
+          { when: "2:58:04 PM", what: "GET /v1/charges" },
+          { when: "2:44:12 PM", what: "POST /v1/refunds", refused: true },
+          { when: "2:31:40 PM", what: "GET /v1/customers" },
+        ]}
+      />
+      <EventGroup
+        icon={<AgentLogo type="agent_identity" size={28} />}
+        title="ci-deploy fetched acme/api with Git"
+        span="1:02 to 1:49 PM"
+        events={[
+          { when: "1:49:10 PM", what: "git fetch" },
+          { when: "1:02:33 PM", what: "git fetch" },
+        ]}
+      />
+    </div>,
+  ],
+  "live-tail": [
+    "A log that follows by itself, holds still when you scroll up to read, and counts what came in meanwhile.",
+    <LiveTailDemo />,
+  ],
+  "time-stamp": [
+    "A time as people say it. Press it for the exact time in your zone, UTC and ISO 8601, each with a copy button.",
+    <Row>
+      <TimeStamp at={Date.now() - 20_000} />
+      <TimeStamp at={Date.now() - 3 * 60_000} />
+      <TimeStamp at={Date.now() - 12 * 86_400_000} />
+      <TimeStamp at={Date.now() + 2.5 * 3_600_000} />
+    </Row>,
+  ],
+  "usage-strip": [
+    "A month of use, a bar a day: busy, gone quiet, or not used at all.",
+    <Grid
+      rows={[
+        [
+          "Busy",
+          <UsageStrip
+            days={[
+              12, 18, 9, 0, 0, 22, 31, 28, 19, 14, 0, 0, 25, 33, 41, 30, 22, 0, 0, 38, 44, 29, 35, 27, 0, 0, 40, 52, 47,
+              21,
+            ]}
+            last="2 minutes ago"
+          />,
+        ],
+        [
+          "Gone quiet",
+          <UsageStrip days={[3, 0, 5, 2, 0, 0, 4, 1, 0, 6, 0, 2, ...Array<number>(18).fill(0)]} last="18 days ago" />,
+        ],
+        ["Not used", <UsageStrip days={Array<number>(30).fill(0)} last="never" />],
+      ]}
+    />,
   ],
   "toggle-group": [
     "A row of tumbler pins: exactly one stands up.",
@@ -2344,5 +2495,268 @@ function TooltipDemo() {
         <TooltipContent>Rotate this key now</TooltipContent>
       </Tooltip>
     </div>
+  );
+}
+
+const NAMES = ["DATABASE_PASSWORD", "DATABASE_URL", "OPENAI_API_KEY", "STRIPE_SECRET_KEY"];
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+function AccessRequestDemo() {
+  const [decision, setDecision] = useState<"allowed" | "denied">();
+  return (
+    <AccessRequest
+      agent="codex-billing"
+      logo="openai"
+      person="dana@acme.example"
+      secret="STRIPE_SECRET_KEY"
+      scope="billing / production"
+      call="POST api.stripe.com/v1/refunds"
+      reason="Refund the duplicate charge on order 4821"
+      decision={decision}
+      onDecide={setDecision}
+    />
+  );
+}
+
+function ToolPolicyDemo() {
+  const [rules, setRules] = useState<Record<string, Rule>>({
+    list_issues: "allow",
+    get_pull_request: "allow",
+    create_issue: "ask",
+    merge_pull_request: "ask",
+    delete_branch: "deny",
+  });
+  const tools = (...names: string[]) => names.map((name) => ({ name, rule: rules[name] }));
+  return (
+    <ToolPolicy
+      groups={[
+        { name: "Read", note: "Cannot change anything", tools: tools("list_issues", "get_pull_request") },
+        {
+          name: "Write",
+          note: "Changes data in the service",
+          tools: tools("create_issue", "merge_pull_request", "delete_branch"),
+        },
+      ]}
+      onChange={(names, rule) => setRules({ ...rules, ...Object.fromEntries(names.map((n) => [n, rule])) })}
+    />
+  );
+}
+
+function LiveStripDemo() {
+  const [paused, setPaused] = useState(false);
+  return (
+    <LiveStrip
+      agents={[
+        { name: "claude-laptop", logo: "claude" },
+        { name: "codex-billing", logo: "openai" },
+        { name: "ci-deploy" },
+      ]}
+      last="codex-billing called api.stripe.com, 6 seconds ago"
+      paused={paused}
+      onPausedChange={setPaused}
+    />
+  );
+}
+
+function SyncTargetsDemo() {
+  const [targets, setTargets] = useState<SyncTarget[]>([
+    { name: "GitHub Actions", detail: "acme/api", version: 5 },
+    { name: "Kubernetes", detail: "staging / api", version: 3 },
+    {
+      name: "AWS Secrets Manager",
+      detail: "us-east-1",
+      version: 4,
+      error: "The role may not write this secret. Allow PutSecretValue on it.",
+    },
+  ]);
+  return (
+    <SyncTargets
+      secret="DATABASE_URL"
+      version={5}
+      targets={targets}
+      onSync={async (name) => {
+        await wait(900);
+        setTargets((all) => all.map((t) => (t.name === name ? { ...t, version: 5, error: undefined } : t)));
+      }}
+    />
+  );
+}
+
+function EnvironmentSwitcherDemo() {
+  const [environment, setEnvironment] = useState("production");
+  return (
+    <EnvironmentSwitcher
+      project="billing"
+      value={environment}
+      onValueChange={setEnvironment}
+      environments={[
+        { name: "development", secrets: 14 },
+        { name: "staging", secrets: 12 },
+        { name: "production", secrets: 11, production: true },
+      ]}
+    />
+  );
+}
+
+function RoleCompareDemo() {
+  const [role, setRole] = useState("Admin");
+  return (
+    <RoleCompare
+      current="Member"
+      value={role}
+      onValueChange={setRole}
+      roles={[
+        { name: "Viewer", people: 4 },
+        { name: "Member", people: 11 },
+        { name: "Admin", people: 2 },
+      ]}
+      can={[
+        { what: "See secret names", roles: [true, true, true] },
+        { what: "Add and rotate secrets", roles: [false, true, true] },
+        { what: "Approve agent requests", roles: [false, true, true] },
+        { what: "Change policies", roles: [false, false, true] },
+        { what: "Invite people", roles: [false, false, true] },
+      ]}
+    />
+  );
+}
+
+function KeyNameFieldDemo() {
+  const [fresh, setFresh] = useState("Sentry auth-token");
+  const [used, setUsed] = useState("DATABASE_URL");
+  return (
+    <div className="grid gap-6 sm:grid-cols-2">
+      <KeyNameField environment="staging" taken={NAMES} value={fresh} onValueChange={setFresh} />
+      <KeyNameField
+        environment="staging"
+        taken={NAMES}
+        value={used}
+        onValueChange={setUsed}
+        onNewVersion={() => setUsed("")}
+      />
+    </div>
+  );
+}
+
+function ReferenceFieldDemo() {
+  const [text, setText] = useState("postgres://app:{{DATABASE_PASSWORD}}@db.internal/app");
+  return <ReferenceField label="Connection string" names={NAMES} value={text} onValueChange={setText} />;
+}
+
+function KeyValueEditorDemo() {
+  const [rows, setRows] = useState([
+    { key: "Accept", value: "application/json" },
+    { key: "X-Team", value: "billing" },
+    { key: "x-team", value: "platform" },
+  ]);
+  return <KeyValueEditor label="Headers" value={rows} onValueChange={setRows} />;
+}
+
+function InlineEditDemo() {
+  const [name, setName] = useState("claude-laptop");
+  const [description, setDescription] = useState("");
+  return (
+    <div className="grid max-w-sm gap-1">
+      <InlineEdit
+        label="Name"
+        value={name}
+        onSave={async (text) => {
+          await wait(500);
+          if (!text) throw new Error("An agent needs a name.");
+          setName(text);
+        }}
+      />
+      <InlineEdit
+        label="Description"
+        value={description}
+        onSave={async (text) => {
+          await wait(500);
+          setDescription(text);
+        }}
+      />
+    </div>
+  );
+}
+
+function SaveBarDemo() {
+  const [saved, setSaved] = useState({
+    "Two-factor authentication required": true,
+    "Agents may ask for production": false,
+  });
+  const [now, setNow] = useState({ ...saved, "Agents may ask for production": true });
+  const [tries, setTries] = useState(0);
+  const keys = Object.keys(now) as (keyof typeof now)[];
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card">
+      {keys.map((k) => (
+        <div key={k} className="flex min-h-13 items-center justify-between gap-4 px-4 not-first:border-t">
+          <span className="text-sm">{k}</span>
+          <Switch aria-label={k} checked={now[k]} onCheckedChange={(v) => setNow({ ...now, [k]: v })} />
+        </div>
+      ))}
+      <SaveBar
+        changed={keys.filter((k) => now[k] !== saved[k])}
+        onDiscard={() => setNow(saved)}
+        onSave={async () => {
+          await wait(700);
+          setTries(tries + 1);
+          if (!tries) throw new Error("offline");
+          setSaved(now);
+        }}
+      />
+    </div>
+  );
+}
+
+function PagerBarDemo() {
+  const [[page, size], setPage] = useState([1, 25]);
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <p className="px-4 py-6 text-center text-sm text-muted-foreground">The table’s rows</p>
+      <PagerBar total={134} noun="secrets" page={page} size={size} onPageChange={(p, s) => setPage([p, s])} />
+    </div>
+  );
+}
+
+const TAIL = [
+  { who: "claude-laptop", what: "GET api.github.com/repos/acme/api" },
+  { who: "codex-billing", what: "GET api.stripe.com/v1/charges" },
+  { who: "ci-deploy", what: "POST paste.example/new", refused: true },
+];
+const tailEvent = (id: number) => ({
+  id,
+  when: new Date(Date.UTC(2026, 0, 1, 14, 0, id * 7)).toISOString().slice(11, 19),
+  ...TAIL[id % TAIL.length],
+});
+function LiveTailDemo() {
+  const [events, setEvents] = useState(() => Array.from({ length: 9 }, (_, i) => tailEvent(i)));
+  useEffect(() => {
+    // Kept to the last 200, so the page can stay open.
+    const t = setInterval(() => setEvents((all) => [...all.slice(-199), tailEvent(all[all.length - 1].id + 1)]), 1800);
+    return () => clearInterval(t);
+  }, []);
+  return <LiveTail events={events} />;
+}
+
+function ConnectionTestDemo() {
+  const tries = useRef(0);
+  return (
+    <ConnectionTest
+      target="sync.acme.example"
+      steps={[
+        { name: "Address", run: () => wait(400).then(() => "found in 12 ms") },
+        { name: "Encryption", run: () => wait(400).then(() => "TLS 1.3, valid for 61 days") },
+        {
+          name: "Sign-in",
+          run: async () => {
+            await wait(600);
+            if (!tries.current++)
+              throw new Error("The server refused the credential. Add its new version, then test again.");
+            return "accepted";
+          },
+        },
+        { name: "Permission", run: () => wait(400).then(() => "can read and write") },
+      ]}
+    />
   );
 }

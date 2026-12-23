@@ -72,7 +72,11 @@ fn whoami_and_logout_speak_of_the_agent() {
         out.contains("agent: expired at https://gw.acme.test (since 2023-11-14"),
         "{out}"
     );
-    // Without a keystore the agent is signed out all the same, and only `--user` calls that a failure.
+    // Without a keystore the agent is signed out all the same, and only `--user` calls that a failure. A Mac always has
+    // one: there these would sign out whoever runs the tests.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let (code, out, err) = smith(&["logout"]);
     assert!(code == 0 && out.contains("signed out the agent"), "{out}");
     assert!(err.contains("no user sign-in was looked for"), "{err}");

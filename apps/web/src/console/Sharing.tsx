@@ -33,7 +33,7 @@ import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
 import { Head, Icon, NOW, ago, inTime } from "./kit";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
-import { isLive, linkFor, openSharedLink, pollingAllowed, send, sharedLinkOpens } from "./live";
+import { isLive, linkFor, openSharedLink, send, sharedLinkOpens } from "./live";
 import { DocsLink } from "./docs";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
@@ -420,8 +420,7 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<seed.Share | null>(null);
   // Fresh from the API each time the page opens, and again when the tab comes back into view: links made elsewhere
-  // (a secret's menu, another tab) show up, and a link opened in another browser shows as used. While the page stays
-  // open and in use (pollingAllowed), it looks again every 15 seconds.
+  // (a secret's menu, another tab) show up, and a link opened in another browser shows as used.
   useEffect(() => {
     let on = true;
     const load = () =>
@@ -435,12 +434,10 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
     const again = () => {
       if (document.visibilityState === "visible") void load();
     };
-    const t = setInterval(() => pollingAllowed() && void load(), 15_000);
     document.addEventListener("visibilitychange", again);
     window.addEventListener("focus", again);
     return () => {
       on = false;
-      clearInterval(t);
       document.removeEventListener("visibilitychange", again);
       window.removeEventListener("focus", again);
     };

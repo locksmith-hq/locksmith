@@ -1163,8 +1163,8 @@ export function Console() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
   }, [address]);
   // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
-  // back to the tab, and every 15 seconds while the console is in use (pollingAllowed), at most every 5 seconds. A look
-  // that comes too soon waits for its turn instead of being dropped.
+  // back to the tab, at most every 5 seconds. A look that comes too soon waits for its turn instead of being dropped.
+  // No timer reads it again: a page left open does not poll.
   const learnedAt = useRef(0);
   useEffect(
     () =>
@@ -1189,11 +1189,9 @@ export function Console() {
       learnNew().catch(() => {}); // a failed read keeps what is shown; the next look tries again
     };
     learn();
-    const t = setInterval(() => pollingAllowed() && learn(), 15_000);
     window.addEventListener("focus", learn);
     return () => {
       clearTimeout(later);
-      clearInterval(t);
       window.removeEventListener("focus", learn);
     };
   }, [address]);

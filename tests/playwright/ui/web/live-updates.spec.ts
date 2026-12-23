@@ -5,6 +5,8 @@ test(
   "a change made in one browser shows in another within seconds, and an open page asks for nothing",
   { tag: "@slow" },
   async ({ page, browser }) => {
+    // Two sign-ins and more than 40 seconds of deliberate waiting do not fit the stack's 60 seconds.
+    test.setTimeout(120_000);
     const who = await freshUser("live");
     await signIn(page, who);
     const other = await browser.newContext();
@@ -23,15 +25,16 @@ test(
     await expect(watching.getByText("watched", { exact: true }).first()).toBeVisible({ timeout: 10_000 });
 
     // The page left alone reads nothing: the timers this replaced asked every 15 and 30 seconds. A change's own reads come
-    // first, so wait until it has been quiet for a moment.
+    // first, and the page may hold one back for 6 seconds (FLOOR_MS + SPREAD_MS in live-updates.ts), so wait until it has
+    // been quiet for longer than that.
     await expect
       .poll(
         async () => {
           const before = asked.length;
-          await new Promise((done) => setTimeout(done, 3_000));
+          await new Promise((done) => setTimeout(done, 8_000));
           return asked.length - before;
         },
-        { timeout: 30_000 },
+        { timeout: 40_000 },
       )
       .toBe(0);
     asked.length = 0;

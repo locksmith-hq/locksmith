@@ -313,12 +313,12 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     ].filter((x): x is string => !!x);
     lines.push(
       others.length
-        ? `Agents with a grant on ${secret} and on ${others.join(" and ")} can call ${o} through the gateway.`
-        : `Agents with a grant on ${secret} can call ${o} through the gateway.`,
+        ? `Agents with a grant on ${secret} and on ${others.join(" and ")} can call ${o}.`
+        : `Agents with a grant on ${secret} can call ${o}.`,
     );
     if (f.auth === "oauth")
       lines.push(`The gateway gets a token from ${tokenHost} and reuses it until it is about to expire.`);
-    lines.push("The gateway adds the key on the way out. The agent never sees it, and replies are checked for it.");
+    lines.push("The gateway adds the key and checks replies for it. Agents never see it.");
     lines.push("Calls with this key to any other address are refused.");
   } else if (f.kind === "mcp") {
     request = `POST ${f.url || "https://…"}\n${f.header || "Header"}: ${shown}`;
@@ -777,7 +777,7 @@ function BindingPanel({
                               placeholder="https://auth.example.com/oauth/token"
                               value={f.tokenUrl}
                               error={err("tokenUrl")}
-                              hint={`Where the gateway trades the client id and ${secret?.name ?? "the client secret"} for a token.`}
+                              hint={"Where the gateway gets the token."}
                               onChange={(tokenUrl) => set({ tokenUrl })}
                             />
                             <TextField

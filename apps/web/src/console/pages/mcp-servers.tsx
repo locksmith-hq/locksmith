@@ -589,8 +589,8 @@ function CredentialFields({
               <FieldError>{errs.secret}</FieldError>
             ) : (
               <FieldDescription>
-                {hint ? `${hint}. ` : ""}The gateway sends it; agents never see it. A secret used by a binding or
-                another server is not offered.
+                {hint ? `${hint}. ` : ""}Agents never see it. A secret used by a binding or another server is not
+                listed.
               </FieldDescription>
             )}
           </Field>

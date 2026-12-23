@@ -532,6 +532,8 @@ test("an invite's address goes to the issuer as login_hint, on sign-in and sign-
   render(<SignIn auth={mk()} invite={{ email: "bob@acme.test" }} />);
   expect(screen.getByText("bob@acme.test")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+  // Each click hashes its PKCE verifier first, so two at once may arrive in either order.
+  await vi.waitFor(() => expect(nav).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Continue with email" }));
   await vi.waitFor(() => expect(nav).toHaveLength(2));
   const [up, inn] = nav.map((u) => new URL(u));

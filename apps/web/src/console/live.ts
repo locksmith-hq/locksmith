@@ -223,10 +223,10 @@ export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
   return undefined;
 };
-// Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.
 /** A Kubernetes cluster that pulls an environment, with the environment's name. */
 export type LiveCluster = KubernetesCluster & { env: string };
 
+// Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.
 type GrantKind = { mode: AgentGrant["mode"]; scope: AgentGrant["scope"] };
 const grantKind = new Map<string, GrantKind>();
 // Workload identities (the Machines page), as the control plane lists them; empty on sample data.
@@ -1155,7 +1155,7 @@ export const remote = {
   connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
     return api!.connectionOptions(connectionId, field);
   },
-  /** A project's syncs, each with its environment's name. */
+  /** A project's Kubernetes clusters, each with its environment's name. */
   async listClusters(project: string): Promise<LiveCluster[]> {
     return (await api!.listKubernetesClusters(id("project", project))).map((k) => ({
       ...k,
@@ -1185,6 +1185,7 @@ export const remote = {
   removeCluster(clusterId: string): Promise<void> {
     return api!.removeKubernetesCluster(clusterId);
   },
+  /** A project's syncs, each with its environment's name. */
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
     return (await api!.listSyncs(id("project", project))).map((y) => ({
       ...y,

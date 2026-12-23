@@ -42,7 +42,9 @@ envFrom:
       name: app-secrets
 ```
 
-For a second environment, add another cluster in the console and install the chart again under another release name.
+For a second environment, add another cluster in the console, save its token under another name, and install
+the chart again under another release name with `--set tokenSecret.name=<that name>`. The console's commands do this for
+you.
 
 ## What happens on a change
 
@@ -71,13 +73,26 @@ to it, so Locksmith's database cannot open what the cluster receives. The operat
 Choose **Remove** in the cluster's menu. Its token stops working at once. The Kubernetes Secret stays until you delete
 it, also after `helm uninstall`.
 
+## Replace the token
+
+The operator reads its token when it starts, so a new token needs a restart. Delete the old one, make the new one with
+the command the console shows, and restart the operator:
+
+```sh
+kubectl delete secret locksmith-token
+kubectl create secret generic locksmith-token --from-file=token=/dev/stdin
+kubectl rollout restart deployment -l app.kubernetes.io/name=locksmith-operator
+```
+
+If you installed the operator with the console's command, use the token Secret's name from that command.
+
 ## Troubleshooting
 
-Read the operator's log with `kubectl logs deploy/locksmith-operator`.
+Read the operator's log with `kubectl logs -l app.kubernetes.io/name=locksmith-operator --tail=-1`.
 
 | The log says | Do this |
 |---|---|
-| Locksmith does not know this cluster | The cluster was removed, or the token is wrong. Add the cluster again and replace the token |
+| Locksmith does not know this cluster | The cluster was removed, or the token is wrong. Add the cluster again and [replace the token](#replace-the-token) |
 | the service account needs get and patch on the Secret | Run `helm upgrade` to restore the chart's Role |
 | the Kubernetes Secret does not exist | Run `helm upgrade` to make it again |
 | Locksmith did not answer | Check `url`. For your own certificate authority, set `caConfigMap` to a ConfigMap with its PEM certificate |

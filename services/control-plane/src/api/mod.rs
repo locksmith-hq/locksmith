@@ -626,6 +626,40 @@ impl PageParams {
     }
 }
 
+/// The query of a list that answers in large pages of its own size: only the opaque `cursor` of a previous `next`.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct CursorParams {
+    /// Opaque cursor: the `next` value of the previous page.
+    cursor: Option<String>,
+}
+
+impl CursorParams {
+    /// The id to read after.
+    pub(crate) fn after(self) -> Result<Option<Uuid>, ApiError> {
+        after(self.cursor.as_deref())
+    }
+}
+
+/// The id a cursor stands for.
+pub(crate) fn after(cursor: Option<&str>) -> Result<Option<Uuid>, ApiError> {
+    cursor
+        .map(decode_cursor)
+        .transpose()
+        .map_err(|()| ApiError::validation("`cursor` is not valid"))
+}
+
+/// Cuts `rows`, fetched by id with a `LIMIT` of `max + 1`, to one page of `max`: the cursor of the next page, or
+/// `None` on the last one.
+pub(crate) fn cut_page(rows: &mut Vec<PgRow>, max: i64) -> Result<Option<String>, sql::Error> {
+    let more = cap(rows, max);
+    match rows.last() {
+        Some(last) if more => Ok(Some(encode_cursor(last.try_get("id")?))),
+        _ => Ok(None),
+    }
+}
+
 /// Validated paging: fetch `limit + 1` rows after `after`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Page {
@@ -648,12 +682,7 @@ impl PageParams {
                 "`limit` must be between 1 and {MAX_PAGE_LIMIT}"
             )));
         }
-        let after = self
-            .cursor
-            .as_deref()
-            .map(decode_cursor)
-            .transpose()
-            .map_err(|()| ApiError::validation("`cursor` is not valid"))?;
+        let after = after(self.cursor.as_deref())?;
         Ok(Page { limit, after })
     }
 }

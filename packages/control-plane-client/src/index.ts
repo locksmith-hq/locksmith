@@ -1107,8 +1107,8 @@ export function createClient(
           params: { path: { project_id, access_id } },
         }),
       ),
-    listAccessGrants: async (filter) =>
-      (await run(c.GET("/v1/access-grants", { params: { query: filter ?? {} } }))).items,
+    listAccessGrants: (filter) =>
+      all((cursor) => run(c.GET("/v1/access-grants", { params: { query: { ...filter, ...q(cursor) } } }))),
     giveAccessGrant: (body) => run(c.POST("/v1/access-grants", { body })),
     changeAccessGrant: (grant_id, body) =>
       run(
@@ -1430,7 +1430,10 @@ export function createClient(
         }),
       ),
     listBindings: async () => (await run(c.GET("/v1/bindings"))).items,
-    listGatewayBindings: async () => (await run(c.GET("/v1/gateway-bindings"))).items,
+    listGatewayBindings: async () =>
+      (await all((cursor) => run(c.GET("/v1/gateway-bindings", { params: { query: q(cursor) } })))).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
     createGatewayBinding: (body) => run(c.POST("/v1/gateway-bindings", { body })),
     replaceGatewayBinding: (binding_id, body) =>
       run(
@@ -1593,7 +1596,15 @@ export function createClient(
           params: { path: { session_id } },
         }),
       ),
-    listAgentProfiles: () => run(c.GET("/v1/agent-profiles")),
+    listAgentProfiles: async () => {
+      const items: AgentProfileList["items"] = [];
+      let network = false;
+      for await (const p of paginate((cursor) => run(c.GET("/v1/agent-profiles", { params: { query: q(cursor) } })))) {
+        items.push(...p.items);
+        network = p.network;
+      }
+      return { items, network };
+    },
     revokeAgentSession: async (session_id) => {
       await run(
         c.POST("/v1/agent-sessions/{session_id}/revoke", {

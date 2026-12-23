@@ -16,7 +16,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::responses::ReadErrors;
+use super::CursorParams;
+use super::extract::ApiQuery;
+use super::responses::ListErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
@@ -24,7 +26,7 @@ use crate::client_product::client_product;
 use crate::db::sql::{self, PgRow, Row};
 use crate::problem::ApiError;
 
-/// Most agents listed at once.
+/// Most agents in one page.
 const MAX_LISTED: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
@@ -170,6 +172,9 @@ pub struct AgentProfileList {
     pub items: Vec<AgentProfile>,
     /// Whether addresses and User-Agents are shown to this reader (workspace owners and admins).
     pub network: bool,
+    /// The `cursor` of the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// Where a client sends the person back, in words: never the full address (it may carry a path
@@ -304,22 +309,25 @@ fn profile(
     operation_id = "list_agent_profiles",
     tag = "agents",
     summary = "What is known about each agent",
+    params(CursorParams),
     responses(
         (status = 200, description = "OK", body = AgentProfileList),
-        ReadErrors,
+        ListErrors,
     ),
     security(("bearer" = []), ("dev_org" = []))
 )]
 pub async fn list(
     State(state): State<AppState>,
     org: OrgBinding,
+    ApiQuery(params): ApiQuery<CursorParams>,
 ) -> Result<Json<AgentProfileList>, ApiError> {
+    let after = params.after()?;
     let network = org.has(Permission::AgentsView);
-    let items = state
+    let (items, next) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let rows = sql::query(
+                let mut rows = sql::query(
                     "SELECT a.id, a.name, \
                      p.connected_at, p.connect_timezone, p.connect_location, \
                      p.connect_user_agent, p.connect_ip, p.oauth_client_name, p.oauth_client_uri, \
@@ -335,11 +343,14 @@ pub async fn list(
                      EXISTS (SELECT 1 FROM workload_identities w WHERE w.agent_id = a.id) AS workload \
                      FROM agents a \
                      LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-                     ORDER BY a.name LIMIT $1",
+                     WHERE ($2::uuid IS NULL OR a.id > $2) \
+                     ORDER BY a.id LIMIT $1",
                 )
-                .bind(MAX_LISTED)
+                .bind(MAX_LISTED + 1)
+                .bind(after)
                 .fetch_all(&mut *c)
                 .await?;
+                let next = super::cut_page(&mut rows, MAX_LISTED)?;
                 let mut people: Vec<Uuid> = Vec::new();
                 for r in &rows {
                     people.extend(r.try_get::<Option<Uuid>, _>("person")?);
@@ -363,14 +374,19 @@ pub async fn list(
                         );
                     }
                 }
-                rows.iter()
+                let items = rows
+                    .iter()
                     .map(|r| profile(r, network, &emails))
-                    .collect::<sql::Result<Vec<_>>>()
-                    .map_err(ApiError::from)
+                    .collect::<sql::Result<Vec<_>>>()?;
+                Ok::<_, ApiError>((items, next))
             })
         })
         .await?;
-    Ok(Json(AgentProfileList { items, network }))
+    Ok(Json(AgentProfileList {
+        items,
+        network,
+        next,
+    }))
 }
 
 #[cfg(test)]

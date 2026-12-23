@@ -184,8 +184,15 @@
             },
             "type": "array"
           },
+          "next": {
+            "description": "The `cursor` of the next page; absent on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "truncated": {
-            "description": "More exist than one answer lists (at most 1000).",
+            "description": "More exist than one answer lists (at most 1000): read on with `next`.",
             "type": "boolean"
           }
         },
@@ -1040,6 +1047,13 @@
           "network": {
             "description": "Whether addresses and User-Agents are shown to this reader (workspace owners and admins).",
             "type": "boolean"
+          },
+          "next": {
+            "description": "The `cursor` of the next page; absent on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3804,6 +3818,13 @@
               "$ref": "#/components/schemas/GatewayBinding"
             },
             "type": "array"
+          },
+          "next": {
+            "description": "The `cursor` of the next page; absent on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9586,6 +9607,14 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "next": {
+            "description": "The `after` of the next page; absent on the last one, and without `paged`.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "org_id": {
             "format": "uuid",
@@ -15476,6 +15505,25 @@
         "operationId": "get_org_bindings_document",
         "parameters": [
           {
+            "description": "Answer `next` when more bindings follow.",
+            "in": "query",
+            "name": "paged",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The `next` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "description": "The org whose bindings to read",
             "in": "header",
             "name": "X-Locksmith-Org",
@@ -18142,6 +18190,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19240,6 +19297,17 @@
     "/v1/agent-profiles": {
       "get": {
         "operationId": "list_agent_profiles",
+        "parameters": [
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -19250,6 +19318,16 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
           },
           "401": {
             "content": {
@@ -22864,6 +22942,17 @@
     "/v1/gateway-bindings": {
       "get": {
         "operationId": "list_gateway_bindings",
+        "parameters": [
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -22873,7 +22962,17 @@
                 }
               }
             },
-            "description": "By name"
+            "description": "A page of bindings"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
           },
           "401": {
             "content": {

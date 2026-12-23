@@ -30,6 +30,9 @@ const ACCESS_PATH: &str = "internal/v1/agent-access";
 const REFUSALS_PATH: &str = "internal/v1/audit/agent-refusals";
 const SESSIONS_PATH: &str = "internal/v1/agent-sessions";
 const MAX_RESPONSE: usize = 256 * 1024;
+/// Most bytes of the access state: an answer over it refuses every agent of the org, so it leaves room for about
+/// 100,000 revoked tokens and blocked agents (Lambda answers with at most 6 MB).
+const MAX_ACCESS_RESPONSE: usize = 4 * 1024 * 1024;
 /// How often the seen sessions are reported (T8 design decision 1). The control plane counts a
 /// session live for three heartbeats.
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -126,7 +129,7 @@ impl AccessSource for ControlPlane {
     fn access(&self) -> BoxFuture<'_, Result<AccessState, AccessError>> {
         Box::pin(async move {
             let body = self
-                .internal_get(ACCESS_PATH, MAX_RESPONSE)
+                .internal_get(ACCESS_PATH, MAX_ACCESS_RESPONSE)
                 .await
                 .map_err(|_| AccessError)?;
             parse_access(&body)

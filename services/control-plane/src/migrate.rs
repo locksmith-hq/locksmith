@@ -742,6 +742,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_server_skill_alerts",
         include_str!("../migrations/0148_mcp_server_skill_alerts.sql"),
     ),
+    (
+        149,
+        "agent_deleted_index",
+        include_str!("../migrations/0149_agent_deleted_index.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -359,6 +359,76 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
     assert!(!r.body.to_string().contains(&y.s1.to_string()));
 }
 
+/// Bindings Locksmith makes itself are never refused, so an org can hold more than one page of them.
+#[tokio::test]
+async fn an_org_with_more_than_one_page_of_bindings_loses_none() {
+    let w = world().await;
+    let x = org_with_secrets(&w, "many").await;
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "WITH made AS (INSERT INTO secrets (org_id, project_id, environment_id, name) \
+           SELECT org_id, project_id, environment_id, 'MADE_' || i \
+           FROM secrets, generate_series(1, 2050) i WHERE id = $1 RETURNING org_id, id, name) \
+         INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
+         SELECT org_id, 'http', replace(lower(name), '_', '-'), jsonb_build_object('secret_id', id, \
+           'origin', 'https://api.example.com', 'header', 'Authorization', 'template', 'Bearer {secret}'), \
+           'catalog' FROM made",
+    )
+    .bind(x.s1)
+    .execute(&mut c)
+    .await
+    .unwrap();
+
+    let mut secrets = std::collections::HashSet::new();
+    let (mut path, mut pages) = (format!("{DOCUMENT}?paged=true"), 0);
+    loop {
+        let r = gateway(&w, x.id).get(&path).await.expect(StatusCode::OK);
+        for b in r.body["binding"].as_array().unwrap() {
+            assert!(secrets.insert(b["secret_id"].as_str().unwrap().to_owned()));
+        }
+        pages += 1;
+        let Some(next) = r.body["next"].as_str() else {
+            break;
+        };
+        path = format!("{DOCUMENT}?paged=true&after={next}");
+    }
+    assert_eq!((secrets.len(), pages), (2050, 11));
+    // A gateway older than pages refuses a field it does not know: it gets none.
+    let r = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+    assert!(r.body.get("next").is_none());
+
+    let (mut names, mut query) = (std::collections::HashSet::new(), String::new());
+    loop {
+        let path = format!("{BINDINGS}?{query}");
+        let r = w.anonymous().dev(x.id).get(&path).await;
+        let r = r.expect(StatusCode::OK);
+        for b in r.body["items"].as_array().unwrap() {
+            assert!(names.insert(b["name"].as_str().unwrap().to_owned()));
+        }
+        let Some(next) = r.body["next"].as_str() else {
+            break;
+        };
+        query = format!("cursor={next}");
+    }
+    assert_eq!(names.len(), 2050);
+
+    // Only bindings made by hand count towards the limit on them.
+    let call = || w.anonymous().dev(x.id);
+    let made = call().post(BINDINGS, relay(x.s1)).await;
+    made.expect(StatusCode::CREATED);
+    sql::query("UPDATE gateway_binding_defs SET source = 'manual'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let mut more = relay(x.s2);
+    more["name"] = json!("one-more");
+    let refused = call().post(BINDINGS, more).await;
+    assert_eq!(
+        refused.expect(StatusCode::CONFLICT).body["detail"],
+        "an org has at most 2000 bindings made by hand"
+    );
+}
+
 #[tokio::test]
 async fn a_missing_or_wrong_token_a_bad_org_header_and_the_dev_header_are_all_401() {
     let w = world().await;

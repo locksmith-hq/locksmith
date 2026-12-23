@@ -617,3 +617,45 @@ async fn hybrid_checkpoints_verify_under_the_ed25519_and_ml_dsa_keys() {
     wrong.insert(id, &bad).unwrap();
     assert!(!verify_org(org, &records, &cps, &wrong).ok());
 }
+
+/// A KMS that does not answer.
+struct Stalled(Arc<std::sync::atomic::AtomicUsize>);
+
+impl CheckpointSigner for Stalled {
+    fn sign<'a>(&'a self, _: &'a [u8]) -> ls_control_plane::checkpoint::SignFuture<'a> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_kms_that_does_not_answer_leaves_room_for_the_other_background_jobs() {
+    let f = Fixture::start().await;
+    for _ in 0..5 {
+        let org = f.org().await;
+        f.append(org, 1).await;
+    }
+    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let background = f.db.for_background();
+    let job = CheckpointJob::new(
+        background.clone(),
+        Arc::new(Stalled(waiting.clone())),
+        schedule(1, Duration::ZERO),
+    );
+    let pass = tokio::spawn(async move { job.run_pass().await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while waiting.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("two orgs are being signed");
+    // Time for any further org to take a slot too.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let other = background.without_org(|c| {
+        Box::pin(async move { sql::query_scalar::<_, i32>("SELECT 1").fetch_one(c).await })
+    });
+    let one = tokio::time::timeout(Duration::from_secs(5), other).await;
+    pass.abort();
+    assert_eq!(one.expect("a slot is free").unwrap(), 1);
+}

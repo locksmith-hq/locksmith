@@ -44,8 +44,10 @@ pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60);
 /// How often a pass runs. A checkpoint is therefore at most `max_age + tick` behind an event.
 pub const DEFAULT_TICK: Duration = Duration::from_secs(5);
 
-/// Orgs one pass checks at the same time. Each holds a database connection while its checkpoint is signed.
-const PARALLEL: usize = 4;
+/// Orgs one pass checks at the same time. Each holds a background transaction while its checkpoint is signed, so one
+/// is always left for the other jobs: a KMS that does not answer never stops them.
+const PARALLEL: usize = 2;
+const _: () = assert!(PARALLEL < crate::db::BACKGROUND_TRANSACTIONS);
 
 /// How often a checkpoint pass that keeps failing emits its critical failure event; the passes
 /// in between still count as failures for the alert rule.

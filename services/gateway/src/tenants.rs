@@ -47,8 +47,6 @@ use crate::org_app::{self, OrgApp, Shared};
 const PATH: &str = "internal/v1/gateway/org-bindings";
 /// Most bytes of one page of bindings.
 const MAX_BINDINGS_RESPONSE: usize = 1024 * 1024;
-/// Most pages read for one org; a control plane that never ends its list is not followed for ever.
-const MAX_BINDINGS_PAGES: usize = 100;
 
 /// Why an org's bindings could not be read. Carries no body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +66,8 @@ impl BindingsSource for ControlPlane {
             let control_plane = self.for_org(org);
             let mut whole: Option<serde_json::Map<String, serde_json::Value>> = None;
             let mut path = format!("{PATH}?paged=true");
-            for _ in 0..MAX_BINDINGS_PAGES {
+            let mut read_to = Uuid::nil();
+            loop {
                 let body = control_plane
                     .internal_get(&path, MAX_BINDINGS_RESPONSE)
                     .await
@@ -92,11 +91,15 @@ impl BindingsSource for ControlPlane {
                     Some(whole) => add_page(whole, page)?,
                 }
                 match next {
-                    Some(after) => path = format!("{PATH}?paged=true&after={after}"),
+                    // Pages go up by id. One that does not would be read for ever.
+                    Some(after) if after <= read_to => return Err(BindingsError::Invalid),
+                    Some(after) => {
+                        read_to = after;
+                        path = format!("{PATH}?paged=true&after={after}");
+                    }
                     None => return parse(whole.unwrap_or_default(), org),
                 }
             }
-            Err(BindingsError::Invalid)
         })
     }
 }
@@ -753,6 +756,27 @@ pub(crate) mod tests {
         let read = control_plane.bindings(ORG_A).await.unwrap();
         let secrets: Vec<Uuid> = read.bindings.iter().map(|b| b.secret_id).collect();
         assert_eq!(secrets, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+    }
+
+    #[tokio::test]
+    async fn a_list_of_pages_that_repeats_is_refused() {
+        let cp = MockServer::start().await;
+        let page = serde_json::json!({ "org_id": ORG_A, "next": Uuid::from_u128(9) });
+        Mock::given(path("/internal/v1/gateway/org-bindings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page))
+            .expect(2)
+            .mount(&cp)
+            .await;
+        let control_plane = ControlPlane::new(
+            cp.uri().parse().unwrap(),
+            Uuid::nil(),
+            "t".repeat(32).into(),
+        )
+        .unwrap();
+        assert_eq!(
+            control_plane.bindings(ORG_A).await.err(),
+            Some(BindingsError::Invalid)
+        );
     }
 
     #[tokio::test]

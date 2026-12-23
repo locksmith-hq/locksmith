@@ -368,7 +368,7 @@ async fn an_org_with_more_than_one_page_of_bindings_loses_none() {
     sql::query(
         "WITH made AS (INSERT INTO secrets (org_id, project_id, environment_id, name) \
            SELECT org_id, project_id, environment_id, 'MADE_' || i \
-           FROM secrets, generate_series(1, 1050) i WHERE id = $1 RETURNING org_id, id, name) \
+           FROM secrets, generate_series(1, 2050) i WHERE id = $1 RETURNING org_id, id, name) \
          INSERT INTO gateway_binding_defs (org_id, kind, name, spec, source) \
          SELECT org_id, 'http', replace(lower(name), '_', '-'), jsonb_build_object('secret_id', id, \
            'origin', 'https://api.example.com', 'header', 'Authorization', 'template', 'Bearer {secret}'), \
@@ -392,7 +392,7 @@ async fn an_org_with_more_than_one_page_of_bindings_loses_none() {
         };
         path = format!("{DOCUMENT}?paged=true&after={next}");
     }
-    assert_eq!((secrets.len(), pages), (1050, 6));
+    assert_eq!((secrets.len(), pages), (2050, 11));
     // A gateway older than pages refuses a field it does not know: it gets none.
     let r = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
     assert!(r.body.get("next").is_none());
@@ -410,7 +410,23 @@ async fn an_org_with_more_than_one_page_of_bindings_loses_none() {
         };
         query = format!("cursor={next}");
     }
-    assert_eq!(names.len(), 1050);
+    assert_eq!(names.len(), 2050);
+
+    // Only bindings made by hand count towards the limit on them.
+    let call = || w.anonymous().dev(x.id);
+    let made = call().post(BINDINGS, relay(x.s1)).await;
+    made.expect(StatusCode::CREATED);
+    sql::query("UPDATE gateway_binding_defs SET source = 'manual'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let mut more = relay(x.s2);
+    more["name"] = json!("one-more");
+    let refused = call().post(BINDINGS, more).await;
+    assert_eq!(
+        refused.expect(StatusCode::CONFLICT).body["detail"],
+        "an org has at most 2000 bindings made by hand"
+    );
 }
 
 #[tokio::test]

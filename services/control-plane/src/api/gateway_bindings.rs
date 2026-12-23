@@ -435,12 +435,14 @@ pub async fn create(
                 let mut secrets = checked.others.clone();
                 secrets.push(checked.secret_id);
                 refuse_server_secrets(c, &secrets).await?;
-                let count: i64 = sql::query_scalar("SELECT count(*) FROM gateway_binding_defs")
-                    .fetch_one(&mut *c)
-                    .await?;
+                let count: i64 = sql::query_scalar(
+                    "SELECT count(*) FROM gateway_binding_defs WHERE source = 'manual'",
+                )
+                .fetch_one(&mut *c)
+                .await?;
                 if count >= MAX_BINDINGS {
                     return Err(ApiError::conflict(format!(
-                        "an org has at most {MAX_BINDINGS} bindings"
+                        "an org has at most {MAX_BINDINGS} bindings made by hand"
                     )));
                 }
                 let row = sql::query(concat!(

@@ -118,23 +118,23 @@ async fn kms_takes_what_is_secret_from_stdin_only() {
             .await
             .unwrap()
     };
-    let key = "kms_83nure423j33n0";
-    let (code, out, err) = kms(&["encrypt", key, "--context", "Y3R4"], "hello").await;
+    let id = "kms_83nure423j33n0";
+    let (code, out, err) = kms(&["encrypt", id, "--context", "Y3R4"], "hello").await;
     assert_eq!(
         (code, out.trim()),
         (0, r#"{"ciphertext":"c2VhbGVk"}"#),
         "{err}"
     );
-    let (code, out, _) = kms(&["decrypt", key, "--ciphertext", "c2VhbGVk"], "").await;
+    let (code, out, _) = kms(&["decrypt", id, "--ciphertext", "c2VhbGVk"], "").await;
     assert_eq!((code, out.trim()), (0, r#"{"plaintext":"aGVsbG8="}"#));
-    let (code, out, _) = kms(&["verify", key, "--signature", "c2ln"], "msg").await;
+    let (code, out, _) = kms(&["verify", id, "--signature", "c2ln"], "msg").await;
     assert_eq!((code, out.trim()), (0, r#"{"valid":true}"#));
-    let (code, _, err) = kms(&["destroy", key], "").await;
+    let (code, _, err) = kms(&["destroy", id], "").await;
     assert!(code == 2 && err.contains("unknown operation"), "{err}");
     let (code, _, err) = kms(&["encrypt", "../orgs"], "hello").await;
     assert!(code == 2 && err.contains("kms_"), "{err}");
     let big = Box::leak("x".repeat(64 * 1024 + 1).into_boxed_str());
-    let (code, _, err) = kms(&["encrypt", key], big).await;
+    let (code, _, err) = kms(&["encrypt", id], big).await;
     assert!(code == 1 && err.contains("at most 64 KiB"), "{err}");
 }
 

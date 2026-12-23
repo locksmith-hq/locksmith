@@ -25,7 +25,8 @@ export default defineConfig({
       ...coverage,
       allowExternal: true,
       include: [...coverage.include, "**/design-system/ui/src/**/*.{ts,tsx}"],
-      thresholds: { "src/**": coverage.thresholds, "**/design-system/ui/src/**": coverage.thresholds },
+      // Thresholds match paths from this folder; a pattern that matches no file passes without a word.
+      thresholds: { "src/**": coverage.thresholds, "../ui/src/**": coverage.thresholds },
     },
   },
   resolve: {

@@ -46,6 +46,8 @@ const ERRORS: Record<string, string> = {
   rate_limited: "The other system asked to slow down. Run it again in a minute.",
   conflict: "Entries that this sync did not write are in the way.",
   invalid: "The other system refused a key or a value.",
+  too_many_entries:
+    "The place this syncs with holds more entries than one sync can check, so nothing was changed. Give it a narrower path or prefix.",
   transient: "The other system did not answer. Run it again.",
   unsupported: "This system cannot be synced to yet.",
   egress_denied:

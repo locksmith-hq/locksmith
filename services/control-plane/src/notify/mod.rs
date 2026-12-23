@@ -642,6 +642,7 @@ pub fn describe(p: &Payload) -> Described {
                 Some("auth") => "The other system refused the connection's sign-in, so it probably expired or was revoked. Sign in again on the connection.",
                 Some("not_found") => "The place it writes to is gone or was renamed. Pick it again in the sync's settings.",
                 Some("egress_denied") => "The gateway is not allowed to reach that system's address.",
+                Some("too_many_entries") => "The place it writes to holds more entries than one sync can check, so nothing was written. Point it at a narrower path or prefix.",
                 Some("some_keys_failed") => "Some keys were not written. The sync's last run lists which ones and why.",
                 Some("not_configured") => "This server is not set up to sign in to that system.",
                 _ => "Its last run lists what went wrong.",

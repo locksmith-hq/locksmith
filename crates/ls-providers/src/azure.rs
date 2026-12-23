@@ -173,8 +173,7 @@ impl Provider for AzureKeyVaultProvider {
                 return Err(ProviderError::EgressDenied);
             }
         }
-        // More than this reads: a partial listing would make an existing secret look new and overwrite it.
-        Err(ProviderError::Invalid)
+        Err(ProviderError::TooManyEntries)
     }
 
     async fn get(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<Vec<Item>, ProviderError> {

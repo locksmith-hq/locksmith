@@ -3373,6 +3373,7 @@ fn static_code(s: &str) -> ls_audit::Code {
         "decrypt",
         "spec",
         "some_keys_failed",
+        "too_many_entries",
         "gateway_setup",
         "gateway_unavailable",
         "gateway_malformed",

@@ -274,3 +274,25 @@ async fn refusals_are_kinds_and_a_region_is_only_a_region() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_new_secret_never_adds_a_version_to_one_that_exists() {
+    let fake = Gcp::default();
+    let server = serve(fake.clone()).await;
+    let p = gcp(at_fake(&server), TOKEN);
+    fake.0
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("DB_URL".into(), vec!["theirs".into()]);
+    assert_eq!(
+        err(p.put_new(&scope(), vec![item("DB_URL", "ours")]).await),
+        ProviderError::Conflict
+    );
+    p.put_new(&scope(), vec![item("NEW", "ours")])
+        .await
+        .unwrap();
+    let f = fake.0.lock().unwrap();
+    assert_eq!(f.secrets["DB_URL"], ["theirs"]);
+    assert_eq!(f.secrets["NEW"], ["ours"]);
+}

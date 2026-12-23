@@ -26,7 +26,7 @@ use ls_providers::aws::{Credentials, authorization};
 use ls_providers::testing::conformance;
 use ls_providers::{
     AuthContext, AwsProvider, Item, Provider, ProviderError, RemoteKey, Scope, SecretBytes,
-    registry,
+    registry, runtime,
 };
 use serde_json::{Value, json};
 use wiremock::{MockServer, Request, Respond, ResponseTemplate};
@@ -46,6 +46,8 @@ pub struct Aws {
     pub params: Arc<Mutex<BTreeMap<String, String>>>,
     /// Secrets whose deletion AWS refuses while they are active (a primary secret with replicas).
     pub replicated: Arc<Mutex<BTreeSet<String>>>,
+    /// Operations throttled the next time they are called.
+    pub throttled: Arc<Mutex<BTreeSet<String>>>,
     /// Operations called, in order.
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The session token a request must carry and sign, when set.
@@ -122,6 +124,9 @@ impl Aws {
         let mut s = self.secrets.lock().unwrap();
         let mut deleted = self.deleted.lock().unwrap();
         let id = text(b, "SecretId").or(text(b, "Name")).map(str::to_owned);
+        if self.throttled.lock().unwrap().remove(op) {
+            return error("ThrottlingException");
+        }
         match op {
             "ListSecrets" => {
                 let max = b.get("MaxResults").and_then(Value::as_u64).unwrap_or(100) as usize;
@@ -474,6 +479,56 @@ async fn secrets_manager_restores_a_secret_scheduled_for_deletion() {
     );
 }
 
+/// A key removed and added back finds its secret scheduled for deletion, and out of the listing. The write after the
+/// restore can fail; the old value is live again by then, so the next try writes over it instead of taking the secret
+/// for someone else's.
+#[tokio::test]
+async fn a_sync_restores_a_secret_scheduled_for_deletion_and_finishes_a_throttled_write() {
+    for attempts in [4, 1] {
+        let fake = Aws::default();
+        fake.secrets
+            .lock()
+            .unwrap()
+            .insert("app/TOKEN".into(), "old".into());
+        fake.deleted.lock().unwrap().insert("app/TOKEN".into());
+        fake.throttled
+            .lock()
+            .unwrap()
+            .insert("PutSecretValue".into());
+        let server = serve(fake.clone()).await;
+        let p = aws("aws-secrets-manager", SECRET, None);
+        let s = sm_scope(&server, "app/");
+        let want = [("TOKEN".to_owned(), SecretBytes::new(b"new".to_vec()))];
+        let mut managed = BTreeSet::new();
+        let retry = runtime::Retry {
+            attempts,
+            base: std::time::Duration::from_millis(1),
+            ..runtime::Retry::default()
+        };
+        // Out of tries in the first run, the second one finishes it.
+        for run in 1..=2 {
+            let listed = p.list(&s).await.unwrap();
+            let plan = runtime::plan_sync(
+                p.manifest(),
+                &runtime::SyncOptions::default(),
+                &runtime::SyncNames::default(),
+                &want,
+                &listed,
+                None,
+                &managed,
+            )
+            .unwrap();
+            let r = runtime::apply_sync(&p, &s, &plan, &want, &managed, retry)
+                .await
+                .unwrap();
+            assert!(r.managed.contains("TOKEN"));
+            assert_eq!(r.failed.is_empty(), attempts > 1 || run == 2);
+            managed = r.managed;
+        }
+        assert_eq!(fake.secrets.lock().unwrap()["app/TOKEN"], "new");
+    }
+}
+
 #[tokio::test]
 async fn secrets_manager_lists_every_page() {
     let fake = Aws::default();
@@ -632,4 +687,54 @@ async fn the_region_must_look_like_one() {
         AuthContext::new("api-key").with("access_key_id", Zeroizing::new(KEY_ID.into())),
     );
     assert!(matches!(p, Err(ProviderError::Auth)));
+}
+
+/// A path with more parameters than a listing reads is an error, never the part that was read: a sync would take the
+/// rest for new and write over them.
+#[tokio::test]
+async fn parameter_store_refuses_a_path_it_cannot_list_whole() {
+    let fake = Aws::default();
+    let fill = |n: usize| {
+        let mut p = fake.params.lock().unwrap();
+        p.extend((0..n).map(|i| (format!("/app/prod/K{i:05}"), "v".to_owned())));
+    };
+    let server = serve(fake.clone()).await;
+    let p = aws("aws-parameter-store", SECRET, None);
+    let s = ssm_scope(&server, "/app/prod");
+    fill(2000);
+    assert_eq!(p.list(&s).await.unwrap().len(), 2000);
+    fill(2001);
+    assert_eq!(err(p.list(&s).await), ProviderError::TooManyEntries);
+    // The connection itself is fine.
+    p.check(&s).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_entry_never_replaces_one_that_exists() {
+    let fake = Aws::default();
+    fake.params
+        .lock()
+        .unwrap()
+        .insert("/app/KEY".into(), "theirs".into());
+    fake.secrets
+        .lock()
+        .unwrap()
+        .insert("app/KEY".into(), "theirs".into());
+    let server = serve(fake.clone()).await;
+    for (provider, s) in [
+        ("aws-parameter-store", ssm_scope(&server, "/app")),
+        ("aws-secrets-manager", sm_scope(&server, "app/")),
+    ] {
+        let p = aws(provider, SECRET, None);
+        assert_eq!(
+            err(p.put_new(&s, vec![item("KEY", "ours")]).await),
+            ProviderError::Conflict,
+            "{provider}"
+        );
+        p.put_new(&s, vec![item("OTHER", "ours")]).await.unwrap();
+    }
+    assert_eq!(fake.params.lock().unwrap()["/app/KEY"], "theirs");
+    assert_eq!(fake.params.lock().unwrap()["/app/OTHER"], "ours");
+    assert_eq!(fake.secrets.lock().unwrap()["app/KEY"], "theirs");
+    assert_eq!(fake.secrets.lock().unwrap()["app/OTHER"], "ours");
 }

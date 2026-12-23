@@ -14,10 +14,14 @@
 //! org's audit ledger (S5) in the same transaction as the change, so neither commits without the
 //! other. Events carry ids, a mode code and an expiry only, never a name, description or secret.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ls_agent_token::limits::Limits;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -30,7 +34,7 @@ use super::responses::{
     CreateErrors, DeleteErrors, ListErrors, ReadErrors, TokenErrors, WriteErrors,
 };
 use super::{
-    Page, PageParams, Paged, all, created, deleted_or_404, exists_or_404, one, utc,
+    CursorParams, Page, PageParams, Paged, all, created, deleted_or_404, exists_or_404, one, utc,
     validate_description, validate_name,
 };
 use crate::agent_rights;
@@ -45,7 +49,7 @@ use crate::enrollment::{EnrollmentInput, EnrollmentSecret};
 use crate::plans::{self, Counted};
 use crate::policy::{self, PolicyKey};
 use crate::problem::{ApiError, Kind};
-use crate::project_access::{Caller, Reach};
+use crate::project_access::{Caller, ProjectAccessSource, Reach};
 
 /// A registered agent. Never carries its enrollment secret or the secret's hash.
 #[derive(Debug, Serialize, ToSchema)]
@@ -895,6 +899,155 @@ fn grant_conflict(e: sql::Error) -> ApiError {
     }
 }
 
+/// An agent's grants on keys of `visible` projects (`None`: all), by id: its own, and for a person's agent what its
+/// person may use.
+async fn grants_of(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    visible: Option<&[Uuid]>,
+    agent_id: Uuid,
+) -> Result<Vec<AgentGrant>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT ",
+        grant_cols!(),
+        " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
+         WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+         AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id"
+    ))
+    .bind(agent_id)
+    .bind(visible)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut grants = all(&rows, grant_from_row)?;
+    // A person's agent shows what its person may use now (DM-3): its own keys only while its person may
+    // use them, and, when it follows its person, every other key its person may use.
+    if let Some((reach, follows)) = policy::person_reach(c, source, org_id, agent_id).await? {
+        let usable: std::collections::BTreeSet<Uuid> = reach.iter().copied().collect();
+        grants.retain(|g| usable.contains(&g.secret_id));
+        if follows {
+            let relayed: std::collections::BTreeSet<Uuid> = grants
+                .iter()
+                .filter(|g| g.mode == GrantMode::Relay)
+                .map(|g| g.secret_id)
+                .collect();
+            let more: Vec<Uuid> = reach.into_iter().filter(|s| !relayed.contains(s)).collect();
+            let named: Vec<(Uuid, String)> = sql::query_as(
+                "SELECT s.id, s.name FROM secrets s WHERE s.id = ANY($1) \
+                 AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))",
+            )
+            .bind(&more)
+            .bind(visible)
+            .fetch_all(&mut *c)
+            .await?;
+            let now = OffsetDateTime::now_utc();
+            grants.extend(
+                named
+                    .into_iter()
+                    .map(|(secret_id, secret_name)| AgentGrant {
+                        id: policy::computed_grant_id(agent_id, secret_id),
+                        agent_id,
+                        secret_id,
+                        secret_name,
+                        mode: GrantMode::Relay,
+                        scope: None,
+                        expires_at: None,
+                        created_at: now,
+                        limits: None,
+                    }),
+            );
+        }
+    }
+    grants.sort_by_key(|g| g.id);
+    Ok(grants)
+}
+
+/// The most agents one answer of [`list_all_grants`] looks at.
+const GRANT_AGENTS: i64 = 50;
+/// The most grants in one answer. A person's agent has one for every key its person may use, so one agent of a large
+/// workspace can take several answers.
+const GRANT_ROWS: usize = 2000;
+
+/// Where an answer of [`list_all_grants`] ended: base64url of the agent and the last of its grants that was sent.
+fn grant_cursor(agent: Uuid, grant: Uuid) -> String {
+    URL_SAFE_NO_PAD.encode([agent.into_bytes(), grant.into_bytes()].concat())
+}
+
+fn read_grant_cursor(cursor: &str) -> Option<(Uuid, Uuid)> {
+    let bytes: [u8; 32] = URL_SAFE_NO_PAD.decode(cursor).ok()?.try_into().ok()?;
+    let (agent, grant) = bytes.split_at(16);
+    Some((Uuid::from_slice(agent).ok()?, Uuid::from_slice(grant).ok()?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/agent-grants",
+    operation_id = "list_all_agent_grants",
+    tag = "agents",
+    summary = "List the grants of every agent (including expired ones)",
+    description = "What `GET /v1/agents/{agent_id}/grants` answers for each agent of the agents list, up to 2000 grants at a time. A page can hold few grants or none and still have a next one.",
+    params(CursorParams),
+    responses(
+        (status = 200, description = "The grants of some agents", body = Paged<AgentGrant>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list_all_grants(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(params): ApiQuery<CursorParams>,
+) -> Result<Json<Paged<AgentGrant>>, ApiError> {
+    let from = params
+        .cursor
+        .as_deref()
+        .map(|c| read_grant_cursor(c).ok_or_else(|| ApiError::validation("`cursor` is not valid")))
+        .transpose()?;
+    let source = state.project_access();
+    let access = state.access(org);
+    let page = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let agents: Vec<Uuid> = sql::query_scalar(concat!(
+                    "SELECT id FROM agents a WHERE ($1::uuid IS NULL OR id >= $1) AND NOT ",
+                    agent_rights::agent_person_left!(),
+                    " ORDER BY id LIMIT $2"
+                ))
+                .bind(from.map(|(agent, _)| agent))
+                .bind(GRANT_AGENTS)
+                .fetch_all(&mut *c)
+                .await?;
+                let visible =
+                    agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
+                        .await?;
+                let mut items = Vec::new();
+                for agent in &agents {
+                    let mut grants =
+                        grants_of(c, source.clone(), org.org_id, visible.as_deref(), *agent)
+                            .await?;
+                    if let Some((_, sent)) = from.filter(|(at, _)| at == agent) {
+                        grants.retain(|g| g.id > sent);
+                    }
+                    items.append(&mut grants);
+                    if items.len() > GRANT_ROWS {
+                        items.truncate(GRANT_ROWS);
+                        let next = items.last().map(|g| grant_cursor(g.agent_id, g.id));
+                        return Ok(Paged { items, next });
+                    }
+                }
+                // A full group of agents: there may be more after its last one, all of whose grants are here.
+                let next = agents
+                    .last()
+                    .filter(|_| agents.len() as i64 == GRANT_AGENTS)
+                    .map(|last| grant_cursor(*last, Uuid::max()));
+                Ok::<_, ApiError>(Paged { items, next })
+            })
+        })
+        .await?;
+    Ok(Json(page))
+}
+
 #[utoipa::path(
     get,
     path = "/v1/agents/{agent_id}/grants",
@@ -928,57 +1081,10 @@ pub async fn list_grants(
                 )
                 .await?;
                 // Only grants on secrets of projects the caller may open.
-                let visible = agent_rights::visible_projects(c, &org, &access, Permission::AgentsView).await?;
-                let rows = sql::query(concat!(
-                    "SELECT ",
-                    grant_cols!(),
-                    " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-                     WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
-                     AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id"
-                ))
-                .bind(agent_id)
-                .bind(&visible)
-                .fetch_all(&mut *c)
-                .await?;
-                let mut grants = all(&rows, grant_from_row)?;
-                // A person's agent shows what its person may use now (DM-3): its own keys only while its person may
-                // use them, and, when it follows its person, every other key its person may use.
-                if let Some((reach, follows)) =
-                    policy::person_reach(c, source, org.org_id, agent_id).await?
-                {
-                    let usable: std::collections::BTreeSet<Uuid> = reach.iter().copied().collect();
-                    grants.retain(|g| usable.contains(&g.secret_id));
-                    if follows {
-                        let relayed: std::collections::BTreeSet<Uuid> = grants
-                            .iter()
-                            .filter(|g| g.mode == GrantMode::Relay)
-                            .map(|g| g.secret_id)
-                            .collect();
-                        let more: Vec<Uuid> =
-                            reach.into_iter().filter(|s| !relayed.contains(s)).collect();
-                        let named: Vec<(Uuid, String)> = sql::query_as(
-                            "SELECT s.id, s.name FROM secrets s WHERE s.id = ANY($1) \
-                             AND ($2::uuid[] IS NULL OR s.project_id = ANY($2))",
-                        )
-                        .bind(&more)
-                        .bind(&visible)
-                        .fetch_all(&mut *c)
+                let visible =
+                    agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
                         .await?;
-                        let now = OffsetDateTime::now_utc();
-                        grants.extend(named.into_iter().map(|(secret_id, secret_name)| AgentGrant {
-                            id: policy::computed_grant_id(agent_id, secret_id),
-                            agent_id,
-                            secret_id,
-                            secret_name,
-                            mode: GrantMode::Relay,
-                            scope: None,
-                            expires_at: None,
-                            created_at: now,
-                            limits: None,
-                        }));
-                    }
-                }
-                grants.sort_by_key(|g| g.id);
+                let grants = grants_of(c, source, org.org_id, visible.as_deref(), agent_id).await?;
                 let fetch = usize::try_from(page.fetch()).unwrap_or(usize::MAX);
                 Ok::<_, ApiError>(
                     grants

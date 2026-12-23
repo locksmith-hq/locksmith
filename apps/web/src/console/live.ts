@@ -531,7 +531,7 @@ async function allAuditEvents(): Promise<AuditEvent[]> {
   const out: AuditEvent[] = [];
   let cursor: string | null = null;
   do {
-    const page = await api!.listAuditEvents({ cursor, limit: 100 });
+    const page = await api!.listAuditEvents({ cursor, limit: 1000 });
     out.push(...page.items);
     cursor = page.next ?? null;
   } while (cursor);
@@ -2155,6 +2155,16 @@ async function readNew(): Promise<Learned | null> {
   return { agents, projectMembers: members };
 }
 
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = out.get(key(row));
+    if (list) list.push(row);
+    else out.set(key(row), [row]);
+  }
+  return out;
+}
+
 /** `orgId` is "current" for a signed-in person: the control plane takes the organization from the token. */
 export async function load(
   client: Client,
@@ -2230,23 +2240,22 @@ export async function load(
   const hubConnections = await Promise.resolve()
     .then(() => api.listHubConnections())
     .catch(() => []);
-  // One read per project, agent and environment: a few at a time, so a large workspace does not open hundreds of
-  // requests at once.
-  const envs = await mapLimit(projects, FAN_OUT, (p) => api.listEnvironments(p.id));
-  const grants = (await mapLimit(agents, FAN_OUT, (a) => api.listGrants(a.id))).flat();
+  // One list each for the whole workspace, never a read per project, agent or environment.
+  const [allEnvs, grants, allSecrets] = await Promise.all([
+    api.listAllEnvironments(),
+    api.listAllGrants(),
+    api.listAllSecrets(),
+  ]);
+  const envsOf = groupBy(allEnvs, (e) => e.project_id);
+  const secretsOf = groupBy(allSecrets, (s) => s.environment_id);
+  const envs = projects.map((p) => envsOf.get(p.id) ?? []);
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
   // Each secret's grants, found by its id instead of scanning every grant for every secret.
-  const grantsBySecret = new Map<string, typeof grants>();
-  for (const g of grants) {
-    const list = grantsBySecret.get(g.secret_id);
-    if (list) list.push(g);
-    else grantsBySecret.set(g.secret_id, [g]);
-  }
-  const secretLists = await mapLimit(
-    projects.flatMap((p, i) => envs[i]!.map((e) => ({ p, e }))),
-    FAN_OUT,
-    async ({ p, e }) =>
-      (await api.listSecrets(p.id, e.id)).map((s) => toSecret(p, e, s, grantsBySecret.get(s.id) ?? [], agentName)),
+  const grantsBySecret = groupBy(grants, (g) => g.secret_id);
+  const secrets = projects.flatMap((p, i) =>
+    envs[i]!.flatMap((e) =>
+      (secretsOf.get(e.id) ?? []).map((s) => toSecret(p, e, s, grantsBySecret.get(s.id) ?? [], agentName)),
+    ),
   );
 
   seed.live.on = true;
@@ -2265,7 +2274,7 @@ export async function load(
     seed.projects,
     projects.map((p, i) => toProject(p, envs[i]!)),
   );
-  put(seed.secrets, secretLists.flat());
+  put(seed.secrets, secrets);
   put(
     seed.agents,
     agents.map((a) => toAgent(a, profileOf.get(a.id))),

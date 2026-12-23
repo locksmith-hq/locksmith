@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
-    Page, PageParams, Paged, Patch, all, common_cols, created, deleted_or_404, exists_or_404, one,
-    utc, validate_description, validate_rename, validate_variable_name,
+    CursorParams, Page, PageParams, Paged, Patch, all, common_cols, created, deleted_or_404,
+    exists_or_404, one, utc, validate_description, validate_rename, validate_variable_name,
 };
 use crate::app::AppState;
 use crate::audit;
@@ -298,6 +298,59 @@ pub async fn list(
                 .bind(only)
                 .fetch_all(c)
                 .await?;
+                all(&rows, from_row)
+            })
+        })
+        .await?;
+    let rows = rows.into_iter().map(|s| for_caller(s, &org)).collect();
+    Ok(Json(Paged::new(rows, page, |s| s.id)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/secrets",
+    operation_id = "list_all_secrets",
+    tag = "secrets",
+    summary = "List the secrets of every environment the caller may open",
+    description = "Names and metadata, never values.",
+    params(CursorParams),
+    responses(
+        (status = 200, description = "A page of up to 1000 secrets", body = Paged<Secret>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list_all(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(params): ApiQuery<CursorParams>,
+) -> Result<Json<Paged<Secret>>, ApiError> {
+    let page = params.page()?;
+    let access = state.access(org);
+    let rows = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                // Through grants only, just the granted secrets are listed (PK-2), as in `list`.
+                let may = access.reach(c).await?.readable();
+                let rows = sql::query(concat!(
+                    "SELECT project_id, environment_id, ",
+                    version_count_col!(),
+                    common_cols!(),
+                    " FROM secrets WHERE ($1::uuid IS NULL OR id > $1) \
+                     AND ($3 OR project_id = ANY($4) OR environment_id = ANY($5) OR id = ANY($6)) \
+                     ORDER BY id LIMIT $2"
+                ))
+                .bind(page.after)
+                .bind(page.fetch())
+                .bind(may.is_none());
+                let may = may.unwrap_or_default();
+                let rows = rows
+                    .bind(may.projects)
+                    .bind(may.environments)
+                    .bind(may.secrets)
+                    .fetch_all(c)
+                    .await?;
                 all(&rows, from_row)
             })
         })

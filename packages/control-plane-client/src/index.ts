@@ -419,6 +419,8 @@ export interface Client {
   deleteAgent(id: string): Promise<void>;
   rotateEnrollment(id: string): Promise<AgentEnrollment>;
   listGrants(agentId: string): Promise<AgentGrant[]>;
+  /** The grants of every agent, in a few large pages. */
+  listAllGrants(): Promise<AgentGrant[]>;
   createGrant(agentId: string, body: NewAgentGrant): Promise<AgentGrant>;
   revokeGrant(agentId: string, grantId: string): Promise<void>;
   /** One page of audit events, newest first. Pass the previous page's `next` as `cursor`. */
@@ -481,6 +483,8 @@ export interface Client {
   updateProject(id: string, body: Patch): Promise<Project>;
   deleteProject(id: string): Promise<void>;
   listEnvironments(projectId: string): Promise<Environment[]>;
+  /** The environments of every project the caller may open, in a few large pages. */
+  listAllEnvironments(): Promise<Environment[]>;
   createEnvironment(projectId: string, body: NewEnvironment): Promise<Environment>;
   updateEnvironment(projectId: string, envId: string, body: EnvironmentPatch): Promise<Environment>;
   deleteEnvironment(projectId: string, envId: string): Promise<void>;
@@ -616,6 +620,8 @@ export interface Client {
    * new version is sealed before it reaches here ([`createSealedVersion`]).
    */
   listSecrets(projectId: string, envId: string): Promise<Secret[]>;
+  /** The secrets (names and metadata) of every environment the caller may open, in a few large pages. */
+  listAllSecrets(): Promise<Secret[]>;
   getSecret(projectId: string, envId: string, secretId: string): Promise<Secret>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
@@ -918,6 +924,7 @@ export function createClient(
           }),
         ),
       ),
+    listAllGrants: () => all((cursor) => run(c.GET("/v1/agent-grants", { params: { query: q(cursor) } }))),
     createGrant: (agent_id, body) =>
       run(
         c.POST("/v1/agents/{agent_id}/grants", {
@@ -1047,6 +1054,7 @@ export function createClient(
           params: { path: { project_id } },
         }),
       ),
+    listAllEnvironments: () => all((cursor) => run(c.GET("/v1/environments", { params: { query: q(cursor) } }))),
     listEnvironments: (project_id) =>
       all((cursor) =>
         run(
@@ -1351,6 +1359,7 @@ export function createClient(
     },
     setDefaultEnvironments: async (items) =>
       (await run(c.PUT("/v1/orgs/current/default-environments", { body: { items } }))).items,
+    listAllSecrets: () => all((cursor) => run(c.GET("/v1/secrets", { params: { query: q(cursor) } }))),
     listSecrets: (project_id, environment_id) =>
       all((cursor) =>
         run(

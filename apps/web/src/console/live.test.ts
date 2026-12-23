@@ -37,6 +37,31 @@ const in15 = "2026-11-01T00:15:00Z";
 const sessionAt = { agent_id: "a1", agent_name: "ci", started_at: at, last_seen_at: at, expires_at: in15 };
 const stamp = { created_at: at, updated_at: at };
 
+/** `api` with the lists over the whole workspace, made of its lists per project, environment and agent. */
+const whole = (api: Client): Client => {
+  const envs = async () =>
+    (
+      await Promise.all(
+        (await api.listProjects()).map(async (p) =>
+          (await api.listEnvironments(p.id)).map((e) => ({ ...e, project_id: p.id })),
+        ),
+      )
+    ).flat();
+  // The same object, so a test that changes a method later changes it for the console too.
+  return Object.assign(api, {
+    listAllEnvironments: envs,
+    listAllSecrets: async () =>
+      (
+        await Promise.all(
+          (await envs()).map(async (e) =>
+            (await api.listSecrets(e.project_id, e.id)).map((s) => ({ ...s, environment_id: e.id })),
+          ),
+        )
+      ).flat(),
+    listAllGrants: async () => (await Promise.all((await api.listAgents()).map((a) => api.listGrants(a.id)))).flat(),
+  });
+};
+
 test("load replaces the sample rows with the control plane's and drops what it cannot serve", async () => {
   const api = {
     getOrg: async () => ({ id: "o1", name: "Real Org", region: "eu", ...stamp }),
@@ -225,7 +250,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
     ],
   } as unknown as Client;
 
-  await load(api, "o1", { name: "Ada Lovelace", email: "ada@real.example" });
+  await load(whole(api), "o1", { name: "Ada Lovelace", email: "ada@real.example" });
 
   expect(seed.workspaces).toEqual([
     { name: "Real Org", sub: "eu", region: "eu", icon: "data:image/png;base64,iVBORw0KGgo=" },
@@ -452,7 +477,7 @@ test("write calls the API with the API's ids and changes the page only when the 
       return { agent: { id: "a9" }, enrollment_secret: "lse_test" };
     },
   } as unknown as Client;
-  await load(api, "o1", { name: "Ada", email: "ada@real.example" });
+  await load(whole(api), "o1", { name: "Ada", email: "ada@real.example" });
   // A pending invite is listed after the members; a revoked one is not.
   expect(seed.members.map((m) => [m.email, m.role, m.invited ?? false])).toEqual([
     ["dana@real.example", "Member", false],
@@ -789,7 +814,7 @@ test("the console opens the organization this browser last chose, if the person 
   } as unknown as Client;
   const renamed: unknown[][] = [];
   Object.assign(api, { renameOrg: async (...a: unknown[]) => void renamed.push(a) });
-  await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs, chosen: orgs[1]! });
+  await load(whole(api), "current", { name: "Ada", email: "ada@real.example" }, { orgs, chosen: orgs[1]! });
   // The switcher offers every organization, and the console starts on the chosen one.
   expect(seed.workspaces).toEqual([
     { name: "Ada's workspace", sub: "Owner" },
@@ -866,7 +891,7 @@ test("machines are the organization's workload identities, reading what their ag
     ),
     deleteWorkloadIdentity: async (...a: unknown[]) => void calls.push(["deleteWorkloadIdentity", ...a]),
   } as unknown as Client;
-  await load(api, "o1", { name: "Ada", email: "ada@real.example" });
+  await load(whole(api), "o1", { name: "Ada", email: "ada@real.example" });
   const { toMachine } = await import("./pages/access-store");
   const { workloadIdentities } = await import("./live");
 
@@ -957,7 +982,7 @@ test("a member's console opens without the invite list, which only owners and ad
   } as unknown as Client;
   const team = { id: "o2", name: "Team", role: "member" };
   await load(
-    api,
+    whole(api),
     "current",
     { name: "Bob", email: "bob@real.example" },
     {
@@ -989,7 +1014,7 @@ test("a member opens the projects their project roles give them, with that role"
     listBindings: async () => [],
   } as unknown as Client;
   const team = { id: "o2", name: "Team", role: "member" };
-  await load(api, "current", { name: "Bob", email: "bob@real.example" }, { orgs: [team], chosen: team });
+  await load(whole(api), "current", { name: "Bob", email: "bob@real.example" }, { orgs: [team], chosen: team });
   expect(seed.projectMembers).toEqual({ billing: { "bob@real.example": "Viewer" } });
 });
 
@@ -1047,7 +1072,7 @@ test("what a connected app makes shows without a reload, and nothing is listed w
     listBindings: async () => [],
   } as unknown as Client;
   const team = { id: "o3", name: "Team", role: "owner" };
-  await load(api, "current", { name: "Ada", email: "ada@real.example" }, { orgs: [team], chosen: team });
+  await load(whole(api), "current", { name: "Ada", email: "ada@real.example" }, { orgs: [team], chosen: team });
   listProjects.mockClear();
   expect(await learnNew()).toBeNull();
   expect(listProjects).not.toHaveBeenCalled();
@@ -1138,7 +1163,7 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
     },
     getSecret: async (...a: unknown[]) => (calls.push(["getSecret", ...a]), { id: a[2], seal_ref: `ref-${a[2]}` }),
   } as unknown as Client;
-  await load(api, "o1");
+  await load(whole(api), "o1");
   const settle = () => new Promise((r) => setTimeout(r));
   const said: string[] = [];
   const got: unknown[] = [];
@@ -1312,7 +1337,7 @@ test("workspace events name the environment, project or user they are about, not
     listBindings: async () => [],
     listInvites: async () => [],
   } as unknown as Client;
-  await load(api, "o1", { name: "Ada", email: "ida@real.example" });
+  await load(whole(api), "o1", { name: "Ada", email: "ida@real.example" });
 
   const rows = Object.fromEntries(seed.events.map((e) => [e.seq, targetName(e.target)]));
   expect(rows).toEqual({
@@ -1407,7 +1432,7 @@ test("a token for a workspace connection is sealed to the workspace's own key, w
     createConnection: async (body: unknown) => (calls.push(["connection", body]), body),
     startWorkspaceOAuthFlow: async (provider: string) => (calls.push(["oauth", provider]), {}),
   } as unknown as Client;
-  await load(api, "o1");
+  await load(whole(api), "o1");
   vi.stubEnv("VITE_SEAL_VERIFYING_KEY", "dmsta2V5");
   const ref = await send((r) => r.sealConnectionToken(null, "plain-token"));
   expect(calls).toEqual([

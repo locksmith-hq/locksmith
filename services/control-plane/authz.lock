@@ -85,7 +85,7 @@ agents.view (Grantable)
   check api/agent_approvals.rs 1
   check api/agent_control.rs 2
   check api/agent_profiles.rs 1
-  check api/agents.rs 1
+  check api/agents.rs 2
   check api/grant_batch.rs 1
   check api/hub_oauth.rs 1
   check api/mcp_servers.rs 5

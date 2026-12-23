@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::extract::ApiQuery;
 use super::responses::{ListErrors, ReadErrors};
-use super::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, all, utc};
+use super::{DEFAULT_PAGE_LIMIT, WHOLE_PAGE, all, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
@@ -73,7 +73,7 @@ pub struct AuditEventPage {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct AuditEventParams {
-    /// Page size, 1 to 100 (default 50).
+    /// Page size, 1 to 1000 (default 50).
     limit: Option<u32>,
     /// Opaque cursor: the `next` value of the previous page.
     cursor: Option<String>,
@@ -474,9 +474,9 @@ pub async fn list_events(
     ApiQuery(params): ApiQuery<AuditEventParams>,
 ) -> Result<Json<AuditEventPage>, ApiError> {
     let limit = params.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
-    if limit == 0 || limit > MAX_PAGE_LIMIT {
+    if limit == 0 || limit > WHOLE_PAGE {
         return Err(ApiError::validation(format!(
-            "`limit` must be between 1 and {MAX_PAGE_LIMIT}"
+            "`limit` must be between 1 and {WHOLE_PAGE}"
         )));
     }
     let before = params

@@ -1385,7 +1385,7 @@ async fn audit_read_api_pages_newest_first_and_is_org_scoped() {
 
     for bad in [
         "/v1/audit/events?limit=0",
-        "/v1/audit/events?limit=101",
+        "/v1/audit/events?limit=1001",
         "/v1/audit/events?cursor=not-a-cursor",
         "/v1/audit/events?unknown=1",
     ] {

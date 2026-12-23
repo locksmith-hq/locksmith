@@ -6674,6 +6674,7 @@
             ]
           },
           "secret_version": {
+            "description": "The version always sent; `null` for the secret's newest one.",
             "format": "int32",
             "type": [
               "integer",
@@ -12931,7 +12932,7 @@
             ]
           },
           "secret_version": {
-            "description": "Defaults to 1.",
+            "description": "Leave out to always use the secret's newest version.",
             "format": "int32",
             "type": [
               "integer",

@@ -28,7 +28,7 @@ async fn an_owner_connects_lists_changes_and_removes_servers_with_a_ledger_event
     assert_eq!(made["auth"], "secret_header");
     assert_eq!(made["header"], "Authorization");
     assert_eq!(made["template"], "Bearer {secret}");
-    assert_eq!(made["secret_version"], 1);
+    assert!(made["secret_version"].is_null(), "always the newest");
     assert_eq!(made["enabled"], true);
     assert_eq!(made["project_grant_max"], "read");
     assert_eq!(made["require_secret_grant"], false);
@@ -1322,6 +1322,14 @@ async fn migration_0074_moves_an_mcp_binding_to_a_server_with_rules() {
         .await
         .unwrap();
     assert_eq!(count, 1);
+    // Migration 0154: the number it was moved with is cleared, so it follows the secret.
+    let kept: Option<i32> =
+        sql::query_scalar("SELECT secret_version FROM mcp_servers WHERE org_id = $1")
+            .bind(org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(kept, None);
     let row = sql::query(
         "SELECT id, slug, source, auth, secret_id, header, template, require_secret_grant \
          FROM mcp_servers WHERE org_id = $1",

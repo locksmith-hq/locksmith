@@ -78,7 +78,7 @@ pub struct GitBinding {
     /// Permit the host to resolve to a private or loopback address (the local test fixture).
     #[serde(default)]
     pub allow_private_hosts: bool,
-    /// Secret version injected (Git requests carry none). Default 1.
+    /// Secret version injected (Git requests carry none). The control plane names the newest; 1 in a bindings file.
     #[serde(default = "default_version")]
     pub version: u32,
     /// Upstream port; the scheme's default when unset. For a local fixture or a GHES port.

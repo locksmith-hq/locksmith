@@ -767,6 +767,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "audit_event_links",
         include_str!("../migrations/0153_audit_event_links.sql"),
     ),
+    (
+        154,
+        "mcp_newest_secret_version",
+        include_str!("../migrations/0154_mcp_newest_secret_version.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

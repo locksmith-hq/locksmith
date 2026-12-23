@@ -842,7 +842,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     url: "https://api.githubcopilot.com/mcp/",
     auth: "secret_header",
     secret_id: secretId,
-    secret_version: 1,
+    secret_version: null,
     header: "Authorization",
     template: "Bearer {secret}",
     require_secret_grant: false,

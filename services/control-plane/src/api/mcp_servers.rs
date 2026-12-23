@@ -133,6 +133,7 @@ pub struct McpServer {
     /// nothing until a person sets another.
     #[schema(required = true)]
     pub secret_id: Option<Uuid>,
+    /// The version always sent; `null` for the secret's newest one.
     #[schema(required = true)]
     pub secret_version: Option<i32>,
     #[schema(required = true)]
@@ -310,7 +311,7 @@ pub struct ServerCredential {
     pub auth: ServerAuth,
     /// Required for `secret_header`; a secret that no gateway binding and no other server uses.
     pub secret_id: Option<Uuid>,
-    /// Defaults to 1.
+    /// Leave out to always use the secret's newest version.
     pub secret_version: Option<i32>,
     /// Defaults to the catalog entry's, or `Authorization`.
     pub header: Option<String>,
@@ -532,8 +533,7 @@ fn credential(
                 .unwrap_or_else(|| "Bearer {secret}".to_owned());
             spec::header("credential.header", &header)?;
             spec::template("credential.template", &template)?;
-            let version = input.secret_version.unwrap_or(1);
-            if version < 1 {
+            if input.secret_version.is_some_and(|v| v < 1) {
                 return Err(ApiError::validation(
                     "`credential.secret_version` must be at least 1",
                 ));
@@ -541,7 +541,7 @@ fn credential(
             Ok(Credential {
                 auth: ServerAuth::SecretHeader,
                 secret_id: Some(secret_id),
-                secret_version: Some(version),
+                secret_version: input.secret_version,
                 header: Some(header),
                 template: Some(template),
             })
@@ -3723,7 +3723,10 @@ pub async fn check_spec(
                     "UPDATE mcp_server_checks SET outcome = 'running' \
                      WHERE id = $1 AND org_id = $2 AND outcome IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
-                     RETURNING url, auth, secret_id, secret_version, header, template",
+                     RETURNING url, auth, secret_id, header, template, \
+                       COALESCE(secret_version, (SELECT max(v.version) FROM secret_versions v \
+                         WHERE v.org_id = mcp_server_checks.org_id \
+                           AND v.secret_id = mcp_server_checks.secret_id)) AS secret_version",
                 )
                 .bind(check_id)
                 .bind(org_id)
@@ -3758,7 +3761,9 @@ pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Va
     let rows = sql::query(concat!(
         "SELECT ",
         server_columns!(),
-        " FROM mcp_servers WHERE enabled ORDER BY slug LIMIT $1"
+        ", COALESCE(secret_version, (SELECT max(v.version) FROM secret_versions v \
+             WHERE v.org_id = mcp_servers.org_id AND v.secret_id = mcp_servers.secret_id)) AS sent_version \
+         FROM mcp_servers WHERE enabled ORDER BY slug LIMIT $1"
     ))
     .bind(MAX_SERVERS)
     .fetch_all(c)
@@ -3769,6 +3774,7 @@ pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Va
         if !server_on(&s) {
             continue;
         }
+        let version: Option<i32> = r.try_get("sent_version")?;
         let mut entry = serde_json::json!({
             "name": s.slug,
             "server_id": s.id,
@@ -3777,7 +3783,7 @@ pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Va
         });
         if let (Some(fields), Some(secret_id)) = (entry.as_object_mut(), s.secret_id) {
             fields.insert("secret_id".into(), secret_id.to_string().into());
-            fields.insert("version".into(), s.secret_version.unwrap_or(1).into());
+            fields.insert("version".into(), version.unwrap_or(1).into());
             fields.insert("header".into(), s.header.unwrap_or_default().into());
             fields.insert("template".into(), s.template.unwrap_or_default().into());
         }

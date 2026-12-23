@@ -610,7 +610,7 @@ test("a directory server that also works without a key connects with no sign-in,
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).getByRole("radio", { name: "No sign-in" })).toBeChecked();
   fireEvent.click(within(form).getByRole("radio", { name: "A secret in a header" }));
-  expect(within(form).getByText(/A Context7 API key\. The gateway sends it/)).toBeTruthy();
+  expect(within(form).getByText(/A Context7 API key\. Agents never see it/)).toBeTruthy();
   fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
   fake.createMcpServer.mockClear();
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));

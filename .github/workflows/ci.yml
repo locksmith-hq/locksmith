@@ -155,12 +155,14 @@ jobs:
           echo "::warning title=postgres:18 pre-pull failed::the tests pull it themselves"
       # One Postgres for the shard: each migrated test gets a copy of a template migrated once (LS_PG_TEST_PORT below).
       - run: just pg-test-server 55432
-      # The test run also measures which lines it runs. One pool of profile files for all processes (no %p): nextest
-      # starts a process per test, and a file for each would fill the disk.
+      # The test run also measures which lines it runs. One pool of profile files for all processes (%8m, no %p): nextest
+      # starts a process per test, and a file for each would fill the disk. Counters are written as the code runs (%c,
+      # which needs the relocation flag), not at exit, because the end-to-end tests end their daemons with SIGKILL.
       - name: measure coverage
         run: |
           cargo llvm-cov show-env | sed -E "s/^([A-Z_]+)='(.*)'\$/\1=\2/" >>"$GITHUB_ENV"
-          echo "LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/target/locksmith-%8m.profraw" >>"$GITHUB_ENV"
+          echo "LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/target/locksmith-%c%8m.profraw" >>"$GITHUB_ENV"
+          echo "RUSTFLAGS=-Cllvm-args=-runtime-counter-relocation" >>"$GITHUB_ENV"
       # Profile `ci` (.config/nextest.toml): one retry and a JUnit report. The report becomes check-run annotations,
       # the one place cloud agents can read a failure (job logs are blocked by their proxy).
       # A pull request tests the crates it changes and every crate that depends on them

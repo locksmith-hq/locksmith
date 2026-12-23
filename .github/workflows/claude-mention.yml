@@ -1,5 +1,6 @@
 # On-demand Claude help (and `@claude review` after new commits): ask @claude something in a PR or issue comment.
-# contents: read, so an answer can comment but never push. Authenticates with the ANTHROPIC_API_KEY repository secret.
+# contents: read, so an answer can comment but never push. Pays with the ANTHROPIC_API_KEY repository secret,
+# or CLAUDE_CODE_OAUTH_TOKEN when the API refuses that key.
 # Owner only for now (owner, 2026-12-13): only a comment by tomer555 starts it, so nobody else can spend the key or
 # point Claude at a pull request's code.
 name: claude-mention
@@ -34,10 +35,40 @@ jobs:
           curl -fsSL https://claude.ai/install.sh | bash
           printf '#!/bin/sh\nexport CLAUDE_CODE_ENTRYPOINT=sdk-cli\nexec "%s" "$@"\n' "$HOME/.local/bin/claude" > "$RUNNER_TEMP/claude"
           chmod +x "$RUNNER_TEMP/claude"
+      # The API key pays for the run. When the API refuses it (no credits left, usage limit reached, revoked), the run
+      # uses the CLAUDE_CODE_OAUTH_TOKEN secret instead (a Claude subscription, made with `claude setup-token`). One
+      # tiny request decides; it runs outside the checkout, with no tools, so nothing in the repository can steer it.
+      - name: Choose the API key or the OAuth token
+        id: auth
+        working-directory: ${{ runner.temp }}
+        env:
+          API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          why="the ANTHROPIC_API_KEY secret is not set"
+          if [ -n "$API_KEY" ]; then
+            if out=$(ANTHROPIC_API_KEY="$API_KEY" timeout 120 ./claude -p "Reply with OK." --model claude-haiku-5-5 \
+              --max-turns 1 --tools "" --output-format json < /dev/null 2>/dev/null); then
+              echo "use=api_key" >> "$GITHUB_OUTPUT"
+              echo "Using the API key."
+              exit 0
+            fi
+            why=$(jq -r '(if type=="array" then .[] else . end) | select(.type=="result")
+              | .result // "" | tostring | gsub("[\r\n]+"; " ") | .[0:300]' <<<"$out" 2>/dev/null || true)
+            why="the API refused the key: ${why:-no answer}"
+          fi
+          if [ "$HAS_OAUTH" = true ]; then
+            echo "use=oauth" >> "$GITHUB_OUTPUT"
+            echo "::notice::Using the OAuth token, because $why"
+          else
+            echo "::error::No way to run Claude: $why, and the CLAUDE_CODE_OAUTH_TOKEN secret is not set."
+            exit 1
+          fi
       - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           path_to_claude_code_executable: ${{ runner.temp }}/claude
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ steps.auth.outputs.use == 'api_key' && secrets.ANTHROPIC_API_KEY || '' }}
+          claude_code_oauth_token: ${{ steps.auth.outputs.use == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           claude_args: "--model claude-opus-5-5 --max-turns 30"
       # When Claude stops before reaching the model (cost 0: refused key, no credits, unknown model), print only the
       # API's error line. The full output stays hidden: this repository's logs are public.

@@ -113,6 +113,20 @@ struct Upstreams {
     policy: Option<Arc<dyn ToolPolicy>>,
 }
 
+/// The secrets whose grant opens an upstream: what the agent's grants are read for.
+fn gate_keys(relay: &Relay) -> Vec<crate::grants::KeyName> {
+    crate::grants::key_names(
+        relay
+            .bindings()
+            .mcp_upstreams
+            .iter()
+            .filter_map(|u| match u.gate() {
+                McpGate::Grant(secret) => Some(secret),
+                McpGate::Rules | McpGate::Closed => None,
+            }),
+    )
+}
+
 /// Whether the agent may connect to `upstream` at all: its gate (a relay grant, or none for a
 /// server its rules decide) and, for an org's server, the rules' `reachable`. An evaluator that
 /// cannot answer closes it (fail closed).
@@ -242,8 +256,12 @@ async fn serve(
     let Some(relay) = relay else {
         return not_found(&request_id);
     };
-    // Grants first, for every name, so a failed read cannot tell a configured name apart.
-    let grants = match relay.grants().grants(agent.agent_id).await {
+    // Grants first, on every upstream's secret whatever the name, so a failed read cannot tell a configured name apart.
+    let grants = match relay
+        .grants()
+        .grants_on(agent.agent_id, gate_keys(&relay))
+        .await
+    {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "agent grants could not be read");

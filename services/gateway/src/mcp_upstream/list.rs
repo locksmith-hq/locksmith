@@ -48,7 +48,11 @@ async fn list(
             return crate::relay::auth_refused(e, request_id);
         }
     };
-    let grants = match relay.grants().grants(agent.agent_id).await {
+    let grants = match relay
+        .grants()
+        .grants_on(agent.agent_id, super::gate_keys(relay))
+        .await
+    {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "agent grants could not be read");

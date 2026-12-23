@@ -33,7 +33,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::audit::{EventKind, Issued, RelayEvent};
 use crate::auth::AgentIdentity;
-use crate::grants::{self, Grant, GrantView, MODE_RELAY};
+use crate::grants::{self, Grant, GrantView, KeyName, MODE_RELAY};
 use crate::relay::{self, Relay};
 use crate::short_lived::{self, MAX_TTL_SECS, MIN_TTL_SECS, StoreError};
 
@@ -84,19 +84,9 @@ fn no_grant_for_id() -> CallToolResult {
     )
 }
 
-/// The agent's grant for the key named `id`: its public id (`sec_...`, what `list_my_keys`
-/// returns and the console shows) or its uuid. `None` when no grant names it.
-fn grant_named<'a>(grants: &'a [Grant], id: &str) -> Option<&'a Grant> {
-    if let Ok(uuid) = Uuid::parse_str(id) {
-        return grants.iter().find(|g| g.secret_id == uuid);
-    }
-    grants
-        .iter()
-        .find(|g| g.secret_public_id.as_deref() == Some(id))
-}
-
-/// [`grant_named`] over the agent's grants: the cached set first, then a fresh read, so a grant
-/// given since the last read is found. `Err` when the grants cannot be read.
+/// The agent's grant for the key named `id`, its public id (`sec_...`, what `list_my_keys`
+/// returns and the console shows) or its uuid: the cached one first, then a fresh read, so a grant
+/// given since the last read is found. `None` when no grant names it, `Err` when the grants cannot be read.
 async fn find_grant(
     relay: &Relay,
     agent: &AgentIdentity,
@@ -106,20 +96,23 @@ async fn find_grant(
         tracing::warn!(reason = e.as_str(), "agent grants could not be read");
         tool_error("grants_unavailable", 502)
     };
+    let Some(key) = KeyName::parse(id) else {
+        return Ok(None);
+    };
     let cached = relay
         .grants()
-        .grants(agent.agent_id)
+        .grants_on(agent.agent_id, vec![key.clone()])
         .await
         .map_err(unreadable)?;
-    if let Some(g) = grant_named(&cached, id) {
-        return Ok(Some(g.clone()));
+    if let Some(g) = cached.into_iter().next() {
+        return Ok(Some(g));
     }
     let fresh = relay
         .grants()
-        .grants_uncached(agent.agent_id)
+        .grants_on_uncached(agent.agent_id, vec![key])
         .await
         .map_err(unreadable)?;
-    Ok(grant_named(&fresh, id).cloned())
+    Ok(fresh.into_iter().next())
 }
 
 /// A fixed slug: 1 to 64 of `a-z` and `_`.
@@ -193,31 +186,23 @@ async fn list_my_keys(
     let limit = a
         .limit
         .map_or(DEFAULT_LIMIT, |l| (l as usize).clamp(1, MAX_LIMIT));
-    // The cursor is an offset into the agent's grants; anything else is refused.
-    let offset: usize = match a.cursor.as_deref() {
-        None | Some("") => 0,
-        Some(c) => c
-            .parse()
-            .map_err(|_| McpError::invalid_params("invalid cursor", None))?,
-    };
-    let grants = match relay.grants().grants(agent.agent_id).await {
-        Ok(g) => g,
+    // The cursor is the control plane's own; text that cannot be one is refused.
+    let after = a.cursor.filter(|c| !c.is_empty());
+    if after.as_deref().is_some_and(|c| !grants::valid_cursor(c)) {
+        return Err(McpError::invalid_params("invalid cursor", None));
+    }
+    let page = match relay.grants().page(agent.agent_id, limit, after).await {
+        Ok(p) => p,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "agent grants could not be read");
             return Ok(tool_error("grants_unavailable", 502));
         }
     };
-    let views = grants::grant_views(relay, grants);
-    let page: Vec<Value> = views
-        .iter()
-        .skip(offset)
-        .take(limit)
-        .map(key_item)
-        .collect();
-    let next = (offset + limit < views.len()).then(|| (offset + limit).to_string());
+    let views = grants::grant_views(relay, page.items);
+    let items: Vec<Value> = views.iter().map(key_item).collect();
     tracing::info!(grants = views.len(), "agent keys listed over mcp");
     Ok(CallToolResult::structured(
-        json!({"items": page, "next_cursor": next}),
+        json!({"items": items, "next_cursor": page.next}),
     ))
 }
 
@@ -320,14 +305,15 @@ async fn issue_short_lived_credential(
     let now = OffsetDateTime::now_utc();
     // The same grant the relay will check: an unexpired relay grant for this secret. The
     // credential never outlives the longest such grant.
-    let grants = match relay.grants().grants(agent.agent_id).await {
+    let key: Vec<KeyName> = KeyName::parse(&a.secret_id).into_iter().collect();
+    let grants = match relay.grants().grants_on(agent.agent_id, key).await {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "agent grants could not be read");
             return Ok(tool_error("grants_unavailable", 502));
         }
     };
-    let Some(secret_id) = grant_named(&grants, &a.secret_id).map(|g| g.secret_id) else {
+    let Some(secret_id) = grants.first().map(|g| g.secret_id) else {
         return Ok(tool_error("no_grant", 403));
     };
     let matching: Vec<Option<OffsetDateTime>> = grants

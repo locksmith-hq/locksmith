@@ -124,7 +124,7 @@ export interface paths {
         };
         /**
          * List an agent's unexpired grants (gateway only)
-         * @description The gateway calls this with the agent id and org id from a verified agent token. An agent that does not exist in the org (deleted, or another org's) is a `404`.
+         * @description The gateway calls this with the agent id and org id from a verified agent token. An agent that does not exist in the org (deleted, or another org's) is a `404`. To check a call it names the secrets the call uses (`secrets`); to show an agent its keys it reads pages (`limit`, `after`).
          */
         get: operations["get_internal_agent_grants"];
         put?: never;
@@ -4645,6 +4645,16 @@ export interface components {
             secret_id: string;
             secret_name: string;
         };
+        /** @description The answer to each way of asking: whole grants, or a page to show. */
+        AgentGrantAnswer: components["schemas"]["AgentGrantSet"] | components["schemas"]["AgentGrantPage"];
+        /** @description One page of the keys an agent may use now, by secret. */
+        AgentGrantPage: {
+            /** Format: uuid */
+            agent_id: string;
+            items: components["schemas"]["ListedGrant"][];
+            /** @description The `after` of the next page; absent on the last one. */
+            next?: string | null;
+        };
         /** @description An agent's unexpired grants at the time of the request. */
         AgentGrantSet: {
             /** Format: uuid */
@@ -6535,6 +6545,26 @@ export interface components {
              * @description Calls that worked.
              */
             successes: number;
+        };
+        /**
+         * @description One key an agent may use, to show it. It leaves out the grant's scope and limits, so it cannot stand in for an
+         *     [`ActiveGrant`] when a call is checked.
+         */
+        ListedGrant: {
+            /** Format: int32 */
+            current_version?: number | null;
+            environment_name: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            grant_id: string;
+            mode: components["schemas"]["GrantMode"];
+            project_name: string;
+            /** Format: uuid */
+            secret_id: string;
+            secret_name: string;
+            /** @description The secret's public id (`sec_...`). */
+            secret_public_id: string;
         };
         /**
          * @description How a console connects to hear of changes, as `live_updates` of `GET /v1/me` says it.
@@ -9817,7 +9847,17 @@ export interface operations {
     };
     get_internal_agent_grants: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Only the grants on these secrets: ids or public ids (`sec_...`), separated by commas, at most 100. One the
+                 *     agent may not use, or that does not exist, is left out. Not together with `limit`.
+                 */
+                secrets?: string;
+                /** @description A page of at most this many grants (1 to 1000), without their scope and limits. */
+                limit?: number;
+                /** @description The `next` of the previous page. */
+                after?: string;
+            };
             header: {
                 /** @description The agent's org (the token's `org`) */
                 "X-Locksmith-Org": string;
@@ -9836,7 +9876,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentGrantSet"];
+                    "application/json": components["schemas"]["AgentGrantAnswer"];
                 };
             };
             /** @description Missing or invalid service token or org header */

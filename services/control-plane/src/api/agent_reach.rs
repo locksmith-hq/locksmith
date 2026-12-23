@@ -4,7 +4,7 @@
 //! narrowed to some keys keeps only its own grants. A user's agent never reaches more than its user, whatever grants
 //! it holds. Read by the gateway's grant endpoint and the console's list of an agent's keys.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use sqlx_core::row::Row as _;
@@ -77,10 +77,10 @@ pub async fn relay_use(
     agent_id: Uuid,
     secret_id: Uuid,
 ) -> Result<Option<RelayUse>, ApiError> {
-    let held: Vec<Reached> = reached(&mut *c, source, org_id, agent_id)
+    let held: Vec<Reached> = reached_among(&mut *c, source, org_id, agent_id, Some(&[secret_id]))
         .await?
         .into_iter()
-        .filter(|g| g.secret_id == secret_id && g.mode == GrantMode::Relay)
+        .filter(|g| g.mode == GrantMode::Relay)
         .collect();
     if held.is_empty() {
         return Ok(None);
@@ -128,22 +128,33 @@ macro_rules! admin_scope_limit_applies {
 }
 pub(super) use admin_scope_limit_applies;
 
-/// The limits [`admin_scope_limit_applies`] speaks of: the grant, a secret it covers, and its limits.
+/// The limits [`admin_scope_limit_applies`] speaks of: the grant, a secret it covers (one of `among`, when given),
+/// and its limits.
 async fn admin_scope_limits(
     c: &mut PgConnection,
     agent_id: Uuid,
+    among: Option<&[Uuid]>,
 ) -> Result<Vec<(Uuid, Uuid, ls_agent_token::limits::Limits)>, ApiError> {
-    let rows = sql::query(concat!(
-        "SELECT g.id, s.id AS secret_id, g.limits::text AS limits FROM agent_grants g \
-         JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
-         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-         WHERE g.agent_id = $1 AND ",
-        admin_scope_limit_applies!(),
-        " ORDER BY g.id"
-    ))
-    .bind(agent_id)
-    .fetch_all(c)
-    .await?;
+    macro_rules! limits {
+        ($among:literal) => {
+            concat!(
+                "SELECT g.id, s.id AS secret_id, g.limits::text AS limits FROM agent_grants g \
+                 JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
+                 JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+                 WHERE g.agent_id = $1 AND ",
+                admin_scope_limit_applies!(),
+                $among,
+                " ORDER BY g.id"
+            )
+        };
+    }
+    let query = match among {
+        None => sql::query(limits!("")).bind(agent_id),
+        Some(ids) => sql::query(limits!(" AND s.id = ANY($2)"))
+            .bind(agent_id)
+            .bind(ids),
+    };
+    let rows = query.fetch_all(c).await?;
     let mut out = Vec::new();
     for r in &rows {
         if let Some(limits) = limits_from_row(r)? {
@@ -161,15 +172,33 @@ pub async fn reached(
     org_id: Uuid,
     agent_id: Uuid,
 ) -> Result<Vec<Reached>, ApiError> {
+    reached_among(c, source, org_id, agent_id, None).await
+}
+
+/// [`reached`], looking only at the secrets of `among` (`None`: every one the agent may use). The same rules decide,
+/// and the work grows with the secrets asked about, not with those the agent may use.
+pub async fn reached_among(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    among: Option<&[Uuid]>,
+) -> Result<Vec<Reached>, ApiError> {
+    if among.is_some_and(<[Uuid]>::is_empty) {
+        return Ok(Vec::new());
+    }
     // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
     // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
     // on its own. Each secret appears once per mode.
-    let rows = sql::query(
+    macro_rules! held {
+        ($among:literal) => {
+            concat!(
         "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
          FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
          WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
-           AND (g.expires_at IS NULL OR g.expires_at > now()) \
-         UNION ALL \
+           AND (g.expires_at IS NULL OR g.expires_at > now())",
+        $among,
+        " UNION ALL \
          (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at, g.limits::text \
          FROM agent_grants g \
          JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
@@ -179,12 +208,19 @@ pub async fn reached(
            AND s.disabled_at IS NULL \
            AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
            AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
-             AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now())) \
-         ORDER BY s.id, g.expires_at DESC NULLS FIRST)",
-    )
-    .bind(agent_id)
-    .fetch_all(&mut *c)
-    .await?;
+             AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now()))",
+        $among,
+        " ORDER BY s.id, g.expires_at DESC NULLS FIRST)"
+            )
+        };
+    }
+    let query = match among {
+        None => sql::query(held!("")).bind(agent_id),
+        Some(ids) => sql::query(held!(" AND s.id = ANY($2)"))
+            .bind(agent_id)
+            .bind(ids),
+    };
+    let rows = query.fetch_all(&mut *c).await?;
     let mut out = rows
         .iter()
         .map(|r| {
@@ -202,14 +238,21 @@ pub async fn reached(
             })
         })
         .collect::<sql::Result<Vec<_>>>()?;
-    for (grant_id, secret_id, limits) in admin_scope_limits(c, agent_id).await? {
-        for g in &mut out {
-            if g.secret_id == secret_id && g.mode == GrantMode::Relay && g.grant_id != grant_id {
-                g.limits.push((grant_id, limits.clone()));
-            }
-        }
+    let mut scope_limits: BTreeMap<Uuid, Vec<_>> = BTreeMap::new();
+    for (grant_id, secret_id, limits) in admin_scope_limits(c, agent_id, among).await? {
+        scope_limits
+            .entry(secret_id)
+            .or_default()
+            .push((grant_id, limits));
     }
-    if let Some((reach, follows)) = policy::person_reach(c, source, org_id, agent_id).await? {
+    for g in out.iter_mut().filter(|g| g.mode == GrantMode::Relay) {
+        let own = g.grant_id;
+        let more = scope_limits.get(&g.secret_id).into_iter().flatten();
+        g.limits.extend(more.filter(|(on, _)| *on != own).cloned());
+    }
+    if let Some((reach, follows)) =
+        policy::person_reach_among(c, source, org_id, agent_id, among).await?
+    {
         let usable: BTreeSet<Uuid> = reach.iter().copied().collect();
         out.retain(|g| usable.contains(&g.secret_id));
         if follows {

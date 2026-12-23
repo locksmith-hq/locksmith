@@ -827,6 +827,44 @@
         ],
         "type": "object"
       },
+      "AgentGrantAnswer": {
+        "description": "The answer to each way of asking: whole grants, or a page to show.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AgentGrantSet"
+          },
+          {
+            "$ref": "#/components/schemas/AgentGrantPage"
+          }
+        ]
+      },
+      "AgentGrantPage": {
+        "description": "One page of the keys an agent may use now, by secret.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ListedGrant"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The `after` of the next page; absent on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "items"
+        ],
+        "type": "object"
+      },
       "AgentGrantSet": {
         "description": "An agent's unexpired grants at the time of the request.",
         "properties": {
@@ -5894,6 +5932,59 @@
           "agent_id",
           "failures",
           "successes"
+        ],
+        "type": "object"
+      },
+      "ListedGrant": {
+        "description": "One key an agent may use, to show it. It leaves out the grant's scope and limits, so it cannot stand in for an\n[`ActiveGrant`] when a call is checked.",
+        "properties": {
+          "current_version": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GrantMode"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "secret_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "secret_public_id": {
+            "description": "The secret's public id (`sec_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "secret_id",
+          "secret_public_id",
+          "secret_name",
+          "project_name",
+          "environment_name",
+          "mode"
         ],
         "type": "object"
       },
@@ -14615,9 +14706,37 @@
     },
     "/internal/v1/agents/{agent_id}/grants": {
       "get": {
-        "description": "The gateway calls this with the agent id and org id from a verified agent token. An agent that does not exist in the org (deleted, or another org's) is a `404`.",
+        "description": "The gateway calls this with the agent id and org id from a verified agent token. An agent that does not exist in the org (deleted, or another org's) is a `404`. To check a call it names the secrets the call uses (`secrets`); to show an agent its keys it reads pages (`limit`, `after`).",
         "operationId": "get_internal_agent_grants",
         "parameters": [
+          {
+            "description": "Only the grants on these secrets: ids or public ids (`sec_...`), separated by commas, at most 100. One the\nagent may not use, or that does not exist, is left out. Not together with `limit`.",
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A page of at most this many grants (1 to 1000), without their scope and limits.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "description": "Agent id (the token's `sub`)",
             "in": "path",
@@ -14644,7 +14763,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentGrantSet"
+                  "$ref": "#/components/schemas/AgentGrantAnswer"
                 }
               }
             },

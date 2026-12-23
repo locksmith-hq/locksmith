@@ -1,11 +1,14 @@
 //! The calling agent's grants (S4 task 2.1, design decision 4).
 //!
 //! [`GrantSource`] reads an agent's unexpired grants; [`ControlPlane`] serves them from the
-//! internal grants endpoint with the gateway service token. `GET /v1/grants` returns them to the
+//! internal grants endpoint with the gateway service token. A call is checked against the grants on
+//! the secrets it uses ([`GrantSource::grants_on`]), never the agent's whole list, so the check costs the same
+//! however many secrets the agent may use. `GET /v1/grants` and `list_my_keys` read the list in pages
+//! ([`GrantSource::page`]) and return it to the
 //! agent with the origin each secret may be sent to through this gateway: ids, names, modes,
 //! expiry and origins only, never a value.
 //!
-//! [`GrantCache`] keeps each agent's grants for at most [`MAX_CACHE_TTL`] (design decision 4), so
+//! [`GrantCache`] keeps an agent's grants on each secret for at most [`MAX_CACHE_TTL`] (design decision 4), so
 //! a revoked grant stops working within that time; `/v1/relay` checks [`allows_relay`] before any
 //! material fetch or unwrap (S4 task 2.2).
 
@@ -17,6 +20,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tracing::Instrument;
@@ -26,8 +31,65 @@ use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::relay::{Relay, error};
 use crate::ttl::MAX_CACHE_TTL;
 
-/// Largest grants response read.
-const MAX_GRANTS_RESPONSE: usize = 1024 * 1024;
+/// Largest grants response read: one of [`KEYS_PER_READ`] secrets, or one page.
+const MAX_GRANTS_RESPONSE: usize = 4 * 1024 * 1024;
+/// Most secrets one read names; more are read in several.
+const KEYS_PER_READ: usize = 50;
+/// Grants per page when the whole list is read.
+const LIST_PAGE: usize = 1000;
+/// Most pages of one list, so a control plane that never ends it is not read for ever.
+const MAX_LIST_PAGES: usize = 1000;
+
+/// Characters after `sec_` in a public id. The control plane refuses a read that names anything else.
+const PUBLIC_ID_CHARS: usize = 14;
+
+/// A secret as a caller names it: its id, or its public id (`sec_...`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum KeyName {
+    Id(Uuid),
+    Public(String),
+}
+
+impl KeyName {
+    /// `None` for text that names no secret.
+    pub fn parse(s: &str) -> Option<Self> {
+        if let Ok(id) = Uuid::parse_str(s) {
+            return Some(Self::Id(id));
+        }
+        let tail = s.strip_prefix("sec_")?;
+        (tail.len() == PUBLIC_ID_CHARS && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .then(|| Self::Public(s.to_owned()))
+    }
+
+    /// Whether `g` is on this secret.
+    pub fn names(&self, g: &Grant) -> bool {
+        match self {
+            Self::Id(id) => g.secret_id == *id,
+            Self::Public(p) => g.secret_public_id.as_ref() == Some(p),
+        }
+    }
+}
+
+impl From<Uuid> for KeyName {
+    fn from(id: Uuid) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl std::fmt::Display for KeyName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Id(id) => id.fmt(f),
+            Self::Public(p) => f.write_str(p),
+        }
+    }
+}
+
+/// `ids` as names, each once.
+pub fn key_names(ids: impl IntoIterator<Item = Uuid>) -> Vec<KeyName> {
+    let ids: std::collections::BTreeSet<Uuid> = ids.into_iter().collect();
+    ids.into_iter().map(KeyName::Id).collect()
+}
 
 /// One unexpired grant as the control plane reports it. Ids, a name and a mode.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -294,50 +356,182 @@ impl GrantError {
     }
 }
 
+/// One key of the agent's list, to show it. It has no scope or limits, so no call can be checked against it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListedGrant {
+    pub secret_id: Uuid,
+    #[serde(default)]
+    pub secret_public_id: Option<String>,
+    pub secret_name: String,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub environment_name: Option<String>,
+    pub mode: String,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub current_version: Option<u32>,
+}
+
+/// One page of the agent's list; `next` is the `after` of the following one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrantPage {
+    pub items: Vec<ListedGrant>,
+    pub next: Option<String>,
+}
+
+/// Whether `s` has the shape of a page's cursor (base64url of a secret's id and one byte), so an agent that made one
+/// up is told so, and nothing else goes in a URL.
+pub fn valid_cursor(s: &str) -> bool {
+    URL_SAFE_NO_PAD.decode(s).is_ok_and(|b| b.len() == 17)
+}
+
 /// Reads an agent's unexpired grants.
 pub trait GrantSource: Send + Sync {
-    fn grants(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>>;
+    /// The agent's grants on `keys`, and on no other secret. A key it holds no grant on is left out.
+    fn grants_on(
+        &self,
+        agent_id: Uuid,
+        keys: Vec<KeyName>,
+    ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>>;
 
     /// The same read, never served from a cache. Long-lived sessions use it to re-check a grant,
     /// so a revocation is seen on the next check and not one cache TTL later.
-    fn grants_uncached(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
-        self.grants(agent_id)
+    fn grants_on_uncached(
+        &self,
+        agent_id: Uuid,
+        keys: Vec<KeyName>,
+    ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+        self.grants_on(agent_id, keys)
     }
+
+    /// At most `limit` of the agent's grants, after the cursor `after`. Never cached.
+    fn page(
+        &self,
+        agent_id: Uuid,
+        limit: usize,
+        after: Option<String>,
+    ) -> BoxFuture<'_, Result<GrantPage, GrantError>>;
 }
 
 #[derive(Deserialize)]
-struct GrantSetJson {
+struct GrantSetJson<T> {
     agent_id: Uuid,
-    items: Vec<Grant>,
+    items: Vec<T>,
+    /// Only on a page, and absent on the last one.
+    #[serde(default)]
+    next: Option<String>,
 }
 
 /// Parse the internal endpoint's answer and check it is for `agent_id`.
-pub fn parse_grants(body: &[u8], agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
-    let set: GrantSetJson = serde_json::from_slice(body).map_err(|_| GrantError::BadResponse)?;
-    if set.agent_id != agent_id {
+fn parse_grants<T: serde::de::DeserializeOwned>(
+    body: &[u8],
+    agent_id: Uuid,
+) -> Result<GrantSetJson<T>, GrantError> {
+    let set: GrantSetJson<T> = serde_json::from_slice(body).map_err(|_| GrantError::BadResponse)?;
+    if set.agent_id != agent_id || set.next.as_deref().is_some_and(|n| !valid_cursor(n)) {
         return Err(GrantError::BadResponse);
     }
-    Ok(set.items)
+    Ok(set)
 }
 
 impl ControlPlane {
-    async fn agent_grants(&self, agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
-        let path = format!("internal/v1/agents/{agent_id}/grants");
+    async fn read_grants<T: serde::de::DeserializeOwned>(
+        &self,
+        agent_id: Uuid,
+        query: &str,
+    ) -> Result<GrantSetJson<T>, GrantError> {
+        let path = format!("internal/v1/agents/{agent_id}/grants?{query}");
         match self.internal_get(&path, MAX_GRANTS_RESPONSE).await {
             Ok(body) => parse_grants(&body, agent_id),
             // The agent was deleted (or never existed in this org): it holds no grants.
-            Err(Internal::NotFound) => Ok(Vec::new()),
+            Err(Internal::NotFound) => Ok(GrantSetJson {
+                agent_id,
+                items: Vec::new(),
+                next: None,
+            }),
             Err(Internal::Denied) => Err(GrantError::Denied),
             Err(Internal::Unavailable) => Err(GrantError::Unavailable),
             Err(Internal::BadResponse) => Err(GrantError::BadResponse),
         }
     }
+
+    async fn agent_grants_on(
+        &self,
+        agent_id: Uuid,
+        keys: &[KeyName],
+    ) -> Result<Vec<Grant>, GrantError> {
+        let mut out = Vec::new();
+        for some in keys.chunks(KEYS_PER_READ) {
+            let names: Vec<String> = some.iter().map(KeyName::to_string).collect();
+            let set = self
+                .read_grants::<Grant>(agent_id, &format!("secrets={}", names.join(",")))
+                .await?;
+            // A control plane older than `secrets` answers with every grant.
+            out.extend(
+                set.items
+                    .into_iter()
+                    .filter(|g| some.iter().any(|k| k.names(g))),
+            );
+        }
+        Ok(out)
+    }
+
+    async fn agent_grant_page(
+        &self,
+        agent_id: Uuid,
+        limit: usize,
+        after: Option<String>,
+    ) -> Result<GrantPage, GrantError> {
+        let mut query = format!("limit={limit}");
+        if let Some(after) = after {
+            query = format!("{query}&after={after}");
+        }
+        // A control plane older than pages answers with every grant and no `next`.
+        let set = self.read_grants(agent_id, &query).await?;
+        Ok(GrantPage {
+            items: set.items,
+            next: set.next,
+        })
+    }
 }
 
 impl GrantSource for ControlPlane {
-    fn grants(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
-        Box::pin(self.agent_grants(agent_id))
+    fn grants_on(
+        &self,
+        agent_id: Uuid,
+        keys: Vec<KeyName>,
+    ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+        Box::pin(async move { self.agent_grants_on(agent_id, &keys).await })
     }
+
+    fn page(
+        &self,
+        agent_id: Uuid,
+        limit: usize,
+        after: Option<String>,
+    ) -> BoxFuture<'_, Result<GrantPage, GrantError>> {
+        Box::pin(self.agent_grant_page(agent_id, limit, after))
+    }
+}
+
+/// Every grant of the agent, read in pages.
+async fn whole_list(
+    source: &dyn GrantSource,
+    agent_id: Uuid,
+) -> Result<Vec<ListedGrant>, GrantError> {
+    let mut all = Vec::new();
+    let mut after = None;
+    for _ in 0..MAX_LIST_PAGES {
+        let page = source.page(agent_id, LIST_PAGE, after).await?;
+        all.extend(page.items);
+        after = page.next;
+        if after.is_none() {
+            return Ok(all);
+        }
+    }
+    Err(GrantError::BadResponse)
 }
 
 /// Grant cache bounds.
@@ -352,7 +546,7 @@ impl Default for GrantCacheSettings {
     fn default() -> Self {
         Self {
             ttl: MAX_CACHE_TTL,
-            max_entries: 10_000,
+            max_entries: 50_000,
         }
     }
 }
@@ -362,13 +556,16 @@ struct CachedSet {
     fetched: Instant,
 }
 
-/// A [`GrantSource`] that serves each agent's grant set from memory for at most the TTL (an empty
-/// set too, so a new grant may also take up to the TTL to be usable). Errors are never cached.
+/// An agent and a secret, as the caller named it.
+type CacheKey = (Uuid, KeyName);
+
+/// A [`GrantSource`] that serves an agent's grants on a secret from memory for at most the TTL (that it
+/// holds none too, so a new grant may also take up to the TTL to be usable). Errors are never cached.
 /// Expiry inside a cached set is re-checked by the caller ([`Grant::active_at`]).
 pub struct GrantCache {
     source: Arc<dyn GrantSource>,
     settings: GrantCacheSettings,
-    entries: Mutex<HashMap<Uuid, CachedSet>>,
+    entries: Mutex<HashMap<CacheKey, CachedSet>>,
 }
 
 impl GrantCache {
@@ -387,7 +584,7 @@ impl GrantCache {
         self.settings.ttl
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<Uuid, CachedSet>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<CacheKey, CachedSet>> {
         // A panic while holding the lock cannot leave a half-written entry; keep serving.
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -396,42 +593,41 @@ impl GrantCache {
         now.saturating_duration_since(e.fetched) < self.settings.ttl
     }
 
-    fn get_at(&self, agent_id: Uuid, now: Instant) -> Option<Vec<Grant>> {
+    fn get_at(&self, key: &CacheKey, now: Instant) -> Option<Vec<Grant>> {
         let mut map = self.lock();
-        match map.get(&agent_id) {
+        match map.get(key) {
             Some(e) if self.fresh(e, now) => Some(e.grants.clone()),
             Some(_) => {
-                map.remove(&agent_id);
+                map.remove(key);
                 None
             }
             None => None,
         }
     }
 
-    fn insert_at(&self, agent_id: Uuid, grants: Vec<Grant>, now: Instant) {
-        if self.settings.max_entries == 0 || self.settings.ttl.is_zero() {
+    fn insert_at(&self, key: CacheKey, grants: Vec<Grant>, now: Instant) {
+        let max = self.settings.max_entries;
+        if max == 0 || self.settings.ttl.is_zero() {
             return;
         }
         let mut map = self.lock();
         // Expiry sweep only when the map is full and would otherwise evict (not on every
-        // miss): below the bound an insert stays O(1) under the mutex, and at the bound the
-        // eviction already scans the map. Stale entries below the bound are never served
-        // ([`Self::get_at`] checks freshness) and are dropped on their next read or the next
-        // sweep. Refreshing an agent already in the map replaces it and evicts nothing.
-        if map.len() >= self.settings.max_entries && !map.contains_key(&agent_id) {
+        // miss): below the bound an insert stays O(1) under the mutex. Stale entries below the
+        // bound are never served ([`Self::get_at`] checks freshness) and are dropped on their next
+        // read or the next sweep. Refreshing a key already in the map replaces it and evicts nothing.
+        if map.len() >= max && !map.contains_key(&key) {
             map.retain(|_, e| self.fresh(e, now));
-        }
-        while map.len() >= self.settings.max_entries && !map.contains_key(&agent_id) {
-            let oldest = map.iter().min_by_key(|(_, e)| e.fetched).map(|(k, _)| *k);
-            match oldest {
-                Some(k) => {
-                    map.remove(&k);
-                }
-                None => break,
+            if map.len() >= max {
+                // Every entry is live: drop the oldest tenth at once, so a full map is not scanned for
+                // every insert.
+                let mut fetched: Vec<Instant> = map.values().map(|e| e.fetched).collect();
+                let (_, cut, _) = fetched.select_nth_unstable(max / 10);
+                let cut = *cut;
+                map.retain(|_, e| e.fetched > cut);
             }
         }
         map.insert(
-            agent_id,
+            key,
             CachedSet {
                 grants,
                 fetched: now,
@@ -439,35 +635,65 @@ impl GrantCache {
         );
     }
 
-    async fn read(&self, agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
-        if let Some(g) = self.get_at(agent_id, Instant::now()) {
-            return Ok(g);
+    /// Read `keys` from the source and keep the answer, so one revoked grant is not served to other callers either.
+    async fn fetch(&self, agent_id: Uuid, keys: Vec<KeyName>) -> Result<Vec<Grant>, GrantError> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
         }
-        // Stamp the entry with the time the fetch started, so it never outlives the TTL
+        // Stamp the entries with the time the fetch started, so they never outlive the TTL
         // measured from when the control plane was asked.
         let started = Instant::now();
-        let grants = self.source.grants(agent_id).await?;
-        self.insert_at(agent_id, grants.clone(), started);
+        let grants = self.source.grants_on(agent_id, keys.clone()).await?;
+        for key in keys {
+            let on: Vec<Grant> = grants.iter().filter(|g| key.names(g)).cloned().collect();
+            // A key asked for by its public id is used by its id next.
+            if let (KeyName::Public(_), Some(g)) = (&key, on.first()) {
+                self.insert_at((agent_id, KeyName::Id(g.secret_id)), on.clone(), started);
+            }
+            self.insert_at((agent_id, key), on, started);
+        }
         Ok(grants)
     }
 
-    /// Fetch from the source and refresh the cached entry, so one revoked grant is not served
-    /// to other callers either.
-    async fn read_uncached(&self, agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
-        let started = Instant::now();
-        let grants = self.source.grants(agent_id).await?;
-        self.insert_at(agent_id, grants.clone(), started);
-        Ok(grants)
+    async fn read(&self, agent_id: Uuid, keys: Vec<KeyName>) -> Result<Vec<Grant>, GrantError> {
+        let now = Instant::now();
+        let (mut held, mut missing) = (Vec::new(), Vec::new());
+        for key in keys {
+            let key = (agent_id, key);
+            match self.get_at(&key, now) {
+                Some(grants) => held.extend(grants),
+                None => missing.push(key.1),
+            }
+        }
+        held.extend(self.fetch(agent_id, missing).await?);
+        Ok(held)
     }
 }
 
 impl GrantSource for GrantCache {
-    fn grants(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
-        Box::pin(self.read(agent_id))
+    fn grants_on(
+        &self,
+        agent_id: Uuid,
+        keys: Vec<KeyName>,
+    ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+        Box::pin(self.read(agent_id, keys))
     }
 
-    fn grants_uncached(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
-        Box::pin(self.read_uncached(agent_id))
+    fn grants_on_uncached(
+        &self,
+        agent_id: Uuid,
+        keys: Vec<KeyName>,
+    ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+        Box::pin(self.fetch(agent_id, keys))
+    }
+
+    fn page(
+        &self,
+        agent_id: Uuid,
+        limit: usize,
+        after: Option<String>,
+    ) -> BoxFuture<'_, Result<GrantPage, GrantError>> {
+        self.source.page(agent_id, limit, after)
     }
 }
 
@@ -504,11 +730,11 @@ pub struct GrantView {
 
 /// The agent's unexpired grants as it sees them (shared by `/v1/grants` and the MCP
 /// `list_my_keys` tool). No value, ever.
-pub(crate) fn grant_views(relay: &Relay, grants: Vec<Grant>) -> Vec<GrantView> {
+pub(crate) fn grant_views(relay: &Relay, grants: Vec<ListedGrant>) -> Vec<GrantView> {
     let now = OffsetDateTime::now_utc();
     grants
         .into_iter()
-        .filter(|g| g.active_at(now))
+        .filter(|g| g.expires_at.is_none_or(|e| e > now))
         .map(|g| GrantView {
             allowed_origin: relay
                 .bindings()
@@ -539,9 +765,7 @@ async fn list(relay: &Relay, headers: &HeaderMap, request_id: &str) -> Response 
         request_id = %request_id,
         agent_id = %agent.agent_id
     );
-    let read = relay
-        .grants()
-        .grants(agent.agent_id)
+    let read = whole_list(relay.grants(), agent.agent_id)
         .instrument(span.clone())
         .await;
     let _entered = span.enter();
@@ -602,20 +826,61 @@ pub mod testkit {
         }
     }
 
-    impl GrantSource for StubGrants {
-        fn grants(&self, agent_id: Uuid) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+    impl StubGrants {
+        fn all(&self, agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            let r = if self.fail {
-                Err(GrantError::Unavailable)
-            } else {
-                Ok(self
-                    .by_agent
-                    .lock()
-                    .unwrap()
-                    .get(&agent_id)
-                    .cloned()
-                    .unwrap_or_default())
+            if self.fail {
+                return Err(GrantError::Unavailable);
+            }
+            let by_agent = self.by_agent.lock().unwrap();
+            Ok(by_agent.get(&agent_id).cloned().unwrap_or_default())
+        }
+    }
+
+    impl GrantSource for StubGrants {
+        fn grants_on(
+            &self,
+            agent_id: Uuid,
+            keys: Vec<KeyName>,
+        ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+            let r = self.all(agent_id).map(|mut all| {
+                all.retain(|g| keys.iter().any(|k| k.names(g)));
+                all
+            });
+            Box::pin(async move { r })
+        }
+
+        /// Pages in the order set; the cursor holds the place of the next one.
+        fn page(
+            &self,
+            agent_id: Uuid,
+            limit: usize,
+            after: Option<String>,
+        ) -> BoxFuture<'_, Result<GrantPage, GrantError>> {
+            let from = after.map_or(0, |a| usize::from(URL_SAFE_NO_PAD.decode(a).unwrap()[0]));
+            let cursor = |at: usize| {
+                let mut bytes = [0; 17];
+                bytes[0] = u8::try_from(at).unwrap();
+                URL_SAFE_NO_PAD.encode(bytes)
             };
+            let r = self.all(agent_id).map(|all| GrantPage {
+                next: (from + limit < all.len()).then(|| cursor(from + limit)),
+                items: all
+                    .into_iter()
+                    .skip(from)
+                    .take(limit)
+                    .map(|g| ListedGrant {
+                        secret_id: g.secret_id,
+                        secret_public_id: g.secret_public_id,
+                        secret_name: g.secret_name,
+                        project_name: g.project_name,
+                        environment_name: g.environment_name,
+                        mode: g.mode,
+                        expires_at: g.expires_at,
+                        current_version: g.current_version,
+                    })
+                    .collect(),
+            });
             Box::pin(async move { r })
         }
     }
@@ -663,7 +928,7 @@ mod tests {
             SecretString::from("s".repeat(32)),
         )
         .unwrap();
-        let g = client.grants(AGENT).await.unwrap();
+        let g = client.grants_on(AGENT, key_names([secret])).await.unwrap();
         assert_eq!(g.len(), 1);
         assert_eq!(
             (
@@ -674,7 +939,11 @@ mod tests {
             (secret, "STRIPE_KEY", "relay")
         );
         assert!(g[0].expires_at.is_some());
-        assert_eq!(client.grants(other).await, Ok(Vec::new()), "deleted agent");
+        assert_eq!(
+            client.grants_on(other, key_names([secret])).await,
+            Ok(Vec::new()),
+            "deleted agent"
+        );
     }
 
     fn grant(secret_id: Uuid, mode: &str, expires_at: Option<OffsetDateTime>) -> Grant {
@@ -846,72 +1115,72 @@ mod tests {
         );
     }
 
+    fn cache(src: Arc<testkit::StubGrants>, max_entries: usize) -> GrantCache {
+        GrantCache::new(
+            src,
+            GrantCacheSettings {
+                ttl: MAX_CACHE_TTL,
+                max_entries,
+            },
+        )
+    }
+
+    /// The cache's name for the agent's grants on `secret`.
+    fn held(secret: Uuid) -> CacheKey {
+        (AGENT, KeyName::Id(secret))
+    }
+
     #[test]
     fn cached_set_expires_at_the_ttl() {
-        let c = GrantCache::new(
-            Arc::new(testkit::StubGrants::default()),
-            GrantCacheSettings::default(),
-        );
+        let c = cache(Arc::default(), 10);
         let t0 = Instant::now();
-        let set = vec![grant(Uuid::now_v7(), "relay", None)];
-        c.insert_at(AGENT, set.clone(), t0);
+        let secret = Uuid::now_v7();
+        let set = vec![grant(secret, "relay", None)];
+        c.insert_at(held(secret), set.clone(), t0);
         assert_eq!(
-            c.get_at(AGENT, t0 + Duration::from_millis(9_999)),
+            c.get_at(&held(secret), t0 + Duration::from_millis(9_999)),
             Some(set)
         );
-        assert_eq!(c.get_at(AGENT, t0 + MAX_CACHE_TTL), None, "gone at the TTL");
-        assert_eq!(c.get_at(AGENT, t0), None, "and removed");
+        assert_eq!(
+            c.get_at(&held(secret), t0 + MAX_CACHE_TTL),
+            None,
+            "gone at the TTL"
+        );
+        assert_eq!(c.get_at(&held(secret), t0), None, "and removed");
     }
 
     #[test]
     fn cache_is_bounded() {
-        let c = GrantCache::new(
-            Arc::new(testkit::StubGrants::default()),
-            GrantCacheSettings {
-                ttl: MAX_CACHE_TTL,
-                max_entries: 2,
-            },
-        );
+        let c = cache(Arc::default(), 2);
         let t0 = Instant::now();
-        let (a, b, d) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-        c.insert_at(a, Vec::new(), t0);
-        c.insert_at(b, Vec::new(), t0 + Duration::from_millis(1));
-        c.insert_at(d, Vec::new(), t0 + Duration::from_millis(2));
+        let [a, b, d] = [(); 3].map(|()| held(Uuid::now_v7()));
+        c.insert_at(a.clone(), Vec::new(), t0);
+        c.insert_at(b.clone(), Vec::new(), t0 + Duration::from_millis(1));
+        c.insert_at(d.clone(), Vec::new(), t0 + Duration::from_millis(2));
         let now = t0 + Duration::from_millis(3);
-        assert_eq!(c.get_at(a, now), None, "oldest evicted");
-        assert!(c.get_at(b, now).is_some() && c.get_at(d, now).is_some());
+        assert_eq!(c.get_at(&a, now), None, "oldest evicted");
+        assert!(c.get_at(&b, now).is_some() && c.get_at(&d, now).is_some());
     }
 
     #[test]
     fn cache_sweeps_expired_entries_only_when_full() {
-        let c = GrantCache::new(
-            Arc::new(testkit::StubGrants::default()),
-            GrantCacheSettings {
-                ttl: MAX_CACHE_TTL,
-                max_entries: 3,
-            },
-        );
+        let c = cache(Arc::default(), 3);
         let t0 = Instant::now();
-        let (a, b, d, e) = (
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-            Uuid::now_v7(),
-        );
-        c.insert_at(a, Vec::new(), t0);
-        c.insert_at(b, Vec::new(), t0 + Duration::from_secs(5));
+        let [a, b, d, e] = [(); 4].map(|()| held(Uuid::now_v7()));
+        c.insert_at(a.clone(), Vec::new(), t0);
+        c.insert_at(b.clone(), Vec::new(), t0 + Duration::from_secs(5));
         // `a` is stale but the map is below the bound: no sweep, and it is never served.
         let later = t0 + MAX_CACHE_TTL + Duration::from_secs(1);
-        c.insert_at(d, Vec::new(), later);
+        c.insert_at(d.clone(), Vec::new(), later);
         assert_eq!(c.lock().len(), 3, "no sweep below the bound");
         // Full: the sweep drops only the stale `a`; the fresh `b` and `d` survive.
-        c.insert_at(e, Vec::new(), later);
+        c.insert_at(e.clone(), Vec::new(), later);
         assert_eq!(c.lock().len(), 3);
         assert!(!c.lock().contains_key(&a), "stale entry swept");
-        for k in [b, d, e] {
+        for k in [&b, &d, &e] {
             assert!(c.get_at(k, later).is_some());
         }
-        // Refreshing an agent already in a full map evicts nothing.
+        // Refreshing a key already in a full map evicts nothing.
         c.insert_at(e, Vec::new(), later);
         assert_eq!(c.lock().len(), 3);
     }
@@ -920,32 +1189,41 @@ mod tests {
     async fn uncached_read_sees_a_revocation_the_cache_still_hides() {
         let src = Arc::new(testkit::StubGrants::default());
         let secret = Uuid::now_v7();
+        let key = || key_names([secret]);
         src.set(AGENT, vec![grant(secret, "relay", None)]);
-        let c = GrantCache::new(src.clone(), GrantCacheSettings::default());
-        assert_eq!(c.grants(AGENT).await.unwrap().len(), 1);
+        let c = cache(src.clone(), 10);
+        assert_eq!(c.grants_on(AGENT, key()).await.unwrap().len(), 1);
         src.set(AGENT, Vec::new());
-        assert_eq!(c.grants(AGENT).await.unwrap().len(), 1, "cache is stale");
-        assert!(c.grants_uncached(AGENT).await.unwrap().is_empty());
-        assert!(c.grants(AGENT).await.unwrap().is_empty(), "cache refreshed");
+        let stale = c.grants_on(AGENT, key()).await.unwrap();
+        assert_eq!(stale.len(), 1, "cache is stale");
+        assert!(c.grants_on_uncached(AGENT, key()).await.unwrap().is_empty());
+        let after = c.grants_on(AGENT, key()).await.unwrap();
+        assert!(after.is_empty(), "cache refreshed");
     }
 
     #[tokio::test]
     async fn cache_serves_within_the_ttl_and_never_caches_errors() {
         let src = Arc::new(testkit::StubGrants::default());
-        src.set(AGENT, vec![grant(Uuid::now_v7(), "relay", None)]);
-        let c = GrantCache::new(src.clone(), GrantCacheSettings::default());
-        assert_eq!(c.grants(AGENT).await.unwrap().len(), 1);
+        let secret = Uuid::now_v7();
+        let key = || key_names([secret]);
+        src.set(AGENT, vec![grant(secret, "relay", None)]);
+        let c = cache(src.clone(), 10);
+        assert_eq!(c.grants_on(AGENT, key()).await.unwrap().len(), 1);
         src.set(AGENT, Vec::new());
-        assert_eq!(c.grants(AGENT).await.unwrap().len(), 1, "cached");
+        assert_eq!(c.grants_on(AGENT, key()).await.unwrap().len(), 1, "cached");
         assert_eq!(src.calls(), 1);
 
         let failing = Arc::new(testkit::StubGrants {
             fail: true,
             ..testkit::StubGrants::default()
         });
-        let c = GrantCache::new(failing.clone(), GrantCacheSettings::default());
-        assert_eq!(c.grants(AGENT).await, Err(GrantError::Unavailable));
-        assert_eq!(c.grants(AGENT).await, Err(GrantError::Unavailable));
+        let c = cache(failing.clone(), 10);
+        for _ in 0..2 {
+            assert_eq!(
+                c.grants_on(AGENT, key()).await,
+                Err(GrantError::Unavailable)
+            );
+        }
         assert_eq!(failing.calls(), 2, "errors are not cached");
 
         let off = GrantCache::new(
@@ -955,17 +1233,202 @@ mod tests {
                 max_entries: 10,
             },
         );
-        off.grants(AGENT).await.unwrap();
-        off.grants(AGENT).await.unwrap();
+        off.grants_on(AGENT, key()).await.unwrap();
+        off.grants_on(AGENT, key()).await.unwrap();
         assert_eq!(src.calls(), 3, "zero TTL disables caching");
+    }
+
+    /// Only the keys the cache does not hold are read, that an agent holds no grant on one is kept too, and a key
+    /// named by its public id is then known by its id.
+    #[tokio::test]
+    async fn cache_reads_only_the_keys_it_does_not_hold() {
+        let src = Arc::new(testkit::StubGrants::default());
+        let (a, b, none) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let public = |id: &str| KeyName::parse(id).unwrap();
+        src.set(
+            AGENT,
+            vec![
+                Grant {
+                    secret_public_id: Some("sec_83nuRe423j3Xn4".to_owned()),
+                    ..grant(a, "relay", None)
+                },
+                grant(b, "relay", None),
+            ],
+        );
+        let c = cache(src.clone(), 10);
+        let got = c
+            .grants_on(AGENT, vec![public("sec_83nuRe423j3Xn4")])
+            .await
+            .unwrap();
+        assert_eq!(got[0].secret_id, a);
+        assert_eq!(c.grants_on(AGENT, key_names([a])).await.unwrap(), got);
+        assert_eq!(src.calls(), 1, "known by its id");
+        assert_eq!(
+            c.grants_on(AGENT, key_names([a, b])).await.unwrap().len(),
+            2
+        );
+        assert_eq!(src.calls(), 2, "one read, for the other key");
+        for _ in 0..2 {
+            assert!(
+                c.grants_on(AGENT, key_names([none]))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert_eq!(src.calls(), 3, "no grant is kept too");
+        assert!(c.grants_on(AGENT, Vec::new()).await.unwrap().is_empty());
+        assert_eq!(src.calls(), 3, "no key, no read");
+    }
+
+    fn client(cp: &MockServer) -> ControlPlane {
+        ControlPlane::new(
+            cp.uri().parse().unwrap(),
+            ORG,
+            SecretString::from("s".repeat(32)),
+        )
+        .unwrap()
+    }
+
+    /// A public id for a made-up secret: `sec_` and 14 characters of its own.
+    fn public_of(secret: Uuid) -> String {
+        format!("sec_{}", &secret.simple().to_string()[18..])
+    }
+
+    fn item(secret: Uuid) -> serde_json::Value {
+        serde_json::json!({"grant_id": Uuid::now_v7(), "secret_id": secret,
+            "secret_public_id": public_of(secret), "secret_name": "PAYMENTS_PROVIDER_API_KEY",
+            "project_name": "storefront", "environment_name": "production", "mode": "relay", "scope": null,
+            "expires_at": null, "current_version": 3, "limits": [], "agent_docs": 0, "limit_grants": []})
+    }
+
+    /// An agent that may use 5,000 secrets: the check of a call names its keys, so the answer is as small as for an
+    /// agent with one. Many keys are read in several calls, and grants on other secrets, which a control plane that
+    /// does not know `secrets` sends, are left out.
+    #[tokio::test]
+    async fn a_check_reads_only_the_keys_it_names() {
+        let cp = MockServer::start().await;
+        let all: Vec<Uuid> = (0..5_000).map(|_| Uuid::now_v7()).collect();
+        let asked = all.clone();
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/agents/{AGENT}/grants")))
+            .respond_with(move |r: &wiremock::Request| {
+                let (_, names) = r.url.query_pairs().find(|(k, _)| k == "secrets").unwrap();
+                let names: Vec<&str> = names.split(',').collect();
+                assert!(names.len() <= KEYS_PER_READ);
+                let stray = Uuid::from_u128(7);
+                let items: Vec<_> = asked
+                    .iter()
+                    .filter(|s| {
+                        names.contains(&s.to_string().as_str())
+                            || names.contains(&public_of(**s).as_str())
+                    })
+                    .chain([&stray])
+                    .map(|s| item(*s))
+                    .collect();
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"agent_id": AGENT, "items": items}))
+            })
+            .mount(&cp)
+            .await;
+        let client = client(&cp);
+        let public = KeyName::parse(&public_of(all[4_000])).unwrap();
+        let got = client.grants_on(AGENT, vec![public]).await.unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].secret_id, all[4_000]);
+        let many = client
+            .grants_on(AGENT, key_names(all[..120].iter().copied()))
+            .await
+            .unwrap();
+        assert_eq!(many.len(), 120);
+        assert_eq!(cp.received_requests().await.unwrap().len(), 1 + 3);
+    }
+
+    /// The whole list is read page by page, and one that never ends is refused.
+    #[tokio::test]
+    async fn the_whole_list_is_read_in_pages() {
+        let cp = MockServer::start().await;
+        let all: Vec<Uuid> = (0..2_500).map(|_| Uuid::now_v7()).collect();
+        let secrets = all.clone();
+        let cursor = |n: u8| URL_SAFE_NO_PAD.encode([n; 17]);
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/agents/{AGENT}/grants")))
+            .respond_with(move |r: &wiremock::Request| {
+                let q: HashMap<_, _> = r.url.query_pairs().into_owned().collect();
+                assert_eq!(q["limit"], LIST_PAGE.to_string());
+                let at = q
+                    .get("after")
+                    .map_or(0, |a| URL_SAFE_NO_PAD.decode(a).unwrap()[0]);
+                let mut pages = secrets.chunks(LIST_PAGE).skip(usize::from(at));
+                let items: Vec<_> = pages.next().unwrap().iter().map(|s| item(*s)).collect();
+                let mut body = serde_json::json!({"agent_id": AGENT, "items": items});
+                if pages.next().is_some() {
+                    body["next"] = cursor(at + 1).into();
+                }
+                ResponseTemplate::new(200).set_body_json(body)
+            })
+            .mount(&cp)
+            .await;
+        let list = whole_list(&client(&cp), AGENT).await.unwrap();
+        let ids: Vec<Uuid> = list.iter().map(|g| g.secret_id).collect();
+        assert_eq!(ids, all);
+        assert_eq!(cp.received_requests().await.unwrap().len(), 3);
+
+        struct Endless;
+        impl GrantSource for Endless {
+            fn grants_on(
+                &self,
+                _: Uuid,
+                _: Vec<KeyName>,
+            ) -> BoxFuture<'_, Result<Vec<Grant>, GrantError>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn page(
+                &self,
+                _: Uuid,
+                _: usize,
+                _: Option<String>,
+            ) -> BoxFuture<'_, Result<GrantPage, GrantError>> {
+                Box::pin(async {
+                    Ok(GrantPage {
+                        items: Vec::new(),
+                        next: Some("again".to_owned()),
+                    })
+                })
+            }
+        }
+        assert_eq!(
+            whole_list(&Endless, AGENT).await,
+            Err(GrantError::BadResponse)
+        );
+    }
+
+    #[test]
+    fn only_ids_of_secrets_and_cursors_go_in_a_url() {
+        for bad in [
+            "",
+            "sec_",
+            "sec_abc",
+            "sec_83nuRe423j3Xn4x",
+            "sec_a,sec_b",
+            "sec_a&limit=1",
+            "prj_a",
+            "STRIPE_KEY",
+        ] {
+            assert_eq!(KeyName::parse(bad), None, "{bad}");
+        }
+        assert!(valid_cursor(&URL_SAFE_NO_PAD.encode([1; 17])));
+        for bad in ["", "50", "nope", "a&limit=1"] {
+            assert!(!valid_cursor(bad), "{bad}");
+        }
     }
 
     #[test]
     fn grants_for_another_agent_are_refused() {
         let body = serde_json::json!({ "agent_id": Uuid::now_v7(), "items": [] }).to_string();
         assert_eq!(
-            parse_grants(body.as_bytes(), AGENT),
-            Err(GrantError::BadResponse)
+            parse_grants::<Grant>(body.as_bytes(), AGENT).err(),
+            Some(GrantError::BadResponse)
         );
     }
 }

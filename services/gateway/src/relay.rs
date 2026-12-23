@@ -62,7 +62,7 @@ use crate::auth::AgentAuth;
 use crate::config::{Binding, Bindings};
 use crate::decrypt::{DecryptError, Decryptor, MaterialError};
 use crate::egress::{self, EgressError, Resolver};
-use crate::grants::{GrantSource, allows_relay};
+use crate::grants::{GrantSource, allows_relay, key_names};
 use crate::internal_hosts::InternalHosts;
 
 /// Label in redaction markers: `[REDACTED:SECRET]`.
@@ -810,22 +810,18 @@ async fn with_newest_version(
     else {
         return body;
     };
-    let newest = |grants: Vec<crate::grants::Grant>| {
-        grants
-            .iter()
-            .find(|g| g.secret_id == id)
-            .and_then(|g| g.current_version)
-    };
+    let key = || key_names([id]);
+    let newest = |grants: Vec<crate::grants::Grant>| grants.first().and_then(|g| g.current_version);
     let mut v = relay
         .grants
-        .grants(agent.agent_id)
+        .grants_on(agent.agent_id, key())
         .await
         .ok()
         .and_then(newest);
     if v.is_none() {
         v = relay
             .grants
-            .grants_uncached(agent.agent_id)
+            .grants_on_uncached(agent.agent_id, key())
             .await
             .ok()
             .and_then(newest);
@@ -1044,7 +1040,11 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
             // The grant may have ended since the cached read above (a production tag revokes grants a non-manager
             // gave): the missing grant is the reason to give, not the missing binding.
             let now = time::OffsetDateTime::now_utc();
-            match relay.grants.grants_uncached(agent_id).await {
+            match relay
+                .grants
+                .grants_on_uncached(agent_id, key_names([candidate.secret_id]))
+                .await
+            {
                 Ok(g) if !allows_relay(&g, candidate.secret_id, now) => return Err(no_grant()),
                 _ => {}
             }
@@ -1079,8 +1079,12 @@ async fn run(
         return Err(denied());
     }
     // 3. Grant and its expiry: refused before the binding lookup, DNS, fetch or unwrap. The
-    // expiry is re-checked here because the set may come from the cache.
-    let grants = relay.grants.grants(agent_id).await.map_err(|e| {
+    // expiry is re-checked here because the set may come from the cache. Read for the secret and those its binding
+    // combines it with (4b).
+    let bound = relay.binding_for(req.secret_id);
+    let combined = bound.iter().flat_map(Binding::secret_ids);
+    let keys = key_names(combined.chain([req.secret_id]));
+    let grants = relay.grants.grants_on(agent_id, keys).await.map_err(|e| {
         tracing::warn!(reason = e.as_str(), "agent grants could not be read");
         Failure::new(
             Outcome::GrantsUnavailable,
@@ -1095,7 +1099,7 @@ async fn run(
     // 4. Binding and origin: refused before any fetch or unwrap. In the shared gateway a secret
     // with no binding of any kind gets a candidate from the request's `https` origin, pinned
     // after the attempt event (GW-2).
-    let (binding, first_use) = match relay.binding_for(req.secret_id) {
+    let (binding, first_use) = match bound {
         Some(b) => (b, false),
         None if relay.pinner.is_some() && !relay.bindings.binds(req.secret_id) => (
             crate::pin::candidate(req.secret_id, &req.url).ok_or_else(denied)?,

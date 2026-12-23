@@ -200,19 +200,9 @@ impl Team {
 
     /// The secrets the gateway is told the agent may use now.
     async fn gateway_sees(&self, agent: Uuid) -> Vec<Uuid> {
-        let r = self
-            .w
-            .anonymous()
-            .header("authorization", &format!("Bearer {SERVICE_TOKEN}"))
-            .header("x-locksmith-org", &self.org.to_string())
-            .get(&format!("/internal/v1/agents/{agent}/grants"))
-            .await
-            .expect(StatusCode::OK);
+        let told = self.w.gateway_told(SERVICE_TOKEN, self.org, agent).await;
         sorted(
-            r.body["items"]
-                .as_array()
-                .unwrap()
-                .iter()
+            told.iter()
                 .map(|g| g["secret_id"].as_str().unwrap().parse().unwrap())
                 .collect(),
         )

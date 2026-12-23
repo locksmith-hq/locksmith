@@ -747,6 +747,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_deleted_index",
         include_str!("../migrations/0149_agent_deleted_index.sql"),
     ),
+    (
+        150,
+        "checkpoint_jobs_idle",
+        include_str!("../migrations/0150_checkpoint_jobs_idle.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

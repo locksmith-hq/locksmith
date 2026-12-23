@@ -63,7 +63,7 @@ const TRUST_IDLE_FOR: Duration = Duration::from_secs(1);
 
 /// How many connections background jobs may hold at once. After a pause every job is due at the same moment, and
 /// without a limit they take the whole pool ahead of the request that woke the process.
-const BACKGROUND_TRANSACTIONS: usize = 3;
+pub(crate) const BACKGROUND_TRANSACTIONS: usize = 3;
 
 tokio::task_local! {
     /// Set while a background transaction runs, so one opened inside it does not wait for the slot it already has.

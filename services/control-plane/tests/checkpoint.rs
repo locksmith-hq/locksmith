@@ -258,7 +258,7 @@ async fn checkpoint_at_threshold_verifies_under_the_published_key_only() {
     let walk = verify(rows.iter().map(Record::link), &[cp.body.checkpoint()]);
     assert!(walk.ok(), "{walk:?}");
 
-    assert_eq!(job.run_pass().await.unwrap(), report(1, 0, 0), "idle");
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0), "idle");
     f.append(org, 4).await;
     assert_eq!(job.run_pass().await.unwrap(), report(1, 0, 0), "4 < 5");
     f.append(org, 1).await;
@@ -296,6 +296,50 @@ async fn checkpoint_after_max_age_with_few_events() {
             .verify_strict(&cps[0].body.message(), &cps[0].signature)
             .is_ok()
     );
+}
+
+/// An org whose last event has a checkpoint is left alone, and its next event brings it back, also when that event was
+/// being written while the job wanted to leave it.
+#[tokio::test]
+async fn an_org_with_nothing_new_is_not_examined_until_its_next_event() {
+    let f = Fixture::start().await;
+    let (quiet, busy) = (f.org().await, f.org().await);
+    f.append(quiet, 2).await;
+    f.append(busy, 2).await;
+    let job = f.job(schedule(1, Duration::from_secs(3600)));
+    assert_eq!(job.run_pass().await.unwrap(), report(2, 2, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0));
+    f.append(busy, 1).await;
+    assert_eq!(job.run_pass().await.unwrap(), report(1, 1, 0));
+    assert_eq!(f.ledger(quiet).await.1.len(), 1);
+    assert_eq!(f.ledger(busy).await.1.len(), 2);
+
+    // An append that has not committed: the org is signed up to the event before it and stays awake.
+    f.append(busy, 1).await;
+    let (written, wait) = tokio::sync::oneshot::channel::<()>();
+    let (go_on, passed) = tokio::sync::oneshot::channel::<()>();
+    let append = f.db.with_org(busy, move |c| {
+        Box::pin(async move {
+            let e = audit::agent_created(DEV_AUTH_ACTOR, Uuid::now_v7());
+            audit::append(c, busy, &e).await?;
+            written.send(()).unwrap();
+            passed.await.unwrap();
+            Ok::<_, sql::Error>(())
+        })
+    });
+    let pass = async {
+        wait.await.unwrap();
+        let r = job.run_pass().await.unwrap();
+        go_on.send(()).unwrap();
+        r
+    };
+    let (appended, during) = tokio::join!(append, pass);
+    appended.unwrap();
+    assert_eq!(during, report(1, 1, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(1, 1, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0));
+    let (rows, cps) = f.ledger(busy).await;
+    assert_eq!(cps.last().unwrap().body.seq, rows.len() as u64);
 }
 
 /// Each org gets its own checkpoint; two passes racing (two replicas) never sign one org twice.
@@ -572,4 +616,46 @@ async fn hybrid_checkpoints_verify_under_the_ed25519_and_ml_dsa_keys() {
     bad.extend_from_slice(other.verifying_key());
     wrong.insert(id, &bad).unwrap();
     assert!(!verify_org(org, &records, &cps, &wrong).ok());
+}
+
+/// A KMS that does not answer.
+struct Stalled(Arc<std::sync::atomic::AtomicUsize>);
+
+impl CheckpointSigner for Stalled {
+    fn sign<'a>(&'a self, _: &'a [u8]) -> ls_control_plane::checkpoint::SignFuture<'a> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_kms_that_does_not_answer_leaves_room_for_the_other_background_jobs() {
+    let f = Fixture::start().await;
+    for _ in 0..5 {
+        let org = f.org().await;
+        f.append(org, 1).await;
+    }
+    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let background = f.db.for_background();
+    let job = CheckpointJob::new(
+        background.clone(),
+        Arc::new(Stalled(waiting.clone())),
+        schedule(1, Duration::ZERO),
+    );
+    let pass = tokio::spawn(async move { job.run_pass().await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while waiting.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("two orgs are being signed");
+    // Time for any further org to take a slot too.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let other = background.without_org(|c| {
+        Box::pin(async move { sql::query_scalar::<_, i32>("SELECT 1").fetch_one(c).await })
+    });
+    let one = tokio::time::timeout(Duration::from_secs(5), other).await;
+    pass.abort();
+    assert_eq!(one.expect("a slot is free").unwrap(), 1);
 }

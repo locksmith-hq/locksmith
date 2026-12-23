@@ -63,7 +63,7 @@ async fn checkpoint_span_has_org_seq_and_outcome_only() {
                 .bind(org)
                 .execute(&mut *c)
                 .await?;
-            for _ in 0..2 {
+            for _ in 0..3 {
                 audit::append(
                     c,
                     org,
@@ -83,15 +83,23 @@ async fn checkpoint_span_has_org_seq_and_outcome_only() {
     )
     .unwrap();
     let job = CheckpointJob::new(
-        db,
+        db.clone(),
         Arc::new(signer),
         Schedule {
-            every: 2,
+            every: 3,
             max_age: Duration::from_secs(3600),
             tick: Duration::from_secs(1),
         },
     );
     assert_eq!(job.run_pass().await.unwrap().signed, 1);
+    db.with_org(org, move |c| {
+        Box::pin(async move {
+            let e = audit::agent_created(DEV_AUTH_ACTOR, Uuid::now_v7());
+            audit::append(c, org, &e).await.map(|_| ())
+        })
+    })
+    .await
+    .unwrap();
     assert_eq!(job.run_pass().await.unwrap().signed, 0);
 
     let telemetry = tokio::task::spawn_blocking(move || {
@@ -110,14 +118,14 @@ async fn checkpoint_span_has_org_seq_and_outcome_only() {
         .iter()
         .map(|s| attr(s, "audit.outcome").unwrap().as_str().into_owned())
         .collect();
-    assert_eq!(outcomes, ["signed", "idle"]);
+    assert_eq!(outcomes, ["signed", "pending"]);
     let sig_hex: String = SIG.iter().map(|b| format!("{b:02x}")).collect();
-    for s in &cps {
+    for (s, seq) in cps.iter().zip([3, 4]) {
         assert_eq!(
             attr(s, "org_id").map(Value::as_str).as_deref(),
             Some(org.to_string().as_str())
         );
-        assert_eq!(attr(s, "audit.seq"), Some(&Value::I64(2)));
+        assert_eq!(attr(s, "audit.seq"), Some(&Value::I64(seq)));
         for kv in &s.attributes {
             let v = kv.value.as_str();
             assert!(

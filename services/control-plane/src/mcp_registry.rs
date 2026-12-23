@@ -347,14 +347,14 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The registry's publisher of `name`: the GitHub account of `io.github.<account>/…`, else the reversed domain
-/// (`com.example/x` is `example.com`).
 /// Whether the publisher is a GitHub account; any other name is a domain. The registry lets nobody publish under a
 /// name before they prove they own its account or domain.
 pub fn on_github(name: &str) -> bool {
     name.starts_with("io.github.")
 }
 
+/// The registry's publisher of `name`: the GitHub account of `io.github.<account>/…`, else the reversed domain
+/// (`com.example/x` is `example.com`).
 pub fn publisher(name: &str) -> String {
     let ns = name.split('/').next().unwrap_or(name);
     if let Some(account) = ns

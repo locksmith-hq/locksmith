@@ -738,6 +738,9 @@ test("a registry server shows who published it, its last update, a deprecation a
   expect(await within(detail).findByText("It did not answer.")).toBeTruthy();
   fireEvent.click(within(detail).getByRole("button", { name: "Show tools" }));
   expect(within(await within(detail).findByRole("list", { name: "Tools" })).getByText("list_notes")).toBeTruthy();
+  // The registry lists a key, and the server says it needs none: the server's word counts.
+  expect(within(detail).getByText("None: it answers without one.")).toBeTruthy();
+  expect(within(detail).queryByText(/The registry says: Your notes key/)).toBeNull();
   // Connect uses that answer, and does not ask again.
   fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   expect(await screen.findByRole("form", { name: "Connect Team Notes" })).toBeTruthy();

@@ -3,12 +3,16 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::mcp_registry::{self, Mirror};
+use ls_control_plane::mcp_registry_live::Live;
+use secrecy::SecretString;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn server(name: &str, title: &str, description: &str, icon: Option<&str>) -> Value {
@@ -289,4 +293,131 @@ async fn a_walk_that_fails_part_way_marks_nothing_removed() {
     .await
     .unwrap();
     assert_eq!(live, 1);
+}
+
+/// The API with the registry at `registry`, read through `gateway` when there is one.
+async fn live_world(registry: &MockServer, gateway: Option<&MockServer>) -> World {
+    let token = SecretString::from("test-only-gateway-service-token-0123456789");
+    let uri = gateway.map(MockServer::uri);
+    let live = Live::new(&registry.uri(), uri.as_deref().map(|u| (u, &token))).unwrap();
+    World::start_with(|s| s.with_mcp_registry(Arc::new(live))).await
+}
+
+fn titles(list: &Value) -> Vec<&str> {
+    let items = list["items"].as_array().unwrap().iter();
+    items.map(|s| s["title"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn the_directory_pages_through_the_whole_registry_live() {
+    let mock = registry(&[
+        (
+            None,
+            json!([server("com.example/notes", "Notes", "Notes.", None)]),
+            Some("com.example/notes:1.0.0"),
+        ),
+        // A page with nothing to connect to is passed over.
+        (
+            Some("com.example/notes:1.0.0"),
+            json!([{ "server": { "name": "com.example/local", "version": "1.0.0" } }]),
+            Some("com.example/local:1.0.0"),
+        ),
+        (
+            Some("com.example/local:1.0.0"),
+            json!([server(
+                "io.github.acme/tickets",
+                "Tickets",
+                "Tickets.",
+                None
+            )]),
+            None,
+        ),
+    ])
+    .await;
+    let w = live_world(&mock, None).await;
+    let olga = w.person("olga").await;
+    let get = async |q: String| {
+        let r = w.as_("olga").org(olga.org);
+        r.get(&format!("/v1/mcp-registry{q}")).await
+    };
+    let first = get(String::new()).await.expect(StatusCode::OK).body;
+    assert_eq!(titles(&first), ["Notes"]);
+    assert_eq!(first["items"][0]["publisher"], "example.com");
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let second = get(format!("?cursor={cursor}")).await;
+    let second = second.expect(StatusCode::OK).body;
+    assert_eq!(titles(&second), ["Tickets"]);
+    assert_eq!(second["next_cursor"], Value::Null);
+    for bad in ["x", "r:", "m:-1", &"r".repeat(600)] {
+        get(format!("?cursor={bad}"))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    // A page that fails part way says so: it is not the end of the list.
+    mock.reset().await;
+    get(format!("?cursor={cursor}"))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn the_gateway_reads_the_registry_for_an_api_that_cannot_reach_it() {
+    // Neither answers what it was not asked for: the registry itself is a 404 here.
+    let (unreachable, gateway) = (MockServer::start().await, MockServer::start().await);
+    Mock::given(method("GET"))
+        .and(path("/internal/v1/mcp-registry"))
+        .and(query_param("search", "context7"))
+        .and(query_param("limit", "30"))
+        .and(header(
+            "authorization",
+            "Bearer test-only-gateway-service-token-0123456789",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "servers": [server("io.github.upstash/context7", "Context7", "Docs.", None)],
+            "metadata": { "count": 1 } })))
+        .mount(&gateway)
+        .await;
+    let w = live_world(&unreachable, Some(&gateway)).await;
+    let olga = w.person("olga").await;
+    let found = w.as_("olga").org(olga.org);
+    let found = found.get("/v1/mcp-registry?search=context7").await;
+    assert_eq!(titles(&found.expect(StatusCode::OK).body), ["Context7"]);
+    assert!(unreachable.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_mirror_answers_when_the_registry_does_not_and_has_pages_too() {
+    let full = registry(&[(
+        None,
+        json!([
+            server("com.example/a", "Alpha", "First.", None),
+            server("com.example/b", "Beta", "Second.", None),
+        ]),
+        None,
+    )])
+    .await;
+    let down = MockServer::start().await;
+    let w = live_world(&down, None).await;
+    let olga = w.person("olga").await;
+    let (pages, icons) = clients();
+    let mirror = Mirror {
+        db: w.pg.app_db(PoolSettings::default()),
+        base: full.uri(),
+    };
+    mirror.run_once(&pages, &icons).await.unwrap();
+    let first = w.as_("olga").org(olga.org);
+    let first = first.get("/v1/mcp-registry?limit=1").await;
+    let first = first.expect(StatusCode::OK).body;
+    assert_eq!(titles(&first), ["Alpha"]);
+    let next = w.as_("olga").org(olga.org);
+    let next = next
+        .get(&format!(
+            "/v1/mcp-registry?limit=1&cursor={}",
+            first["next_cursor"].as_str().unwrap()
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(titles(&next), ["Beta"]);
+    assert_eq!(next["next_cursor"], Value::Null);
 }

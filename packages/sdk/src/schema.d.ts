@@ -2223,7 +2223,7 @@ export interface paths {
         };
         /**
          * Remote servers from the MCP Registry
-         * @description The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.
+         * @description The MCP Registry's remote servers, a page at a time, searched by name. When the registry cannot be reached, the servers the API mirrors once a day. Empty when the registry is turned off.
          */
         get: operations["list_mcp_registry"];
         put?: never;
@@ -6582,6 +6582,8 @@ export interface components {
             catalog_key: string;
             category: components["schemas"]["Category"];
             credential_hint: string;
+            /** @description The server also works with no credential: connect it with `auth: none`, or with the key `auth` describes. */
+            credential_optional: boolean;
             display_name: string;
             docs_url: string;
             header: string | null;
@@ -6712,9 +6714,14 @@ export interface components {
             items: components["schemas"]["McpRegistryServer"][];
             /**
              * Format: date-time
-             * @description When the mirror last read the registry; `null` before its first run or when it is off.
+             * @description When the mirror this page came from last read the registry; `null` for a page read live.
              */
             mirrored_at: string | null;
+            /**
+             * @description Pass it as `cursor` for the next page; `null` on the last one. A page may hold fewer servers than `limit`, or
+             *     none, and still have a next one.
+             */
+            next_cursor: string | null;
         };
         /** @description One server from the MCP Registry. Its text is the registry's, shown as text. */
         McpRegistryServer: {
@@ -19224,6 +19231,8 @@ export interface operations {
                 search?: string;
                 /** @description At most 100; default 30. */
                 limit?: number;
+                /** @description `next_cursor` of the page before. */
+                cursor?: string;
             };
             header?: never;
             path?: never;

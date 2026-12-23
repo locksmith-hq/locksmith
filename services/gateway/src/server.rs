@@ -383,6 +383,18 @@ pub async fn prepare_with(
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
         local_test_upstream: false,
     });
+    // Smith MCP's directory: this gateway reads the public MCP Registry for the control plane.
+    let mcp_registry = url::Url::parse(crate::mcp_registry::REGISTRY_URL)
+        .ok()
+        .and_then(|base| {
+            crate::mcp_registry::RegistryState::new(
+                control_plane.clone(),
+                config.bindings.as_ref().map(|b| b.org_id),
+                base,
+            )
+            .ok()
+        })
+        .map_or_else(axum::Router::new, crate::mcp_registry::router);
     let added = extensions.routes.map_or_else(axum::Router::new, |routes| {
         routes(RouteParts {
             control_plane: control_plane.clone(),
@@ -440,6 +452,7 @@ pub async fn prepare_with(
                 .merge(syncs)
                 .merge(deliveries)
                 .merge(mcp_checks)
+                .merge(mcp_registry)
                 .merge(oauth)
                 .merge(github_app_setup)
                 .merge(added),

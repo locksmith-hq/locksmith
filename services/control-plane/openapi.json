@@ -6005,6 +6005,10 @@
           "credential_hint": {
             "type": "string"
           },
+          "credential_optional": {
+            "description": "The server also works with no credential: connect it with `auth: none`, or with the key `auth` describes.",
+            "type": "boolean"
+          },
           "display_name": {
             "type": "string"
           },
@@ -6053,7 +6057,8 @@
           "summary",
           "category",
           "website_url",
-          "oauth_only"
+          "oauth_only",
+          "credential_optional"
         ],
         "type": "object"
       },
@@ -6388,8 +6393,15 @@
             "type": "array"
           },
           "mirrored_at": {
-            "description": "When the mirror last read the registry; `null` before its first run or when it is off.",
+            "description": "When the mirror this page came from last read the registry; `null` for a page read live.",
             "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "description": "Pass it as `cursor` for the next page; `null` on the last one. A page may hold fewer servers than `limit`, or\nnone, and still have a next one.",
             "type": [
               "string",
               "null"
@@ -6398,6 +6410,7 @@
         },
         "required": [
           "items",
+          "next_cursor",
           "mirrored_at"
         ],
         "type": "object"
@@ -27125,7 +27138,7 @@
     },
     "/v1/mcp-registry": {
       "get": {
-        "description": "The MCP Registry's remote servers the API mirrors once a day, by title. Empty when the mirror is off or has not run.",
+        "description": "The MCP Registry's remote servers, a page at a time, searched by name. When the registry cannot be reached, the servers the API mirrors once a day. Empty when the registry is turned off.",
         "operationId": "list_mcp_registry",
         "parameters": [
           {
@@ -27145,6 +27158,15 @@
             "schema": {
               "format": "int64",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

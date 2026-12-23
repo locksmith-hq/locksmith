@@ -1,7 +1,8 @@
 //! Smith MCP's curated directory: the hosted MCP servers the console offers to connect. Each entry was checked
 //! against its vendor's own documentation and its entry in the official MCP Registry when it was added. An entry the
 //! gateway can sign in to takes a credential in a header; an `oauth_only` entry is listed so people find it, but
-//! cannot be connected until the gateway signs in with OAuth. A custom server covers anything else.
+//! cannot be connected until the gateway signs in with OAuth. A `credential_optional` entry also answers with no
+//! credential at all. A custom server covers anything else.
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -30,6 +31,8 @@ pub struct Entry {
     pub website_url: &'static str,
     /// The server signs in only with OAuth, which the gateway cannot do yet: listed, not connectable.
     pub oauth_only: bool,
+    /// The server also lists and runs its tools with no credential (`auth: none`); a key adds the caller's account.
+    pub credential_optional: bool,
 }
 
 /// The directory's groups, in the order the console lists them.
@@ -70,7 +73,14 @@ const fn bearer(
         category,
         website_url,
         oauth_only: false,
+        credential_optional: false,
     }
+}
+
+/// A server that also works with no credential at all.
+const fn or_without_credential(mut entry: Entry) -> Entry {
+    entry.credential_optional = true;
+    entry
 }
 
 /// A server that signs in only with OAuth.
@@ -99,6 +109,7 @@ const fn oauth(
         category,
         website_url,
         oauth_only: true,
+        credential_optional: false,
     }
 }
 
@@ -140,7 +151,8 @@ const ENTRIES: &[Entry] = &[
         "https://mcp.apify.com",
     ),
     // MCP Registry co.huggingface/hf-mcp-server: `Authorization` with a Hugging Face API token.
-    bearer(
+    // Without a token it searches public content (tried 2026-12-23: initialize and tools/list answer).
+    or_without_credential(bearer(
         "huggingface",
         "Hugging Face",
         "https://huggingface.co/mcp",
@@ -150,7 +162,7 @@ const ENTRIES: &[Entry] = &[
         "Search models, datasets and papers, and run Spaces.",
         Category::AiAndAutomation,
         "https://github.com/huggingface/hf-mcp-server",
-    ),
+    )),
     // https://linear.app/docs/mcp: "supports passing OAuth token and API keys directly in the Authorization: Bearer"
     bearer(
         "linear",
@@ -212,7 +224,8 @@ const ENTRIES: &[Entry] = &[
         "https://render.com",
     ),
     // https://context7.com/docs/resources/all-clients: `Authorization: Bearer YOUR_API_KEY`.
-    bearer(
+    // Without a key it answers with lower rate limits (tried 2026-12-23: initialize and tools/list answer).
+    or_without_credential(bearer(
         "context7",
         "Context7",
         "https://mcp.context7.com/mcp",
@@ -222,7 +235,7 @@ const ENTRIES: &[Entry] = &[
         "Current documentation and code examples for libraries.",
         Category::DeveloperTools,
         "https://context7.com",
-    ),
+    )),
     // MCP Registry com.notion/mcp: no header; signs in with OAuth.
     oauth(
         "notion",
@@ -301,6 +314,8 @@ pub struct McpCatalogEntry {
     pub website_url: &'static str,
     /// Listed but not connectable yet: the server signs in only with OAuth.
     pub oauth_only: bool,
+    /// The server also works with no credential: connect it with `auth: none`, or with the key `auth` describes.
+    pub credential_optional: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -325,6 +340,7 @@ pub fn catalog() -> McpCatalog {
             category: e.category,
             website_url: e.website_url,
             oauth_only: e.oauth_only,
+            credential_optional: e.credential_optional,
         })
         .collect();
     items.sort_by_key(|e| (e.category, e.display_name));
@@ -369,6 +385,12 @@ mod tests {
             } else {
                 assert!(e.auth == ServerAuth::None || e.header.is_some() && e.template.is_some());
             }
+            // "Also works without a key" only means something for an entry that takes one.
+            assert!(
+                !e.credential_optional || e.auth == ServerAuth::SecretHeader,
+                "{}",
+                e.key
+            );
         }
     }
 }

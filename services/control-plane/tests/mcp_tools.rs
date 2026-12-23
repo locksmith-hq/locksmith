@@ -159,6 +159,11 @@ const ADMIN_TOKEN: &str = "ADMIN-TOKEN-CANARY-91ac";
 
 /// As [`start`], with the issuer admin client pointed at the mock issuer when `admin` is set.
 async fn start_with(admin: bool) -> Fixture {
+    start_closable(admin, Arc::default()).await
+}
+
+/// As [`start_with`], with workspaces that close to every network when `closed` says so.
+async fn start_closable(admin: bool, closed: Arc<common::mcp::Closed>) -> Fixture {
     let server = MockServer::start().await;
     let key = TestKey(p256::ecdsa::SigningKey::from_slice(&[9; 32]).unwrap());
     Mock::given(method("GET"))
@@ -181,7 +186,8 @@ async fn start_with(admin: bool) -> Fixture {
     .with_kms(Arc::new(FakeKms(AtomicU32::new(0))))
     .with_human_auth(HumanAuth::new(&cfg).unwrap())
     .with_mcp(McpEndpoint::new(&cfg, RESOURCE).unwrap())
-    .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()));
+    .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()))
+    .with_sign_in_policy(closed);
     if admin {
         let admin_cfg = IssuerAdminConfig {
             url: server.uri(),
@@ -1612,4 +1618,22 @@ async fn mcp_a_server_connects_with_the_secrets_latest_version() {
         .unwrap();
     c.close().await.unwrap();
     assert_eq!(version, 2);
+}
+
+#[tokio::test]
+async fn a_users_own_token_is_refused_from_a_network_their_workspace_is_closed_to() {
+    let closed = Arc::new(common::mcp::Closed::default());
+    let f = start_closable(false, closed.clone()).await;
+    let mut p = Person::connect_as(&f, "ada", Some("laptop")).await;
+    let (refused, body) = p.call("list_projects", json!({})).await;
+    assert!(!refused, "{body}");
+
+    // The same session, once the workspace closes. The app is told why, not to sign in again.
+    closed.0.store(true, Ordering::SeqCst);
+    let (refused, body) = p.call("list_projects", json!({})).await;
+    assert!(refused, "{body}");
+    assert!(body.to_string().contains("network"), "{body}");
+    let list = p.rpc("tools/list", json!({})).await;
+    let why = list["error"]["message"].as_str().unwrap_or_default();
+    assert!(why.contains("network"), "{list}");
 }

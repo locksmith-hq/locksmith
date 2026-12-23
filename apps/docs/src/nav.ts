@@ -126,7 +126,8 @@ export const SECTIONS: NavSection[] = [
   {
     id: "sign-in",
     title: "Sign-in",
-    blurb: "Ways to sign in, one account across them, single sign-on (SSO) and two-factor authentication (2FA).",
+    blurb:
+      "Ways to sign in, one account across them, single sign-on (SSO), two-factor authentication (2FA) and the IP allowlist.",
     groups: [
       {
         title: "Sign-in",
@@ -135,6 +136,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/sign-in/account-linking/" },
           { route: "/sign-in/single-sign-on/" },
           { route: "/sign-in/two-factor-authentication/" },
+          { route: "/sign-in/ip-allowlist/" },
         ],
       },
     ],

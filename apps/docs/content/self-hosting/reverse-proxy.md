@@ -55,7 +55,11 @@ The proxy must pass the original host and send `X-Forwarded-For`, `X-Forwarded-P
 sign-in service builds its links from them.
 Locksmith also limits requests per client address (see the `LOCKSMITH_RATE_LIMIT_*` settings), and behind a proxy it
 takes that address from the right-most `X-Forwarded-For` entry. A proxy that sends none leaves requests unlimited by
-address.
+address. An [IP allowlist](../sign-in/ip-allowlist.md) and an agent's own IP allow-list use the same address, so with
+either one the server's port must be reachable through the proxy only. When `X-Forwarded-For` does not end with the
+caller (two proxies in a row), name the header that has the address in `LOCKSMITH_CLIENT_IP_HEADER`. Set it too when
+your proxy reaches the server from `100.64.0.0/10`, as in some clusters: users of an overlay VPN come from that range
+as well, so without it both lists use the proxy's own address.
 
 ### HSTS
 

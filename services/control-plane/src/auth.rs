@@ -177,6 +177,17 @@ fn request_path(parts: &Parts) -> &str {
         .map_or(parts.uri.path(), |u| u.0.path())
 }
 
+/// The two bound routes that are about the user rather than the workspace they happen to be bound to: the list of their
+/// workspaces, and joining another one. The workspace's own network rule does not stop them, or a user whose last
+/// workspace is closed to this network could reach none of their others.
+fn about_the_account(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    matches!(
+        (method, path),
+        (&Method::GET, "/v1/orgs") | (&Method::POST, "/v1/invites/accept")
+    )
+}
+
 impl OrgBinding {
     async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // A bearer token is a human credential: it is verified, and a bad one is never
@@ -184,7 +195,12 @@ impl OrgBinding {
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
             let (identity, user) = human_login(state, value.as_bytes()).await?;
             let selected = selected_org(parts)?;
-            return bind_human(state, &identity, &user, selected).await;
+            let org = bind_human(state, &identity, &user, selected).await?;
+            if !about_the_account(&parts.method, request_path(parts)) {
+                let ip = crate::caller::address(state, &parts.extensions, &parts.headers);
+                network_gate(state, org.org_id, user.user_id, ip).await?;
+            }
+            return Ok(org);
         }
         if !state.dev_auth() {
             return Err(ApiError::unauthenticated());
@@ -398,6 +414,25 @@ pub(crate) async fn sign_in_gate(
         }
     }
     Ok(())
+}
+
+/// `403` network-not-allowed when `org_id` does not open for this user from `ip`
+/// ([`crate::sign_in_policy::SignInPolicy::network_allowed`]). Both ways into a workspace as a user ask it: the REST
+/// API's [`OrgBinding`] and the hub's `/mcp`.
+pub(crate) async fn network_gate(
+    state: &AppState,
+    org_id: Uuid,
+    user_id: Uuid,
+    ip: Option<std::net::IpAddr>,
+) -> Result<(), ApiError> {
+    if state
+        .sign_in_policy()
+        .network_allowed(state.db(), org_id, user_id, ip)
+        .await?
+    {
+        return Ok(());
+    }
+    Err(ApiError::network_not_allowed(ip))
 }
 
 /// Verify the bearer token in an `Authorization` value and resolve its user (T1): `401` for any

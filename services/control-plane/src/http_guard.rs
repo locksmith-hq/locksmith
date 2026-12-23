@@ -7,7 +7,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use ls_service::rate_limit::{RateLimiter, RateLimits, client_ip};
+use ls_service::rate_limit::{RateLimiter, RateLimits, client_ip_from};
 
 use crate::app::AppState;
 use crate::problem::{ApiError, Kind};
@@ -62,7 +62,7 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(a)| a.ip());
-    let ip = client_ip(peer, req.headers());
+    let ip = client_ip_from(peer, req.headers(), state.client_ip_header());
     let limited = if req.uri().path().starts_with(INTERNAL) {
         Ok(next.run(req).await)
     } else {

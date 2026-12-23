@@ -17,6 +17,7 @@ const TOPICS = {
   certificates: "self-hosting/certificates",
   "sign-in": "sign-in/two-factor-authentication",
   sso: "sign-in/single-sign-on",
+  "ip-allowlist": "sign-in/ip-allowlist",
   scim: "sign-in/single-sign-on#scim-provisioning",
   audit: "self-hosting/audit-streaming",
 } as const;

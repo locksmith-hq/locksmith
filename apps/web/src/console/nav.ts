@@ -72,11 +72,13 @@ const SETTINGS_TABS: [id: string, label: string, needs: PermissionKey][] = [
 /**
  * Settings that had an address of their own and moved onto the page they act on: where an old link (a bookmark, an
  * email, the docs) now goes, and the card there to bring into view. Single sign-on and SCIM provisioning sit on
- * Authentication, in the card with id "sso"; audit export and streaming sit on Activity; Workspace controls was Holds.
+ * Authentication, in the card with id "sso", and the IP allowlist in the one with its own name; audit export and
+ * streaming sit on Activity; Workspace controls was Holds.
  */
 export function movedSetting(route: string[]): { href: string; focus?: string } | undefined {
   if (route[0] !== "settings") return undefined;
   if (route[1] === "sso" || route[1] === "scim") return { href: "#/settings/sign-in", focus: "sso" };
+  if (route[1] === "ip-allowlist") return { href: "#/settings/sign-in", focus: "ip-allowlist" };
   if (route[1] === "audit") return { href: "#/activity" };
   if (route[1] === "holds") return { href: "#/settings/controls" };
   return undefined;
@@ -175,8 +177,8 @@ export function navModel({
   });
   // The install's own GitHub App: a self-hosted install only (the hosted service sets its app).
   const opens = (id: string, needs: PermissionKey) =>
-    // Single sign-on and SCIM provisioning sit on Authentication, so whoever opens their setup gets the tab.
-    can(needs) || (id === "sign-in" && (opensPaid("settings/sso") || opensPaid("settings/scim")));
+    // These sit on Authentication, so whoever opens their setup gets the tab.
+    can(needs) || (id === "sign-in" && ["sso", "scim", "ip-allowlist"].some((page) => opensPaid(`settings/${page}`)));
   const settings = SETTINGS_TABS.filter(([id, , needs]) => opens(id, needs) && (selfHosted || id !== "github-app")).map(
     ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
   );

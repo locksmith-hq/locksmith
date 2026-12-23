@@ -331,3 +331,20 @@ pub async fn kinds(w: &World, org: Uuid) -> Vec<String> {
         .filter(|k| k.starts_with("mcp.") && k != "mcp.server_checked")
         .collect()
 }
+
+/// A workspace that opens to nobody once `0` is set, whatever their address.
+#[derive(Default)]
+pub struct Closed(pub std::sync::atomic::AtomicBool);
+
+impl ls_control_plane::sign_in_policy::SignInPolicy for Closed {
+    fn network_allowed<'a>(
+        &'a self,
+        _db: &'a ls_control_plane::db::Database,
+        _org_id: Uuid,
+        _user_id: Uuid,
+        _ip: Option<std::net::IpAddr>,
+    ) -> ls_control_plane::sign_in_policy::PolicyFuture<'a, bool> {
+        let open = !self.0.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { Ok(open) })
+    }
+}

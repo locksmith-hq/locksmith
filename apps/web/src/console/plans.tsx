@@ -80,6 +80,12 @@ export const FEATURES = {
     title: "Single sign-on (SSO)",
     about: "Users sign in through your identity provider, with OpenID Connect (OIDC).",
   },
+  "ip-allowlist": {
+    plan: "Team",
+    key: "ip_allowlist",
+    title: "IP allowlist",
+    about: "The workspace opens only from the network addresses you list, such as your office or VPN.",
+  },
   mcpRequests: {
     plan: "Enterprise",
     key: "mcp_approvals",

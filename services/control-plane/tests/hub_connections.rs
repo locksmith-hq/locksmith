@@ -1365,3 +1365,39 @@ async fn authorized(
     let s = session(w, &access).await;
     (access, s)
 }
+
+#[tokio::test]
+async fn an_app_is_refused_from_a_network_its_users_workspace_is_closed_to() {
+    let policy = Arc::new(common::mcp::Closed::default());
+    let installed = policy.clone();
+    let w = World::start_with(move |s| configure(s).with_sign_in_policy(installed)).await;
+    let alice = w.person("alice").await;
+    let a = place(&w, alice.org, "a").await;
+    let client = register(&w).await;
+    let (_, code) = authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "view"}),
+        &[&a],
+    )
+    .await;
+    let (code, verifier) = code.unwrap();
+    let (access, _) = tokens(&exchange(&w, &client, &code, &verifier).await);
+    let s = session(&w, &access).await;
+    let list = || call("list_projects", json!({}));
+    let (st, _, _, m) = mcp(&w, &access, Some(&s), list()).await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+
+    // The same live session, once the workspace closes.
+    policy.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (st, challenge, _, m) = mcp(&w, &access, Some(&s), list()).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(
+        m["type"], "urn:locksmith:problem:network-not-allowed",
+        "{m}"
+    );
+    // Not a sign-in problem: the app is not told to authorize again.
+    assert!(challenge.is_none());
+}

@@ -1,0 +1,55 @@
+# Azure Key Vault secrets (https://learn.microsoft.com/rest/api/keyvault/secrets/), one secret per key in one vault. A
+# native adapter (src/azure.rs): it recovers a deleted secret before it writes its name again.
+id = "azure-key-vault"
+name = "Azure Key Vault"
+category = "cloud"
+docs = "https://learn.microsoft.com/azure/key-vault/secrets/about-secrets"
+egress = ["*.vault.azure.net"]
+adapter = "native"
+base_url = "https://{{scope.vault}}.vault.azure.net"
+
+[capabilities]
+import = true
+sync_out = true
+delete = true
+granularity = ["per-key", "json-blob"]
+
+[naming]
+# Key Vault takes letters, digits and dashes only, and reads names in any case as the same secret.
+allowed = "^[0-9A-Za-z-]+$"
+max_len = 127
+case = "insensitive"
+underscore = "-"
+
+# The access token is for the user who signs in, so it reaches the vaults that user can (they need a role on the vault,
+# such as Key Vault Secrets Officer). Any Microsoft Entra ID organization, no personal accounts.
+[[auth]]
+method = "oauth2"
+label = "Sign in with Microsoft"
+fields = [{ name = "token", label = "Microsoft sign-in", secret = true }]
+authorization_url = "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize"
+token_url = "https://login.microsoftonline.com/organizations/oauth2/v2.0/token"
+scopes = ["https://vault.azure.net/user_impersonation", "offline_access"]
+
+[[auth]]
+method = "oauth2-client-credentials"
+label = "App registration"
+token_url = "https://login.microsoftonline.com/{{auth.tenant_id}}/oauth2/v2.0/token"
+scopes = ["https://vault.azure.net/.default"]
+fields = [
+  { name = "tenant_id", label = "Directory (tenant) ID", example = "00000000-0000-0000-0000-000000000000", pattern = "[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}" },
+  { name = "client_id", label = "Application (client) ID", example = "00000000-0000-0000-0000-000000000000", pattern = "[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}" },
+  { name = "client_secret", label = "Client secret", secret = true, help = "The secret's value, not its ID. Give the app the Key Vault Secrets Officer role on the vault." },
+]
+
+[scope]
+fields = [
+  { name = "vault", label = "Vault name", example = "acme-production", pattern = "[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]", help = "The first part of the vault's address: acme-production for acme-production.vault.azure.net." },
+]
+
+[native]
+check_scope = ["vault"]
+
+[limits]
+# Key Vault allows 4,000 secret operations in 10 seconds per vault; syncs stay well under it.
+rps = 10

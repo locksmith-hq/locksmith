@@ -818,7 +818,7 @@ export const settings = [
     group: "gateway",
     default: "unset: that provider signs in with a token only",
     meaning:
-      "The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com.",
+      "The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com. For Azure Key Vault (`LOCKSMITH_OAUTH_AZURE_KEY_VAULT_CLIENT_ID`), register a Microsoft Entra ID app with that address as a **Web** redirect URI and the delegated permission `user_impersonation` of Azure Key Vault.",
   },
   {
     name: "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET",

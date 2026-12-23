@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ManifestError, bad};
-use crate::template::{Names, Place, Template};
+use crate::template::{Names, Place, Template, Var};
 
 /// What kind of system a provider is (groups the console's list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -69,6 +69,8 @@ pub enum Case {
     Any,
     Upper,
     Lower,
+    /// Names keep their case, but the provider reads names that differ only in case as one.
+    Insensitive,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -79,6 +81,31 @@ pub struct Naming {
     pub max_len: Option<usize>,
     #[serde(default)]
     pub case: Case,
+    /// What stands for `_` in a remote name, on a provider that does not take one. An import turns it back.
+    pub underscore: Option<char>,
+}
+
+impl Naming {
+    /// `name` as names are compared: two that give the same are one entry on the provider.
+    pub fn canonical(&self, name: &str) -> String {
+        match self.case {
+            Case::Insensitive => name.to_lowercase(),
+            _ => name.to_owned(),
+        }
+    }
+
+    /// `s`, part of a local name or its affix, as the provider spells it.
+    pub fn spell(&self, s: &str) -> String {
+        let s = match self.case {
+            Case::Any | Case::Insensitive => s.to_owned(),
+            Case::Upper => s.to_uppercase(),
+            Case::Lower => s.to_lowercase(),
+        };
+        match self.underscore {
+            Some(c) => s.replace('_', c.encode_utf8(&mut [0; 4])),
+            None => s,
+        }
+    }
 }
 
 /// A form field: a connection credential, a connection config value or a scope choice.
@@ -414,6 +441,26 @@ impl Manifest {
             ) && a.token_url.is_none()
             {
                 return Err(bad("oauth2 auth needs token_url"));
+            }
+            if a.method == AuthMode::Oauth2ClientCredentials {
+                let url = Template::parse(a.token_url.as_deref().unwrap_or_default())?;
+                // The tenant may be in the path; a secret never is.
+                let public = |v: &Var| match v {
+                    Var::Auth(n) => a.fields.iter().any(|f| f.name == *n && !f.secret),
+                    _ => false,
+                };
+                if !url.vars().all(public) {
+                    return Err(bad("token_url may name only fields that are not secret"));
+                }
+                for (name, secret) in [("client_id", false), ("client_secret", true)] {
+                    if !a
+                        .fields
+                        .iter()
+                        .any(|f| f.name == name && f.secret == secret)
+                    {
+                        return Err(bad(format!("client credentials need the field {name}")));
+                    }
+                }
             }
             if a.method == AuthMode::Oauth2 && a.authorization_url.is_none() {
                 return Err(bad("oauth2 auth needs authorization_url"));

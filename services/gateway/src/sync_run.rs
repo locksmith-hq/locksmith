@@ -504,7 +504,8 @@ pub(crate) fn config_hosts_allowed(
 }
 
 /// The connection's sign-in fields, opened: an OAuth sign-in's field is its access token, refreshed first when it is
-/// about to expire; a GitHub App sign-in's is a token for its installation.
+/// about to expire; a GitHub App sign-in's is a token for its installation; a client credentials sign-in's is a token
+/// for the customer's app.
 async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'static str> {
     let SignIn {
         cp,
@@ -582,6 +583,21 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
             _ => return Err("spec"),
         };
         auth = auth.with(&c.field, value);
+    }
+    // The customer's own app: the adapter gets a short-lived token, never the app's secret.
+    if auth_method == ls_providers::manifest::AuthMode::Oauth2ClientCredentials.as_str() {
+        let http = client(
+            state.local_test_provider,
+            Arc::new(InternalHosts::default()),
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        return crate::client_credentials::sign_in(
+            &http,
+            manifest,
+            &auth,
+            state.local_test_provider,
+        )
+        .await;
     }
     Ok(auth)
 }
@@ -1217,6 +1233,106 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             serde_json::json!({ "check_id": CHECK }),
             "a token that is not about to expire is used as it is, with no refresh"
         );
+    }
+
+    /// Azure Key Vault, from the sealed app secret to the written value: the vault sees only the token the app got.
+    #[tokio::test]
+    async fn an_app_registration_syncs_to_a_key_vault_with_a_short_lived_token() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let sealed = testkit::seal(ORG, SECRET, 2, b"canary-sync-value");
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/syncs/{SYNC}/spec")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sync_id": SYNC,
+                "provider": "azure-key-vault",
+                "auth_method": "oauth2-client-credentials",
+                "config": {},
+                "credentials": [
+                    { "field": "tenant_id", "text": "11111111-2222-3333-4444-555555555555" },
+                    { "field": "client_id", "text": "app-1" },
+                    { "field": "client_secret", "secret_id": SECRET, "version": 2 },
+                ],
+                "scope": { "vault": "acme-production" },
+                "options": {},
+                "environment_name": "PROD",
+                "project_name": "shop",
+                "entries": [{ "name": "API_KEY", "secret_id": SECRET, "version": 2 }],
+                "managed": [],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/2/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 2)))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/11111111-2222-3333-4444-555555555555/oauth2/v2.0/token",
+            ))
+            .and(wiremock::matchers::body_string_contains(
+                "client_secret=canary-sync-value",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "vault-token", "expires_in": 3599
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/secrets"))
+            .and(header("authorization", "Bearer vault-token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "value": [], "nextLink": null })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/secrets/API-KEY"))
+            .and(header("authorization", "Bearer vault-token"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({ "value": "canary-sync-value" }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let source = ls_providers::registry::BUILTIN
+            .iter()
+            .find(|(id, _)| *id == "azure-key-vault")
+            .unwrap()
+            .1
+            .replace(
+                "https://login.microsoftonline.com/{{",
+                &format!("{uri}/{{{{"),
+            )
+            .replace("https://{{scope.vault}}.vault.azure.net", &uri)
+            .replace("*.vault.azure.net", "127.0.0.1");
+        let manifest = Arc::new(Manifest::parse(&source).unwrap());
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
+        state.local_test_provider = true;
+        let r = report(router(state)).await;
+        assert_eq!(r["error"], serde_json::Value::Null, "{r}");
+        assert_eq!(r["created"], 1, "{r}");
+        assert_eq!(r["managed"], serde_json::json!(["API-KEY"]));
     }
 
     /// The gateway's own AWS keys, for the `aws-role` tests.

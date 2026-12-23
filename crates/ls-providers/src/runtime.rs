@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::Provider;
 use crate::error::ProviderError;
-use crate::manifest::{Case, Granularity, Manifest};
+use crate::manifest::{Granularity, Manifest};
 use crate::model::{Item, RemoteKey, Scope, SecretBytes};
 
 /// What to do with a key the provider already has but Locksmith does not manage.
@@ -156,12 +156,12 @@ pub fn remote_name(
         s.replace("{env}", &names.env)
             .replace("{project}", &names.project)
     };
-    let mut n = format!("{}{}{}", fill(&opts.prefix), key, fill(&opts.suffix));
-    match m.naming.case {
-        Case::Any => {}
-        Case::Upper => n = n.to_uppercase(),
-        Case::Lower => n = n.to_lowercase(),
-    }
+    let n = m.naming.spell(&format!(
+        "{}{}{}",
+        fill(&opts.prefix),
+        key,
+        fill(&opts.suffix)
+    ));
     if n.is_empty() || m.naming.max_len.is_some_and(|l| n.chars().count() > l) {
         return None;
     }
@@ -194,13 +194,18 @@ pub fn plan_sync(
     remote_values: Option<&BTreeMap<String, SecretBytes>>,
     managed: &BTreeSet<String>,
 ) -> Result<Plan, ProviderError> {
-    let by_name: BTreeMap<&str, &RemoteKey> = remote.iter().map(|k| (k.name.as_str(), k)).collect();
+    // Names are looked up as the provider compares them, so a key it holds in another case is found, not overwritten.
+    let canonical = |n: &str| m.naming.canonical(n);
+    let by_name: BTreeMap<String, &RemoteKey> =
+        remote.iter().map(|k| (canonical(&k.name), k)).collect();
+    let managed_names: BTreeSet<String> = managed.iter().map(|n| canonical(n)).collect();
     let mut steps = Vec::new();
     let mut wanted = BTreeSet::new();
     let mut invalid = Vec::new();
 
     let mut decide = |remote_name: String, local: Option<String>, value: &[u8]| {
-        if !wanted.insert(remote_name.clone()) {
+        let name = canonical(&remote_name);
+        if !wanted.insert(name.clone()) {
             // Two local keys, one remote name: the first wins and the plan shows the second.
             steps.push(Step {
                 remote: remote_name,
@@ -210,7 +215,7 @@ pub fn plan_sync(
             });
             return;
         }
-        let step = match by_name.get(remote_name.as_str()) {
+        let step = match by_name.get(&name) {
             None => Step {
                 remote: remote_name,
                 local,
@@ -218,7 +223,9 @@ pub fn plan_sync(
                 remote_id: None,
             },
             Some(rk) => {
-                let ours = managed.contains(&remote_name)
+                // The provider's own spelling of the name, which its values and later listings carry too.
+                let remote_name = rk.name.clone();
+                let ours = managed_names.contains(&name)
                     || opts.existing == Existing::TakeOver
                     || opts.take_over.contains(&remote_name);
                 let action = if !ours {
@@ -261,7 +268,9 @@ pub fn plan_sync(
             }
         }
         Granularity::JsonBlob => {
-            let name = opts.blob_name.clone().ok_or(ProviderError::Invalid)?;
+            let name = m
+                .naming
+                .spell(opts.blob_name.as_deref().ok_or(ProviderError::Invalid)?);
             let value = blob_value(desired)?;
             decide(name, None, value.as_bytes());
         }
@@ -269,9 +278,10 @@ pub fn plan_sync(
 
     steps.append(&mut invalid);
     for name in managed {
-        if wanted.contains(name) || !by_name.contains_key(name.as_str()) {
+        let key = canonical(name);
+        let Some(held) = by_name.get(&key).filter(|_| !wanted.contains(&key)) else {
             continue;
-        }
+        };
         let action = if opts.deletion == Deletion::DeleteManaged && m.capabilities.delete {
             Action::Delete
         } else {
@@ -281,7 +291,7 @@ pub fn plan_sync(
             remote: name.clone(),
             local: None,
             action,
-            remote_id: by_name[name.as_str()].remote_id.clone(),
+            remote_id: held.remote_id.clone(),
         });
     }
     Ok(Plan { steps })

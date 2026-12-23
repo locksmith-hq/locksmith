@@ -16,6 +16,10 @@ pub const BUILTIN: &[(&str, &str)] = &[
         "aws-secrets-manager",
         include_str!("../manifests/aws-secrets-manager.toml"),
     ),
+    (
+        "azure-key-vault",
+        include_str!("../manifests/azure-key-vault.toml"),
+    ),
     ("bitbucket", include_str!("../manifests/bitbucket.toml")),
     ("circleci", include_str!("../manifests/circleci.toml")),
     (

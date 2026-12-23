@@ -767,6 +767,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "audit_event_links",
         include_str!("../migrations/0153_audit_event_links.sql"),
     ),
+    (
+        154,
+        "sign_in_email_lookup",
+        include_str!("../migrations/0154_sign_in_email_lookup.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

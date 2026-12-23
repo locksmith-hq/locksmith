@@ -48,20 +48,6 @@ export function paginate<T>(rows: readonly T[], page: number, size: number = PAG
   };
 }
 
-/** The page numbers a pager shows: the first, the last and two around the current one, with gaps as "gap". */
-export function pageItems(page: number, pages: number): (number | "gap")[] {
-  const keep = new Set([1, pages, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages));
-  const out: (number | "gap")[] = [];
-  let last = 0;
-  for (const n of [...keep].sort((a, b) => a - b)) {
-    if (n - last === 2) out.push(n - 1);
-    else if (n - last > 2) out.push("gap");
-    out.push(n);
-    last = n;
-  }
-  return out;
-}
-
 const has = (picks: Picks, key: string, value: string) => !picks[key]?.length || picks[key]!.includes(value);
 const words = (q: string) => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 /** Every word of the search is in one of the texts. */
@@ -207,7 +193,7 @@ export function filterLog(rows: readonly LogRow[], q: string, picks: Picks, now:
 }
 
 /** One day of a key's (or every key's) operations: `ago` days before `now`, its successful and refused uses. */
-interface DayCount {
+export interface DayCount {
   ago: number;
   /** The day's start, Unix seconds (midnight in the viewer's time zone). */
   day: number;

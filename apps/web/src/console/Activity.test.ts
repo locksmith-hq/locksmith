@@ -3,7 +3,7 @@ import type { Agent, Event, Member, Secret } from "./data";
 import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import * as seed from "./data";
-import { ActivityLog, auditFilterOf, eventLabel, matchesSample, type Lookup } from "./Activity";
+import { ActivityLog, auditFilterOf, eventLabel, matchesSample, runsOf, type Lookup } from "./Activity";
 
 const agent = (name: string, type: "person" | "agent_identity", email?: string, product?: string): Agent => ({
   name,
@@ -195,4 +195,52 @@ describe("an empty ledger", () => {
     expect(screen.getByText("No activity matches")).toBeTruthy();
     expect(screen.getByRole("searchbox", { name: "Search activity" })).toBeTruthy();
   });
+});
+
+test("three or more of the same event in a row are one run, and no event is lost", () => {
+  const at = new Date(2026, 11, 12, 12).getTime() / 1000;
+  const e = (seq: number, over: Partial<seed.Event> = {}): seed.Event => ({
+    seq,
+    at: at - seq,
+    label: "relay.denied",
+    target: "secret:s1",
+    actor: "agent:a1",
+    outcome: "denied",
+    digest: "",
+    ...over,
+  });
+  const list = [e(1), e(2), e(3), e(4, { actor: "agent:a2" }), e(5), e(6), e(7, { outcome: "ok" })];
+  expect(runsOf(list).map((r) => r.map((x) => x.seq))).toEqual([[1, 2, 3], [4], [5], [6], [7]]);
+  // The same thing a day earlier is another run.
+  expect(runsOf([e(1), e(2), e(3, { at: at - 86_400 })])).toHaveLength(3);
+  // A call that went through records its start and its end, so repeats of it alternate and stay as they are; a refused
+  // one records a single event, so a caller that keeps trying is one run.
+  const sent = [1, 2, 3, 4, 5, 6].map((n) =>
+    n % 2 ? e(n, { label: "relay.outcome", outcome: "ok" }) : e(n, { label: "relay.attempt", outcome: "pending" }),
+  );
+  expect(runsOf(sent)).toHaveLength(6);
+});
+
+test("the framed log shows a run of refusals as one row that counts them", () => {
+  const keep = [...seed.events];
+  const at = Math.floor(Date.now() / 1000);
+  const refused = [1, 2, 3].map((n) => ({
+    ...keep[0]!,
+    seq: 9000 - n,
+    at: at - n,
+    label: "relay.denied",
+    target: "",
+    host: undefined,
+    outcome: "denied" as const,
+  }));
+  seed.events.splice(0, Infinity, ...(refused as seed.Event[]));
+  try {
+    render(createElement(ActivityLog, { framed: true }));
+    expect(screen.getByText("3 refused")).toBeTruthy();
+    expect(screen.getAllByRole("button", { expanded: false }).some((b) => b.textContent?.includes("3 times"))).toBe(
+      true,
+    );
+  } finally {
+    seed.events.splice(0, Infinity, ...keep);
+  }
 });

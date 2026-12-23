@@ -163,6 +163,14 @@ test("Check now says whether the server answered", async () => {
   await waitFor(() => expect(say).toHaveBeenCalledWith("GitHub answered"));
 });
 
+test("the connection test on Settings checks the sign-in, then counts the tools", async () => {
+  open(`${GITHUB}/settings`);
+  await user.click(await screen.findByRole("button", { name: "Test connection" }));
+  const test = screen.getByRole("region", { name: "Test GitHub" });
+  await waitFor(() => expect(within(test).getByRole("status")).toHaveTextContent("Connected"));
+  expect(test).toHaveTextContent(/Tools \d+ listed/);
+});
+
 test("a deleted server is gone from the list, and its address says so", async () => {
   open("srv-team-notes/settings");
   await user.click(await screen.findByRole("button", { name: "Delete server" }));

@@ -4,6 +4,7 @@ import {
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
+  SidebarMenuAction,
   SidebarMenuFlyout,
   SidebarMenuFlyoutButton,
   SidebarMenuFlyoutContent,
@@ -17,11 +18,14 @@ import {
   SidebarTrigger,
 } from "@locksmith-hq/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
-import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { EnvironmentSwitcher } from "@locksmith-hq/ui/environment-switcher";
+import { KeyNameField, keyName } from "@locksmith-hq/ui/key-name-field";
 import { Label, RequiredMark } from "@locksmith-hq/ui/label";
+import { RoleCompare } from "@locksmith-hq/ui/role-compare";
 import { Card } from "@locksmith-hq/ui/card";
 import {
   Sheet,
@@ -40,7 +44,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { SecretUsages } from "./secret-usages";
 import { McpAttention } from "./mcp-attention";
 import { Dropdown, Option } from "../Dropdown";
-import { localZone, setTimeZonePref, timeTitle, useTimeZonePref } from "./time";
+import { localZone, setTimeZonePref, useTimeZonePref } from "./time";
 import { usePaging } from "./pages/kms-parts";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -187,7 +191,7 @@ import {
 import { PRODUCT_ICON } from "./pages/platformNotify";
 import { loadWhenIdle, whenShown } from "./lazy";
 import "./settings.css";
-import { NOW, ago, days } from "./kit";
+import { NOW, When, ago, days } from "./kit";
 import { AuthenticatorRow } from "./Authenticator";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { type Agent, type Secret, type Session } from "./data";
@@ -976,6 +980,11 @@ export function Console() {
     mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
+  // The sidebar menu that is unfolded: the open page's, until its chevron folds it or another one's opens. Going to
+  // another product unfolds that one.
+  const [unfolded, setUnfolded] = useState({ at: here?.product?.id, open: here?.product?.id });
+  if (unfolded.at !== here?.product?.id) setUnfolded({ at: here?.product?.id, open: here?.product?.id });
+  const openMenu = (id: string | undefined) => setUnfolded((m) => ({ ...m, open: id }));
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's
   // own page), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
   // Broker, Security), and creating or switching a workspace.
@@ -1279,17 +1288,21 @@ export function Console() {
               {list.map((p) => {
                 const open = (pg: (typeof p.pages)[number]) => (here?.page === pg ? "page" : undefined);
                 return (
-                  // Only the product holding the open page is open: opening another closes it, both animated.
-                  <Collapsible key={p.id} asChild open={here?.product === p}>
+                  // One product is unfolded at a time: opening another folds it, both animated.
+                  <Collapsible
+                    key={p.id}
+                    asChild
+                    open={unfolded.open === p.id}
+                    onOpenChange={(o) => openMenu(o ? p.id : undefined)}
+                  >
                     <SidebarMenuItem data-open={here?.product === p || undefined}>
                       {/* Folded, hovering or focusing a product shows its name and pages beside the rail. */}
                       <SidebarMenuFlyout>
                         <SidebarMenuFlyoutTrigger>
                           <SidebarMenuButton asChild>
-                            <a href={p.href}>
+                            <a href={p.href} onClick={() => openMenu(p.id)}>
                               <Icon name={p.icon} />
                               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                              <ChevronRight className="chev ml-auto" aria-hidden="true" />
                             </a>
                           </SidebarMenuButton>
                         </SidebarMenuFlyoutTrigger>
@@ -1304,6 +1317,12 @@ export function Console() {
                           ))}
                         </SidebarMenuFlyoutContent>
                       </SidebarMenuFlyout>
+                      {/* Folds and unfolds the pages without leaving the open one. */}
+                      <CollapsibleTrigger asChild>
+                        <SidebarMenuAction className="chev" aria-label={`${p.name} pages`}>
+                          <ChevronRight aria-hidden="true" />
+                        </SidebarMenuAction>
+                      </CollapsibleTrigger>
                       <CollapsibleContent className="nav-pages">
                         <SidebarMenuSub>
                           {p.pages.map((pg) => (
@@ -1631,6 +1650,7 @@ export function Console() {
                         <NotFound />
                       ) : (
                         <ProjectOverview
+                          key={pageOf.id}
                           p={pageOf}
                           secrets={db.secrets}
                           sessions={live.filter((s) => s.project === pageOf.id).length}
@@ -2158,6 +2178,13 @@ export function Members({
     const offered = noCustomRoles || u.invited ? [] : added.roles.filter((r) => r.id !== held?.id);
     return held ? [held, ...offered] : offered;
   };
+  const giveRole = (u: (typeof users)[number], to: Parameters<typeof changeRole>[2]) =>
+    changeRole(u.email, { role: u.role, held: added.held.get(u.email) }, to, (role, held) => {
+      setUsers((us) => us.map((x) => (x.email === u.email ? { ...x, role } : x)));
+      added.set(u.email, held);
+    });
+  const [comparing, setComparing] = useState<string | null>(null);
+  const compared = users.find((u) => u.email === comparing);
   const joined = users.length; // users and open invites, as the list shows them
   const givesAccess = !noGroups && grantsRoles && (!seed.live.on || !!paid.inviteGroups);
   const [inviteGroups, setInviteGroups] = useState<{ id: string; name: string }[]>([]);
@@ -2319,6 +2346,17 @@ export function Members({
               onClose={() => setInviting(false)}
             />
           )}
+          {compared && (
+            <ChangeRole
+              u={compared}
+              roles={grantable.map((r) => ({
+                ...r,
+                people: users.filter((x) => x.role === r.name && !x.invited).length,
+              }))}
+              onSave={(role) => giveRole(compared, { builtIn: role })}
+              onClose={() => setComparing(null)}
+            />
+          )}
           <div className="table-wrap">
             <Table>
               <TableHeader>
@@ -2362,15 +2400,9 @@ export function Members({
                           value={(u.role === "Member" && added.held.get(u.email)?.id) || u.role}
                           onChange={(e) => {
                             const custom = rolesFor(u).find((r) => r.id === e);
-                            changeRole(
-                              u.email,
-                              { role: u.role, held: added.held.get(u.email) },
-                              custom ? { added: custom } : { builtIn: e },
-                              (role, held) => {
-                                setUsers((us) => us.map((x) => (x.email === u.email ? { ...x, role } : x)));
-                                added.set(u.email, held);
-                              },
-                            ).catch((e: unknown) => warn(failure(e)));
+                            giveRole(u, custom ? { added: custom } : { builtIn: e }).catch((e: unknown) =>
+                              warn(failure(e)),
+                            );
                           }}
                         >
                           {grantable.map((r) => (
@@ -2424,6 +2456,12 @@ export function Members({
                         <MemberActions
                           u={u}
                           may={may(u)}
+                          // The comparison knows the built-in roles only.
+                          onRole={
+                            may(u).role && !u.invited && !added.held.get(u.email)
+                              ? () => setComparing(u.email)
+                              : undefined
+                          }
                           preview={
                             u.i > 0
                               ? () => {
@@ -2549,6 +2587,7 @@ function ProjectMembers({ acl, id }: { acl: Acl; id: string }) {
 function MemberActions({
   u,
   may,
+  onRole,
   preview,
   onBlock,
   onUnblock,
@@ -2558,6 +2597,8 @@ function MemberActions({
   u: seed.Member;
   /** What the viewer may do to this user or invite. */
   may: { block: boolean; invite: boolean; remove: boolean };
+  /** Compare the roles and pick another. */
+  onRole?: () => void;
   preview?: () => void;
   onBlock: (d: BlockEnd) => void;
   onUnblock: () => void;
@@ -2580,6 +2621,7 @@ function MemberActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
           {preview && <DropdownMenuItem onSelect={preview}>Preview as {u.name.split(" ")[0]}</DropdownMenuItem>}
+          {onRole && <DropdownMenuItem onSelect={onRole}>Change role</DropdownMenuItem>}
           {may.block &&
             (u.agentsBlock ? (
               <DropdownMenuItem onSelect={onUnblock}>Unblock agents</DropdownMenuItem>
@@ -2592,7 +2634,7 @@ function MemberActions({
           {may.invite && onNewLink && <DropdownMenuItem onSelect={onNewLink}>New invite link</DropdownMenuItem>}
           {(may.invite || may.remove) && (
             <>
-              {(preview || may.block || onNewLink) && <DropdownMenuSeparator />}
+              {(preview || onRole || may.block || onNewLink) && <DropdownMenuSeparator />}
               <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
                 {u.invited ? "Cancel invite" : "Remove from workspace"}
               </DropdownMenuItem>
@@ -2614,6 +2656,66 @@ function MemberActions({
           : "They lose access to every project here at once. The agents they connected are deleted, with their sessions and access. You can invite them again later, and they connect their agents again."}
       </ConfirmDialog>
     </>
+  );
+}
+
+/** The built-in roles side by side, with what the user gains or loses before it is saved. */
+function ChangeRole({
+  u,
+  roles: offered,
+  onSave,
+  onClose,
+}: {
+  u: seed.Member;
+  roles: (seed.Role & { people: number })[];
+  onSave: (role: string) => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const [role, setRole] = useState(u.role);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  // The least allowed first.
+  const cols = [...offered].reverse();
+  const save = () => {
+    setBusy(true);
+    setProblem("");
+    onSave(role).then(onClose, (e: unknown) => {
+      setBusy(false);
+      setProblem(failure(e));
+    });
+  };
+  return (
+    <Modal onClose={onClose} wide>
+      <ModalHeader icon={<PictureAvatar name={u.name} src={u.avatar} />} iconTone="plain">
+        <ModalTitle>Change {u.name}&apos;s role</ModalTitle>
+      </ModalHeader>
+      <ModalBody className="grid gap-4">
+        <RoleCompare
+          roles={cols}
+          can={[
+            ...seed.permissions.map(([, key, what]) => ({ what, roles: cols.map((r) => r.can.includes(key)) })),
+            { what: "Manage owners and delete the workspace", roles: cols.map((r) => r.name === "Owner") },
+          ]}
+          current={u.role}
+          value={role}
+          onValueChange={setRole}
+        />
+        {problem && (
+          <p role="alert" className="m-0 text-[13px] text-(--destructive-text)">
+            {problem}
+          </p>
+        )}
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="ghost" type="button" disabled={busy} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="button" disabled={busy || role === u.role} onClick={save}>
+          {busy && <Spinner />}
+          Change role
+        </Button>
+      </ModalFooter>
+    </Modal>
   );
 }
 
@@ -2883,7 +2985,9 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                     <TableCell>
                       <Version n={s.version} />
                     </TableCell>
-                    <TableCell title={timeTitle(s.updated)}>{ago(s.updated)}</TableCell>
+                    <TableCell>
+                      <When at={s.updated} />
+                    </TableCell>
                     <TableCell className="text-right">
                       <RowActions
                         name={s.name}
@@ -3673,17 +3777,18 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     setOpen(step || open !== sid ? sid : null);
   };
 
-  const taken = (name: string) => db.secrets.some((s) => s.project === id && s.env === env && s.name === name);
+  const names = db.secrets.filter((s) => s.project === id && s.env === env).map((s) => s.name);
+  const newName = keyName(typedName);
+  const badName = !newName || /^\d/.test(newName) || names.includes(newName);
   const add = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saving) return;
     const form = e.currentTarget;
-    const data = new FormData(form);
-    const name = secretKey(String(data.get("name")));
+    const name = newName;
     // The value is read once, sent once, and the field is cleared now: the console never keeps what was typed.
     // The name stays, so a failed save only needs the value pasted again.
     // A name already taken is said beside the name, and leaves the value where it is.
-    if (!name || taken(name)) return;
+    if (badName) return;
     const value = takeSecretValue(form);
     if (!value) return;
     // Sealing loads WebAssembly and the API may be waking up: say so at once, then turn the same toast into the result.
@@ -3733,31 +3838,11 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
       <Head
         title="Secrets"
         tools={
-          // One toolbar: the environment, the search beside it, and the actions at the right end.
-          <>
-            <ToggleGroup type="single" value={env ?? ""} aria-label="Environment">
-              {p.envs.map((v) => (
-                <ToggleGroupItem
-                  key={v}
-                  size="sm"
-                  value={v}
-                  aria-label={`${v}, ${plural(db.secrets.filter((s) => s.project === id && s.env === v).length, "secret")}`}
-                  onClick={() => {
-                    location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
-                    setOpen(null);
-                  }}
-                >
-                  <span className={p.prod.includes(v) ? "text-(--warning-text)" : undefined}>{v}</span>
-                  <span className="n">{db.secrets.filter((s) => s.project === id && s.env === v).length}</span>
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-72 [&_[data-slot=input]]:pl-9 max-[860px]:flex-1 max-[860px]:basis-full max-[860px]:[&_[data-slot=input]]:w-full">
-              <span className="sr-only">Find a secret</span>
-              <Icon name="search" />
-              <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
-            </label>
-          </>
+          <label className="relative flex items-center [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground [&_svg]:pointer-events-none [&_[data-slot=input]]:w-72 [&_[data-slot=input]]:pl-9 max-[860px]:flex-1 max-[860px]:basis-full max-[860px]:[&_[data-slot=input]]:w-full">
+            <span className="sr-only">Find a secret</span>
+            <Icon name="search" />
+            <Input type="search" placeholder="Find a secret" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
         }
       >
         <Button
@@ -3799,6 +3884,20 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           Add secret
         </Button>
       </Head>
+      <EnvironmentSwitcher
+        className="mb-4"
+        project={id}
+        environments={p.envs.map((name) => ({
+          name,
+          secrets: db.secrets.filter((s) => s.project === id && s.env === name).length,
+          production: p.prod.includes(name),
+        }))}
+        value={env}
+        onValueChange={(v) => {
+          location.hash = `#/secrets/${part(id)}/secrets/${part(v)}`;
+          setOpen(null);
+        }}
+      />
       {/* A disabled button shows no tooltip, so the reason is written out. */}
       {(role === "Viewer" || prodLocked) && (
         <p className="small mb-3 text-muted-foreground" role="note">
@@ -3853,48 +3952,27 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
               </ModalDescription>
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                  <span>
-                    Name
-                    <RequiredMark />
-                  </span>
-                  <Input
-                    name="name"
-                    required
-                    readOnly={saving}
-                    autoFocus
-                    placeholder="STRIPE_SECRET_KEY"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="font-mono"
-                    aria-describedby="new-secret-name"
-                    aria-invalid={(!saving && taken(secretKey(typedName))) || undefined}
-                    onChange={(e) => setTypedName(e.target.value)}
-                  />
-                </Label>
-                <p
-                  id="new-secret-name"
-                  className={cn(
-                    "m-0 text-[13px]",
-                    !saving && taken(secretKey(typedName)) ? "text-(--destructive-text)" : "text-muted-foreground",
-                  )}
-                  aria-live="polite"
-                >
-                  {!saving && taken(secretKey(typedName))
-                    ? `${secretKey(typedName)} already exists in ${env}. Open it and add a new version to change its value.`
-                    : typedName.trim() && secretKey(typedName) !== typedName.trim()
-                      ? `It will be called ${secretKey(typedName)}.`
-                      : "Upper case letters, digits and underscores."}
-                </p>
-              </div>
+              {/* While it saves, the name can neither change nor count as taken by the secret being made. */}
+              <KeyNameField
+                inert={saving}
+                value={typedName}
+                onValueChange={setTypedName}
+                environment={env}
+                taken={saving ? [] : names}
+                onNewVersion={(name) => {
+                  const there = db.secrets.find((s) => s.project === id && s.env === env && s.name === name);
+                  setAdding(false);
+                  setQ("");
+                  if (there) show(there.id, "rotate");
+                }}
+              />
               <SecretValueField busy={saving} />
             </ModalBody>
             <ModalFooter>
               <Button variant="ghost" type="button" disabled={saving} onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || taken(secretKey(typedName))}>
+              <Button type="submit" disabled={saving || (typedName !== "" && badName)}>
                 {saving && <Spinner />}
                 {saving ? "Saving…" : "Save secret"}
               </Button>
@@ -3951,9 +4029,11 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                     <TableCell>
                       <Version n={s.version} />
                     </TableCell>
-                    <TableCell>{ago(s.updated)}</TableCell>
+                    <TableCell>
+                      <When at={s.updated} />
+                    </TableCell>
                     <TableCell className={s.lastUsed === null ? "text-muted-foreground" : undefined}>
-                      {ago(s.lastUsed)}
+                      <When at={s.lastUsed} />
                     </TableCell>
                     <TableCell className="text-right">
                       <RowActions
@@ -4034,13 +4114,6 @@ const Version = ({ n }: { n: number }) =>
       No value yet
     </Badge>
   );
-
-/** A secret's name as it is saved: upper case, with anything but letters, digits and `_` turned into `_`. */
-const secretKey = (typed: string) =>
-  typed
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_]/g, "_");
 
 /** A secret's row, opened: its versions, a new version, and delete. Never a value: nobody can read one back here. */
 function SecretDetail({
@@ -4915,7 +4988,7 @@ export function Agents({ db }: { db: Db }) {
                     <>
                       <dt>Enrolled</dt>
                       <dd>
-                        {ago(a.enrolled)}
+                        <When at={a.enrolled} />
                         {a.machine ? ` on ${a.machine}` : ""}
                       </dd>
                     </>

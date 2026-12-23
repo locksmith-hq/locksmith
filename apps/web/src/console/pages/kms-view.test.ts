@@ -10,7 +10,6 @@ import {
   keyFilters,
   keySummary,
   logFilters,
-  pageItems,
   paginate,
   rotationOf,
   type KeyView,
@@ -29,15 +28,6 @@ test("a page holds ten rows by default, and a page past the end shows the last o
   expect(paginate(rows, 0).page).toBe(1);
   expect(paginate(rows, 2, 25)).toMatchObject({ page: 1, pages: 1, to: 23 });
   expect(paginate([], 1)).toMatchObject({ rows: [], page: 1, pages: 1, from: 0, to: 0, total: 0 });
-});
-
-test("the pager shows the ends and the pages around the current one, with gaps", () => {
-  expect(pageItems(1, 1)).toEqual([1]);
-  expect(pageItems(1, 3)).toEqual([1, 2, 3]);
-  expect(pageItems(5, 10)).toEqual([1, "gap", 4, 5, 6, "gap", 10]);
-  // A gap of one page shows that page instead.
-  expect(pageItems(3, 10)).toEqual([1, 2, 3, 4, "gap", 10]);
-  expect(pageItems(10, 10)).toEqual([1, "gap", 9, 10]);
 });
 
 const k = (name: string, spec: string, over: Partial<KeyView> = {}): KeyView => ({

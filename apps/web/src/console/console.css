@@ -325,17 +325,18 @@ main select[aria-hidden="true"] { min-width: 0; }
 
 /* One sidebar (change u1-console-navigation): products with their pages as sub-items, a page's sections as
    centered tabs under the header. */
-.nav .chev { width: 14px; height: 14px; color: var(--muted-foreground); flex: none; }
+.nav .chev { color: var(--muted-foreground); cursor: pointer; }
+.nav a:has(+ .chev) { padding-right: 30px; }
 .nav li[data-open] > a { color: var(--foreground); font-weight: 600; }
-/* Opening a product slides its pages down and closing slides them up (kit Collapsible); the chevron turns and fades. */
-.nav .chev { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out), width 200ms var(--ease-out); }
-.nav li[data-open] > a .chev { width: 0; transform: rotate(90deg); opacity: 0; }
+/* Opening a product slides its pages down and closing slides them up (kit Collapsible); the chevron turns. */
+.nav .chev svg { width: 14px; height: 14px; transition: transform 200ms var(--ease-out); }
+.nav .chev[data-state="open"] svg { transform: rotate(90deg); }
 .nav-pages { overflow: hidden; }
 .nav-pages[data-state="open"] { animation: nav-open 220ms var(--ease-out); }
 .nav-pages[data-state="closed"] { animation: nav-close 180ms var(--ease-out); }
 @keyframes nav-open { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
 @keyframes nav-close { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .nav-pages[data-state] { animation: none; } .nav .chev { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .nav-pages[data-state] { animation: none; } .nav .chev svg { transition: none; } }
 .nav [data-slot="sidebar-menu-item"] > a { white-space: nowrap; }
 .nav [data-slot="sidebar-menu-sub"] { gap: 2px; margin: 2px 0 4px 17px; padding: 0 0 0 8px; }
 .nav [data-slot="sidebar-menu-sub"] a { height: 30px; font-size: 13.5px; }

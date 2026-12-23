@@ -34,6 +34,8 @@ import {
   type IconName,
   type PageProps,
   type Pages,
+  SettingsBar,
+  When,
 } from "../kit";
 import { connections } from "../data";
 import { isLive } from "../live";
@@ -62,7 +64,7 @@ import {
   LogView,
   NoMatch,
   RotationCell,
-  Spark,
+  KeyUse,
   StatusPill,
   UsageChart,
   useListFilter,
@@ -521,12 +523,13 @@ function Keys({ say, sub }: PageProps) {
         </div>
       ),
       use: (
-        <Spark
-          values={dailyOps(kms.rows, NOW, 14, k.name).map((d) => d.ok + d.refused)}
+        <KeyUse
+          complete
+          days={dailyOps(kms.rows, NOW, 14, k.name)}
+          last={ago(used)}
           label={`Operations on ${k.name} per day, last 14 days`}
         />
       ),
-      used: <span className={used === null ? "text-muted-foreground" : undefined}>{ago(used)}</span>,
       status: <StatusPill status={x.status} deleteAt={k.deleteAt} />,
     };
   });
@@ -616,7 +619,6 @@ function Keys({ say, sub }: PageProps) {
                 { key: "type", label: "Type" },
                 { key: "rotation", label: "Version and rotation" },
                 { key: "use", label: "Use, 14 days" },
-                { key: "used", label: "Last used" },
                 { key: "status", label: "Status" },
               ]}
               rows={rows}
@@ -965,7 +967,9 @@ function ClientDetail({ name, say }: { name: string; say: (n: string) => void })
               <TableBody>
                 {denied.map((x, i) => (
                   <TableRow key={`${x.at}-${i}`}>
-                    <TableCell className="text-muted-foreground">{ago(x.at)}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      <When at={x.at} />
+                    </TableCell>
                     <TableCell>
                       {opLabel(x.op!)} {kms.keyLink(x.key)}
                     </TableCell>
@@ -1169,6 +1173,11 @@ function Settings({ say }: PageProps) {
   const changed = (Object.keys(LABELS) as (keyof Cfg)[]).filter((x) => s[x] !== saved[x]);
   const awsConns = connections.filter((c) => c.provider === "AWS");
   const set = (k: keyof Cfg, val: string | number) => setDraft({ ...s, [k]: val });
+  const save = async () => {
+    kms.setCfg(s);
+    kms.admin(`Changed KMS settings: ${changed.map((x) => LABELS[x]).join(", ")}`);
+    setDraft(null);
+  };
   const pick = (k: "root" | "aws", label: string, options: string[]) => (
     <Sel
       label={label}
@@ -1178,15 +1187,7 @@ function Settings({ say }: PageProps) {
     />
   );
   return (
-    <form
-      className="settings kms-page kms-stack"
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        kms.setCfg(s);
-        kms.admin(`Changed KMS settings: ${changed.map((x) => LABELS[x]).join(", ")}`);
-        setDraft(null);
-      }}
-    >
+    <form className="settings kms-page kms-stack" onSubmit={(ev) => ev.preventDefault()}>
       <Head title="Settings" />
       <Card variant="panel" className="panel block" role="region" aria-labelledby="kms-keys">
         <h2 id="kms-keys">New keys</h2>
@@ -1238,15 +1239,7 @@ function Settings({ say }: PageProps) {
           </SettingRow>
         )}
       </Card>
-      {changed.length > 0 && (
-        <div className="savebar" role="status">
-          <span>You have unsaved changes.</span>
-          <Button variant="ghost" type="button" onClick={() => setDraft(null)}>
-            Discard
-          </Button>
-          <Button type="submit">Save changes</Button>
-        </div>
-      )}
+      <SettingsBar changed={changed.map((x) => LABELS[x])} onSave={save} onDiscard={() => setDraft(null)} />
     </form>
   );
 }

@@ -12,7 +12,7 @@ test("a new secret is saved under a clean name, and its value leaves the page at
   await user.click(page().getByRole("button", { name: "Add secret" }));
   const form = await screen.findByRole("form", { name: "Add secret" });
   await user.type(within(form).getByLabelText("Name"), "resend api-key");
-  expect(within(form).getByText("It will be called RESEND_API_KEY.")).toBeInTheDocument();
+  expect(within(form).getByText("RESEND_API_KEY")).toBeInTheDocument();
   await user.type(form.querySelector("textarea")!, "canary-value-1234567890");
   await user.click(within(form).getByRole("button", { name: "Save secret" }));
 
@@ -26,9 +26,11 @@ test("a name already used in the environment is refused before a value is typed"
   await user.click(page().getByRole("button", { name: "Add secret" }));
   const form = await screen.findByRole("form", { name: "Add secret" });
   await user.type(within(form).getByLabelText("Name"), "database_url");
-  expect(form.textContent).toContain("DATABASE_URL already exists in production");
+  expect(form.textContent).toContain("production already has DATABASE_URL");
   expect(within(form).getByRole("button", { name: "Save secret" })).toBeDisabled();
-  await user.click(within(form).getByRole("button", { name: "Cancel" }));
+  // The way on: a new version of the secret that has the name.
+  await user.click(within(form).getByRole("button", { name: "Add a new version" }));
+  expect(await screen.findByRole("form", { name: "New version of DATABASE_URL" })).toBeInTheDocument();
   expect(screen.queryByRole("form", { name: "Add secret" })).toBeNull();
 });
 
@@ -76,7 +78,8 @@ test("a restricted secret is marked, and opens to the project again", async () =
 
 test("the environment filter and the search choose the secrets shown", async () => {
   const { user } = await openConsole("#/secrets/acme-api/secrets/production");
-  await user.click(page().getByRole("radio", { name: /^staging,/ }));
+  await user.click(page().getByRole("button", { name: /^Environment: production/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /^staging/ }));
   await waitFor(() => expect(location.hash).toBe("#/secrets/acme-api/secrets/staging"));
   await user.type(page().getByRole("searchbox"), "nothing-like-it");
   expect(page().getByText(/No secret matches/)).toBeInTheDocument();
@@ -84,7 +87,7 @@ test("the environment filter and the search choose the secrets shown", async () 
 
 test("a project opens on an environment that is not production", async () => {
   await openConsole("#/secrets/acme-api");
-  expect(page().getByRole("radio", { name: /^development,/ })).toBeChecked();
+  expect(page().getByRole("button", { name: /^Environment: development/ })).toBeInTheDocument();
 });
 
 test("every secret the viewer can see is listed, searched by project too", async () => {

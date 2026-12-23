@@ -12,16 +12,20 @@ once for the workspace, from the Smith MCP directory or by its address. Agents r
 
 ## Connect a server
 
-Choose **Add server**. The panel lists the directory by category (developer tools, data and analytics, payments,
+Choose **Add server**. The panel opens on the popular servers, then lists the directory by category (developer tools, data and analytics, payments,
 productivity, AI and automation), with a search box.
 
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
   its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
+  A server that also works without a key, such as Context7 or Hugging Face, starts on **No sign-in**; choose **A
+  secret in a header** to use your own account. You can switch later on its Settings tab.
   A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
-- **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, which the
-  API mirrors once a day (searching looks through all of them). Locksmith has not reviewed these: each is marked
+- **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, a page at a
+  time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
+  from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the
+  panel shows the servers the API copied on its last daily read. Locksmith has not reviewed these: each is marked
   **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
-  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn the mirror off; an install without internet shows
+  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn all of this off; an install without internet shows
   the curated list only.
 - **Paste an address.** Paste a server's `https` address in the search box and choose **Try this address**. The
   gateway connects with no credential and reports how the server signs in: no sign-in (with the tools it offers), a
@@ -45,7 +49,8 @@ its initials.
 A server that needs a credential takes one secret from your vault, sent in a header the gateway fills from a
 template such as `Bearer {secret}`. The gateway opens that secret and adds the header to each request it forwards;
 the agent never receives the value, and nothing in the agent's MCP file holds it. A secret is the credential of at
-most one server. If the secret is deleted, the server serves nothing until you pick another.
+most one server. The server uses the secret's newest version, so a new value reaches it within seconds. If the secret
+is deleted, the server serves nothing until you pick another.
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
 

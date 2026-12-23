@@ -647,7 +647,10 @@ pub async fn document(
                 // A first-use pin of a production secret is never served, wherever it came from
                 // (made before beta.6, or before the environment was tagged production).
                 let mut rows = sql::query(
-                    "SELECT b.id, b.kind, b.name, b.source, b.spec::text AS spec FROM gateway_binding_defs b \
+                    "SELECT b.id, b.kind, b.name, b.source, b.spec::text AS spec, \
+                       (SELECT max(v.version) FROM secret_versions v WHERE v.org_id = b.org_id \
+                          AND v.secret_id = (b.spec ->> 'secret_id')::uuid) AS newest \
+                     FROM gateway_binding_defs b \
                      WHERE b.kind <> 'mcp' AND NOT (b.source = 'first_use' AND EXISTS ( \
                        SELECT 1 FROM secrets s \
                        JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
@@ -675,7 +678,17 @@ pub async fn document(
                 };
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;
-                    match stored_kind(r)? {
+                    let kind = stored_kind(r)?;
+                    // Git and AWS requests name no version, so the document does: a new value reaches agents without
+                    // anyone editing the binding. A version in the spec was set on purpose and stays.
+                    if let (BindingKind::Git | BindingKind::Aws, Some(newest), Some(fields)) = (
+                        kind,
+                        r.try_get::<Option<i32>, _>("newest")?,
+                        spec.as_object_mut(),
+                    ) {
+                        fields.entry("version").or_insert(newest.into());
+                    }
+                    match kind {
                         BindingKind::Http => {
                             // A first-use pin is not a binding someone saved: the gateway keeps
                             // it off a self-hosted install's internal hosts.

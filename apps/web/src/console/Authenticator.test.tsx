@@ -40,7 +40,10 @@ test("set up: the QR code and key, the first code, then the recovery codes", asy
   // Shown once: Escape does not close it.
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   expect(screen.getByText("CCCC-DDDD")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "I saved them" }));
+  // The codes stay out of Session Replay.
+  expect(screen.getByText("AAAA-BBBB").closest("[data-sentry-block]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "I stored them somewhere safe" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByText("AAAA-BBBB")).toBeNull());
   expect(await screen.findByText(/10 recovery codes left/)).toBeTruthy();
 });

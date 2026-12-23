@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 vi.mock("../live", () => ({
@@ -10,6 +10,8 @@ vi.mock("../live", () => ({
 
 const { pages } = await import("./kms");
 const { SPECS } = await import("./kms-live-data");
+
+const pagerText = () => within(screen.getByRole("navigation", { name: /^Pages of/ })).getByRole("status").textContent;
 
 test("sample keys use only key types the KMS makes, with no quantum wording", () => {
   const Keys = pages["keys/keys"]!;
@@ -27,21 +29,21 @@ test("sample keys use only key types the KMS makes, with no quantum wording", ()
 test("the sample is rich enough to page, and its filters narrow the keys", () => {
   const Keys = pages["keys/keys"]!;
   render(<Keys say={vi.fn()} />);
-  expect(screen.getByText(/^1–10 of 1\d keys$/)).toBeTruthy();
+  expect(pagerText()).toMatch(/^1 to 10 of 1\d keys$/);
   fireEvent.change(screen.getByRole("searchbox", { name: "Search keys" }), { target: { value: "ed25519" } });
   const names = [...screen.getByRole("table").querySelectorAll("tbody .kms-name")].map((x) => x.textContent);
   expect(names).toEqual(["invoice-signing", "mobile-attestation", "old-license-signing"]);
   // Three keys fit on one page, so the pager goes.
-  expect(screen.queryByText(/^\d+–\d+ of/)).toBeNull();
+  expect(screen.queryByRole("navigation", { name: /^Pages of/ })).toBeNull();
 });
 
 test("the sample activity pages through more than two pages of entries", () => {
   const Activity = pages["keys/activity"]!;
   render(<Activity say={vi.fn()} />);
-  const count = screen.getByText(/^1–10 of [\d,]+ events$/).textContent!;
+  const count = pagerText()!;
   expect(Number(count.split(" of ")[1]!.split(" ")[0]!.replace(",", ""))).toBeGreaterThan(25);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText(/^11–20 of/)).toBeTruthy();
+  expect(pagerText()).toMatch(/^11 to 20 of/);
 });
 
 test("a sample key opens on its overview, with its clients a tab away", () => {

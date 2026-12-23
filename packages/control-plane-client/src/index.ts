@@ -234,6 +234,7 @@ export type HubConnectionPatch = components["schemas"]["HubConnectionPatch"];
 /** A server the org can connect from the catalog: its URL and credential shape. */
 export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
 export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
+export type McpRegistryList = components["schemas"]["McpRegistryList"];
 export type McpProbe = components["schemas"]["McpProbe"];
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
@@ -659,7 +660,7 @@ export interface Client {
   /** The servers the org can connect in a few clicks. */
   listMcpCatalog(): Promise<McpCatalogEntry[]>;
   /** Remote servers from the MCP Registry the API mirrors, matching `search`. */
-  listMcpRegistry(search?: string): Promise<McpRegistryServer[]>;
+  listMcpRegistry(search?: string, cursor?: string): Promise<McpRegistryList>;
   /** The org's MCP servers. */
   listMcpServers(): Promise<McpServer[]>;
   getMcpServer(serverId: string): Promise<McpServer>;
@@ -1477,14 +1478,12 @@ export function createClient(
     },
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
-    listMcpRegistry: async (search) =>
-      (
-        await run(
-          c.GET("/v1/mcp-registry", {
-            params: { query: search ? { search } : {} },
-          }),
-        )
-      ).items,
+    listMcpRegistry: (search, cursor) =>
+      run(
+        c.GET("/v1/mcp-registry", {
+          params: { query: { ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) } },
+        }),
+      ),
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
     getMcpServer: (server_id) =>
       run(

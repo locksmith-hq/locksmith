@@ -4,6 +4,7 @@
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
 import { pickedDate } from "../time";
 import { DocsLink } from "../docs";
+import { ConnectionTest } from "@locksmith-hq/ui/connection-test";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -81,6 +82,7 @@ import {
   KIND_CHOICES,
   RISKS,
   SAMPLE_CATALOG,
+  SAMPLE_REGISTRY,
   SUBJECTS,
   blankRule,
   decisionLabel,
@@ -239,7 +241,11 @@ const now = () => new Date().toISOString();
 
 const sampleApi: Api = {
   listMcpCatalog: async () => SAMPLE_CATALOG,
-  listMcpRegistry: async () => [],
+  listMcpRegistry: async (search) => ({
+    items: SAMPLE_REGISTRY.filter((e) => e.title.toLowerCase().includes((search ?? "").toLowerCase())),
+    next_cursor: null,
+    mirrored_at: null,
+  }),
   listMcpServers: async () => [...sampleRows().servers],
   getMcpServer: async (id) => sampleRows().servers.find((s) => s.id === id) ?? notFound(),
   createMcpServer: async (body) => {
@@ -251,7 +257,7 @@ const sampleApi: Api = {
       url: body.url ?? "",
       auth: body.credential.auth,
       secret_id: body.credential.secret_id ?? null,
-      secret_version: body.credential.secret_version ?? (body.credential.auth === "none" ? null : 1),
+      secret_version: body.credential.secret_version ?? null,
       header: body.credential.header ?? null,
       template: body.credential.template ?? null,
       require_secret_grant: false,
@@ -292,7 +298,7 @@ const sampleApi: Api = {
         ? {
             auth: c.auth,
             secret_id: c.secret_id ?? null,
-            secret_version: c.auth === "none" ? null : (c.secret_version ?? 1),
+            secret_version: c.secret_version ?? null,
             header: c.header ?? null,
             template: c.template ?? null,
           }
@@ -530,7 +536,8 @@ function TextField({
   );
 }
 
-/** How the gateway signs in: a secret in a header, or nothing. A catalog server's shape is fixed. */
+/** How the gateway signs in: a secret in a header, or nothing. A catalog server's shape is fixed, unless it
+ * also works without a key. */
 function CredentialFields({
   f,
   set,
@@ -574,7 +581,7 @@ function CredentialFields({
             <SecretPicker
               chosen={chosen}
               offered={offered}
-              onPick={(s) => set({ secretId: s.id, secretVersion: s.version || null })}
+              onPick={(s) => set({ secretId: s.id, secretVersion: null })}
               onClear={() => set({ secretId: "", secretVersion: null })}
             />
             {errs.secret ? (
@@ -914,7 +921,7 @@ function ConnectModal({
             secrets={all}
             offered={offered}
             hint={entry?.credential_hint}
-            fixedAuth={!!entry}
+            fixedAuth={!!entry && !entry.credential_optional}
           />
           <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
           <FieldSet>
@@ -962,7 +969,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [browsing, setBrowsing] = useState(false);
   const [fromRegistry, setFromRegistry] = useState<McpRegistryServer | null>(null);
   const [probed, setProbed] = useState<McpProbe | null>(null);
-  const searchRegistry = useCallback((q: string) => call((r) => r.listMcpRegistry(q)), []);
+  const searchRegistry = useCallback((q: string, cursor?: string) => call((r) => r.listMcpRegistry(q, cursor)), []);
   const probe = useCallback((url: string) => call((r) => r.probeMcpServer(url)), []);
   const [secs] = useSecrets();
   const [q, setQ] = useState("");
@@ -2267,6 +2274,15 @@ function SettingsTab({
   useEffect(() => {
     call((r) => r.listMcpServers()).then(setServers, () => undefined);
   }, []);
+  // What the directory says about a server that came from it: whether it also works without a key.
+  const [entry, setEntry] = useState<McpCatalogEntry>();
+  useEffect(() => {
+    if (!server.catalog_key) return;
+    call((r) => r.listMcpCatalog()).then(
+      (c) => setEntry(c.find((e) => e.catalog_key === server.catalog_key)),
+      () => undefined,
+    );
+  }, [server.catalog_key]);
   const { all, offered } = useCredentialSecrets(servers, server.id);
   const set = (p: Partial<ServerForm>) => setF((x) => ({ ...x, ...p }));
   const errs = tried ? formProblems(f, true) : {};
@@ -2402,10 +2418,15 @@ function SettingsTab({
             errs={errs}
             secrets={all}
             offered={current && !offered.includes(current) ? [current, ...offered] : offered}
-            fixedAuth={!!server.catalog_key}
+            fixedAuth={!!server.catalog_key && !entry?.credential_optional}
+            hint={entry?.credential_hint}
           />
-          {f.auth === "secret_header" && f.secretVersion && (
-            <FieldDescription className="-mt-4">Uses version {f.secretVersion} of the secret.</FieldDescription>
+          {f.auth === "secret_header" && (
+            <FieldDescription className="-mt-4">
+              {f.secretVersion
+                ? `Always uses version ${f.secretVersion} of the secret.`
+                : "Always uses the newest version of the secret."}
+            </FieldDescription>
           )}
           <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
           <UserInputFields f={f} set={set} error={errs.linkHosts} />
@@ -2555,6 +2576,33 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
         )}
         {at === "check" && <CheckTab server={server} rules={rules} />}
+        {at === "settings" && (
+          <ConnectionTest
+            className="mb-4"
+            target={server.display_name}
+            steps={[
+              {
+                name: "Address and sign-in",
+                run: async () => {
+                  const s = await call((r) => r.checkMcpServerConnection(server.id));
+                  setServer(s);
+                  // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
+                  if (s.check_problem || !["active", "paused"].includes(s.status))
+                    throw new Error(s.check_problem ?? STATUS[s.status][0]);
+                  return "answered";
+                },
+              },
+              {
+                name: "Tools",
+                run: async () => {
+                  const listed = await call((r) => r.listMcpServerTools(server.id));
+                  setTools(listed);
+                  return `${listed.length} listed`;
+                },
+              },
+            ]}
+          />
+        )}
         {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
       </UnderTabs.Provider>
     </section>

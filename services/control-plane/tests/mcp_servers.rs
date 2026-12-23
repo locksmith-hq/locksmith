@@ -28,7 +28,7 @@ async fn an_owner_connects_lists_changes_and_removes_servers_with_a_ledger_event
     assert_eq!(made["auth"], "secret_header");
     assert_eq!(made["header"], "Authorization");
     assert_eq!(made["template"], "Bearer {secret}");
-    assert_eq!(made["secret_version"], 1);
+    assert!(made["secret_version"].is_null(), "always the newest");
     assert_eq!(made["enabled"], true);
     assert_eq!(made["project_grant_max"], "read");
     assert_eq!(made["require_secret_grant"], false);
@@ -478,6 +478,52 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
     let y = workspace(&w, "refuse-other").await;
     let r = olga().post(SERVERS, custom("theirs", y.secrets[0])).await;
     problem(&r, StatusCode::BAD_REQUEST, "validation");
+    // A directory server that also works without a key is connected with none, and says so in the directory.
+    let free = olga()
+        .post(
+            SERVERS,
+            json!({
+                "slug": "context7", "display_name": "Context7", "catalog_key": "context7",
+                "credential": { "auth": "none" },
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(free["auth"], "none");
+    assert_eq!(free["url"], "https://mcp.context7.com/mcp");
+    assert_eq!(free["secret_id"], Value::Null);
+    let directory = olga()
+        .get("/v1/mcp-catalog")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let keyless: Vec<&str> = directory["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["credential_optional"] == true)
+        .map(|e| e["catalog_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keyless, ["context7", "huggingface"]);
+    // A directory server that takes no credential connects with none.
+    let open = olga()
+        .post(
+            SERVERS,
+            json!({ "slug": "drawio", "display_name": "draw.io", "catalog_key": "drawio",
+                    "credential": { "auth": "none" } }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(open["url"], "https://mcp.draw.io/mcp");
+    let first = directory["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["popular_rank"] == 1)
+        .unwrap();
+    assert_eq!(first["catalog_key"], "context7");
     // `auth: none` serves with no secret.
     let none = olga()
         .post(SERVERS, open_server("open"))
@@ -486,10 +532,7 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
         .body;
     assert_eq!(none["secret_id"], Value::Null);
     assert_eq!(none["header"], Value::Null);
-    assert_eq!(
-        kinds(&w, x.id).await,
-        ["mcp.server_added", "mcp.server_added", "mcp.server_added"]
-    );
+    assert_eq!(kinds(&w, x.id).await, ["mcp.server_added"; 5]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1322,6 +1365,14 @@ async fn migration_0074_moves_an_mcp_binding_to_a_server_with_rules() {
         .await
         .unwrap();
     assert_eq!(count, 1);
+    // Migration 0155: the number it was moved with is cleared, so it follows the secret.
+    let kept: Option<i32> =
+        sql::query_scalar("SELECT secret_version FROM mcp_servers WHERE org_id = $1")
+            .bind(org)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(kept, None);
     let row = sql::query(
         "SELECT id, slug, source, auth, secret_id, header, template, require_secret_grant \
          FROM mcp_servers WHERE org_id = $1",

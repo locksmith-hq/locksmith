@@ -769,8 +769,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         154,
+        "sign_in_email_lookup",
+        include_str!("../migrations/0154_sign_in_email_lookup.sql"),
+    ),
+    (
+        155,
         "mcp_newest_secret_version",
-        include_str!("../migrations/0154_mcp_newest_secret_version.sql"),
+        include_str!("../migrations/0155_mcp_newest_secret_version.sql"),
     ),
 ];
 

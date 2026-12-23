@@ -624,7 +624,7 @@ async fn link(
 ) -> Result<Option<ResolvedUser>, ApiError> {
     let target: Option<(Uuid, Option<Uuid>, bool)> = sql::query_as(
         "SELECT id, last_org_id, email_code_on FROM users \
-         WHERE email_verified AND links_by_email AND lower(email) = lower($1) \
+         WHERE email_verified AND links_by_email AND email_key = lower($1) \
          ORDER BY created_at, id LIMIT 1",
     )
     .bind(email)

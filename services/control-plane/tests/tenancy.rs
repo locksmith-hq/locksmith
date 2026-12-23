@@ -1300,10 +1300,6 @@ const NOT_SEARCHED_BY_THE_APP: &[(&str, &str)] = &[
         "mcp_registry_servers_live_idx",
         "the public catalog's policy is `true`, which holds nothing back",
     ),
-    (
-        "users_verified_email_idx",
-        "to replace: a first sign-in reads every user to find a matching address",
-    ),
 ];
 
 /// Under row-level security an index on `lower(email)` or `attrs ->> 'x'` looks right, works as a superuser and is
@@ -1407,5 +1403,35 @@ async fn the_index_check_finds_each_kind_the_app_cannot_search() {
             "probe_subscript",
             "probe_words"
         ]
+    );
+}
+
+/// A first sign-in looks for a user with its verified address across the whole install. It must search an index as the
+/// app role, or signing up slows down with every user there is.
+#[tokio::test]
+async fn a_first_sign_in_searches_users_by_an_index() {
+    let pg = Pg::migrated().await;
+    let mut c = pg.admin().await;
+    let mut tx = c.begin().await.unwrap();
+    sql::query(
+        "SELECT set_config('role', 'locksmith_app', true), set_config('enable_seqscan', 'off', true), \
+                set_config('app.login_email', 'ada@acme.test', true)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let plan: Vec<String> = sql::query_scalar(
+        "EXPLAIN SELECT id FROM users \
+         WHERE email_verified AND links_by_email AND email_key = lower('Ada@Acme.test') \
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let plan = plan.join("\n");
+    assert!(
+        plan.contains("users_verified_email_idx")
+            && plan.contains("Index Cond: (email_key = 'ada@acme.test'::text)"),
+        "{plan}"
     );
 }

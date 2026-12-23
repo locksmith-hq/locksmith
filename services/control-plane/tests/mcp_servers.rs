@@ -1322,7 +1322,7 @@ async fn migration_0074_moves_an_mcp_binding_to_a_server_with_rules() {
         .await
         .unwrap();
     assert_eq!(count, 1);
-    // Migration 0154: the number it was moved with is cleared, so it follows the secret.
+    // Migration 0155: the number it was moved with is cleared, so it follows the secret.
     let kept: Option<i32> =
         sql::query_scalar("SELECT secret_version FROM mcp_servers WHERE org_id = $1")
             .bind(org)

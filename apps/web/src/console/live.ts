@@ -267,7 +267,7 @@ const toEvent = (e: AuditEvent): seed.Event => ({
  * An environment change says which one it was (production tag, approval for secret changes, approvers), and the hold
  * behind Pause agents reads as the button does.
  */
-function labelOf(e: AuditEvent): string {
+export function labelOf(e: { kind: string; attrs?: unknown }): string {
   if (e.kind === "workspace.held" || e.kind === "workspace.released") {
     const hold = (e.attrs as { hold?: unknown } | null)?.hold;
     const key = typeof hold === "string" ? hold : (hold as { text?: unknown } | undefined)?.text;

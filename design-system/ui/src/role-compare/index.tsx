@@ -10,7 +10,7 @@ export interface RoleCompareProps extends Omit<ComponentProps<"fieldset">, "chil
   roles: { name: string; people: number }[];
   /** What each role may do: one answer per role, in the order of `roles`. */
   can: { what: string; roles: boolean[] }[];
-  /** The role this person has now. */
+  /** The role this user has now. */
   current: string;
   /** The role picked. */
   value: string;
@@ -56,7 +56,7 @@ export function RoleCompare({
                     <label htmlFor={`${name}${i}`} className="flex-1 cursor-pointer">
                       <b className="block font-semibold">{r.name}</b>
                       <span className={cn(quiet, pick === r.name && "text-foreground")}>
-                        {r.name === current ? "Now" : plural(r.people, "person", "people")}
+                        {r.name === current ? "Now" : plural(r.people, "user")}
                       </span>
                     </label>
                   </div>

@@ -114,6 +114,10 @@ test("a role comparison says what is gained and lost", () => {
   const can = [{ what: "Invite people", roles: [false, true] }];
   const props = { roles, can, onValueChange: vi.fn() };
   const { rerender } = render(<RoleCompare {...props} current="Viewer" value="Viewer" />);
+  rerender(<RoleCompare {...props} current="Admin" value="Admin" />);
+  expect(screen.getByText("1 user")).toBeTruthy();
+  rerender(<RoleCompare {...props} current="Viewer" value="Viewer" />);
+  expect(screen.getByText("2 users")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: /Admin/ }));
   expect(props.onValueChange).toHaveBeenCalledWith("Admin");
   rerender(<RoleCompare {...props} current="Viewer" value="Admin" />);

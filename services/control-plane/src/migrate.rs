@@ -777,6 +777,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_newest_secret_version",
         include_str!("../migrations/0155_mcp_newest_secret_version.sql"),
     ),
+    (
+        156,
+        "rotation_alerts",
+        include_str!("../migrations/0156_rotation_alerts.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

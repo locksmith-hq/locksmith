@@ -233,6 +233,14 @@ const KIND_LABEL: Record<string, string> = {
   "lease.started": "Dynamic secret lease started",
   "lease.ended": "Dynamic secret lease ended",
   "lease.cleanup_failed": "Dynamic secret lease cleanup failed",
+  "rotation.created": "Rotation added",
+  "rotation.changed": "Rotation changed",
+  "rotation.deleted": "Rotation deleted",
+  "rotation.succeeded": "Secret rotated",
+  "rotation.failed": "Rotation failed",
+  "rotation.old_value_ended": "Old value ended",
+  "rotation.old_value_kept": "Old value still works",
+  "rotation.due": "Secret due for rotation",
   "diagnostics.logs_exported": "Logs exported",
   "diagnostics.logs_viewed": "Logs viewed",
 };
@@ -242,7 +250,7 @@ const KIND_LABEL: Record<string, string> = {
  * `relay.`. Which area a code is in is the server's call (`category`); these groups only narrow inside one.
  */
 const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
-  ["Secret changes", ["secret.*", "dynamic_secret.*"], "secrets"],
+  ["Secret changes", ["secret.*", "dynamic_secret.*", "rotation.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
   ["Share links", ["share.*"], "secrets"],
   ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "lease.*"], "gateway"],

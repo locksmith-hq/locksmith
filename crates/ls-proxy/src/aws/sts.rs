@@ -172,13 +172,13 @@ pub fn revoke_older_sessions(
     .map(drop)
 }
 
-/// The IAM endpoint and its signing region for the partition of `role_arn` (already checked).
-fn iam_endpoint(role_arn: &str) -> Result<(&'static str, &'static str), String> {
+/// The IAM endpoint and its signing region for the partition of `role_arn`.
+pub fn iam_endpoint(role_arn: &str) -> Result<(&'static str, &'static str), String> {
     match role_arn.split(':').nth(1) {
         Some("aws") => Ok(("https://iam.amazonaws.com/", "us-east-1")),
         Some("aws-cn") => Ok(("https://iam.cn-north-1.amazonaws.com.cn/", "cn-north-1")),
         Some("aws-us-gov") => Ok(("https://iam.us-gov.amazonaws.com/", "us-gov-west-1")),
-        p => Err(format!("revoke: unsupported AWS partition {p:?}")),
+        p => Err(format!("unsupported AWS partition {p:?}")),
     }
 }
 
@@ -214,8 +214,9 @@ fn rfc3339(unix: i64) -> Option<String> {
 }
 
 /// POST an AWS query-protocol request (form body), SigV4-signed with `base`. Returns the
-/// response body on 2xx; on error, the AWS `Code`/`Message` and the HTTP status.
-fn post_query(
+/// response body on 2xx; on error, `<Action> failed: HTTP <status> <Code>: <Message>`. Blocking. The body may hold a
+/// credential (IAM `CreateAccessKey`): read it with [`element`], and never log it.
+pub fn post_query(
     base: &Credentials,
     url: &str,
     region: &str,
@@ -287,6 +288,11 @@ fn post_query(
         (Some(c), None) => format!("{action} failed: HTTP {status} {c}"),
         _ => format!("{action} failed: HTTP {status}"),
     })
+}
+
+/// The unescaped text of the first `<name>` element of an answer.
+pub fn element(xml: &str, name: &str) -> Option<Zeroizing<String>> {
+    between(xml, name).map(|v| Zeroizing::new(unescape(v)))
 }
 
 /// Text of the first `<name>…</name>` element (no attributes) in `xml`, still escaped.
@@ -385,6 +391,14 @@ mod tests {
         assert_eq!(dns_suffix("cn-northwest-1"), "amazonaws.com.cn");
         assert_eq!(dns_suffix("us-gov-west-1"), "amazonaws.com");
         assert_eq!(dns_suffix("eu-west-1"), "amazonaws.com");
+    }
+
+    #[test]
+    fn an_answers_element_is_read_unescaped() {
+        let xml = "<Key><Id>AKIA1</Id><Note>a &amp;lt; b</Note><Id>AKIA2</Id></Key>";
+        assert_eq!(element(xml, "Id").unwrap().as_str(), "AKIA1");
+        assert_eq!(element(xml, "Note").unwrap().as_str(), "a &lt; b");
+        assert!(element(xml, "Secret").is_none() && element("<Id>cut", "Id").is_none());
     }
 
     #[test]

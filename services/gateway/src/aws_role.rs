@@ -196,6 +196,24 @@ pub async fn sign_in(
     region: &str,
     external_id: &str,
 ) -> Result<AuthContext, &'static str> {
+    let creds = assume(trust, http, role_arn, region, external_id, SESSION_NAME).await?;
+    Ok(AuthContext::new("aws-role")
+        .with("access_key_id", Zeroizing::new(creds.access_key_id.clone()))
+        .with("secret_access_key", creds.secret_access_key)
+        .with("session_token", creds.session_token.ok_or("auth")?))
+}
+
+/// Assumes a customer's role and answers its short-lived credentials. `external_id` is the workspace's public id, taken
+/// from the workspace the call is for and never from what the customer typed; `session_name` is what the customer sees
+/// in CloudTrail. An error is a run's slug: `invalid`, `not_configured`, `transient` or `auth`.
+pub async fn assume(
+    trust: &AwsTrust,
+    http: &reqwest::Client,
+    role_arn: &str,
+    region: &str,
+    external_id: &str,
+    session_name: &'static str,
+) -> Result<Credentials, &'static str> {
     if !valid_role_arn(role_arn) {
         return Err("invalid");
     }
@@ -231,7 +249,7 @@ pub async fn sign_in(
             &region,
             &role_arn,
             Some(&external_id),
-            SESSION_NAME,
+            session_name,
             None,
             SESSION_SECS,
             endpoint.as_deref(),
@@ -250,10 +268,7 @@ pub async fn sign_in(
         Ok(e) => sts_failure(&e),
         Err(slug) => slug,
     })?;
-    Ok(AuthContext::new("aws-role")
-        .with("access_key_id", Zeroizing::new(creds.access_key_id.clone()))
-        .with("secret_access_key", creds.secret_access_key)
-        .with("session_token", creds.session_token.ok_or("auth")?))
+    Ok(creds)
 }
 
 #[cfg(test)]

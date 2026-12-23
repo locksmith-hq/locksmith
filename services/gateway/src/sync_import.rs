@@ -20,19 +20,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
-use ls_envelope::{
-    Binding, KeyId, Purpose, SealKeyKind, SealPrivateKey, open_dek_hpke, seal_dek_hpke,
-    seal_version,
-};
 use ls_providers::manifest::{Manifest, Naming};
 use ls_providers::{Provider, RemoteKey, Scope, SecretBytes};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::decrypt::{ControlPlane, Decryptor, Unwrapper};
-use crate::reseal::ResealStore;
+use crate::seal_versions::{NewVersion, SealError, SealedVersion, seal_versions};
 
 /// Most keys read in one import (the control plane stores at most as many).
 pub const MAX_IMPORT: usize = 500;
@@ -69,11 +63,8 @@ pub struct Imported {
 #[derive(Serialize)]
 struct Stored {
     name: String,
-    secret_id: Uuid,
-    version: u32,
-    key_id: Uuid,
-    ciphertext: String,
-    wrapped_dek: String,
+    #[serde(flatten)]
+    sealed: SealedVersion,
 }
 
 #[derive(Serialize)]
@@ -210,56 +201,29 @@ pub async fn import(
     }
 
     // 3. Sealed for the environment.
-    let seal_key = cp
-        .target(job.environment_id)
+    out.created = writes.iter().filter(|(_, _, v, _)| *v == 1).count();
+    out.updated = writes.len() - out.created;
+    let (names, values): (Vec<String>, Vec<NewVersion>) = writes
+        .into_iter()
+        .map(|(name, secret_id, version, value)| {
+            let new = NewVersion {
+                secret_id,
+                version,
+                value,
+            };
+            (name, new)
+        })
+        .unzip();
+    let entries = seal_versions(cp, unwrapper, job.org, job.environment_id, values)
         .await
-        .map_err(|_| "seal_key")?;
-    let env_binding = Binding {
-        org_id: *job.org.as_bytes(),
-        secret_id: *job.environment_id.as_bytes(),
-        version: 0,
-        purpose: Purpose::DekWrap,
-    };
-    let private = unwrapper
-        .unwrap_dek(&seal_key.wrapped, &env_binding)
-        .await
-        .map_err(|_| "seal_key")?;
-    let private = SealPrivateKey::from_secret(SealKeyKind::XWing, private);
-    let public = private.public_key();
-    let key_id = KeyId(*seal_key.key_id.as_bytes());
-    let bound = |secret: Uuid, version: u32, purpose: Purpose| Binding {
-        org_id: *job.org.as_bytes(),
-        secret_id: *secret.as_bytes(),
-        version,
-        purpose,
-    };
-    let mut entries = Vec::with_capacity(writes.len());
-    for (name, secret_id, version, value) in writes {
-        let sealed = seal_version(&bound(secret_id, version, Purpose::SecretPayload), &value)
-            .map_err(|_| "seal")?;
-        drop(value);
-        let (ciphertext, dek) = sealed.into_parts();
-        let wrap = bound(secret_id, version, Purpose::DekWrap);
-        let wrapped = seal_dek_hpke(&dek, &public, key_id, &wrap).map_err(|_| "seal")?;
-        let check = open_dek_hpke(&private, &wrap, &wrapped).map_err(|_| "seal")?;
-        if check.expose() != dek.expose() {
-            return Err("seal");
-        }
-        if version == 1 {
-            out.created += 1;
-        } else {
-            out.updated += 1;
-        }
-        entries.push(Stored {
-            name,
-            secret_id,
-            version,
-            key_id: seal_key.key_id,
-            ciphertext: B64.encode(ciphertext),
-            wrapped_dek: B64.encode(wrapped),
-        });
-    }
-    drop(private);
+        .map_err(|e| match e {
+            SealError::Key => "seal_key",
+            SealError::Seal => "seal",
+        })?
+        .into_iter()
+        .zip(names)
+        .map(|(sealed, name)| Stored { name, sealed })
+        .collect();
 
     // 4. Stored, all or nothing.
     let body = serde_json::to_vec(&StoredSet { entries }).map_err(|_| "store")?;

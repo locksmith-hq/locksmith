@@ -203,3 +203,16 @@ test("a user with no account is told on the server's page and asked to sign in",
   expect(await screen.findByText(/No account yet/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add account" })).toBeTruthy();
 });
+
+test("a user no rule covers is told to ask an admin and offered no sign-in", async () => {
+  db.server = { ...notion, my_sign_in: "no_access" };
+  db.accounts!.items[0]!.status = "needs_sign_in";
+  const { unmount } = render(<McpServers sub={`${notion.id}/tools`} say={say} />);
+  expect(await screen.findByText(/No access rule lets your agents use Notion/)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+  unmount();
+  render(<McpServers sub={`${notion.id}/accounts`} say={say} />);
+  expect(await screen.findByRole("table", { name: "Your accounts" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
+});

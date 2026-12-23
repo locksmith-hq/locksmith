@@ -57,8 +57,10 @@ Most MCP servers let each user sign in with their own account at the vendor. Wit
 
 1. An owner or admin chooses **Sign in with** the server's name on the form's **Sign-in** step, and approves Locksmith
    in the vendor's window. That is the admin's own first account, and the server is then tested with it.
-2. Everyone else opens the server and signs in once on its **Accounts** tab.
-3. A user's agents use that user's account, and nobody else's. An agent whose user has not signed in is told to ask
+2. The admin adds access rules that say who may use the server and which of its tools.
+3. Each user with access opens the server and signs in once on its **Accounts** tab. A user no rule or default gives
+   access to sees **No access** and cannot sign in.
+4. A user's agents use that user's account, and nobody else's. An agent whose user has not signed in is told to ask
    them to.
 
 Signing in gives an agent no tools by itself: the access rules still decide which ones it may call. The gateway keeps

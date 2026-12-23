@@ -1232,6 +1232,8 @@ function ServerList({ say }: { say: (note: string) => void }) {
                     ) : s.auth === "oauth" ? (
                       s.my_sign_in === "connected" ? (
                         "Your account"
+                      ) : s.my_sign_in === "no_access" ? (
+                        "No access"
                       ) : (
                         <a href={`${BASE}/${s.id}/accounts`}>
                           <Pill tone="warning">{s.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}</Pill>
@@ -2666,22 +2668,32 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         )}
       </Head>
       <Issues server={server} admin={admin} checking={checking} onCheck={checkNow} />
-      {server.auth === "oauth" && server.my_sign_in !== "connected" && at !== "accounts" && (
+      {server.auth === "oauth" && server.my_sign_in === "no_access" && at !== "accounts" && (
         <Alert className="mb-4">
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              {server.my_sign_in === "needs_sign_in"
-                ? `Your sign-in to ${server.display_name} ended, so your agents can't use it.`
-                : `Your agents use ${server.display_name} with your account. Sign in to it first.`}
-            </span>
-            <Button asChild variant="outline" size="sm">
-              <a href={`${BASE}/${server.id}/accounts`}>
-                {server.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}
-              </a>
-            </Button>
+          <AlertDescription>
+            No access rule lets your agents use {server.display_name}. Ask a workspace admin.
           </AlertDescription>
         </Alert>
       )}
+      {server.auth === "oauth" &&
+        server.my_sign_in !== "connected" &&
+        server.my_sign_in !== "no_access" &&
+        at !== "accounts" && (
+          <Alert className="mb-4">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                {server.my_sign_in === "needs_sign_in"
+                  ? `Your sign-in to ${server.display_name} ended, so your agents can't use it.`
+                  : `Your agents use ${server.display_name} with your account. Sign in to it first.`}
+              </span>
+              <Button asChild variant="outline" size="sm">
+                <a href={`${BASE}/${server.id}/accounts`}>
+                  {server.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}
+                </a>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
       <PageTabs
         label={server.display_name}
         current={at}

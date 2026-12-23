@@ -36,7 +36,7 @@ use super::integration_oauth::{
     store_token_set,
 };
 use super::integrations::{credential_id, names_token};
-use super::mcp_servers::{McpServer, ServerAuth, caller_of, load_server, server_url};
+use super::mcp_servers::{McpServer, ServerAuth, caller_of, load_server, open_to_me, server_url};
 use super::responses::{
     CreateErrors, DeleteErrors, InternalReadErrors, InternalWriteErrors, ListErrors, WriteErrors,
 };
@@ -247,7 +247,7 @@ async fn begin(state: AppState, org: OrgBinding, ask: Ask) -> Result<Response, A
                 let plan = match ask {
                     Ask::New { url, client } => plan_new(c, me, url, client).await?,
                     Ask::Account { server_id, input } => {
-                        plan_account(c, me, server_id, input).await?
+                        plan_account(c, &org, me, server_id, input).await?
                     }
                 };
                 let row = sql::query(
@@ -332,11 +332,18 @@ async fn plan_new(
 
 async fn plan_account(
     c: &mut PgConnection,
+    org: &OrgBinding,
     me: Uuid,
     server_id: Uuid,
     input: NewMcpAccountSignIn,
 ) -> Result<Plan, ApiError> {
     let server = oauth_server(c, server_id).await?;
+    if open_to_me(c, org, &[&server]).await?.is_empty() {
+        return Err(ApiError::new(
+            Kind::PolicyDenied,
+            "No access rule lets your agents use this server. Ask a workspace owner or admin.",
+        ));
+    }
     let name = input.name.as_deref().map(account_name).transpose()?;
     if let Some(id) = input.account_id {
         own_account(c, me, server_id, id).await?;
@@ -421,6 +428,8 @@ pub enum McpMySignIn {
     NeedsSignIn,
     /// The caller has no account here: their agents cannot use the server.
     NotConnected,
+    /// No access rule or default lets the caller's agents use the server, so there is nothing to sign in for.
+    NoAccess,
 }
 
 /// One of the caller's accounts at a server. Never a token.
@@ -547,21 +556,22 @@ async fn own_account(
     account_from_row(&row)
 }
 
-/// Says on each OAuth server how `user` stands with it.
+/// Says on each OAuth server how the signed-in user stands with it.
 pub(super) async fn mark_mine(
     c: &mut PgConnection,
-    user: Option<Uuid>,
+    org: &OrgBinding,
     servers: &mut [McpServer],
 ) -> Result<(), ApiError> {
-    let Some(user) = user else { return Ok(()) };
-    let ids: Vec<Uuid> = servers
+    let Some(user) = org.user else { return Ok(()) };
+    let oauth: Vec<&McpServer> = servers
         .iter()
         .filter(|s| s.auth == ServerAuth::Oauth)
-        .map(|s| s.id)
         .collect();
-    if ids.is_empty() {
+    if oauth.is_empty() {
         return Ok(());
     }
+    let ids: Vec<Uuid> = oauth.iter().map(|s| s.id).collect();
+    let open = open_to_me(c, org, &oauth).await?;
     let mine: BTreeMap<Uuid, bool> = sql::query_as::<_, (Uuid, bool)>(
         "SELECT server_id, bool_or(status = 'connected' AND is_default) FROM mcp_server_accounts \
          WHERE user_id = $1 AND server_id = ANY($2) GROUP BY server_id",
@@ -574,6 +584,7 @@ pub(super) async fn mark_mine(
     .collect();
     for s in servers.iter_mut().filter(|s| s.auth == ServerAuth::Oauth) {
         s.my_sign_in = Some(match mine.get(&s.id) {
+            _ if !open.contains(&s.id) => McpMySignIn::NoAccess,
             Some(true) => McpMySignIn::Connected,
             Some(false) => McpMySignIn::NeedsSignIn,
             None => McpMySignIn::NotConnected,

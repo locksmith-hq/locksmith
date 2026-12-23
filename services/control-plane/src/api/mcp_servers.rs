@@ -183,8 +183,8 @@ pub struct McpServer {
     /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
     /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
     pub credential_hidden: bool,
-    /// For a server whose users sign in with OAuth: whether the caller has an account there that works. `null` for
-    /// every other server.
+    /// For a server whose users sign in with OAuth: whether the caller may use it and has an account there that
+    /// works. `null` for every other server.
     #[schema(required = true)]
     pub my_sign_in: Option<mcp_oauth::McpMySignIn>,
     /// What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP.
@@ -866,7 +866,7 @@ pub async fn list(
                         Ok(as_seen_by(s, power))
                     })
                     .collect::<Result<Vec<_>, ApiError>>()?;
-                mcp_oauth::mark_mine(c, org.user, &mut items).await?;
+                mcp_oauth::mark_mine(c, &org, &mut items).await?;
                 Ok::<_, ApiError>(items)
             })
         })
@@ -897,7 +897,7 @@ pub async fn get_one(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let mut server = load_server(c, server_id, false).await?;
-                mcp_oauth::mark_mine(c, org.user, std::slice::from_mut(&mut server)).await?;
+                mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
                 let power = power(c, &org, server.steward_group_id).await?;
                 Ok::<_, ApiError>(as_seen_by(server, power))
             })
@@ -1126,7 +1126,7 @@ pub async fn create(
                 let mut server = server_from_row(&row)?;
                 if let Some(flow_id) = cred.flow_id {
                     mcp_oauth::claim(c, &org, flow_id, server.id, &url).await?;
-                    mcp_oauth::mark_mine(c, org.user, std::slice::from_mut(&mut server)).await?;
+                    mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
                 }
                 record_tools(c, org.org_id, server.id, seen).await?;
                 let event = audit::mcp_server_checked(
@@ -1671,7 +1671,7 @@ pub async fn update(
                     let keep = (server.auth == ServerAuth::Oauth).then_some(server.url.as_str());
                     mcp_oauth::drop_clients(c, server_id, keep).await?;
                 }
-                mcp_oauth::mark_mine(c, org.user, std::slice::from_mut(&mut server)).await?;
+                mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
                 // A new address or credential that worked ends a disconnect.
                 audit::mcp_server_link_changed(
                     c,
@@ -3009,6 +3009,69 @@ async fn eval_rules(
     rows.iter()
         .map(|r| eval_rule(r, server.project_grant_max))
         .collect()
+}
+
+/// Which of `servers` the signed-in user may sign in to: those they manage, and those whose rules or defaults open
+/// something to the agents they connect. Whether a server is switched on does not matter here.
+pub(super) async fn open_to_me(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    servers: &[&McpServer],
+) -> Result<BTreeSet<Uuid>, ApiError> {
+    let all = || servers.iter().map(|s| s.id).collect::<BTreeSet<_>>();
+    let Some(me) = org.user else {
+        return Ok(BTreeSet::new());
+    };
+    if servers.is_empty() || workspace_power(org) > Power::Member {
+        return Ok(all());
+    }
+    let groups: BTreeSet<Uuid> = my_groups(c, org).await?.into_iter().collect();
+    // As `callers_of` puts an agent in projects: its user's, and those of its own whole-project grants.
+    let projects: Vec<Uuid> = sql::query_scalar(
+        "SELECT project_id FROM project_members WHERE user_id = $1 OR group_id = ANY($2) \
+         UNION SELECT g.project_id FROM agent_grants g JOIN agent_profiles p ON p.agent_id = g.agent_id \
+         WHERE p.connected_by = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())",
+    )
+    .bind(me)
+    .bind(groups.iter().copied().collect::<Vec<_>>())
+    .fetch_all(&mut *c)
+    .await?;
+    let caller = mcp_access::Caller {
+        // No agent of theirs in particular: a rule on one agent only narrows what its user has.
+        agent: Uuid::nil(),
+        person: Some(me),
+        groups,
+        projects: projects.into_iter().collect(),
+        manager: false,
+    };
+    let rows = sql::query(concat!(
+        "SELECT ",
+        rule_columns!(),
+        " FROM mcp_access_rules WHERE server_id = ANY($1)"
+    ))
+    .bind(servers.iter().map(|s| s.id).collect::<Vec<_>>())
+    .fetch_all(c)
+    .await?;
+    let mut rules: std::collections::BTreeMap<Uuid, Vec<mcp_access::Rule>> = Default::default();
+    for r in &rows {
+        let server_id: Uuid = r.try_get("server_id")?;
+        if let Some(s) = servers.iter().find(|s| s.id == server_id) {
+            let rule = eval_rule(r, s.project_grant_max)?;
+            rules.entry(server_id).or_default().push(rule);
+        }
+    }
+    let now = OffsetDateTime::now_utc();
+    Ok(servers
+        .iter()
+        .filter(|s| {
+            let rules = rules.get(&s.id).map_or(&[][..], Vec::as_slice);
+            s.steward_group_id
+                .is_some_and(|g| caller.groups.contains(&g))
+                || (mcp_access::reachable_with(&caller, true, &s.default_access, rules, now)
+                    && !mcp_access::denied_all(&caller, rules, now))
+        })
+        .map(|s| s.id)
+        .collect())
 }
 
 fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {

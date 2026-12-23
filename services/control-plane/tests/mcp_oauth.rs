@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::mcp::{
-    FakeCheck, Org, RowAccess, SERVERS, TOKEN, agent, as_in, custom, gateway, kinds, member,
-    open_server, problem, workspace,
+    FakeCheck, Org, RowAccess, SERVERS, TOKEN, agent, as_in, custom, gateway, group_of, kinds,
+    member, open_server, problem, rule, rules_uri, workspace,
 };
 use common::people::World;
 use ls_control_plane::auth::ServiceToken;
@@ -182,6 +182,11 @@ impl Setup {
         self.w.internal_id(made["id"].as_str().unwrap()).await
     }
 
+    /// Olga lets everyone's agents use what the server only reads.
+    async fn open_to_everyone(&self, server: Uuid) {
+        rule(&self.w, self.org.id, server, everyone_reads()).await;
+    }
+
     async fn start_account(&self, who: &str, server: Uuid, body: Value) -> Value {
         as_in(&self.w, who, self.org.id)
             .post(&format!("{SERVERS}/{server}/accounts/oauth-flows"), body)
@@ -240,6 +245,10 @@ fn oauth_server(slug: &str, flow: &str) -> Value {
         "slug": slug, "display_name": "Notes", "url": URL,
         "credential": { "auth": "oauth", "flow_id": flow },
     })
+}
+
+fn everyone_reads() -> Value {
+    json!({ "subject_kind": "everyone", "tools": "risk", "risk_max": "read", "effect": "allow" })
 }
 
 fn names(list: &Value) -> Vec<(&str, bool)> {
@@ -367,6 +376,7 @@ async fn a_server_is_saved_only_with_the_savers_own_finished_sign_in_to_its_addr
 async fn each_user_sees_and_changes_only_their_own_accounts() {
     let s = setup("oauth-accounts").await;
     let server = s.server().await;
+    s.open_to_everyone(server).await;
     member(&s.w, s.org.id, "mia", "member").await;
     let base = format!("{SERVERS}/{server}/accounts");
     let as_ = |who: &'static str| as_in(&s.w, who, s.org.id);
@@ -479,6 +489,7 @@ async fn each_user_sees_and_changes_only_their_own_accounts() {
 async fn an_agent_uses_its_own_users_account_and_the_one_picked_for_it() {
     let s = setup("oauth-agents").await;
     let server = s.server().await;
+    s.open_to_everyone(server).await;
     let mia = member(&s.w, s.org.id, "mia", "member").await;
     let bot = agent(&s.w, s.org.id, "mia-bot", Some(mia)).await;
     let service = agent(&s.w, s.org.id, "service", None).await;
@@ -868,4 +879,63 @@ async fn an_ended_default_account_shows_and_signing_in_again_from_settings_renew
     assert_eq!(names(&list), [("Account", true), ("Home", false)]);
     assert_eq!(list["items"][0]["status"], "connected");
     assert_eq!(s.material(credential).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_user_signs_in_only_to_a_server_an_admin_gave_them_access_to() {
+    let s = setup("oauth-access").await;
+    let server = s.server().await;
+    let mia = member(&s.w, s.org.id, "mia", "member").await;
+    member(&s.w, s.org.id, "sam", "member").await;
+    let uri = format!("{SERVERS}/{server}/accounts/oauth-flows");
+    let start = |who: &'static str| {
+        let call = as_in(&s.w, who, s.org.id);
+        let uri = uri.clone();
+        async move { call.post(&uri, json!({})).await }
+    };
+    let standing = |who: &'static str| {
+        let call = as_in(&s.w, who, s.org.id);
+        async move {
+            let list = call.get(SERVERS).await.expect(StatusCode::OK).body;
+            list["items"][0]["my_sign_in"].as_str().unwrap().to_owned()
+        }
+    };
+
+    // A new server gives nobody anything; whoever manages it may still sign in.
+    assert_eq!(standing("mia").await, "no_access");
+    problem(&start("mia").await, StatusCode::FORBIDDEN, "policy-denied");
+    start("olga").await.expect(StatusCode::CREATED);
+
+    // An allow opens it to the user it names alone, unless a guardrail denies them everything.
+    let of_mia = |effect: &str| json!({ "subject_kind": "user", "subject_id": mia, "tools": "all", "effect": effect });
+    let drop_rule = |id: Uuid| {
+        let call = as_in(&s.w, "olga", s.org.id);
+        let uri = format!("{}/{id}", rules_uri(server));
+        async move { call.delete(&uri).await.expect(StatusCode::NO_CONTENT) }
+    };
+    let deny = rule(&s.w, s.org.id, server, of_mia("deny")).await;
+    let allow = rule(&s.w, s.org.id, server, of_mia("allow")).await;
+    assert_eq!(standing("mia").await, "no_access");
+    drop_rule(deny).await;
+    assert_eq!(standing("mia").await, "not_connected");
+    assert_eq!(standing("sam").await, "no_access");
+    problem(&start("sam").await, StatusCode::FORBIDDEN, "policy-denied");
+    s.add_account("mia", server, json!({})).await;
+    assert_eq!(standing("mia").await, "connected");
+
+    // Access taken away: the account stays hers to remove, and no sign-in starts.
+    drop_rule(allow).await;
+    assert_eq!(standing("mia").await, "no_access");
+    problem(&start("mia").await, StatusCode::FORBIDDEN, "policy-denied");
+    assert_eq!(names(&s.accounts("mia", server).await).len(), 1);
+
+    // A steward of the server manages it, so needs no rule.
+    let group = group_of(&s.w, s.org.id, "design", &[mia]).await;
+    sql::query("UPDATE mcp_servers SET steward_group_id = $2 WHERE id = $1")
+        .bind(server)
+        .bind(group)
+        .execute(&mut s.w.pg.admin().await)
+        .await
+        .unwrap();
+    assert_eq!(standing("mia").await, "connected");
 }

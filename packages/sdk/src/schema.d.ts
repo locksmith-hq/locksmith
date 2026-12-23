@@ -7008,7 +7008,7 @@ export interface components {
          * @description How the caller stands with a server whose users sign in with OAuth.
          * @enum {string}
          */
-        McpMySignIn: "connected" | "needs_sign_in" | "not_connected";
+        McpMySignIn: "connected" | "needs_sign_in" | "not_connected" | "no_access";
         /** @description Locksmith's client at a server's authorization server. Its secret by id only. */
         McpOAuthClient: {
             authorization_endpoint: string;

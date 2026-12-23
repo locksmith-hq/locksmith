@@ -215,7 +215,7 @@ export function AccountsTab({
   /** After a change: what the API says now, here and on the page's header. */
   const refresh = () =>
     load().then((l) => {
-      if (l) onChange(standing(l));
+      if (l && server.my_sign_in !== "no_access") onChange(standing(l));
     });
   /** One change, then the list again. Rejects never: a refusal is shown. */
   const change = (f: (r: AccountsApi) => Promise<unknown>, note: string) =>
@@ -229,11 +229,12 @@ export function AccountsTab({
     );
   const items = list?.items ?? [];
   const byDefault = items.find((a) => a.is_default);
+  const noAccess = server.my_sign_in === "no_access";
 
   return (
     <>
       <Head title="Accounts">
-        {list && (
+        {list && !noAccess && (
           <Button type="button" onClick={() => setAsked({ kind: "add" })}>
             <Icon name="plus" />
             Add account
@@ -248,7 +249,9 @@ export function AccountsTab({
         <Loader />
       ) : items.length === 0 ? (
         <Empty icon="token">
-          No account yet. Your agents use {server.display_name} with the account you sign in to.
+          {noAccess
+            ? `No access rule lets your agents use ${server.display_name}. Ask a workspace admin.`
+            : `No account yet. Your agents use ${server.display_name} with the account you sign in to.`}
         </Empty>
       ) : (
         <div className="table-wrap">
@@ -278,14 +281,16 @@ export function AccountsTab({
                     ) : (
                       <span className="flex items-center gap-2">
                         <Pill tone="warning">Sign-in needed</Pill>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setAsked({ kind: "again", account: a })}
-                        >
-                          Sign in again
-                        </Button>
+                        {!noAccess && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setAsked({ kind: "again", account: a })}
+                          >
+                            Sign in again
+                          </Button>
+                        )}
                       </span>
                     )}
                   </TableCell>
@@ -307,7 +312,7 @@ export function AccountsTab({
                               },
                             ]),
                         { label: "Rename", run: () => setAsked({ kind: "rename", account: a }) },
-                        ...(a.status === "connected"
+                        ...(a.status === "connected" && !noAccess
                           ? [{ label: "Sign in again", run: () => setAsked({ kind: "again", account: a }) }]
                           : []),
                         { label: "Disconnect", danger: true, run: () => setLeaving(a) },

@@ -6736,7 +6736,8 @@
         "enum": [
           "connected",
           "needs_sign_in",
-          "not_connected"
+          "not_connected",
+          "no_access"
         ],
         "type": "string"
       },
@@ -7199,7 +7200,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/McpMySignIn",
-                "description": "For a server whose users sign in with OAuth: whether the caller has an account there that works. `null` for\nevery other server."
+                "description": "For a server whose users sign in with OAuth: whether the caller may use it and has an account there that\nworks. `null` for every other server."
               },
               {
                 "type": "null"

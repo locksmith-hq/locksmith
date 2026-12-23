@@ -58,7 +58,8 @@ export async function newProject(page: Page, project: string, env: string) {
 export async function saveSecret(page: Page, project: string, env: string, name: string, value: string) {
   await open(page, `#/secrets/${project}/secrets/${env}`);
   await page.getByRole("button", { name: "Add secret" }).click();
-  await page.getByRole("dialog").getByRole("textbox", { name: /^Name/ }).fill(name);
+  // A dialog now, a form on the page in the release the upgrade test starts from: the form has the same name in both.
+  await page.getByRole("form", { name: "Add secret" }).getByRole("textbox", { name: /^Name/ }).fill(name);
   // A text area now, an input in the release the upgrade test starts from.
   await page.locator('[name="value"]').fill(value);
   const stored = page.waitForResponse((r) => r.url().endsWith("/sealed-versions"));

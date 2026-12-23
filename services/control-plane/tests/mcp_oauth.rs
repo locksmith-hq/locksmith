@@ -807,3 +807,65 @@ async fn changing_how_a_server_signs_in_ends_the_accounts_made_for_it() {
         .body;
     assert_eq!(plain["my_sign_in"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_admins_own_ended_sign_in_never_marks_the_server_as_failed() {
+    let s = setup("oauth-check").await;
+    let server = s.server().await;
+    let check = || async {
+        as_in(&s.w, "olga", s.org.id)
+            .post(&format!("{SERVERS}/{server}/connection-check"), json!({}))
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let ran = || s.check.ran.lock().unwrap().len();
+    for ended in ["sign_in_needed", "sign_in_unavailable"] {
+        // The server is asked again without the account, and asks for a sign-in: it works.
+        let before = ran();
+        s.check.fails_once(ended);
+        s.check.fails("upstream_oauth_required");
+        assert_eq!(check().await["status"], "active", "{ended}");
+        assert_eq!(ran(), before + 2);
+        // One that is down is still told apart.
+        s.check.fails_once(ended);
+        s.check.fails("upstream_unreachable");
+        assert_eq!(check().await["status"], "failing", "{ended}");
+    }
+}
+
+#[tokio::test]
+async fn an_ended_default_account_shows_and_signing_in_again_from_settings_renews_it() {
+    let s = setup("oauth-again").await;
+    let server = s.server().await;
+    s.add_account("olga", server, json!({ "name": "Home" }))
+        .await;
+    let mut c = s.w.pg.admin().await;
+    sql::query("UPDATE mcp_server_accounts SET status = 'needs_sign_in' WHERE server_id = $1 AND is_default")
+        .bind(server)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let uri = format!("{SERVERS}/{server}");
+    let seen = as_in(&s.w, "olga", s.org.id).get(&uri).await;
+    assert_eq!(
+        seen.expect(StatusCode::OK).body["my_sign_in"],
+        "needs_sign_in",
+        "another working account does not serve the agents"
+    );
+
+    let (flow, credential) = s.sign_in("olga").await;
+    let saved = as_in(&s.w, "olga", s.org.id)
+        .patch(
+            &uri,
+            json!({ "credential": { "auth": "oauth", "flow_id": flow } }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(saved["my_sign_in"], "connected");
+    let list = s.accounts("olga", server).await;
+    assert_eq!(names(&list), [("Account", true), ("Home", false)]);
+    assert_eq!(list["items"][0]["status"], "connected");
+    assert_eq!(s.material(credential).await, StatusCode::OK);
+}

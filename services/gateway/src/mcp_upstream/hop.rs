@@ -562,7 +562,23 @@ fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
         return HopError::Upstream;
     };
     match http {
-        StreamableHttpError::AuthRequired(a) => {
+        StreamableHttpError::InsufficientScope(_) => HopError::Forbidden,
+        StreamableHttpError::UnexpectedServerResponse(text) if text.starts_with("HTTP 403") => {
+            HopError::Forbidden
+        }
+        other => unauthorized(other)
+            .or_else(|| transport(other))
+            .unwrap_or(HopError::Upstream),
+    }
+}
+
+/// An HTTP 401: the credential is missing, wrong or ended.
+fn unauthorized(
+    e: &rmcp::transport::streamable_http_client::StreamableHttpError<reqwest::Error>,
+) -> Option<HopError> {
+    use rmcp::transport::streamable_http_client::StreamableHttpError;
+    match e {
+        StreamableHttpError::AuthRequired(a) => Some(
             if a.www_authenticate_header
                 .to_ascii_lowercase()
                 .contains("resource_metadata")
@@ -570,16 +586,12 @@ fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
                 HopError::OauthRequired
             } else {
                 HopError::Unauthorized
-            }
-        }
-        StreamableHttpError::InsufficientScope(_) => HopError::Forbidden,
+            },
+        ),
         StreamableHttpError::UnexpectedServerResponse(text) if text.starts_with("HTTP 401") => {
-            HopError::Unauthorized
+            Some(HopError::Unauthorized)
         }
-        StreamableHttpError::UnexpectedServerResponse(text) if text.starts_with("HTTP 403") => {
-            HopError::Forbidden
-        }
-        other => transport(other).unwrap_or(HopError::Upstream),
+        _ => None,
     }
 }
 
@@ -619,7 +631,8 @@ fn status_of(text: &str) -> Option<u16> {
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Logs the kind of an rmcp error only, never its text (which can quote the upstream's answer). A transport error
-/// that says the server cannot be reached is told apart ([`transport`]); everything else is [`HopError::Upstream`].
+/// that says the server cannot be reached is told apart ([`transport`]), and so is a 401, from a server that asks for
+/// the credential only after `initialize` or whose token ended meanwhile; everything else is [`HopError::Upstream`].
 fn failed(e: ServiceError) -> HopError {
     use rmcp::transport::streamable_http_client::StreamableHttpError;
     let (kind, error) = match &e {
@@ -628,7 +641,7 @@ fn failed(e: ServiceError) -> HopError {
             "transport",
             t.error
                 .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-                .and_then(transport)
+                .and_then(|e| unauthorized(e).or_else(|| transport(e)))
                 .unwrap_or(HopError::Upstream),
         ),
         ServiceError::TransportClosed => ("transport_closed", HopError::Unreachable),

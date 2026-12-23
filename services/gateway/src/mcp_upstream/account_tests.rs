@@ -43,7 +43,8 @@ impl Unwrapper for Kms {
     }
 }
 
-/// An upstream that lets only [`GOOD`] in: `401` for every other token, `403` for one named `forbidden`.
+/// An upstream that lets only [`GOOD`] in: `401` for every other token, `403` for one named `forbidden`, and
+/// `initialize` for a token named `late`.
 async fn guarded() -> Upstream {
     async fn guard(req: Request, next: Next) -> Response {
         let sent = req
@@ -54,6 +55,13 @@ async fn guarded() -> Upstream {
             .to_owned();
         if sent == format!("Bearer {GOOD}") {
             return next.run(req).await;
+        }
+        if sent.contains("late") {
+            let (parts, body) = req.into_parts();
+            let raw = axum::body::to_bytes(body, 64 * 1024).await.unwrap();
+            if !String::from_utf8_lossy(&raw).contains(r#""method":"tools/"#) {
+                return next.run(Request::from_parts(parts, Body::from(raw))).await;
+            }
         }
         let status = if sent.contains("forbidden") { 403 } else { 401 };
         Response::builder()
@@ -344,6 +352,25 @@ async fn a_token_the_server_turns_down_is_renewed_and_the_call_goes_through() {
     assert_eq!(stored.len(), 1);
     assert!(stored[0].contains(&to_ref(TOKENS)) && !stored[0].contains("canary"));
     assert!(s.sent("/sign-in-ended").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_token_turned_down_only_after_initialize_is_renewed_too() {
+    let late = token_set("canary-late-0123456789", Some("r1"), LATER);
+    let s = setup("connected", Some(late.clone())).await;
+    s.token_answers(
+        200,
+        serde_json::json!({ "access_token": GOOD, "refresh_token": "r2", "expires_in": 3600 }),
+    )
+    .await;
+    assert_eq!(s.tools().await, ["echo"]);
+    assert_eq!(s.sent("/token").await.len(), 1);
+
+    let s = setup("connected", Some(late)).await;
+    s.token_answers(400, serde_json::json!({ "error": "invalid_grant" }))
+        .await;
+    assert_eq!(s.tools().await, ["connect_account"]);
+    assert_eq!(s.sent("/sign-in-ended").await.len(), 1);
 }
 
 #[tokio::test]

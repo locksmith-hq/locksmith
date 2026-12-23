@@ -1198,6 +1198,10 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
         "upstream_oauth_required" => {
             "the server signs its users in with OAuth: sign in to it instead of sending a key"
         }
+        "sign_in_needed" => "your sign-in to the server ended or was refused: sign in again",
+        "sign_in_unavailable" => {
+            "the gateway could not use your sign-in to the server this time: try again"
+        }
         "denied_address" => {
             "that address is private or internal, and this gateway may not reach it"
         }
@@ -1268,15 +1272,60 @@ pub async fn check_saved(
     user: Option<Uuid>,
     actor: ls_audit::Actor,
 ) -> Result<McpServer, ApiError> {
+    match check_once(db, checker, org_id, server_id, user, true, actor).await? {
+        Some(server) => Ok(server),
+        // The account did not work, which says nothing about the server: ask it with no credential.
+        None => check_once(db, checker, org_id, server_id, user, false, actor)
+            .await?
+            .ok_or_else(|| ApiError::bare(Kind::Internal)),
+    }
+}
+
+/// Keeps how one check ended, on its row and in the audit log: the gateway may have sent a credential.
+async fn check_ended(
+    c: &mut PgConnection,
+    actor: ls_audit::Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    secret_id: Option<Uuid>,
+    check_id: Uuid,
+    outcome: &str,
+) -> Result<(), ApiError> {
+    sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
+        .bind(check_id)
+        .bind(outcome)
+        .execute(&mut *c)
+        .await?;
+    let reason = if outcome == "ok" {
+        None
+    } else {
+        Some(Text::parse(outcome).map_err(|_| ApiError::bare(Kind::Internal))?)
+    };
+    let event = audit::mcp_server_checked(actor, org_id, secret_id, Some(server_id), reason);
+    audit::append(c, org_id, &event).await?;
+    Ok(())
+}
+
+/// One check of [`check_saved`], with the account of `user` only if `use_account`. `None`: that account's sign-in did
+/// not work, and the server's status is as it was.
+async fn check_once(
+    db: &crate::db::Database,
+    checker: &dyn mcp_check::McpCheck,
+    org_id: Uuid,
+    server_id: Uuid,
+    user: Option<Uuid>,
+    use_account: bool,
+    actor: ls_audit::Actor,
+) -> Result<Option<McpServer>, ApiError> {
     let started = db
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let s = load_server(c, server_id, false).await?;
                 if s.auth == ServerAuth::SecretHeader && s.secret_id.is_none() {
-                    return Ok::<_, ApiError>((s.updated_at, None, None, false));
+                    return Ok::<_, ApiError>((s.updated_at, None, None, false, false));
                 }
                 let oauth = s.auth == ServerAuth::Oauth;
-                let account = if oauth {
+                let account = if oauth && use_account {
                     mcp_oauth::check_account(c, server_id, user).await?
                 } else {
                     None
@@ -1303,11 +1352,11 @@ pub async fn check_saved(
                 .bind(account.map(|(id, _)| id))
                 .fetch_one(&mut *c)
                 .await?;
-                Ok((s.updated_at, Some(id), s.secret_id, oauth))
+                Ok((s.updated_at, Some(id), s.secret_id, oauth, account.is_some()))
             })
         })
         .await?;
-    let (seen_at, check_id, secret_id, oauth) = started;
+    let (seen_at, check_id, secret_id, oauth, with_account) = started;
     let (outcome, tools) = match check_id {
         None => ("secret_unavailable".to_owned(), Vec::new()),
         Some(check_id) => match checker.run(org_id, check_id).await {
@@ -1321,26 +1370,25 @@ pub async fn check_saved(
             {
                 ("ok".to_owned(), Vec::new())
             }
+            Ok(mcp_check::Outcome::Failed(reason))
+                if with_account
+                    && matches!(reason.as_str(), "sign_in_needed" | "sign_in_unavailable") =>
+            {
+                db.with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        check_ended(c, actor, org_id, server_id, secret_id, check_id, &reason).await
+                    })
+                })
+                .await?;
+                return Ok(None);
+            }
             Ok(mcp_check::Outcome::Failed(reason)) => (outcome_slug(&reason), Vec::new()),
             Err(e) => {
                 tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server re-check failed");
                 db.with_org(org_id, move |c| {
                     Box::pin(async move {
-                        sql::query("UPDATE mcp_server_checks SET outcome = 'gateway_unavailable' WHERE id = $1")
-                            .bind(check_id)
-                            .execute(&mut *c)
-                            .await?;
-                        let reason = Text::parse("gateway_unavailable")
-                            .map_err(|_| ApiError::bare(Kind::Internal))?;
-                        let event = audit::mcp_server_checked(
-                            actor,
-                            org_id,
-                            secret_id,
-                            Some(server_id),
-                            Some(reason),
-                        );
-                        audit::append(c, org_id, &event).await?;
-                        Ok::<_, ApiError>(())
+                        let ended = "gateway_unavailable";
+                        check_ended(c, actor, org_id, server_id, secret_id, check_id, ended).await
                     })
                 })
                 .await?;
@@ -1354,24 +1402,11 @@ pub async fn check_saved(
     db.with_org(org_id, move |c| {
         Box::pin(async move {
             if let Some(check_id) = check_id {
-                sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
-                    .bind(check_id)
-                    .bind(&outcome)
-                    .execute(&mut *c)
-                    .await?;
-                // The gateway sent the credential: every try is in the audit log.
-                let reason = if outcome == "ok" {
-                    None
-                } else {
-                    Some(Text::parse(&outcome).map_err(|_| ApiError::bare(Kind::Internal))?)
-                };
-                let event =
-                    audit::mcp_server_checked(actor, org_id, secret_id, Some(server_id), reason);
-                audit::append(c, org_id, &event).await?;
+                check_ended(c, actor, org_id, server_id, secret_id, check_id, &outcome).await?;
             }
             let current = load_server(c, server_id, true).await?;
             if current.updated_at != seen_at {
-                return Ok(current);
+                return Ok(Some(current));
             }
             if !tools.is_empty() {
                 record_tools(c, org_id, server_id, tools).await?;
@@ -1395,7 +1430,7 @@ pub async fn check_saved(
                 server.disconnected_at,
             )
             .await?;
-            Ok(server)
+            Ok(Some(server))
         })
     })
     .await

@@ -34,8 +34,8 @@ type MySignIn = NonNullable<McpServer["my_sign_in"]>;
 
 const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
-const standing = (l: McpAccountList): MySignIn =>
-  l.items.some((a) => a.status === "connected") ? "connected" : l.items.length ? "needs_sign_in" : "not_connected";
+/** As the API says it: the default account's standing, since the user's agents use that one. */
+const standing = (l: McpAccountList): MySignIn => l.items.find((a) => a.is_default)?.status ?? "not_connected";
 
 /** The accounts' calls on sample data. A sign-in there is over at once, so its account is made as it starts. */
 export function sampleAccounts(rows: () => { accounts: Record<string, McpAccountList> }): AccountsApi {

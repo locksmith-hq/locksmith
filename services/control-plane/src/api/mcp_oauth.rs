@@ -415,9 +415,9 @@ pub enum McpAccountStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum McpMySignIn {
-    /// An account of the caller's works.
+    /// The caller's default account works.
     Connected,
-    /// The caller has accounts, and none works.
+    /// The caller's default account, which their agents use unless another is picked, needs a new sign-in.
     NeedsSignIn,
     /// The caller has no account here: their agents cannot use the server.
     NotConnected,
@@ -563,7 +563,7 @@ pub(super) async fn mark_mine(
         return Ok(());
     }
     let mine: BTreeMap<Uuid, bool> = sql::query_as::<_, (Uuid, bool)>(
-        "SELECT server_id, bool_or(status = 'connected') FROM mcp_server_accounts \
+        "SELECT server_id, bool_or(status = 'connected' AND is_default) FROM mcp_server_accounts \
          WHERE user_id = $1 AND server_id = ANY($2) GROUP BY server_id",
     )
     .bind(user)
@@ -902,7 +902,7 @@ pub(super) async fn finished(
 }
 
 /// Gives a finished sign-in to its server, just saved: its client becomes the server's, and it becomes the caller's
-/// own account there.
+/// own account there. A caller who has one signed in to it again: their default account goes on with the new sign-in.
 pub(super) async fn claim(
     c: &mut PgConnection,
     org: &OrgBinding,
@@ -917,8 +917,23 @@ pub(super) async fn claim(
         .bind(server_id)
         .execute(&mut *c)
         .await?;
-    room_for_one(c, me, server_id).await?;
-    let account = add_account(c, org.org_id, server_id, me, &f, None).await?;
+    let default: Option<Uuid> = sql::query_scalar(
+        "SELECT id FROM mcp_server_accounts WHERE server_id = $1 AND user_id = $2 AND is_default FOR UPDATE",
+    )
+    .bind(server_id)
+    .bind(me)
+    .fetch_optional(&mut *c)
+    .await?;
+    let account = match default {
+        Some(account) => {
+            renew_account(c, account, me, &f).await?;
+            account
+        }
+        None => {
+            room_for_one(c, me, server_id).await?;
+            add_account(c, org.org_id, server_id, me, &f, None).await?
+        }
+    };
     sql::query(
         "UPDATE integration_oauth_flows SET mcp_server_id = $2, mcp_account_id = $3 WHERE id = $1",
     )
@@ -949,6 +964,29 @@ pub(super) async fn drop_clients(
         .bind(keep_url)
         .execute(c)
         .await?;
+    Ok(())
+}
+
+/// The user signed in to their account again.
+async fn renew_account(
+    c: &mut PgConnection,
+    account_id: Uuid,
+    user_id: Uuid,
+    f: &Finished,
+) -> Result<(), ApiError> {
+    let updated = sql::query(
+        "UPDATE mcp_server_accounts SET credential_id = $3, client_id = $4, status = 'connected', \
+             refresh_lease_until = NULL, signed_in_at = now() WHERE id = $1 AND user_id = $2",
+    )
+    .bind(account_id)
+    .bind(user_id)
+    .bind(f.credential_id)
+    .bind(f.client_id)
+    .execute(c)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::not_found());
+    }
     Ok(())
 }
 
@@ -1037,21 +1075,7 @@ pub(super) async fn signed_in(
         client_id,
     };
     match row.try_get::<Option<Uuid>, _>("mcp_account_id")? {
-        Some(account_id) => {
-            let updated = sql::query(
-                "UPDATE mcp_server_accounts SET credential_id = $3, client_id = $4, status = 'connected', \
-                     refresh_lease_until = NULL, signed_in_at = now() WHERE id = $1 AND user_id = $2",
-            )
-            .bind(account_id)
-            .bind(user)
-            .bind(credential_id)
-            .bind(client_id)
-            .execute(&mut *c)
-            .await?;
-            if updated.rows_affected() != 1 {
-                return Err(ApiError::not_found());
-            }
-        }
+        Some(account_id) => renew_account(c, account_id, user, &f).await?,
         None => {
             room_for_one(c, user, server_id).await?;
             let name = row.try_get("mcp_account_name")?;

@@ -93,7 +93,7 @@ test("an unknown address is the overview, and the gallery holds every demo", asy
 }, 30_000);
 
 // A demo is there to be tried: every control on it is pressed, and none may break the page.
-test.each(["ideas", ...Object.keys(DEMOS)])("%s survives every control on it being pressed", async (name) => {
+test.each(["ideas", "lab", ...Object.keys(DEMOS)])("%s survives every control on it being pressed", async (name) => {
   await go(`#/${name}`);
   const main = () => screen.getByRole("main", { hidden: true });
   const heading = main().querySelector("h1")!.textContent;

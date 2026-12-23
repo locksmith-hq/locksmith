@@ -1,5 +1,6 @@
 // The Locksmith kit's site: a page per package, with a live demo and its API.
 import { Ideas } from "./ideas";
+import { Lab } from "./lab";
 import { StrictMode, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -605,11 +606,14 @@ function SiteNav({ page, known }: { page: string; known: boolean }) {
       {showOverview && (
         <div className="demo-group">
           <h2>Get started</h2>
-          <a href="#/" aria-current={known || page === "ideas" ? undefined : "page"}>
+          <a href="#/" aria-current={known || page === "ideas" || page === "lab" ? undefined : "page"}>
             Overview
           </a>
           <a href="#/ideas" aria-current={page === "ideas" ? "page" : undefined}>
             Ideas
+          </a>
+          <a href="#/lab" aria-current={page === "lab" ? "page" : undefined}>
+            Lab
           </a>
         </div>
       )}
@@ -713,6 +717,8 @@ function App() {
             <Gallery />
           ) : page === "ideas" ? (
             <Ideas />
+          ) : page === "lab" ? (
+            <Lab />
           ) : (
             <Overview />
           )}

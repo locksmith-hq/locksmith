@@ -1,0 +1,12 @@
+/* The lab's page only. The candidates carry their own classes, so a kept one moves without this file. */
+.demo main:has(> .lab) { max-width: 1280px; }
+.lab-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 -12px; padding: 12px; border-bottom: 1px solid var(--border); background: var(--background); }
+.lab-group { margin: 40px 0 0; padding-bottom: 12px; font-size: var(--font-size-xl); line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lab-item { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 20px 40px; padding: 28px 0 36px; border-top: 1px solid var(--border); scroll-margin-top: 64px; }
+.lab-about h3 { font-size: var(--font-size-lg); line-height: 22px; font-weight: 600; }
+.lab-about p { text-wrap: pretty; }
+.lab-stage { min-width: 0; align-self: start; }
+.lab-about [data-verdict="keep"][data-state="on"] { color: var(--live-text); }
+.lab-about [data-verdict="drop"][data-state="on"] { color: var(--destructive-text); }
+@media (max-width: 960px) { .lab-item { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .lab-bar { position: static; } }

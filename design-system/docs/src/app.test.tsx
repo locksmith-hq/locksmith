@@ -1,6 +1,6 @@
 // The kit's site: every component has a page that opens, the navigation finds it, and the demo can be frozen in a state.
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import API from "./api.json";
 import { DEMOS } from "./demos";
 
@@ -16,6 +16,12 @@ const go = (hash: string) =>
     location.hash = hash;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
+// The site is one app that is never unmounted. Leave the last demo, so its timers stop, and let React finish what it
+// has queued: work that runs after jsdom is gone fails the run with "window is not defined".
+afterAll(async () => {
+  await go("#/");
+  await new Promise((done) => setTimeout(done, 50));
+});
 const nav = () => screen.getAllByRole("navigation", { name: "Components" })[0]!;
 const camel = (name: string) => name.replace(/(^|-)(\w)/g, (_, _dash, c: string) => c.toUpperCase());
 

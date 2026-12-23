@@ -41,8 +41,11 @@ fn run(mut c: Command, input: &str) -> (i32, String, String) {
     )
 }
 
+/// Linux only: `whoami` also reads the user's sign-in, and may renew it. On a Mac that is the one in the Keychain of
+/// whoever runs the tests.
+#[cfg(target_os = "linux")]
 #[test]
-fn whoami_and_logout_speak_of_the_agent() {
+fn whoami_speaks_of_the_agent() {
     let home = Home::new();
     let smith = |args: &[&str]| run(home.cmd(args), "");
     let (code, _, _) = smith(&["whoami"]);
@@ -60,11 +63,6 @@ fn whoami_and_logout_speak_of_the_agent() {
     assert_eq!(v["agent"]["expired"], false);
     assert!(!out.contains(TOKEN), "{out}");
 
-    // A copy of the token still works at the gateway, so signing out says until when.
-    let (code, out, _) = smith(&["logout", "--agent"]);
-    assert!(code == 0 && out.contains("works until 2100-01-01"), "{out}");
-    assert!(!home.0.join("agent.json").exists());
-
     signed_in(&home, "https://gw.acme.test", 1_700_000_000);
     let (code, out, _) = smith(&["whoami"]);
     assert_eq!(code, 5, "a sign-in that has ended is none");
@@ -72,7 +70,26 @@ fn whoami_and_logout_speak_of_the_agent() {
         out.contains("agent: expired at https://gw.acme.test (since 2023-11-14"),
         "{out}"
     );
-    // Without a keystore the agent is signed out all the same, and only `--user` calls that a failure.
+}
+
+/// A copy of the token still works at the gateway, so signing out says until when.
+#[test]
+fn signing_out_the_agent_says_how_long_its_token_works() {
+    let home = Home::new();
+    signed_in(&home, "https://gw.acme.test", LATER);
+    let (code, out, _) = run(home.cmd(&["logout", "--agent"]), "");
+    assert!(code == 0 && out.contains("works until 2100-01-01"), "{out}");
+    assert!(!home.0.join("agent.json").exists());
+}
+
+/// The agent is signed out all the same, and only `--user` calls that a failure. Linux only: a Mac always has a keystore,
+/// the Keychain of whoever runs the tests, and this would sign them out.
+#[cfg(target_os = "linux")]
+#[test]
+fn logout_works_where_there_is_no_keystore() {
+    let home = Home::new();
+    let smith = |args: &[&str]| run(home.cmd(args), "");
+    signed_in(&home, "https://gw.acme.test", LATER);
     let (code, out, err) = smith(&["logout"]);
     assert!(code == 0 && out.contains("signed out the agent"), "{out}");
     assert!(err.contains("no user sign-in was looked for"), "{err}");

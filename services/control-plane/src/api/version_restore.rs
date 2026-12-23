@@ -35,6 +35,7 @@ use crate::audit;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::db::sql::{self, Row};
 use crate::problem::{ApiError, Kind, Problem};
+use crate::secret_changes::{self, Ask, Place, Written};
 use crate::version_restore::ResealError;
 
 /// How long the gateway may take to pick a request up.
@@ -62,6 +63,7 @@ const MAX_CIPHERTEXT_CHARS: usize = 100_000;
     responses(
         (status = 201, description = "Created; the new version's metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`version` is already the newest one, or the secret changed meanwhile", body = Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
@@ -85,7 +87,7 @@ pub async fn restore(
         let actor = org.actor();
         let access = state.access(org);
         // 1. The request, with the version it will become.
-        let (restore_id, to_version) = state
+        let written = state
             .db()
             .with_org(org, move |c| {
                 Box::pin(async move {
@@ -123,6 +125,18 @@ pub async fn restore(
                         )
                         .await?;
                     }
+                    if secret_changes::required(c, environment_id).await? {
+                        let at = Place {
+                            project_id,
+                            environment_id,
+                            secret_id,
+                        };
+                        let ask = Ask::Restore {
+                            from: version,
+                            to: newest + 1,
+                        };
+                        return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
+                    }
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, \
                              from_version, to_version, requested_by) \
@@ -137,10 +151,11 @@ pub async fn restore(
                     .bind(org.user)
                     .fetch_one(&mut *c)
                     .await?;
-                    Ok::<_, ApiError>((id, newest + 1))
+                    Ok::<_, ApiError>(Written::Done((id, newest + 1)))
                 })
             })
             .await?;
+        let (restore_id, to_version) = written.or_refuse()?;
 
         // 2. The gateway opens the old version and stores the new one (it reads the request back from us).
         if let Err(e) = reseal.reseal(org_id, restore_id).await {
@@ -337,8 +352,8 @@ pub async fn store(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by \
-                     FROM version_restores \
+                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by, \
+                         change_id, approved_by FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
                      FOR UPDATE",
@@ -378,6 +393,11 @@ pub async fn store(
                     return Err(ApiError::conflict(
                         "the key is not the environment's active X-Wing seal key",
                     ));
+                }
+                // A restore that waited for approval: approved here, with the version it stores.
+                if let Some(change) = row.try_get::<Option<Uuid>, _>("change_id")? {
+                    let by: Option<Uuid> = row.try_get("approved_by")?;
+                    secret_changes::approve_restored(c, org_id, change, by).await?;
                 }
                 sql::query(
                     "INSERT INTO secret_versions \

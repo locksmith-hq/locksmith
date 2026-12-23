@@ -34,6 +34,9 @@ pub enum Kind {
     PlanLimit,
     /// A workspace policy refuses it (GP-1): the detail names the policy and who can allow it.
     PolicyDenied,
+    /// The environment asks that another user approves changes to its secrets: the change was kept and waits, and
+    /// nothing changed yet ([`crate::secret_changes`]).
+    ApprovalRequired,
     /// The workspace is on hold ([`crate::holds`]): the detail is the hold's reason.
     WorkspaceHeld,
     /// The workspace, or the user, asks for a code sent by email and this sign-in has not entered
@@ -68,6 +71,7 @@ impl Kind {
             | Kind::PlanFeature
             | Kind::PlanLimit
             | Kind::PolicyDenied
+            | Kind::ApprovalRequired
             | Kind::SecondStepRequired
             | Kind::StepUpRequired
             | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
@@ -95,6 +99,7 @@ impl Kind {
             Kind::PlanFeature => "plan-feature",
             Kind::PlanLimit => "plan-limit",
             Kind::PolicyDenied => "policy-denied",
+            Kind::ApprovalRequired => "approval-required",
             Kind::WorkspaceHeld => "workspace-held",
             Kind::SecondStepRequired => "second-step-required",
             Kind::StepUpRequired => "step-up-required",
@@ -122,6 +127,7 @@ impl Kind {
             Kind::PlanFeature => "Not included in this plan",
             Kind::PlanLimit => "Plan limit reached",
             Kind::PolicyDenied => "Refused by a workspace policy",
+            Kind::ApprovalRequired => "Waiting for approval",
             Kind::WorkspaceHeld => "Workspace activity paused",
             Kind::SecondStepRequired => "Two-factor authentication required",
             Kind::StepUpRequired => "Recent two-factor authentication required",
@@ -153,6 +159,9 @@ pub struct Problem {
     pub status: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// With `approval-required`: the change that waits (`chg_...`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
 }
 
 /// An API error: a [`Kind`] plus an optional human-readable detail that never contains request
@@ -167,6 +176,8 @@ pub struct ApiError {
     at: &'static Location<'static>,
     /// The permission check that refused the request, for the audit log. Never in the response's body.
     refused: Option<Refused>,
+    /// The public id of the change that waits for approval.
+    change_id: Option<Box<str>>,
 }
 
 impl ApiError {
@@ -182,6 +193,7 @@ impl ApiError {
             detail: Some(detail.into_owned()),
             at: Location::caller(),
             refused: None,
+            change_id: None,
         }
     }
 
@@ -193,6 +205,7 @@ impl ApiError {
             literal: None,
             at: Location::caller(),
             refused: None,
+            change_id: None,
         }
     }
 
@@ -336,6 +349,19 @@ impl ApiError {
         )
     }
 
+    /// `403` approval-required: the change `id` (a public id) was kept and waits for another user.
+    #[track_caller]
+    pub fn approval_required(id: String) -> Self {
+        Self {
+            change_id: Some(id.into_boxed_str()),
+            ..Self::new(
+                Kind::ApprovalRequired,
+                "Changes to secrets in this environment need another user's approval. Your change is saved and waits; \
+                 nothing changes until it is approved.",
+            )
+        }
+    }
+
     /// `409` with a fixed reason.
     #[track_caller]
     pub fn conflict(detail: impl Into<Cow<'static, str>>) -> Self {
@@ -351,6 +377,7 @@ impl IntoResponse for ApiError {
             title: self.kind.title(),
             status: status.as_u16(),
             detail: self.detail,
+            change_id: self.change_id.map(String::from),
         };
         let mut response = (status, Json(body)).into_response();
         if let Some(refused) = self.refused {

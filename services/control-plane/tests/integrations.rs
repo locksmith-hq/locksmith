@@ -3319,3 +3319,28 @@ async fn an_oauth_sign_in_for_the_workspace_is_sealed_to_its_own_key() {
         .await
         .expect(StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn nothing_is_imported_into_an_environment_whose_changes_need_approval() {
+    let s = setup("int-import-held").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    s.w.exec(
+        "UPDATE environments SET require_approval = true \
+         WHERE id = (SELECT environment_id FROM integration_syncs WHERE id = $1)",
+        &[sync],
+    )
+    .await;
+    s.w.anonymous()
+        .dev(s.org)
+        .post(
+            &format!("/v1/syncs/{sync}/import"),
+            json!({ "overwrite": true }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(
+        s.gw.asked.lock().unwrap().is_empty(),
+        "the gateway is not asked"
+    );
+}

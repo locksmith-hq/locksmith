@@ -58,6 +58,7 @@ pub enum Kind {
     Certificate,
     HubConnection,
     HubCallApproval,
+    SecretChange,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -74,7 +75,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -109,6 +110,7 @@ impl Kind {
         Self::Certificate,
         Self::HubConnection,
         Self::HubCallApproval,
+        Self::SecretChange,
     ];
 
     /// The prefix before the underscore.
@@ -148,6 +150,7 @@ impl Kind {
             Self::Certificate => "crt",
             Self::HubConnection => "hcn",
             Self::HubCallApproval => "hap",
+            Self::SecretChange => "chg",
         }
     }
 
@@ -189,6 +192,7 @@ impl Kind {
             Self::Certificate => "certificates",
             Self::HubConnection => "hub_connections",
             Self::HubCallApproval => "hub_call_approvals",
+            Self::SecretChange => "secret_changes",
         }
     }
 
@@ -414,6 +418,7 @@ mod tests {
             include_str!("../migrations/0117_agent_approvals.sql"),
             include_str!("../migrations/0133_hub_connections.sql"),
             include_str!("../migrations/0135_hub_call_approvals.sql"),
+            include_str!("../migrations/0146_secret_changes.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

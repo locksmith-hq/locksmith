@@ -192,3 +192,4 @@ audit.view (Grantable)
 projects.all (Reserved)
   check hub_connections.rs 1
   check policy.rs 1
+  check secret_changes.rs 1

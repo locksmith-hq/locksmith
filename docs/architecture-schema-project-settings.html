@@ -104,9 +104,9 @@
     </nav>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-project-settings-title architecture-schema-project-settings-desc">
+      <svg viewBox="0 0 1280 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-project-settings-title architecture-schema-project-settings-desc">
         <title id="architecture-schema-project-settings-title">Locksmith schema: project settings</title>
-        <desc id="architecture-schema-project-settings-desc">Database schema diagram of default_environments and environment_seal_keys with column types, constraints and their foreign keys to orgs and environments. An environment_seal_keys row with no project_id and no environment_id is the workspace's own seal key, one active per org: what connections with no project sign in with is sealed to it.</desc>
+        <desc id="architecture-schema-project-settings-desc">Database schema diagram of default_environments, environment_seal_keys and secret_changes with column types, constraints and their foreign keys to orgs and environments. An environment_seal_keys row with no project_id and no environment_id is the workspace's own seal key, one active per org: what connections with no project sign in with is sealed to it.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -193,16 +193,72 @@
         <text x="638" y="261" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="788" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
         <text x="492" y="284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 4 more columns</text>
+        <!-- Table: public.secret_changes -->
+        <rect x="880" y="72" width="320" height="292" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="880" y="72" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="880" y="92" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="880" y1="100" x2="1200" y2="100" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="892" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.secret_changes</text>
+        <rect x="1148" y="80" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1168" y="89" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="880" y="100" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="116" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="1028" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1188" y="116" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="892" y="140" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">project_id</text>
+        <rect x="1028" y="132" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="141" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="1052" y="132" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1062" y="141" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → environments</text>
+        <rect x="880" y="148" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="164" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">environment_id</text>
+        <rect x="1028" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="1052" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1062" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → environments</text>
+        <text x="892" y="188" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">secret_id</text>
+        <rect x="1028" y="180" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="189" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <rect x="880" y="196" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="212" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">kind</text>
+        <rect x="1028" y="204" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="213" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="212" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="892" y="236" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">version</text>
+        <text x="1188" y="236" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">integer</text>
+        <rect x="880" y="244" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="260" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">ciphertext</text>
+        <text x="1188" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bytea</text>
+        <text x="892" y="284" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">state</text>
+        <rect x="1028" y="276" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="285" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="880" y="292" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="308" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">requested_by</text>
+        <rect x="1028" y="300" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="309" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="1188" y="308" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → users</text>
+        <text x="892" y="332" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">decided_by</text>
+        <rect x="1028" y="324" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="333" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="1188" y="332" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → users</text>
+        <text x="892" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 14 more columns</text>
+        <text x="880" y="380" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">Changes that wait while environments.require_approval is on (migration 0146):</text>
+        <text x="880" y="394" fill="#4f5d75" font-size="9" font-family="'Geist', system-ui, sans-serif">one open row per secret. The sealed value goes when the change is decided.</text>
         <!-- Legend strip -->
-        <line x1="40" y1="348" x2="1240" y2="348" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="40" y="368" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
-        <rect x="40" y="388" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="68" y="397" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
-        <rect x="140" y="388" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
-        <text x="150" y="397" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
-        <text x="168" y="397" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
-        <text x="420" y="397" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
-        <text x="492" y="397" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
+        <line x1="40" y1="408" x2="1240" y2="408" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="428" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="448" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="68" y="457" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Table</text>
+        <rect x="140" y="448" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="150" y="457" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="168" y="457" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Constraint: primary key, foreign key, not null</text>
+        <text x="420" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">uuid → orgs</text>
+        <text x="492" y="457" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Foreign key to a table on another diagram</text>
       </svg>
     </div>
   </div>

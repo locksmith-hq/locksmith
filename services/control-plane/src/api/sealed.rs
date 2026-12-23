@@ -24,12 +24,12 @@ use super::responses::{ReadErrors, VersionWriteErrors};
 use super::versions::{self, SecretVersion};
 use super::{created, exists_or_404, gateway_bindings};
 use crate::app::AppState;
-use crate::audit;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::problem::{ApiError, Kind, Problem};
 use crate::seal_keys::ProvisionedSealKey;
+use crate::secret_changes::{self, Ask, Place, Written};
 use crate::service_catalog;
 
 /// A0-7 header: magic "LS" | format 1 | alg_id | key_id(16).
@@ -101,7 +101,6 @@ fn header(blob: &[u8], alg: u8) -> Option<[u8; 16]> {
 /// What a request body can be checked for without any key.
 pub(crate) struct Checked {
     version: i32,
-    number: u32,
     pub(crate) key_id: Uuid,
     pub(crate) ciphertext: Vec<u8>,
     pub(crate) wrapped_dek: Vec<u8>,
@@ -109,10 +108,9 @@ pub(crate) struct Checked {
 }
 
 pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
-    let number = u32::try_from(input.version)
-        .ok()
-        .filter(|v| *v >= 1)
-        .ok_or_else(|| ApiError::validation("`version` must be at least 1"))?;
+    if input.version < 1 {
+        return Err(ApiError::validation("`version` must be at least 1"));
+    }
     if input.ciphertext.len() > MAX_CIPHERTEXT_CHARS {
         return Err(ApiError::validation("`ciphertext` is too long"));
     }
@@ -145,7 +143,6 @@ pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
     };
     Ok(Checked {
         version: input.version,
-        number,
         key_id,
         ciphertext,
         wrapped_dek,
@@ -399,6 +396,7 @@ pub(crate) async fn store_provisioned(
     responses(
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value", body = Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
@@ -454,33 +452,39 @@ pub async fn create(
                         "`version` is not the next version; re-seal for the next one",
                     ));
                 }
-                let row = sql::query(
-                    "INSERT INTO secret_versions \
-                     (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
-                     VALUES ($1, $2, $3, $4, $5, $6) RETURNING version, key_id, created_at",
-                )
-                .bind(org_id)
-                .bind(secret_id)
-                .bind(input.version)
-                .bind(input.ciphertext)
-                .bind(input.wrapped_dek)
-                .bind(format!("seal:{}", input.key_id))
-                .fetch_one(&mut *c)
-                .await?;
-                let version = versions::from_row(secret_id, &row)?;
-                // Who saved which version, in this transaction: a failed append rolls the
-                // version back, so a value is never saved unrecorded.
-                let event = audit::secret_version_created(org.actor(), secret_id, input.number);
-                audit::append(c, org_id, &event).await?;
+                let key_id = format!("seal:{}", input.key_id);
+                if secret_changes::required(c, environment_id).await? {
+                    let at = Place {
+                        project_id,
+                        environment_id,
+                        secret_id,
+                    };
+                    let ask = Ask::Value {
+                        version: input.version,
+                        ciphertext: input.ciphertext,
+                        wrapped_dek: input.wrapped_dek,
+                        key_id,
+                        service: input.service.as_ref().map(|s| s.id.as_str()),
+                    };
+                    return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
+                }
+                let sealed = versions::Sealed {
+                    version: input.version,
+                    ciphertext: input.ciphertext,
+                    wrapped_dek: input.wrapped_dek,
+                    key_id,
+                };
+                let version = versions::store(c, org_id, org.actor(), secret_id, sealed).await?;
                 // A known service's relay binding, in the same transaction as the version.
                 if let Some(service) = input.service {
                     gateway_bindings::bind_catalog(c, org, secret_id, service).await?;
                 }
-                Ok::<_, ApiError>(version)
+                Ok::<_, ApiError>(Written::Done(version))
             })
         })
         .instrument(flow.span().clone())
-        .await;
+        .await
+        .and_then(Written::or_refuse);
     crate::flows::end_api(flow, &version);
     let version = version?;
     tracing::info!(
@@ -534,7 +538,7 @@ mod tests {
         .ok()
         .unwrap();
         assert_eq!(ok.key_id, key);
-        assert_eq!(ok.number, 1);
+        assert_eq!(ok.version, 1);
         assert_eq!(ok.wrapped_dek.len(), HPKE_WRAP_LEN);
         assert_eq!(ok.service.unwrap().id, "github");
     }

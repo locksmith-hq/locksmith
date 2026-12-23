@@ -16,7 +16,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { toast } from "sonner";
 import { MAX_IMPORT_BYTES, type Entry, type Row, parseSecrets, planImport } from "./importSecretsParse";
-import { send } from "./live";
+import * as seed from "./data";
+import { sentForApproval } from "./kit";
+import { send, waitsForApproval } from "./live";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 /** One secret the import wrote. `id` is undefined on sample data. */
@@ -108,6 +110,9 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     setProgress({ done: 0, total });
     const done: Imported[] = [];
     const failed: string[] = [];
+    // Kept for another user to approve.
+    const waiting: string[] = [];
+    let tried = 0;
     for (const r of todo) {
       const value = entries.current[r.entry]?.value ?? "";
       const old = existing.get(r.name);
@@ -119,19 +124,32 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
           const id = await send((x) => x.addSecret(project, env, r.name, value));
           done.push({ name: r.name, id, version: 1, isNew: true });
         }
-      } catch {
-        failed.push(r.name);
+      } catch (e) {
+        if (waitsForApproval(e)) {
+          waiting.push(r.name);
+          // A new one is in the list already, with no value yet.
+          const made = old
+            ? undefined
+            : seed.secrets.find((s) => s.project === project && s.env === env && s.name === r.name);
+          if (made) done.push({ name: r.name, id: made.id, version: 0, isNew: true });
+        } else failed.push(r.name);
       }
-      setProgress({ done: done.length + failed.length, total });
+      setProgress({ done: ++tried, total });
     }
     onImported(done);
     reset();
     onClose();
+    const saved = total - failed.length - waiting.length;
     if (failed.length)
-      toast.error(`Imported ${done.length} of ${total} into ${env}`, {
-        description: `Not saved: ${failed.join(", ")}. Import them again to retry.`,
+      toast.error(`Imported ${saved} of ${total} into ${env}`, {
+        description: `Not saved: ${failed.join(", ")}. Import them again to retry.${waiting.length ? ` ${waiting.length} sent for approval.` : ""}`,
       });
-    else toast.success(`Imported ${done.length} ${done.length === 1 ? "secret" : "secrets"} into ${env}`);
+    else if (waiting.length)
+      sentForApproval(
+        waiting.length === 1 ? `${waiting[0]} changes in ${env}` : `${waiting.length} secrets change in ${env}`,
+        project,
+      );
+    else toast.success(`Imported ${saved} ${saved === 1 ? "secret" : "secrets"} into ${env}`);
   };
 
   const counts = (rows ?? []).reduce<Record<string, number>>((a, r) => {

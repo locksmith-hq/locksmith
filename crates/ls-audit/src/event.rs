@@ -240,6 +240,12 @@ pub mod kind {
     /// A secret was deleted (with all its versions). Targets the secret and records `project_id` and
     /// `environment_id`; never its name or value.
     pub const SECRET_DELETED: Code = Code::new("secret.deleted");
+    /// A change to a secret waits for another user's approval. Targets the secret and records `request_id` and `change`
+    /// (`value`, `restore`, `rename` or `delete`); never a name or anything of the value.
+    pub const SECRET_CHANGE_REQUESTED: Code = Code::new("secret.change_requested");
+    /// A waiting change was decided or closed: as above, with `decision` (`approved`, `denied`, `withdrawn`, `expired` or
+    /// `outdated`). An approved change also writes its own event, in the name of the user who asked.
+    pub const SECRET_CHANGE_DECIDED: Code = Code::new("secret.change_decided");
     /// The gateway refused an agent's request because the org's agents are paused (T8). Targets the agent;
     /// `reason` names the refusal. Never the token or anything of the request.
     pub const AGENT_REFUSED: Code = Code::new("agent.refused");
@@ -572,6 +578,8 @@ pub mod kind {
         SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
+        SECRET_CHANGE_REQUESTED,
+        SECRET_CHANGE_DECIDED,
         AGENT_REFUSED,
         NOTIFICATION_RULES_CHANGED,
         NOTIFICATION_DELIVERY_FAILED,
@@ -815,6 +823,8 @@ pub mod attr {
     pub const DAYS_LEFT: Code = Code::new("days_left");
     /// Whether an environment is tagged production (`on`) or not (`off`).
     pub const PRODUCTION: Code = Code::new("production");
+    /// Whether changes to an environment's secrets wait for approval (`on` or `off`).
+    pub const REQUIRE_APPROVAL: Code = Code::new("require_approval");
     /// The sign-in methods a workspace accepts, joined with `.` (`google.password`).
     pub const ALLOW: Code = Code::new("allow");
     /// A connection to another system (secrets-provider integrations), or an app a person authorized on the hub MCP.
@@ -953,6 +963,7 @@ pub mod attr {
         ALGORITHM,
         DAYS_LEFT,
         PRODUCTION,
+        REQUIRE_APPROVAL,
         ALLOW,
         CONNECTION_ID,
         SYNC_ID,

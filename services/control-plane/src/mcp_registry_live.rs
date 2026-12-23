@@ -18,6 +18,11 @@ const MAX_PAGE: usize = 4 * 1024 * 1024;
 /// Most registry pages read for one answer: a page can hold only servers with nothing to connect to.
 const MAX_READS: usize = 5;
 
+/// Longest one answer may take: the API cuts a request off at 10 seconds, and the mirror still has to answer after
+/// this.
+const DEADLINE: Duration = Duration::from_secs(7);
+const CALL: &str = "mcp_registry_page";
+
 /// The client could not be built or a URL could not be formed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setup;
@@ -33,6 +38,7 @@ pub struct Live {
     gateway: Option<Gateway>,
     direct: reqwest::Client,
     registry: Url,
+    deadline: Duration,
 }
 
 /// What one ask looks for.
@@ -53,8 +59,8 @@ impl Live {
                     client: ls_http::builder()
                         .map_err(|_| Setup)?
                         .connect_timeout(Duration::from_secs(3))
-                        // The gateway gives the registry 8 seconds.
-                        .timeout(Duration::from_secs(10))
+                        // Leaves time in the deadline to ask the registry directly.
+                        .timeout(Duration::from_secs(5))
                         .build()
                         .map_err(|_| Setup)?,
                     base: Url::parse(url).map_err(|_| Setup)?,
@@ -66,24 +72,46 @@ impl Live {
             gateway,
             direct: mcp_registry::page_client().ok_or(Setup)?,
             registry: Url::parse(registry).map_err(|_| Setup)?,
+            deadline: DEADLINE,
         })
     }
 
+    /// Another deadline, for a test that waits for it.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
     /// The next servers with an endpoint to connect to, and the cursor after them. `None` when the registry cannot be
-    /// reached.
+    /// read in time; pages already passed over are kept in the cursor.
     pub async fn page(&self, org_id: Uuid, ask: Ask<'_>) -> Option<(Vec<Entry>, Option<String>)> {
+        let until = tokio::time::Instant::now() + self.deadline;
         let mut cursor = ask.cursor.map(str::to_owned);
-        for _ in 0..MAX_READS {
-            let body = self
-                .read(
-                    org_id,
-                    Ask {
-                        cursor: cursor.as_deref(),
-                        ..ask
-                    },
-                )
-                .await?;
-            let (entries, next) = mcp_registry::parse_page(&body).ok()?;
+        for passed in 0..MAX_READS {
+            let read = self.read(
+                org_id,
+                Ask {
+                    cursor: cursor.as_deref(),
+                    ..ask
+                },
+            );
+            let body = tokio::time::timeout_at(until, read)
+                .await
+                .unwrap_or_else(|_| {
+                    ls_service::telemetry::call_unanswered("mcp_registry", CALL, "deadline");
+                    None
+                });
+            let page = body.and_then(|body| {
+                mcp_registry::parse_page(&body)
+                    .inspect_err(|_| {
+                        ls_service::telemetry::call_unanswered("mcp_registry", CALL, "format");
+                    })
+                    .ok()
+            });
+            let Some((entries, next)) = page else {
+                return (passed > 0).then_some((Vec::new(), cursor));
+            };
             let stuck = next.is_some() && next == cursor;
             cursor = next.filter(|_| !stuck);
             if !entries.is_empty() || cursor.is_none() {
@@ -133,7 +161,6 @@ fn add(url: &mut Url, ask: Ask<'_>) {
 }
 
 async fn send(req: reqwest::RequestBuilder, peer: &'static str) -> Option<Vec<u8>> {
-    const CALL: &str = "mcp_registry_page";
     let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
@@ -145,5 +172,8 @@ async fn send(req: reqwest::RequestBuilder, peer: &'static str) -> Option<Vec<u8
         ls_service::telemetry::call_refused(peer, CALL, resp.status().as_u16());
         return None;
     }
-    ls_http::read_capped(resp, MAX_PAGE).await.ok()
+    ls_http::read_capped(resp, MAX_PAGE)
+        .await
+        .inspect_err(|_| ls_service::telemetry::call_unanswered(peer, CALL, "body"))
+        .ok()
 }

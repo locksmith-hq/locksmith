@@ -4,6 +4,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::people::World;
@@ -428,4 +429,75 @@ async fn the_mirror_answers_when_the_registry_does_not_and_has_pages_too() {
         .body;
     assert_eq!(titles(&next), ["Beta"]);
     assert_eq!(next["next_cursor"], Value::Null);
+}
+
+#[tokio::test]
+async fn one_odd_server_does_not_lose_its_page_and_a_page_of_them_is_not_an_empty_registry() {
+    let odd = json!({ "server": { "name": "com.example/odd", "icons": null } });
+    let mock = registry(&[
+        (
+            None,
+            json!([odd, server("com.example/notes", "Notes", "Notes.", None)]),
+            Some("two"),
+        ),
+        (Some("two"), json!([odd]), None),
+    ])
+    .await;
+    let w = live_world(&mock, None).await;
+    let olga = w.person("olga").await;
+    let first = w.as_("olga").org(olga.org);
+    let first = first.get("/v1/mcp-registry").await;
+    let first = first.expect(StatusCode::OK).body;
+    assert_eq!(titles(&first), ["Notes"]);
+    let second = w.as_("olga").org(olga.org);
+    second
+        .get("/v1/mcp-registry?cursor=r:two")
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn a_slow_registry_leaves_time_for_the_mirror_and_keeps_the_pages_passed_over() {
+    let full = registry(&[(
+        None,
+        json!([server("com.example/a", "Alpha", "First.", None)]),
+        None,
+    )])
+    .await;
+    let slow = MockServer::start().await;
+    let page =
+        |cursor: Option<&str>| json!({ "servers": [], "metadata": { "nextCursor": cursor } });
+    // The page at `one` is empty and quick; every other page takes too long.
+    Mock::given(query_param("cursor", "one"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(Some("two"))))
+        .with_priority(1)
+        .mount(&slow)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(page(None))
+                .set_delay(Duration::from_secs(30)),
+        )
+        .mount(&slow)
+        .await;
+    let live = Live::new(&slow.uri(), None)
+        .unwrap()
+        .with_deadline(Duration::from_secs(1));
+    let w = World::start_with(|s| s.with_mcp_registry(Arc::new(live))).await;
+    let olga = w.person("olga").await;
+    let (pages, icons) = clients();
+    let mirror = Mirror {
+        db: w.pg.app_db(PoolSettings::default()),
+        base: full.uri(),
+    };
+    mirror.run_once(&pages, &icons).await.unwrap();
+    let first = w.as_("olga").org(olga.org);
+    let first = first.get("/v1/mcp-registry").await;
+    assert_eq!(titles(&first.expect(StatusCode::OK).body), ["Alpha"]);
+    let later = w.as_("olga").org(olga.org);
+    let later = later.get("/v1/mcp-registry?cursor=r:one").await;
+    let later = later.expect(StatusCode::OK).body;
+    assert!(titles(&later).is_empty());
+    assert_eq!(later["next_cursor"], "r:two");
 }

@@ -26,8 +26,9 @@ use crate::auth::OrgBinding;
 use crate::db::sql::{self, Row};
 use crate::plans::{self, Counted};
 use crate::policy;
-use crate::problem::ApiError;
+use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, ProjectRole};
+use crate::secret_changes;
 use ls_audit::kind;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -41,6 +42,8 @@ pub struct Environment {
     /// Restricted: only the workspace's owners and admins, the project's admins and those
     /// granted it reach its secrets (PK-3).
     pub restricted: bool,
+    /// Changes to its secrets wait for another user's approval.
+    pub require_approval: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -66,11 +69,18 @@ pub struct EnvironmentPatch {
     pub name: Option<String>,
     pub description: Option<String>,
     pub production: Option<bool>,
+    /// `false` stops asking for approval of changes to its secrets (workspace owners and admins). Asking for it is not
+    /// part of this build: `true` is refused unless it is on already.
+    pub require_approval: Option<bool>,
 }
 
 impl EnvironmentPatch {
     fn validate(&self) -> Result<(), ApiError> {
-        if self.name.is_none() && self.description.is_none() && self.production.is_none() {
+        if self.name.is_none()
+            && self.description.is_none()
+            && self.production.is_none()
+            && self.require_approval.is_none()
+        {
             return Err(ApiError::validation(
                 "provide `name` and/or `description` to change",
             ));
@@ -93,6 +103,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Environment> {
         description: r.try_get("description")?,
         production: r.try_get("production")?,
         restricted: r.try_get("restricted")?,
+        require_approval: r.try_get("require_approval")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
@@ -134,7 +145,7 @@ pub async fn create(
                 plans::room(c, org.org_id, Counted::EnvironmentsIn(project_id)).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO environments (org_id, project_id, name, description, production) \
-                     VALUES ($1, $2, $3, $4, $5) RETURNING project_id, production, restricted, ",
+                     VALUES ($1, $2, $3, $4, $5) RETURNING project_id, production, restricted, require_approval, ",
                     common_cols!()
                 ))
                 .bind(org.org_id)
@@ -195,7 +206,7 @@ pub async fn get_one(
                     return Err(ApiError::not_found());
                 }
                 let row = sql::query(concat!(
-                    "SELECT project_id, production, restricted, ",
+                    "SELECT project_id, production, restricted, require_approval, ",
                     common_cols!(),
                     " FROM environments WHERE id = $1 AND project_id = $2"
                 ))
@@ -246,7 +257,7 @@ pub async fn list(
                 )
                 .await?;
                 let rows = sql::query(concat!(
-                    "SELECT project_id, production, restricted, ",
+                    "SELECT project_id, production, restricted, require_approval, ",
                     common_cols!(),
                     " FROM environments WHERE project_id = $1 AND ($2::uuid IS NULL OR id > $2) \
                      AND ($4::uuid[] IS NULL OR id = ANY($4)) ORDER BY id LIMIT $3"
@@ -293,7 +304,7 @@ pub async fn patch(
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
                 let before = sql::query(
-                    "SELECT production, name FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
+                    "SELECT production, name, require_approval FROM environments WHERE id = $1 AND project_id = $2 FOR UPDATE",
                 )
                 .bind(environment_id)
                 .bind(project_id)
@@ -301,6 +312,7 @@ pub async fn patch(
                 .await?;
                 let before = before.ok_or_else(ApiError::not_found)?;
                 let old: String = before.try_get("name")?;
+                let approval: bool = before.try_get("require_approval")?;
                 let before: bool = before.try_get("production")?;
                 validate_rename(&old, input.name.as_deref(), validate_slug_name)?;
                 let tag = input.production.filter(|p| *p != before);
@@ -309,10 +321,22 @@ pub async fn patch(
                 if tag.is_some() || (before && input.name.is_some()) {
                     manages_production(&access, c, project_id).await?;
                 }
+                match input.require_approval {
+                    Some(false) if approval => {
+                        secret_changes::turn_off(c, &org, project_id, environment_id).await?;
+                    }
+                    Some(true) if !approval => {
+                        return Err(ApiError::new(
+                            Kind::PlanFeature,
+                            "Approval of secret changes is not included in this plan.",
+                        ));
+                    }
+                    _ => {}
+                }
                 let row = sql::query(concat!(
                     "UPDATE environments SET name = COALESCE($3, name), \
                      description = COALESCE($4, description), production = COALESCE($5, production), \
-                     updated_at = now() WHERE id = $1 AND project_id = $2 RETURNING project_id, production, restricted, ",
+                     updated_at = now() WHERE id = $1 AND project_id = $2 RETURNING project_id, production, restricted, require_approval, ",
                     common_cols!()
                 ))
                 .bind(environment_id)
@@ -394,6 +418,13 @@ pub async fn delete(
                 if protected == Some(true) {
                     manages_production(&access, c, project_id).await?;
                 }
+                secret_changes::refuse_in_bulk(
+                    c,
+                    project_id,
+                    Some(environment_id),
+                    "Changes to this environment's secrets need approval. Turn that off before deleting it.",
+                )
+                .await?;
                 // A connection's typed-in token opens only with this environment's seal key: the tokens no connection
                 // names go with it, and a token a connection still names keeps it.
                 super::integrations::drop_unused_tokens(c, Some(project_id), Some(environment_id), 0.0).await?;

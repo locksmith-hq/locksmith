@@ -238,6 +238,66 @@ pub fn environment_event(
     admin(kind, actor, Target::Org(org_id), attrs)
 }
 
+/// `environment.changed`: whether changes to its secrets wait for approval was turned on or off.
+pub fn environment_approval_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+    on: bool,
+) -> Event {
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id)
+            .code(
+                attr::REQUIRE_APPROVAL,
+                Code::new(if on { "on" } else { "off" }),
+            ),
+    )
+}
+
+/// `secret.change_requested`: a change to a secret waits for another user (`change`: `value`, `restore`, `rename` or
+/// `delete`). Never a name or anything of the value.
+pub fn secret_change_requested(
+    actor: Actor,
+    secret_id: Uuid,
+    change_id: Uuid,
+    change: Code,
+) -> Event {
+    admin(
+        kind::SECRET_CHANGE_REQUESTED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, change_id)
+            .code(attr::CHANGE, change),
+    )
+}
+
+/// `secret.change_decided`, with what became of the change (`decision`: `approved`, `denied`, `withdrawn`, `expired` or
+/// `outdated`). An approved one is followed by the change's own event, in the name of the user who asked.
+pub fn secret_change_decided(
+    actor: Actor,
+    secret_id: Uuid,
+    change_id: Uuid,
+    change: Code,
+    decision: Code,
+) -> Event {
+    admin(
+        kind::SECRET_CHANGE_DECIDED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, change_id)
+            .code(attr::CHANGE, change)
+            .code(attr::DECISION, decision),
+    )
+}
+
 /// A member or invite event: the person acting, the org, and ids and the role in `attrs`. Never
 /// an email address.
 fn membership(kind: Code, user: Uuid, org_id: Uuid, attrs: Attrs) -> Event {

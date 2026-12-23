@@ -424,6 +424,13 @@ export const settings = [
       "Requests a minute the API accepts from one client address without a token, or with a token it refuses, before it answers `429` with `Retry-After`. Requests with a valid token count only against that token. Behind a reverse proxy the address is the right-most `X-Forwarded-For` entry; loopback, private and shared (`100.64.0.0/10`) addresses are not limited. `0` turns the limit off.",
   },
   {
+    name: "LOCKSMITH_CLIENT_IP_HEADER",
+    group: "server",
+    default: "unset",
+    meaning:
+      "The header your reverse proxy writes the caller's address in, such as `X-Real-IP`, when `X-Forwarded-For` does not end with it (two proxies in a row). Set it only when every request passes a proxy that sets this header itself and overwrites what the caller sent: IP allow-lists and rate limits believe it. Unset, the address is the right-most `X-Forwarded-For` entry.",
+  },
+  {
     name: "LOCKSMITH_RATE_LIMIT_PER_TOKEN",
     group: "server",
     default: "`1200`",
@@ -818,7 +825,7 @@ export const settings = [
     group: "gateway",
     default: "unset: that provider signs in with a token only",
     meaning:
-      "The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com.",
+      "The OAuth app this install registered with a provider, so a connection to it can use **Sign in with ...** instead of a pasted token: `LOCKSMITH_OAUTH_GITLAB_CLIENT_ID`, `LOCKSMITH_OAUTH_BITBUCKET_CLIENT_ID`. Register the app with the redirect URI `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`; needs `LOCKSMITH_GATEWAY_PUBLIC_URL`. GitLab's sign-in is for gitlab.com. For Azure Key Vault (`LOCKSMITH_OAUTH_AZURE_KEY_VAULT_CLIENT_ID`), register a Microsoft Entra ID app with that address as a **Web** redirect URI and the delegated permission `user_impersonation` of Azure Key Vault.",
   },
   {
     name: "LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_SECRET",

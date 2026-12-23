@@ -21,6 +21,11 @@ export interface Paid {
    * as in the open build: to owners and admins.
    */
   needs?: Record<string, string>;
+  /**
+   * Plan features (`FEATURES` in ./plans.tsx) whose page draws its own locked notice, because it still has something to
+   * do after a workspace leaves the plan, such as deciding what already waits.
+   */
+  ownLock?: string[];
   /** The usage and billing page. Without it the console has no billing link: a self-hosted install has no bill. */
   billing?: ComponentType<{ ws: number; name: string; plan: PlanId; setPlan: (p: PlanId) => void }>;
   /** The plan catalog with its limits. Without it nothing is limited, as when self-hosted. */
@@ -123,5 +128,6 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
   if (more.Gate) paid.Gate = more.Gate;
+  if (more.ownLock) paid.ownLock = [...(paid.ownLock ?? []), ...more.ownLock];
   if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];
 }

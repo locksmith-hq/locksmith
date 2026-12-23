@@ -3509,6 +3509,10 @@
           "project_id": {
             "type": "string"
           },
+          "require_approval": {
+            "description": "Changes to its secrets wait for another user's approval.",
+            "type": "boolean"
+          },
           "restricted": {
             "description": "Restricted: only the workspace's owners and admins, the project's admins and those\ngranted it reach its secrets (PK-3).",
             "type": "boolean"
@@ -3525,6 +3529,7 @@
           "description",
           "production",
           "restricted",
+          "require_approval",
           "created_at",
           "updated_at"
         ],
@@ -3547,6 +3552,13 @@
             ]
           },
           "production": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "require_approval": {
+            "description": "`false` stops asking for approval of changes to its secrets (workspace owners and admins). Asking for it is not\npart of this build: `true` is refused unless it is on already.",
             "type": [
               "boolean",
               "null"
@@ -4900,6 +4912,8 @@
           "agent.sign_in_ending",
           "agent.approval_requested",
           "agent.approval_decided",
+          "secret.change_requested",
+          "secret.change_decided",
           "project.restored",
           "integration.sync_failing",
           "lease.cleanup_failed",
@@ -9957,6 +9971,10 @@
                 "project_id": {
                   "type": "string"
                 },
+                "require_approval": {
+                  "description": "Changes to its secrets wait for another user's approval.",
+                  "type": "boolean"
+                },
                 "restricted": {
                   "description": "Restricted: only the workspace's owners and admins, the project's admins and those\ngranted it reach its secrets (PK-3).",
                   "type": "boolean"
@@ -9973,6 +9991,7 @@
                 "description",
                 "production",
                 "restricted",
+                "require_approval",
                 "created_at",
                 "updated_at"
               ],
@@ -10983,6 +11002,13 @@
       "Problem": {
         "description": "The JSON body of an error response.",
         "properties": {
+          "change_id": {
+            "description": "With `approval-required`: the change that waits (`chg_...`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "detail": {
             "type": [
               "string",
@@ -37739,7 +37765,7 @@
                 }
               }
             },
-            "description": "Email verification required"
+            "description": "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)"
           },
           "404": {
             "content": {
@@ -37971,7 +37997,7 @@
                 }
               }
             },
-            "description": "Email verification required"
+            "description": "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)"
           },
           "404": {
             "content": {
@@ -38256,7 +38282,7 @@
                 }
               }
             },
-            "description": "Email verification required"
+            "description": "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)"
           },
           "404": {
             "content": {
@@ -38616,7 +38642,7 @@
                 }
               }
             },
-            "description": "Email verification required"
+            "description": "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)"
           },
           "404": {
             "content": {
@@ -38784,7 +38810,7 @@
                 }
               }
             },
-            "description": "Email verification required"
+            "description": "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)"
           },
           "404": {
             "content": {

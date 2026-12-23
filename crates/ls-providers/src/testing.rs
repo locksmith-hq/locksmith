@@ -152,12 +152,15 @@ impl Provider for MemoryProvider {
 /// Panics with the name of the step that failed.
 pub async fn conformance(p: &dyn Provider, scope: &Scope) {
     let caps = p.manifest().capabilities.clone();
-    let name = "LS_CONFORMANCE_KEY";
+    // As a sync spells it: a provider may not take `_`.
+    let naming = &p.manifest().naming;
+    let name = &naming.spell("LS_CONFORMANCE_KEY");
+    let missing = &naming.spell("LS_CONFORMANCE_MISSING");
     let value = "conformance-value-1";
 
     let before = p.list(scope).await.expect("list on an empty scope");
     assert!(
-        before.iter().all(|k| k.name != name),
+        before.iter().all(|k| k.name != *name),
         "list: scope is not empty"
     );
 
@@ -176,7 +179,7 @@ pub async fn conformance(p: &dyn Provider, scope: &Scope) {
         let listed = p.list(scope).await.expect("list after put");
         let key = listed
             .iter()
-            .find(|k| k.name == name)
+            .find(|k| k.name == *name)
             .expect("list shows the key put")
             .clone();
 
@@ -218,7 +221,7 @@ pub async fn conformance(p: &dyn Provider, scope: &Scope) {
             let listed = p.list(scope).await.expect("list before delete");
             let key = listed
                 .iter()
-                .find(|k| k.name == name)
+                .find(|k| k.name == *name)
                 .expect("key still listed")
                 .clone();
             p.delete(scope, std::slice::from_ref(&key))
@@ -226,7 +229,7 @@ pub async fn conformance(p: &dyn Provider, scope: &Scope) {
                 .expect("delete");
             let after = p.list(scope).await.expect("list after delete");
             assert!(
-                after.iter().all(|k| k.name != name),
+                after.iter().all(|k| k.name != *name),
                 "delete removed the key"
             );
             p.delete(scope, std::slice::from_ref(&key))
@@ -237,7 +240,7 @@ pub async fn conformance(p: &dyn Provider, scope: &Scope) {
 
     if caps.import || caps.reference {
         let missing = p
-            .get(scope, &[RemoteKey::named("LS_CONFORMANCE_MISSING")])
+            .get(scope, &[RemoteKey::named(missing)])
             .await
             .expect("get a missing key");
         assert!(

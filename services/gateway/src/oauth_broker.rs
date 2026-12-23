@@ -535,7 +535,7 @@ async fn exchange(
     let set = token_request(
         &state.http,
         &ep.token_url,
-        app,
+        Some(app),
         &[
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -662,6 +662,11 @@ impl TokenSet {
         })
     }
 
+    /// The access token alone.
+    pub(crate) fn into_access_token(self) -> Zeroizing<String> {
+        self.access_token
+    }
+
     fn to_bytes(&self) -> Result<SecretBytes, &'static str> {
         let mut out = Zeroizing::new(Vec::with_capacity(8192));
         serde_json::to_writer(
@@ -682,11 +687,11 @@ impl TokenSet {
     }
 }
 
-/// Ask the provider's token URL. A refusal (400 or 401: a bad code or a revoked refresh token) is `auth`.
-async fn token_request(
+/// Ask the provider's token URL, signed in as `app` unless `form` carries the client itself. A refusal (400 or 401: a bad code or a revoked refresh token) is `auth`.
+pub(crate) async fn token_request(
     http: &reqwest::Client,
     token_url: &str,
-    app: &App,
+    app: Option<&App>,
     form: &[(&str, &str)],
     keep_refresh: Option<&Zeroizing<String>>,
 ) -> Result<TokenSet, &'static str> {
@@ -695,9 +700,11 @@ async fn token_request(
             .extend_pairs(form)
             .finish(),
     );
-    let mut resp = http
-        .post(token_url)
-        .basic_auth(&app.client_id, Some(app.client_secret.expose_secret()))
+    let mut rb = http.post(token_url);
+    if let Some(app) = app {
+        rb = rb.basic_auth(&app.client_id, Some(app.client_secret.expose_secret()));
+    }
+    let mut resp = rb
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(header::ACCEPT, "application/json")
         .body(body.as_bytes().to_vec())
@@ -949,7 +956,7 @@ async fn fetch_fresh(
     let fresh = token_request(
         r.http,
         &ep.token_url,
-        app,
+        Some(app),
         &[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),

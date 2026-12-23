@@ -222,6 +222,7 @@ pub struct AppState {
     code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
     terms: Option<Arc<crate::terms::Terms>>,
     http_guard: Option<Arc<crate::http_guard::HttpGuard>>,
+    client_ip_header: Option<HeaderName>,
 }
 
 impl AppState {
@@ -268,6 +269,7 @@ impl AppState {
             code_store: None,
             terms: None,
             http_guard: None,
+            client_ip_header: None,
         }
     }
 
@@ -382,6 +384,17 @@ impl AppState {
 
     pub fn http_guard(&self) -> Option<&crate::http_guard::HttpGuard> {
         self.http_guard.as_deref()
+    }
+
+    /// Read the caller's address from this header, which the proxy in front sets itself on every request
+    /// ([`crate::caller`]). Without one, the right-most `X-Forwarded-For` entry.
+    pub fn with_client_ip_header(mut self, name: Option<HeaderName>) -> Self {
+        self.client_ip_header = name;
+        self
+    }
+
+    pub fn client_ip_header(&self) -> Option<&HeaderName> {
+        self.client_ip_header.as_ref()
     }
 
     /// Replace the default workload exchange limits (`jti` replay cache, rate limits).

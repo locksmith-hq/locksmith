@@ -259,6 +259,17 @@ export const warn = (message: string) => {
   if (message) toast.error(message);
 };
 
+/** A change that was kept for another user to approve: said as what it is, neither done nor failed. */
+export const sentForApproval = (what: string, project: string, id?: string | number) =>
+  toast.info("Sent for approval", {
+    id,
+    description: `${what} once another user approves it. Nothing changed yet.`,
+    action: {
+      label: "Approvals",
+      onClick: () => (location.hash = `#/secrets/${encodeURIComponent(project)}/approvals`),
+    },
+  });
+
 export function createStore<T>(initial: T) {
   let state = initial;
   const subs = new Set<() => void>();

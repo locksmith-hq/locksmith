@@ -4,6 +4,7 @@
 //! shows the manifest sends what the real API expects and reads what it answers. GitLab's fake is in `builtin.rs`.
 
 mod aws;
+mod azure;
 mod bitbucket;
 mod check;
 mod circleci;

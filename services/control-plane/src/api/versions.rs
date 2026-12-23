@@ -25,6 +25,7 @@ use crate::auth::OrgBinding;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::kms::DekWrapper;
 use crate::problem::{ApiError, Kind};
+use crate::secret_changes::{self, Ask, Place, Written};
 
 /// Metadata of one stored version. Never carries the value or any key material.
 #[derive(Debug, Serialize, ToSchema)]
@@ -154,6 +155,43 @@ pub(crate) async fn refuse_dynamic(c: &mut PgConnection, secret_id: Uuid) -> Res
     Ok(())
 }
 
+/// One version as it is stored: sealed, never the value.
+pub(crate) struct Sealed {
+    pub version: i32,
+    pub ciphertext: Vec<u8>,
+    pub wrapped_dek: Vec<u8>,
+    pub key_id: String,
+}
+
+/// Store a secret's next version and say in the ledger who saved it, in the caller's transaction: a failed append rolls
+/// the version back, so a value is never saved unrecorded (gap H-7). The caller holds the secret's row lock and has
+/// checked the version number.
+pub(crate) async fn store(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    actor: ls_audit::Actor,
+    secret_id: Uuid,
+    sealed: Sealed,
+) -> Result<SecretVersion, ApiError> {
+    let number = u32::try_from(sealed.version).map_err(|_| ApiError::bare(Kind::Internal))?;
+    let row = sql::query(
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING version, key_id, created_at",
+    )
+    .bind(org_id)
+    .bind(secret_id)
+    .bind(sealed.version)
+    .bind(sealed.ciphertext)
+    .bind(sealed.wrapped_dek)
+    .bind(sealed.key_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let version = from_row(secret_id, &row)?;
+    let event = crate::audit::secret_version_created(actor, secret_id, number);
+    crate::audit::append(c, org_id, &event).await?;
+    Ok(version)
+}
+
 /// Seal `value` for (org, secret, version) and wrap its DEK. The DEK is dropped (zeroized)
 /// before this returns; the caller drops the value.
 pub async fn seal_and_wrap(
@@ -210,6 +248,7 @@ pub(crate) fn kms_error(e: WrapError) -> ApiError {
     responses(
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = crate::problem::Problem, content_type = "application/problem+json"),
         (status = 409, description = "A dynamic secret: it has no stored value", body = crate::problem::Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))
@@ -256,29 +295,34 @@ pub async fn create(
                 let sealed = seal_and_wrap(kms.as_ref(), org_id, secret_id, number, &value).await;
                 drop(value);
                 let (ciphertext, wrapped_dek, key_id) = sealed?;
-                let row = sql::query(
-                    "INSERT INTO secret_versions \
-                     (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
-                     VALUES ($1, $2, $3, $4, $5, $6) RETURNING version, key_id, created_at",
-                )
-                .bind(org_id)
-                .bind(secret_id)
-                .bind(next)
-                .bind(ciphertext)
-                .bind(wrapped_dek)
-                .bind(key_id)
-                .fetch_one(&mut *c)
-                .await?;
-                let version = from_row(secret_id, &row)?;
-                // Who saved which version, in this transaction: a failed append rolls the version back, as on
-                // the browser-sealed path (gap H-7).
-                let event = crate::audit::secret_version_created(actor, secret_id, number);
-                crate::audit::append(c, org_id, &event).await?;
-                Ok::<_, ApiError>(version)
+                if secret_changes::required(c, environment_id).await? {
+                    let at = Place {
+                        project_id,
+                        environment_id,
+                        secret_id,
+                    };
+                    let ask = Ask::Value {
+                        version: next,
+                        ciphertext,
+                        wrapped_dek,
+                        key_id,
+                        service: None,
+                    };
+                    return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
+                }
+                let sealed = Sealed {
+                    version: next,
+                    ciphertext,
+                    wrapped_dek,
+                    key_id,
+                };
+                let version = store(c, org_id, actor, secret_id, sealed).await?;
+                Ok::<_, ApiError>(Written::Done(version))
             })
         })
         .instrument(flow.span().clone())
-        .await;
+        .await
+        .and_then(Written::or_refuse);
     crate::flows::end_api(flow, &version);
     let version = version?;
     tracing::info!(

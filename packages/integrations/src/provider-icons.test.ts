@@ -7,6 +7,7 @@ import { PROVIDER_ICONS, SYNC_CATALOG, providerIcon } from "./index";
 const BUILTIN_PROVIDERS = [
   "aws-parameter-store",
   "aws-secrets-manager",
+  "azure-key-vault",
   "bitbucket",
   "circleci",
   "cloudflare-workers",
@@ -21,7 +22,7 @@ const BUILTIN_PROVIDERS = [
 ];
 
 // Built-in providers whose brand Simple Icons does not carry: the console shows their initials.
-const NO_MARK = new Set(["aws-parameter-store", "aws-secrets-manager"]);
+const NO_MARK = new Set(["aws-parameter-store", "aws-secrets-manager", "azure-key-vault"]);
 
 const ELEMENTS = new Set(["svg", "path"]);
 const ATTRIBUTES = new Set(["d", "fill", "fill-rule", "clip-rule", "height", "width", "viewBox", "xmlns"]);

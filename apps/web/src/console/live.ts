@@ -951,7 +951,8 @@ export const remote = {
    * A new secret with its first version. The value is sealed in this browser to the environment's key, after that
    * key's signature checks out against the pinned signer, so the API only ever receives ciphertext. The secret's id
    * is part of what is sealed, so its metadata is created first; if sealing or the write then fails, it is deleted
-   * again so no empty secret is left behind. Returns the new secret's id.
+   * again so no empty secret is left behind. Where changes need approval the write is refused but kept, and the secret
+   * stays in the list without a value. Returns the new secret's id.
    */
   async addSecret(project: string, env: string, name: string, value: string) {
     const pid = id("project", project);
@@ -961,9 +962,26 @@ export const remote = {
     void loadSealer().catch(() => undefined);
     void sealKey(pid, eid).catch(() => undefined);
     const s = await api!.createSecret(pid, eid, { name });
+    // The ledger names secrets from this list (refName), so a new one joins it at once, not at the next sign-in.
+    const list = (version: number) =>
+      seed.secrets.unshift({
+        id: s.id,
+        project,
+        env,
+        name,
+        version,
+        updated: Math.floor(Date.now() / 1000),
+        lastUsed: null,
+        grants: [],
+      });
     try {
       await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
+      // The value was kept and waits for another user: the name stays, with no value until it is approved.
+      if (waitsForApproval(e)) {
+        list(0);
+        throw e;
+      }
       // Remove the empty secret again. If that fails too, say so: the person must delete it before trying the name again.
       const left = await api!.deleteSecret(pid, eid, s.id).then(
         () => false,
@@ -976,17 +994,7 @@ export const remote = {
         );
       throw e;
     }
-    // The ledger names secrets from this list (refName), so a new one joins it at once, not at the next sign-in.
-    seed.secrets.unshift({
-      id: s.id,
-      project,
-      env,
-      name,
-      version: 1,
-      updated: Math.floor(Date.now() / 1000),
-      lastUsed: null,
-      grants: [],
-    });
+    list(1);
     return s.id;
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
@@ -1821,6 +1829,13 @@ export function write<T>(
   if (!api) return local();
   call(remote).then(local, (e: unknown) => fail(failure(e)));
 }
+
+/**
+ * Whether a refused change was kept and waits for another user's approval (the environment asks for one): nothing
+ * failed, and nothing changed yet.
+ */
+export const waitsForApproval = (e: unknown) =>
+  (e as { problem?: { type?: string } } | null)?.problem?.type === "urn:locksmith:problem:approval-required";
 
 /** What a failed change tells the user. A plan's limit says so, and where to go past it. */
 export function failure(e: unknown): string {

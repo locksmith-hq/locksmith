@@ -206,7 +206,7 @@ async fn record(
 /// Give a known service's secret that service's relay binding (GW-2), in the caller's
 /// transaction. A secret with no binding gets one; a catalog binding follows the catalog; a
 /// binding a person or a first use set is left alone.
-pub(super) async fn bind_catalog(
+pub(crate) async fn bind_catalog(
     c: &mut PgConnection,
     org: OrgBinding,
     secret_id: Uuid,

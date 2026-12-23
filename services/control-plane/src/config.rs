@@ -131,6 +131,9 @@ pub const ENV_RATE_LIMIT_PER_IP: &str = "LOCKSMITH_RATE_LIMIT_PER_IP";
 pub const ENV_RATE_LIMIT_PER_TOKEN: &str = "LOCKSMITH_RATE_LIMIT_PER_TOKEN";
 /// Requests a minute from one address to the sign-in routes (`0` disables).
 pub const ENV_RATE_LIMIT_SIGN_IN: &str = "LOCKSMITH_RATE_LIMIT_SIGN_IN";
+/// The header the proxy in front of the API writes the caller's address in, over anything the caller sent. Unset: the
+/// right-most `X-Forwarded-For` entry. Set it only when every request passes a proxy that sets it.
+pub const ENV_CLIENT_IP_HEADER: &str = "LOCKSMITH_CLIENT_IP_HEADER";
 /// `1` (default): send `Strict-Transport-Security` when [`ENV_CONSOLE_URL`] is https; `0`: never.
 pub const ENV_HSTS: &str = "LOCKSMITH_HSTS";
 
@@ -298,6 +301,8 @@ pub struct Config {
     pub workload_limits: AbuseLimits,
     /// Per-caller rate limits of every route but `/internal/` ([`ENV_RATE_LIMIT_PER_IP`] and the two after it).
     pub rate_limits: ls_service::rate_limit::RateLimits,
+    /// See [`ENV_CLIENT_IP_HEADER`].
+    pub client_ip_header: Option<axum::http::HeaderName>,
     /// The `Strict-Transport-Security` value ([`ENV_HSTS`]); `None` for an http console.
     pub hsts: Option<axum::http::HeaderValue>,
     /// The canonical hub MCP resource URL (M1 2.1). `None` when unset. Public value only.
@@ -609,6 +614,14 @@ impl Config {
             ],
         )
         .map_err(ConfigError::Invalid)?;
+        let client_ip_header = get(ENV_CLIENT_IP_HEADER)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse::<axum::http::HeaderName>()
+                    .map_err(|_| ConfigError::Invalid(ENV_CLIENT_IP_HEADER))
+            })
+            .transpose()?;
         let hsts = hsts_from(&get)?;
 
         // Exact origins only: a path, a wildcard or another scheme is a configuration error, never
@@ -682,6 +695,7 @@ impl Config {
             workload_issuers,
             workload_limits,
             rate_limits,
+            client_ip_header,
             hsts,
             mcp_resource_url,
             issuer_admin,
@@ -1184,6 +1198,20 @@ mod tests {
         assert!(Config::from_lookup(lookup(&DB)).ok().unwrap().mcp_registry);
         let off = Config::from_lookup(lookup(&with(&[(ENV_MCP_REGISTRY, "0")])));
         assert!(!off.ok().unwrap().mcp_registry);
+    }
+
+    #[test]
+    fn the_client_ip_header_is_a_header_name_or_unset() {
+        let of = |v: &'static str| {
+            Config::from_lookup(lookup(&with(&[(ENV_CLIENT_IP_HEADER, v)])))
+                .map(|c| c.client_ip_header.map(|h| h.to_string()))
+        };
+        assert_eq!(of("X-Real-IP").unwrap().as_deref(), Some("x-real-ip"));
+        assert_eq!(of(" ").unwrap(), None);
+        assert!(matches!(
+            of("not a header"),
+            Err(ConfigError::Invalid(ENV_CLIENT_IP_HEADER))
+        ));
     }
 
     #[test]

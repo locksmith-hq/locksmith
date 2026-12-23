@@ -372,6 +372,8 @@ function ConnectDialog({
     p?.auth.filter((a) => (brokered(a.method) ? oauthApp : a.method === "aws-role" ? !!awsRole : true)) ?? [];
   const auth = methods.find((a) => a.method === method) ?? methods[0];
   const tokenMethod = methods.find((a) => !keyless(a.method));
+  // Whose sign-in window opens: Microsoft for Azure Key Vault, otherwise the provider itself.
+  const signInName = auth?.label?.match(/^Sign in with (.+)$/)?.[1] ?? entry.name;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // What is wrong with each field, by input name; a field's message goes when the field changes.
@@ -406,7 +408,7 @@ function ConnectDialog({
     const form = new FormData(e.currentTarget);
     if (brokered(auth.method) && auth.fields.some((f) => f.sealed && !form.get(`auth.${f.name}.ref`))) {
       setError(
-        auth.method === "github-app" ? `Install the ${entry.name} App first.` : `Sign in with ${entry.name} first.`,
+        auth.method === "github-app" ? `Install the ${entry.name} App first.` : `Sign in with ${signInName} first.`,
       );
       return;
     }
@@ -481,7 +483,7 @@ function ConnectDialog({
                     f={f}
                     project={home}
                     provider={p.id}
-                    name={entry.name}
+                    name={signInName}
                     install={auth.method === "github-app"}
                   />
                   {tokenMethod && (
@@ -491,7 +493,9 @@ function ConnectDialog({
                       className="h-auto justify-self-start p-0 text-[13px]"
                       onClick={() => setMethod(tokenMethod.method)}
                     >
-                      Use a token instead
+                      {tokenMethod.method === "oauth2-client-credentials"
+                        ? "Use an app registration instead"
+                        : "Use a token instead"}
                     </Button>
                   )}
                 </div>

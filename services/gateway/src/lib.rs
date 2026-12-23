@@ -16,6 +16,7 @@ pub mod aws_policy;
 pub mod aws_role;
 pub mod aws_sign;
 pub mod bindings_publish;
+pub mod client_credentials;
 pub mod client_meta;
 pub mod config;
 pub mod credential;

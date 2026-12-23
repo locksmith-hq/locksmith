@@ -40,6 +40,7 @@ pub(crate) mod integration_oauth;
 pub(crate) mod integrations;
 mod internal;
 pub(crate) mod kms;
+pub mod kubernetes;
 mod live;
 mod mcp;
 pub mod mcp_probe;
@@ -333,6 +334,10 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(shares::open))
         .routes(routes!(shares::check_link))
         .routes(routes!(shares::rewrap_target))
+        .routes(routes!(kubernetes::list, kubernetes::create))
+        .routes(routes!(kubernetes::remove))
+        .routes(routes!(kubernetes::pull))
+        .routes(routes!(kubernetes::rewrap_target))
         .routes(routes!(integrations::providers))
         .routes(routes!(integrations::list_connections))
 }

@@ -160,6 +160,9 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::INTEGRATION_SYNC_RAN,
             k::INTEGRATION_SYNC_IMPORTED,
             k::INTEGRATION_SYNC_FAILING,
+            k::KUBERNETES_CLUSTER_ADDED,
+            k::KUBERNETES_CLUSTER_REMOVED,
+            k::KUBERNETES_DELIVERED,
         ],
     ),
     (

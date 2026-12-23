@@ -130,6 +130,18 @@ pub enum Kind {
     /// admins are told. The payload names the secret (`secret_name`) and why (`reason`, a static code).
     #[serde(rename = "lease.cleanup_failed")]
     LeaseCleanupFailed,
+    /// A secret's rotation gave up, and the secret keeps the value it had (the ledger's `rotation.failed`, which a paid
+    /// build writes). Told, like the two below, to owners, admins and the project's admins. The payload names the
+    /// secret (`secret_name`) and why (`reason`, a static code).
+    #[serde(rename = "rotation.failed")]
+    RotationFailed,
+    /// The value a rotation replaced was due to end and still works (the ledger's `rotation.old_value_kept`). The
+    /// payload names the secret (`secret_name`) and why (`reason`, a static code).
+    #[serde(rename = "rotation.old_value_kept")]
+    RotationOldValueKept,
+    /// A secret is due to be replaced by hand (the ledger's `rotation.due`). The payload names it (`secret_name`).
+    #[serde(rename = "rotation.due")]
+    RotationDue,
     /// A custom role was created, changed or deleted (the ledger's `role.*`, which a paid build writes). Every owner is
     /// told, whatever the rules say ([`Kind::always_told`]).
     #[serde(rename = "role.created")]
@@ -149,7 +161,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -178,6 +190,9 @@ impl Kind {
         Self::ProjectRestored,
         Self::SyncFailing,
         Self::LeaseCleanupFailed,
+        Self::RotationFailed,
+        Self::RotationOldValueKept,
+        Self::RotationDue,
         Self::RoleCreated,
         Self::RoleChanged,
         Self::RoleDeleted,
@@ -215,6 +230,9 @@ impl Kind {
             Self::ProjectRestored => "project.restored",
             Self::SyncFailing => "integration.sync_failing",
             Self::LeaseCleanupFailed => "lease.cleanup_failed",
+            Self::RotationFailed => "rotation.failed",
+            Self::RotationOldValueKept => "rotation.old_value_kept",
+            Self::RotationDue => "rotation.due",
             Self::RoleCreated => "role.created",
             Self::RoleChanged => "role.changed",
             Self::RoleDeleted => "role.deleted",
@@ -275,6 +293,8 @@ impl Kind {
             Self::SyncFailing => "/secrets",
             // The project's Dynamic secrets page: the fan-out names the project in the link.
             Self::LeaseCleanupFailed => "/secrets",
+            // The project's Rotation page: the fan-out names the project in the link.
+            Self::RotationFailed | Self::RotationOldValueKept | Self::RotationDue => "/secrets",
             Self::Test => "/notifications",
         }
     }
@@ -676,6 +696,52 @@ pub fn describe(p: &Payload) -> Described {
                 "Secret Management",
             )
         }
+        Kind::RotationFailed => {
+            let secret = p.secret_name.as_deref().unwrap_or("a secret");
+            let why = match p.reason.as_deref() {
+                Some("auth") => "The provider refused the sign-in Locksmith uses to make new values. Check that the role still trusts Locksmith.",
+                Some("not_configured") => "This server is not set up to sign in to that provider.",
+                Some("not_allowed") => "The sign-in may not make or remove this credential. Check its permissions.",
+                Some("not_found") => "The user or account it belongs to is gone at the provider.",
+                Some("limit") => "The provider holds as many of these credentials as it allows. Remove the one nobody uses, then rotate again.",
+                Some("changed_outside") => "The stored value is not one the provider knows, so it was probably replaced outside Locksmith. Save the value in use, then rotate again.",
+                Some("changed") => "Someone saved a new value while it ran, and that value was kept.",
+                Some("test_failed") => "The new value did not work when it was tested, so it was removed.",
+                Some("secret_deleted") => "A secret it writes was deleted.",
+                Some("unreachable") => "The provider did not answer after several tries.",
+                _ => "The project's Rotation page shows the last run.",
+            };
+            words(
+                format!("{secret} was not rotated"),
+                format!("{why} The value the secret has now was not changed."),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::RotationOldValueKept => {
+            let secret = p.secret_name.as_deref().unwrap_or("a secret");
+            let why = match p.reason.as_deref() {
+                Some("in_use") => "Something still uses it. Move it to the new value: the old one ends 7 days after it was due.",
+                Some("sync_failing") => "A sync has not delivered the new value yet. Fix the sync, or end the old value yourself.",
+                Some("changed") => "The secret was given another value meanwhile, so Locksmith did not end anything. End the old value at the provider if nobody uses it.",
+                _ => "The provider did not end it. Locksmith tries again every day.",
+            };
+            words(
+                format!("The old value of {secret} still works"),
+                format!("It was replaced and was due to end. {why}"),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::RotationDue => words(
+            format!(
+                "{} is due to be replaced",
+                p.secret_name.as_deref().unwrap_or("A secret")
+            ),
+            "Make a new value where it comes from and save it in Locksmith. The next reminder counts from that day.".into(),
+            Level::Action,
+            "Secret Management",
+        ),
         Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => {
             let (what, then) = match p.kind {
                 Kind::RoleCreated => (

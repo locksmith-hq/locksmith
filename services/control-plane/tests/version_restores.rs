@@ -550,3 +550,73 @@ async fn a_restore_in_a_protected_environment_is_stored_with_its_approval() {
     assert_eq!(done, ("approved".to_owned(), ben.user, "ok".to_owned()));
     assert_eq!(s.versions().await.len(), 4);
 }
+
+#[tokio::test]
+async fn versions_sealed_by_the_gateway_are_stored_for_all_the_secrets_or_for_none() {
+    use ls_control_plane::api::sealed_versions::{SealedVersion, store};
+    use ls_control_plane::problem::{ApiError, Kind};
+
+    let s = setup("sealed-versions").await;
+    let mut m = s.w.pg.make(s.org).await;
+    let mut c = s.w.pg.admin().await;
+    let env: Uuid = sql::query_scalar("SELECT environment_id FROM secrets WHERE id = $1")
+        .bind(s.secret)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    // The second half of a pair, with no value yet.
+    let pair = m.secret(env, "API_KEY_ID").await;
+    let elsewhere = m.place("q", "e").await.env;
+    let foreign = m.secret(elsewhere, "OTHER").await;
+    let key = s.gw.key.lock().unwrap().unwrap();
+    let sealed = |secret_id: Uuid, version: u32, key: Uuid| SealedVersion {
+        secret_id,
+        version,
+        key_id: key,
+        ciphertext: blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
+        wrapped_dek: blob(4, &key.to_string(), 1188),
+    };
+    let db = s.w.pg.app_db(Default::default());
+    let save = async |versions: Vec<SealedVersion>| {
+        let org = s.org;
+        db.with_org(org, move |c| {
+            Box::pin(async move {
+                let gateway = ls_audit::Actor::Service(ls_audit::service::GATEWAY);
+                store(c, org, gateway, env, versions).await
+            })
+        })
+        .await
+        .map_err(|e: ApiError| e.kind)
+    };
+
+    let other_key = Uuid::now_v7();
+    for refused in [
+        // Someone saved version 3 meanwhile.
+        vec![sealed(pair, 1, key), sealed(s.secret, 3, key)],
+        vec![sealed(pair, 1, key), sealed(s.secret, 4, other_key)],
+        vec![sealed(pair, 1, key), sealed(foreign, 1, key)],
+        vec![sealed(pair, 1, key), sealed(Uuid::now_v7(), 1, key)],
+    ] {
+        assert!(matches!(save(refused).await, Err(Kind::Conflict)));
+    }
+    let count: i64 = sql::query_scalar("SELECT count(*) FROM secret_versions WHERE secret_id = $1")
+        .bind(pair)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!((count, s.versions().await.len()), (0, 3), "all or none");
+
+    save(vec![sealed(s.secret, 4, key), sealed(pair, 1, key)])
+        .await
+        .unwrap();
+    assert_eq!(
+        s.versions().await.last().unwrap(),
+        &(4, format!("seal:{key}"))
+    );
+    let ledger = s.w.ledger(s.org).await;
+    let saved = ledger
+        .iter()
+        .filter(|(kind, actor, ..)| kind == "secret.version_created" && actor.contains("gateway"))
+        .count();
+    assert_eq!(saved, 2, "{ledger:?}");
+}

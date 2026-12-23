@@ -1203,3 +1203,85 @@ async fn a_queued_job_comes_back_until_the_whole_ledger_is_read() {
     assert_eq!(passes, 2);
     assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
 }
+
+#[tokio::test]
+async fn a_rotation_tells_the_owners_the_admins_and_the_projects_admins() {
+    let Setup { w, bob, .. } = setup().await;
+    let (carol, dave, erin) = (
+        w.person("carol").await,
+        w.person("dave").await,
+        w.person("erin").await,
+    );
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    w.plant(bob.org, erin.id, "member").await;
+    let mut m = w.pg.make(bob.org).await;
+    let place = m.place("shop", "live").await;
+    let secret = m.secret(place.env, "AWS_KEY").await;
+    w.exec(
+        "INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, 'admin')",
+        &[bob.org, place.project, erin.id],
+    )
+    .await;
+    for (kind, reason) in [
+        (ls_audit::kind::ROTATION_FAILED, Some("limit")),
+        (ls_audit::kind::ROTATION_OLD_VALUE_KEPT, Some("in_use")),
+        (ls_audit::kind::ROTATION_DUE, None),
+    ] {
+        let mut attrs = ls_audit::Attrs::new()
+            .id(ls_audit::attr::ROTATION_ID, Uuid::now_v7())
+            .id(ls_audit::attr::PROJECT_ID, place.project)
+            .id(ls_audit::attr::ENVIRONMENT_ID, place.env);
+        if let Some(reason) = reason {
+            attrs = attrs.code(ls_audit::attr::REASON, ls_audit::Code::new(reason));
+        }
+        let event = Event {
+            kind,
+            actor: Actor::Service(ls_audit::service::GATEWAY),
+            target: Some(ls_audit::Target::Secret(secret)),
+            outcome: ls_audit::outcome::OK,
+            attrs,
+        };
+        ledger(&w, bob.org, event).await;
+    }
+    let inbox_in = async |who: &str| {
+        w.as_(who)
+            .org(bob.org)
+            .get("/v1/notifications")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    for who in ["bob", "carol", "erin"] {
+        let page = inbox_in(who).await;
+        for (kind, title, says) in [
+            (
+                "rotation.failed",
+                "live / AWS_KEY was not rotated",
+                "Remove the one nobody uses",
+            ),
+            (
+                "rotation.old_value_kept",
+                "The old value of live / AWS_KEY still works",
+                "Something still uses it",
+            ),
+            (
+                "rotation.due",
+                "live / AWS_KEY is due to be replaced",
+                "save it in Locksmith",
+            ),
+        ] {
+            let item = items(&page)
+                .iter()
+                .find(|i| i["kind"] == kind)
+                .unwrap_or_else(|| panic!("{who} is told of {kind}"));
+            assert_eq!(item["title"], title);
+            assert!(item["body"].as_str().unwrap().contains(says), "{item}");
+            assert_eq!(
+                item["payload"]["link"],
+                format!("/secrets/{}/rotation", place.project)
+            );
+        }
+    }
+    assert!(!has_kind(&inbox_in("dave").await, "rotation.failed"));
+}

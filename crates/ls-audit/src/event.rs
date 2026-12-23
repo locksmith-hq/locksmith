@@ -500,6 +500,23 @@ pub mod kind {
     /// That credential could not be removed after several tries, and removing it is still tried: `lease_id` and
     /// `reason` (a short error code).
     pub const LEASE_CLEANUP_FAILED: Code = Code::new("lease.cleanup_failed");
+    /// A schedule that replaces a stored secret, or reminds of it, was set up, changed or deleted. Rotation events
+    /// target the first secret the rotation writes and record `rotation_id`, `project_id` and `environment_id`; never
+    /// a value.
+    pub const ROTATION_CREATED: Code = Code::new("rotation.created");
+    pub const ROTATION_CHANGED: Code = Code::new("rotation.changed");
+    pub const ROTATION_DELETED: Code = Code::new("rotation.deleted");
+    /// A new value was made, tested and saved as the secret's next version (`version`). The old one still works.
+    pub const ROTATION_SUCCEEDED: Code = Code::new("rotation.succeeded");
+    /// A rotation gave up (`reason`, a static code). The secret keeps the value it had.
+    pub const ROTATION_FAILED: Code = Code::new("rotation.failed");
+    /// The value a rotation replaced no longer works at its provider.
+    pub const ROTATION_OLD_VALUE_ENDED: Code = Code::new("rotation.old_value_ended");
+    /// The replaced value was due to end and still works (`reason`: `in_use`, `sync_failing`, `changed` or a
+    /// provider's error).
+    pub const ROTATION_OLD_VALUE_KEPT: Code = Code::new("rotation.old_value_kept");
+    /// A secret with a reminder is due to be replaced by hand.
+    pub const ROTATION_DUE: Code = Code::new("rotation.due");
     /// Diagnostics: an owner or admin exported operational logs from the Diagnostics page or the export API.
     /// Targets the org and records `format`, the time range (`from_time` and `to_time`, Unix seconds), `records`,
     /// `bytes` and `redacted` (values the export's second redaction scan changed). Never a log line.
@@ -699,6 +716,14 @@ pub mod kind {
         LEASE_STARTED,
         LEASE_ENDED,
         LEASE_CLEANUP_FAILED,
+        ROTATION_CREATED,
+        ROTATION_CHANGED,
+        ROTATION_DELETED,
+        ROTATION_SUCCEEDED,
+        ROTATION_FAILED,
+        ROTATION_OLD_VALUE_ENDED,
+        ROTATION_OLD_VALUE_KEPT,
+        ROTATION_DUE,
         DIAGNOSTICS_LOGS_EXPORTED,
         DIAGNOSTICS_LOGS_VIEWED,
     ];
@@ -742,6 +767,8 @@ pub mod attr {
     pub const RESTORE_ID: Code = Code::new("restore_id");
     /// One use of a dynamic secret, from making its credential to removing it.
     pub const LEASE_ID: Code = Code::new("lease_id");
+    /// One secret's rotation or reminder.
+    pub const ROTATION_ID: Code = Code::new("rotation_id");
     /// How many changes a restore makes, or would make.
     pub const CHANGES: Code = Code::new("changes");
     pub const MODE: Code = Code::new("mode");
@@ -1009,6 +1036,7 @@ pub mod attr {
         RESTORE_AT,
         RESTORE_ID,
         LEASE_ID,
+        ROTATION_ID,
         CHANGES,
         EFFECT,
         RISK,

@@ -61,6 +61,7 @@ pub(crate) mod projects;
 mod reseal;
 mod responses;
 mod sealed;
+pub mod sealed_versions;
 pub(crate) mod secrets;
 mod session;
 mod setup;

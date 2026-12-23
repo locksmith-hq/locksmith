@@ -114,6 +114,8 @@ pub struct RouteParts {
     /// A fixed-org gateway serves only its own org; the shared gateway serves every org.
     pub fixed_org: Option<uuid::Uuid>,
     pub internal_hosts: Arc<crate::internal_hosts::InternalHosts>,
+    /// How this gateway assumes a customer's AWS role ([`crate::aws_role::assume`]).
+    pub aws_trust: crate::aws_role::AwsTrust,
 }
 
 /// Build the gateway from its configuration and bind its listener. Telemetry must already be up.
@@ -352,6 +354,10 @@ pub async fn prepare_with(
         console_url: config.console_url.clone(),
         http: oauth_http.clone(),
     });
+    let aws_trust = crate::aws_role::AwsTrust {
+        sts_endpoint: config.aws_sts_endpoint.clone(),
+        ..Default::default()
+    };
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
     let syncs = crate::sync_run::router(
         crate::sync_run::SyncState::new(
@@ -361,10 +367,7 @@ pub async fn prepare_with(
         )
         .with_internal_hosts(shared.internal_hosts.clone())
         .with_oauth_apps(oauth_apps.clone())
-        .with_aws_trust(crate::aws_role::AwsTrust {
-            sts_endpoint: config.aws_sts_endpoint.clone(),
-            ..Default::default()
-        }),
+        .with_aws_trust(aws_trust.clone()),
     );
     // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
     let deliveries = crate::delivery::router(crate::delivery::DeliveryState {
@@ -389,6 +392,7 @@ pub async fn prepare_with(
             unwrapper: shared.unwrapper.clone(),
             fixed_org: config.bindings.as_ref().map(|b| b.org_id),
             internal_hosts: shared.internal_hosts.clone(),
+            aws_trust,
         })
     });
     let mut pg_task = None;

@@ -300,6 +300,7 @@ async fn is_told_as_approval(
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
+/// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
     org_id: Uuid,
@@ -397,6 +398,18 @@ async fn scoped_audience(
                     .await?;
                 owners_and_admins.iter().copied().chain(others).collect()
             }
+        }
+        Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
+            let admins: Vec<Uuid> = match id_attr(ev.try_get("attrs")?, "project_id") {
+                Some(project) => {
+                    sql::query_scalar("SELECT project_admins($1)")
+                        .bind(project)
+                        .fetch_all(&mut *c)
+                        .await?
+                }
+                None => Vec::new(),
+            };
+            owners_and_admins.iter().copied().chain(admins).collect()
         }
         Kind::AgentSignInEnding => {
             let agent = match parse_ref(ev.try_get("target")?) {
@@ -798,7 +811,13 @@ async fn payload(
     } else if kind == Kind::SyncFailing {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))
-    } else if kind == Kind::LeaseCleanupFailed {
+    } else if matches!(
+        kind,
+        Kind::LeaseCleanupFailed
+            | Kind::RotationFailed
+            | Kind::RotationOldValueKept
+            | Kind::RotationDue
+    ) {
         // The secret by name, and why, as a code the words switch on.
         let secret = match secret_target(&target) {
             Some(id) => secret_name(&mut *c, org_id, id).await?,
@@ -868,6 +887,13 @@ async fn payload(
             Some(project) => format!("{}/{project}/syncs", kind.link()),
             None => kind.link().to_owned(),
         },
+        // The project's Rotation page, where the schedule and its last runs are.
+        Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
+            match id_attr(ev.try_get("attrs")?, "project_id") {
+                Some(project) => format!("{}/{project}/rotation", kind.link()),
+                None => kind.link().to_owned(),
+            }
+        }
         // The project's Dynamic secrets page, where the login and the next try are.
         Kind::LeaseCleanupFailed => {
             let project: Option<Uuid> = match secret_target(&target) {

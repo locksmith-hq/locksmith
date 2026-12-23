@@ -136,6 +136,7 @@ struct Filters {
 const SECRETS_CODES: &[&str] = &[
     "secret.",
     "dynamic_secret.",
+    "rotation.",
     "access_grant.",
     "restriction.",
     "share.",
@@ -860,6 +861,7 @@ mod tests {
             ("share.opened", "secrets"),
             ("dynamic_secret.created", "secrets"),
             ("lease.started", "gateway"),
+            ("rotation.succeeded", "secrets"),
             ("integration.sync_ran", "secrets"),
             ("kubernetes.delivered", "secrets"),
             ("kms.used", "secrets"),

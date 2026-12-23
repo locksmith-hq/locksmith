@@ -662,6 +662,24 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
       "A login made for an agent could not be removed after several tries. Locksmith keeps trying; owners and admins are told.",
   },
   {
+    kind: "rotation.failed",
+    product: "Secret Management",
+    label: "Rotation failed",
+    about: "A secret could not be rotated and keeps its value. Owners, admins and the project's admins are told.",
+  },
+  {
+    kind: "rotation.old_value_kept",
+    product: "Secret Management",
+    label: "Old value still works",
+    about: "A replaced value was due to end, but something still uses it or a sync has not delivered the new one.",
+  },
+  {
+    kind: "rotation.due",
+    product: "Secret Management",
+    label: "Secret due for rotation",
+    about: "A secret with a reminder is due to be replaced by hand.",
+  },
+  {
     kind: "certificate.expiring",
     product: "Certificates",
     label: "Certificate expires soon",

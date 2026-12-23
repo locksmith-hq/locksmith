@@ -28,17 +28,13 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
-use ls_envelope::{
-    Binding, DataKey, Header, KeyId, Purpose, SealKeyKind, SealPrivateKey, open_dek_hpke,
-    open_version, seal_dek_hpke, seal_version,
-};
+use ls_envelope::{Binding, DataKey, Header, Purpose, open_version};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::decrypt::{ControlPlane, Internal, MaterialSource, Unwrapper, open_data_key};
 use crate::reseal::ResealStore;
+use crate::seal_versions::{NewVersion, SealError, SealedVersion, seal_versions};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/version-restores/{restore_id}/reseal";
@@ -144,7 +140,6 @@ async fn restore<C: MaterialSource + ResealStore + Restores>(
         version,
         purpose,
     };
-    let binding = |version: u32, purpose: Purpose| bound(target.secret_id, version, purpose);
     let old = DataKey::from_parts(header.key_id, key);
     let value = open_version(
         &old,
@@ -154,42 +149,28 @@ async fn restore<C: MaterialSource + ResealStore + Restores>(
     .map_err(bad)?;
     drop(old);
 
-    // 3. Sealed again for the new version.
-    let sealed =
-        seal_version(&binding(target.to_version, Purpose::SecretPayload), &value).map_err(bad)?;
-    drop(value);
-    let (ciphertext, dek) = sealed.into_parts();
-
-    // 4. Its data key, sealed to the environment's X-Wing key.
-    let seal_key = cp
-        .target(target.environment_id)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let env_binding = Binding {
-        org_id: *org.as_bytes(),
-        secret_id: *target.environment_id.as_bytes(),
-        version: 0,
-        purpose: Purpose::DekWrap,
-    };
-    let private = unwrapper
-        .unwrap_dek(&seal_key.wrapped, &env_binding)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let private = SealPrivateKey::from_secret(SealKeyKind::XWing, private);
-    let wrap_binding = binding(target.to_version, Purpose::DekWrap);
-    let key_id = KeyId(*seal_key.key_id.as_bytes());
-    let wrapped = seal_dek_hpke(&dek, &private.public_key(), key_id, &wrap_binding).map_err(bad)?;
-    let check = open_dek_hpke(&private, &wrap_binding, &wrapped).map_err(bad)?;
-    if check.expose() != dek.expose() {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    drop((check, dek, private));
+    // 3 and 4. Sealed again for the new version, its data key to the environment's X-Wing key.
+    let sealed = seal_versions(
+        cp,
+        unwrapper,
+        org,
+        target.environment_id,
+        vec![NewVersion {
+            secret_id: target.secret_id,
+            version: target.to_version,
+            value,
+        }],
+    )
+    .await
+    .map_err(|e| match e {
+        SealError::Key => StatusCode::BAD_GATEWAY,
+        SealError::Seal => StatusCode::UNPROCESSABLE_ENTITY,
+    })?
+    .pop()
+    .ok_or(StatusCode::BAD_GATEWAY)?;
 
     // 5. Stored as the new version.
-    match cp
-        .store_restored(restore_id, source, seal_key.key_id, ciphertext, wrapped)
-        .await
-    {
+    match cp.store_restored(restore_id, source, sealed).await {
         Ok(204) => Ok(()),
         Ok(409) => Err(StatusCode::CONFLICT),
         Ok(404) => Err(StatusCode::NOT_FOUND),
@@ -207,9 +188,7 @@ pub trait Restores {
         &self,
         restore_id: Uuid,
         opened_secret_id: Uuid,
-        key_id: Uuid,
-        ciphertext: Vec<u8>,
-        wrapped_dek: Vec<u8>,
+        sealed: SealedVersion,
     ) -> crate::decrypt::BoxFuture<'_, Result<u16, Internal>>;
 }
 
@@ -233,16 +212,14 @@ impl Restores for ControlPlane {
         &self,
         restore_id: Uuid,
         opened_secret_id: Uuid,
-        key_id: Uuid,
-        ciphertext: Vec<u8>,
-        wrapped_dek: Vec<u8>,
+        sealed: SealedVersion,
     ) -> crate::decrypt::BoxFuture<'_, Result<u16, Internal>> {
         Box::pin(async move {
             let body = serde_json::to_vec(&Restored {
                 opened_secret_id,
-                key_id,
-                ciphertext: B64.encode(ciphertext),
-                wrapped_dek: B64.encode(wrapped_dek),
+                key_id: sealed.key_id,
+                ciphertext: sealed.ciphertext,
+                wrapped_dek: sealed.wrapped_dek,
             })
             .map_err(|_| Internal::BadResponse)?;
             let (status, _) = self
@@ -263,6 +240,9 @@ mod tests {
     use crate::decrypt::testkit;
     use axum::body::Body;
     use axum::http::Request;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use ls_envelope::{SealKeyKind, SealPrivateKey, open_dek_hpke};
     use secrecy::SecretString;
     use tower::ServiceExt;
     use url::Url;

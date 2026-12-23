@@ -18,6 +18,7 @@ import {
   rememberOrg,
   send,
   startWorkspace,
+  waitsForApproval,
   write,
 } from "./live";
 
@@ -1086,6 +1087,7 @@ test("what a connected app makes shows without a reload, and nothing is listed w
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {
   let failDelete = false;
+  let hold = false;
   const calls: unknown[][] = [];
   const key = {
     key_ref: "k1",
@@ -1121,10 +1123,12 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
       calls.push(["createSecret", ...a]),
       { id: `s${calls.length}`, seal_ref: `ref-s${calls.length}` }
     ),
-    createSealedVersion: async (...a: unknown[]) => (
-      calls.push(["createSealedVersion", ...a]),
-      { version: (a[3] as { version: number }).version }
-    ),
+    createSealedVersion: async (...a: unknown[]) => {
+      calls.push(["createSealedVersion", ...a]);
+      if (hold)
+        throw Object.assign(new Error("waits"), { problem: { type: "urn:locksmith:problem:approval-required" } });
+      return { version: (a[3] as { version: number }).version };
+    },
     deleteSecret: async (...a: unknown[]) => {
       calls.push(["deleteSecret", ...a]);
       if (failDelete) throw new Error("refused");
@@ -1183,6 +1187,16 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
   await settle();
   expect(calls.map((c) => c[0])).toEqual(["createSecret", "deleteSecret"]);
   expect(said.at(-1)).toMatch(/not signed/);
+
+  // Where changes need approval the write is refused but kept: the name must stay, or its waiting value goes with it.
+  calls.length = 0;
+  hold = true;
+  let held: unknown;
+  await send((r) => r.addSecret("shop", "prod", "HELD", "v")).catch((e: unknown) => (held = e));
+  hold = false;
+  expect(waitsForApproval(held)).toBe(true);
+  expect(calls.map((c) => c[0])).not.toContain("deleteSecret");
+  expect(seed.secrets.find((s) => s.name === "HELD")?.version).toBe(0);
 
   // When the empty secret cannot be removed either, the page says so instead of leaving it unmentioned.
   failDelete = true;

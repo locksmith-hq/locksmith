@@ -84,6 +84,7 @@ import {
   type Trail,
   type PageSecrets,
   ScopeNote,
+  sentForApproval,
 } from "./kit";
 import { PageTabs } from "@locksmith-hq/ui/page-tabs";
 import { Pill } from "@locksmith-hq/ui/pill";
@@ -105,6 +106,7 @@ import {
   switchOrg,
   warmSeal,
   write,
+  waitsForApproval,
 } from "./live";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
@@ -1510,7 +1512,7 @@ export function Console() {
                 >
                   <Fragment key={whole}>
                     {gate &&
-                    (lacks(planOf[at]!, gate) ||
+                    ((lacks(planOf[at]!, gate) && !paid.ownLock?.includes(gate)) ||
                       !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                       <section>
                         {/* A page with no tabs draws its own title, so its locked notice needs one here. */}
@@ -3611,6 +3613,10 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         toast.success(`Deleted ${s.name}`, { description: `It is gone from ${s.env}.` });
       },
       (e: Error) => {
+        if (waitsForApproval(e)) {
+          sentForApproval(`${s.name} is deleted`, s.project);
+          return;
+        }
         toast.error(`${s.name} was not deleted`, { description: e.message });
         throw e;
       },
@@ -3637,8 +3643,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     // Sealing loads WebAssembly and the API may be waking up: say so at once, then turn the same toast into the result.
     setSaving(true);
     const busy = toast.loading(`Encrypting and saving ${name}…`);
-    write(
-      (r) => r.addSecret(id, env, name, value),
+    send((r) => r.addSecret(id, env, name, value)).then(
       (newId) => {
         db.setSecrets((ss) => [
           {
@@ -3660,8 +3665,17 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
         setSaving(false);
         setAdding(false);
       },
-      (m) => {
-        toast.error(`${name} was not saved`, { id: busy, description: m });
+      (err: Error) => {
+        if (waitsForApproval(err)) {
+          // Its name is there already, with no value yet.
+          const made = seed.secrets.find((s) => s.project === id && s.env === env && s.name === name);
+          if (made) db.setSecrets((ss) => [made, ...ss.filter((x) => x.id !== made.id)]);
+          sentForApproval(`${name} gets its value`, id, busy);
+          setSaving(false);
+          setAdding(false);
+          return;
+        }
+        toast.error(`${name} was not saved`, { id: busy, description: err.message });
         setSaving(false);
         (form.elements.namedItem("value") as HTMLElement | null)?.focus();
       },
@@ -3773,7 +3787,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                 project: id,
                 env,
                 name: x.name,
-                version: 1,
+                version: x.version,
                 updated: NOW,
                 lastUsed: null,
                 grants: [],
@@ -4045,6 +4059,11 @@ function SecretDetail({
       },
       (err: Error) => {
         setRestoreBusy(false);
+        if (waitsForApproval(err)) {
+          setRestoring(null);
+          sentForApproval(`v${from} of ${s.name} comes back`, s.project);
+          return;
+        }
         setRestoreError(`v${from} was not restored: ${err.message}`);
       },
     );
@@ -4074,6 +4093,11 @@ function SecretDetail({
       },
       (err: Error) => {
         setSaving(false);
+        if (waitsForApproval(err)) {
+          setRotating(false);
+          sentForApproval(`${s.name} gets its new value`, s.project);
+          return;
+        }
         setError(`v${next} was not saved: ${err.message} Paste the value again to retry.`);
       },
     );

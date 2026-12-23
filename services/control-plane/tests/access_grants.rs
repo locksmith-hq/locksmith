@@ -979,25 +979,146 @@ async fn lists_longer_than_a_page_are_read_to_their_end() {
     .execute(&mut c)
     .await
     .unwrap();
-    for (list, key) in [
-        ("/v1/access-grants", "id"),
-        ("/v1/agent-profiles", "agent_id"),
+    // Three agents hold every key, so one agent's grants run over the end of a page.
+    sql::query(
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode) \
+         SELECT $1, a.id, s.project_id, s.environment_id, s.id, 'relay' \
+         FROM (SELECT id FROM agents WHERE org_id = $1 ORDER BY id LIMIT 3) a, secrets s WHERE s.org_id = $1",
+    )
+    .bind(olga.org)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    for (list, key, all) in [
+        ("/v1/access-grants", "id", 1001),
+        ("/v1/agent-profiles", "agent_id", 1001),
+        ("/v1/secrets", "id", 1001),
+        ("/v1/agent-grants", "id", 3003),
     ] {
         let mut seen = std::collections::HashSet::new();
         let mut path = list.to_owned();
-        let mut pages = 0;
+        let mut most = 0;
         loop {
             let r = w.as_("olga").org(olga.org).get(&path).await;
             let r = r.expect(StatusCode::OK);
-            for item in r.body["items"].as_array().unwrap() {
+            let items = r.body["items"].as_array().unwrap();
+            most = most.max(items.len());
+            for item in items {
                 assert!(seen.insert(item[key].as_str().unwrap().to_owned()));
             }
-            pages += 1;
             let Some(next) = r.body["next"].as_str() else {
                 break;
             };
             path = format!("{list}?cursor={next}");
         }
-        assert_eq!((seen.len(), pages), (1001, 2), "{list}");
+        assert_eq!(seen.len(), all, "{list}");
+        assert!(most < all, "{list} is paged");
+    }
+}
+
+/// The lists over the whole workspace show each caller what the lists of one project, environment or agent show them.
+#[tokio::test]
+async fn workspace_lists_show_what_the_single_lists_show() {
+    let t = Team::new(true).await;
+    let other = t.w.pg.make(t.org).await.place("other", "dev").await;
+    let elsewhere =
+        t.w.pg
+            .make(t.org)
+            .await
+            .secret(other.env, "ELSEWHERE")
+            .await;
+    let bot = t.agent_identity("bot").await;
+    let mut m = t.w.pg.make(t.org).await;
+    m.grant(bot, t.api_key).await;
+    m.grant(bot, elsewhere).await;
+    t.connect("bob").await;
+
+    // Bob has nothing yet.
+    assert_eq!(t.compare_lists("bob").await, (0, 0, 0));
+    // One key, then a whole environment, then a role on the project.
+    let mut body = json!({
+        "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.api_key,
+    });
+    t.give("olga", body.clone())
+        .await
+        .expect(StatusCode::CREATED);
+    let (envs, secrets, _) = t.compare_lists("bob").await;
+    assert_eq!((envs, secrets), (1, 1));
+    body.as_object_mut().unwrap().remove("secret_id");
+    t.give("olga", body).await.expect(StatusCode::CREATED);
+    let (envs, secrets, _) = t.compare_lists("bob").await;
+    assert_eq!((envs, secrets), (1, 2));
+    t.project_role(t.bob, "viewer").await;
+    t.restrict("olga", t.dev_env, t.db_url, true)
+        .await
+        .expect(StatusCode::OK);
+    let (envs, secrets, _) = t.compare_lists("bob").await;
+    assert!(envs > 1);
+    assert_eq!(secrets, 3);
+    // An owner sees all of it, the other project's too.
+    let (_, secrets, grants) = t.compare_lists("olga").await;
+    assert_eq!(secrets, 4);
+    assert!(grants >= 2);
+
+    // Another workspace's owner sees none of it.
+    let eve = t.w.person("eve").await;
+    for list in ["/v1/environments", "/v1/secrets", "/v1/agent-grants"] {
+        let r = t.w.as_("eve").org(eve.org).get(list).await;
+        let r = r.expect(StatusCode::OK);
+        assert_eq!(r.body["items"].as_array().unwrap().len(), 0, "{list}");
+        t.w.as_("eve")
+            .org(eve.org)
+            .get(&format!("{list}?cursor=nonsense"))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+}
+
+impl Team {
+    async fn items(&self, who: &str, path: &str) -> Vec<Value> {
+        let r = self.w.as_(who).org(self.org).get(path).await;
+        let r = r.expect(StatusCode::OK);
+        assert!(r.body.get("next").is_none(), "{path} is one page");
+        let mut items = r.body["items"].as_array().unwrap().clone();
+        for item in &mut items {
+            // A key an agent has through its person has no row, and its time is that of the answer.
+            if path.contains("grants") {
+                item.as_object_mut().unwrap().remove("created_at");
+            }
+        }
+        items
+    }
+
+    /// The numbers of environments, secrets and agent grants `who` sees, checked against the single lists.
+    async fn compare_lists(&self, who: &str) -> (usize, usize, usize) {
+        let (mut envs, mut secrets, mut grants) = (Vec::new(), Vec::new(), Vec::new());
+        for p in self.items(who, "/v1/projects").await {
+            let p = id(&p);
+            for e in self
+                .items(who, &format!("/v1/projects/{p}/environments"))
+                .await
+            {
+                let of = format!("/v1/projects/{p}/environments/{}/secrets", id(&e));
+                secrets.extend(self.items(who, &of).await);
+                envs.push(e);
+            }
+        }
+        for a in self.items(who, "/v1/agents").await {
+            let of = format!("/v1/agents/{}/grants", id(&a));
+            grants.extend(self.items(who, &of).await);
+        }
+        let order = |mut v: Vec<Value>| {
+            v.sort_by_key(ToString::to_string);
+            v
+        };
+        for (list, single) in [
+            ("/v1/environments", &envs),
+            ("/v1/secrets", &secrets),
+            ("/v1/agent-grants", &grants),
+        ] {
+            let whole = order(self.items(who, list).await);
+            assert_eq!(whole, order(single.clone()), "{list} as {who}");
+        }
+        (envs.len(), secrets.len(), grants.len())
     }
 }

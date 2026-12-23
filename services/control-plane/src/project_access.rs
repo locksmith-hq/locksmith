@@ -118,6 +118,19 @@ pub struct Reach {
     pub grants: Vec<Granted>,
 }
 
+/// See [`Reach::readable`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Readable {
+    /// Everything in these projects.
+    pub projects: Vec<Uuid>,
+    /// Every secret of these environments.
+    pub environments: Vec<Uuid>,
+    /// These secrets.
+    pub secrets: Vec<Uuid>,
+    /// The environments a grant reaches into, wholly or for one secret: they are listed, not all their secrets.
+    pub open: Vec<Uuid>,
+}
+
 impl Reach {
     /// Whether the caller may open the project: a role on it, or a grant in it.
     pub fn opens(&self, project_id: Uuid) -> bool {
@@ -149,6 +162,26 @@ impl Reach {
             }
         }
         Some(ids)
+    }
+
+    /// What the caller may read across all projects, as three lists a query compares with: the projects they have a role
+    /// on, the environments and the single secrets granted to them. `None` for the whole workspace.
+    pub fn readable(&self) -> Option<Readable> {
+        let projects = self.scope.visible()?;
+        let (mut open, mut environments, mut secrets) = (Vec::new(), Vec::new(), Vec::new());
+        for g in &self.grants {
+            open.push(g.environment_id);
+            match g.secret_id {
+                Some(s) => secrets.push(s),
+                None => environments.push(g.environment_id),
+            }
+        }
+        Some(Readable {
+            projects,
+            environments,
+            secrets,
+            open,
+        })
     }
 
     /// The grant on one secret (directly or through its whole environment): `Some(can_write)`,

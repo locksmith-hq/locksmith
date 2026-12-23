@@ -17,8 +17,9 @@ use uuid::Uuid;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
-    Page, PageParams, Paged, all, common_cols, created, deleted_or_404, exists_or_404, one, utc,
-    validate_description, validate_name, validate_rename, validate_slug_name,
+    CursorParams, Page, PageParams, Paged, all, common_cols, created, deleted_or_404,
+    exists_or_404, one, utc, validate_description, validate_name, validate_rename,
+    validate_slug_name,
 };
 use crate::app::AppState;
 use crate::audit;
@@ -268,6 +269,49 @@ pub async fn list(
                 .bind(only)
                 .fetch_all(c)
                 .await?;
+                all(&rows, from_row)
+            })
+        })
+        .await?;
+    Ok(Json(Paged::new(rows, page, |e| e.id)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/environments",
+    operation_id = "list_all_environments",
+    tag = "environments",
+    summary = "List the environments of every project the caller may open",
+    params(CursorParams),
+    responses(
+        (status = 200, description = "A page of up to 1000 environments", body = Paged<Environment>),
+        ListErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn list_all(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiQuery(params): ApiQuery<CursorParams>,
+) -> Result<Json<Paged<Environment>>, ApiError> {
+    let page = params.page()?;
+    let access = state.access(org);
+    let rows = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let may = access.reach(c).await?.readable();
+                let rows = sql::query(concat!(
+                    "SELECT project_id, production, restricted, require_approval, ",
+                    common_cols!(),
+                    " FROM environments WHERE ($1::uuid IS NULL OR id > $1) \
+                     AND ($3 OR project_id = ANY($4) OR id = ANY($5)) ORDER BY id LIMIT $2"
+                ))
+                .bind(page.after)
+                .bind(page.fetch())
+                .bind(may.is_none());
+                let may = may.unwrap_or_default();
+                let rows = rows.bind(may.projects).bind(may.open).fetch_all(c).await?;
                 all(&rows, from_row)
             })
         })

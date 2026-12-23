@@ -582,6 +582,27 @@ describe("console client", () => {
     expect(f.mock.calls.every((a) => (a[1] as RequestInit).method === "GET")).toBe(true);
   });
 
+  it("reads the lists over the whole workspace to their end", async () => {
+    const f = stub(
+      json({ items: [{ id: "s1" }], next: "n1" }),
+      json({ items: [{ id: "s2" }] }),
+      json({ items: [], next: "n2" }),
+      json({ items: [{ id: "g1" }] }),
+      json({ items: [{ id: "e1" }] }),
+    );
+    const c = createClient("org");
+    expect(await c.listAllSecrets()).toEqual([{ id: "s1" }, { id: "s2" }]);
+    expect(await c.listAllGrants()).toEqual([{ id: "g1" }]);
+    expect(await c.listAllEnvironments()).toEqual([{ id: "e1" }]);
+    expect(f.mock.calls.map((a) => String(a[0]).replace(/^.*(?=\/v1\/)/, ""))).toEqual([
+      "/v1/secrets",
+      "/v1/secrets?cursor=n1",
+      "/v1/agent-grants",
+      "/v1/agent-grants?cursor=n2",
+      "/v1/environments",
+    ]);
+  });
+
   it("creates and deletes a secret's metadata; no value is ever sent", async () => {
     const f = stub(json({ id: "s1", name: "API_KEY" }, 201), new Response(null, { status: 204 }));
     const c = createClient("org");

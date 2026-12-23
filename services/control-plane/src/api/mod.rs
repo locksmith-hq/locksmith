@@ -217,12 +217,14 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(projects::set_avatar))
         .routes(routes!(environments::create, environments::list))
+        .routes(routes!(environments::list_all))
         .routes(routes!(
             environments::get_one,
             environments::patch,
             environments::delete
         ))
         .routes(routes!(secrets::create, secrets::list))
+        .routes(routes!(secrets::list_all))
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))
         .routes(routes!(secrets::usages))
         .routes(routes!(versions::create, versions::list))
@@ -248,6 +250,7 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(agents::get_one, agents::delete))
         .routes(routes!(agents::rotate_enrollment))
         .routes(routes!(agents::create_grant, agents::list_grants))
+        .routes(routes!(agents::list_all_grants))
         .routes(routes!(policies::list))
         .routes(routes!(policies::set))
         .routes(routes!(policies::list_access, policies::give))
@@ -635,7 +638,18 @@ pub struct CursorParams {
     cursor: Option<String>,
 }
 
+/// Rows in one page of a list that covers the whole workspace, so a client that needs all of it asks rarely.
+pub(crate) const WHOLE_PAGE: u32 = 1000;
+
 impl CursorParams {
+    /// A page of [`WHOLE_PAGE`] rows.
+    pub(crate) fn page(self) -> Result<Page, ApiError> {
+        Ok(Page {
+            limit: WHOLE_PAGE,
+            after: self.after()?,
+        })
+    }
+
     /// The id to read after.
     pub(crate) fn after(self) -> Result<Option<Uuid>, ApiError> {
         after(self.cursor.as_deref())

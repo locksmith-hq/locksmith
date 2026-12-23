@@ -85,3 +85,25 @@ test("nothing is sent twice while it saves", () => {
   fireEvent.submit(screen.getByRole("form", { name: "New thing" }));
   expect(sent).not.toHaveBeenCalled();
 });
+
+test("when steps go away and come back, the form is still on the step that stayed", () => {
+  const form = (now: FormStep[]) => (
+    <Modal onClose={() => {}}>
+      <FormSteps
+        label="New thing"
+        header={<ModalTitle>New thing</ModalTitle>}
+        submit="Create"
+        steps={now}
+        onSubmit={() => {}}
+      />
+    </Modal>
+  );
+  const { rerender } = render(form(steps));
+  type("Name", "one");
+  press("Next");
+  rerender(form(steps.slice(0, 1)));
+  expect(screen.getByLabelText("Name")).toBeVisible();
+  rerender(form(steps));
+  expect(screen.getByLabelText("Name")).toBeVisible();
+  expect(screen.getByLabelText("Views")).not.toBeVisible();
+});

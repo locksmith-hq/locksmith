@@ -70,6 +70,8 @@ export function FormSteps({
   const form = useRef<HTMLFormElement>(null);
   const moved = useRef(false);
   const step = Math.min(at, steps.length - 1);
+  // Steps that went away and come back are walked again, not jumped over.
+  if (at !== step) setAt(step);
   const last = step === steps.length - 1;
   const panel = (i: number) => form.current?.querySelector<HTMLElement>(`[data-form-step="${i}"]`);
 

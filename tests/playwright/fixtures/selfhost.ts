@@ -124,9 +124,9 @@ export async function shareSaved(page: Page, project: string, name: string, labe
   const sheet = page.getByRole("form", { name: "Share a secret" });
   await sheet.getByRole("radio", { name: "Saved secret" }).click();
   await sheet.getByLabel("Name", { exact: true }).fill(label);
+  await sheet.getByRole("button", { name: "Next" }).click();
   const confirm = sheet.getByLabel(`Type ${name} to confirm`);
   if (await confirm.isVisible()) await confirm.fill(name);
-  await sheet.getByRole("button", { name: "Next" }).click();
   await sheet.getByRole("button", { name: "Create link" }).click();
   const link = await page.getByRole("textbox", { name: "Share link" }).inputValue();
   expect(link).toMatch(/\/#\/s\/[A-Za-z0-9_-]{43}$/);

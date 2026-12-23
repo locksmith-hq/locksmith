@@ -14,6 +14,7 @@ const ALL = LAB.flatMap(([, items]) => items);
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 test("there are 50 candidates, each with its own id", () => {
@@ -27,6 +28,28 @@ test.each(ALL.map((c) => [c.id, c] as const))("%s renders with no accessibility 
   const { violations } = await axe.run(container, { rules: RULES });
   expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 });
+
+// A demo is there to be tried: every control is pressed, typed in and moved with the arrow keys, and none may break it.
+test.each(ALL.map((c) => [c.id, c] as const))(
+  "%s survives being used",
+  async (_, c) => {
+    const { container } = render(<TooltipProvider>{c.demo()}</TooltipProvider>);
+    const all = (q: string) => [...document.querySelectorAll<HTMLElement>(q)].slice(0, 60);
+    for (const el of all("button, [role=slider], [role=combobox], input[type=radio], nav a")) {
+      if (!el.isConnected) continue;
+      await act(async () => {
+        el.focus();
+        for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) fireEvent.keyDown(el, { key });
+        fireEvent.click(el);
+      });
+    }
+    for (const el of all("input:not([type=radio]):not([type=checkbox]):not([type=range]), textarea"))
+      for (const value of ["", "10.0.0.0/8", "{{A", "3d"])
+        if (el.isConnected) await act(async () => void fireEvent.change(el, { target: { value } }));
+    expect(container.querySelector("[data-slot]")).not.toBeNull();
+  },
+  15_000,
+);
 
 test("the report lists picks by verdict, then the notes", () => {
   const text = report({ "query-bar": { verdict: "keep", note: "on Activity first" }, "copy-as": { verdict: "drop" } });

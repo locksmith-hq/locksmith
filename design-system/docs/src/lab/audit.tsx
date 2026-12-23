@@ -25,14 +25,14 @@ import { mono, plate, plural, press, quiet, ring, ringIn, small } from "./parts"
 import type { Candidate } from "./parts";
 
 /* ---------- EventGroup ---------- */
-export interface EventGroupProps extends Omit<ComponentProps<"div">, "title"> {
+interface EventGroupProps extends Omit<ComponentProps<"div">, "title"> {
   icon: ReactNode;
   title: ReactNode;
   /** From the first to the last: "2:31 to 2:58 PM". */
   span: string;
   events: { when: string; what: string; refused?: boolean }[];
 }
-export function EventGroup({ icon, title, span, events, className, ...props }: EventGroupProps) {
+function EventGroup({ icon, title, span, events, className, ...props }: EventGroupProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const refused = events.filter((e) => e.refused).length;
@@ -74,18 +74,18 @@ export function EventGroup({ icon, title, span, events, className, ...props }: E
 }
 
 /* ---------- LiveTail ---------- */
-export interface TailEvent {
+interface TailEvent {
   id: number;
   when: string;
   who: string;
   what: string;
   refused?: boolean;
 }
-export interface LiveTailProps extends ComponentProps<"section"> {
+interface LiveTailProps extends ComponentProps<"section"> {
   /** Every event so far, oldest first. The list grows as they arrive. */
   events: TailEvent[];
 }
-export function LiveTail({ events, className, ...props }: LiveTailProps) {
+function LiveTail({ events, className, ...props }: LiveTailProps) {
   // While paused the list stops at this event; the ones after it wait and are counted.
   const [held, setHeld] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -148,7 +148,7 @@ export function LiveTail({ events, className, ...props }: LiveTailProps) {
 }
 
 /* ---------- TimeBrush ---------- */
-export interface TimeBrushProps extends Omit<ComponentProps<"section">, "onChange"> {
+interface TimeBrushProps extends Omit<ComponentProps<"section">, "onChange"> {
   /** Events in each slot, oldest first. */
   slots: { all: number; refused: number }[];
   /** What a slot's edge is called: 0 is the start of the first slot. */
@@ -156,7 +156,7 @@ export interface TimeBrushProps extends Omit<ComponentProps<"section">, "onChang
   defaultRange?: [number, number];
   onChange?: (range: [number, number]) => void;
 }
-export function TimeBrush({ slots, label, defaultRange, onChange, className, ...props }: TimeBrushProps) {
+function TimeBrush({ slots, label, defaultRange, onChange, className, ...props }: TimeBrushProps) {
   const n = slots.length;
   const [range, setRange] = useState<[number, number]>(defaultRange ?? [0, n]);
   const [from, to] = range;
@@ -269,14 +269,14 @@ export function TimeBrush({ slots, label, defaultRange, onChange, className, ...
 }
 
 /* ---------- ActingAs ---------- */
-export interface ActingAsProps extends ComponentProps<"span"> {
+interface ActingAsProps extends ComponentProps<"span"> {
   /** What acted: an agent, or a person when there is none. */
   agent?: { name: string; logo?: string };
   person?: string;
   /** How it reached Locksmith: "MCP", "the console". */
   via?: string;
 }
-export function ActingAs({ agent, person, via, className, ...props }: ActingAsProps) {
+function ActingAs({ agent, person, via, className, ...props }: ActingAsProps) {
   const face = person && (
     <span
       aria-hidden
@@ -329,11 +329,11 @@ export function ago(at: number, now: number): string {
         : `${Math.floor(s / 86_400)}d`;
   return at > now ? `in ${t}` : `${t} ago`;
 }
-export interface TimeStampProps extends ComponentProps<"button"> {
+interface TimeStampProps extends ComponentProps<"button"> {
   at: number;
   now?: number;
 }
-export function TimeStamp({ at, now = Date.now(), className, ...props }: TimeStampProps) {
+function TimeStamp({ at, now = Date.now(), className, ...props }: TimeStampProps) {
   const d = new Date(at);
   const say = (timeZone?: string) =>
     d.toLocaleString("en", { dateStyle: "medium", timeStyle: "medium", timeZone, hour12: false });
@@ -377,13 +377,13 @@ export function TimeStamp({ at, now = Date.now(), className, ...props }: TimeSta
 }
 
 /* ---------- LedgerCheck ---------- */
-export type LedgerResult = { ok: true; entries: number; head: string } | { ok: false; at: number; when: string };
-export interface LedgerCheckProps extends ComponentProps<"section"> {
+type LedgerResult = { ok: true; entries: number; head: string } | { ok: false; at: number; when: string };
+interface LedgerCheckProps extends ComponentProps<"section"> {
   entries: number;
   /** Runs the check, reporting how far it got from 0 to 100. */
   check: (progress: (percent: number) => void) => Promise<LedgerResult>;
 }
-export function LedgerCheck({ entries, check, className, ...props }: LedgerCheckProps) {
+function LedgerCheck({ entries, check, className, ...props }: LedgerCheckProps) {
   const [done, setDone] = useState<LedgerResult | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const run = async () => {
@@ -451,10 +451,10 @@ export function LedgerCheck({ entries, check, className, ...props }: LedgerCheck
 }
 
 /* ---------- ChangeDiff ---------- */
-export interface ChangeDiffProps extends ComponentProps<"div"> {
+interface ChangeDiffProps extends ComponentProps<"div"> {
   changes: { setting: string; before?: string; after?: string }[];
 }
-export function ChangeDiff({ changes, className, ...props }: ChangeDiffProps) {
+function ChangeDiff({ changes, className, ...props }: ChangeDiffProps) {
   return (
     <div data-slot="change-diff" className={cn(plate, "divide-y", className)} {...props}>
       {changes.map((c) => (
@@ -489,11 +489,11 @@ export function ChangeDiff({ changes, className, ...props }: ChangeDiffProps) {
 }
 
 /* ---------- ExpiryTimeline ---------- */
-export interface ExpiryTimelineProps extends ComponentProps<"section"> {
+interface ExpiryTimelineProps extends ComponentProps<"section"> {
   days?: number;
   lanes: { kind: string; items: { name: string; in: number }[] }[];
 }
-export function ExpiryTimeline({ days = 90, lanes, className, ...props }: ExpiryTimelineProps) {
+function ExpiryTimeline({ days = 90, lanes, className, ...props }: ExpiryTimelineProps) {
   const all = lanes.flatMap((l) => l.items.map((i) => ({ ...i, kind: l.kind }))).sort((a, b) => a.in - b.in);
   const [pick, setPick] = useState(all[0]);
   const x = (d: number) => `${(d / days) * 100}%`;

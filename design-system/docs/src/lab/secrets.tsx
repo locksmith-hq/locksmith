@@ -23,7 +23,7 @@ import { gridMove, mono, plate, plural, quiet, ring, small } from "./parts";
 import type { Candidate } from "./parts";
 
 /* ---------- EnvMatrix ---------- */
-export interface EnvMatrixProps extends ComponentProps<"div"> {
+interface EnvMatrixProps extends ComponentProps<"div"> {
   environments: { name: string; production?: boolean }[];
   /** Per secret, what each environment holds: its version and age in days, or null when it is not set there. */
   secrets: { name: string; in: Record<string, { version: number; days: number } | null> }[];
@@ -31,7 +31,7 @@ export interface EnvMatrixProps extends ComponentProps<"div"> {
   oldAfter?: number;
   onOpen?: (secret: string, environment: string) => void;
 }
-export function EnvMatrix({ environments, secrets, oldAfter = 90, onOpen, className, ...props }: EnvMatrixProps) {
+function EnvMatrix({ environments, secrets, oldAfter = 90, onOpen, className, ...props }: EnvMatrixProps) {
   const [gaps, setGaps] = useState(false);
   const [stop, setStop] = useState<[number, number]>([0, 0]);
   const id = useId();
@@ -132,13 +132,13 @@ export function EnvMatrix({ environments, secrets, oldAfter = 90, onOpen, classN
 }
 
 /* ---------- VersionRail ---------- */
-export interface VersionRailProps extends Omit<ComponentProps<"section">, "onSelect"> {
+interface VersionRailProps extends Omit<ComponentProps<"section">, "onSelect"> {
   secret: string;
   /** Newest last. The last one is current. */
   versions: { n: number; when: string; by: string; how: string }[];
   onRestore?: (version: number) => void;
 }
-export function VersionRail({ secret, versions, onRestore, className, ...props }: VersionRailProps) {
+function VersionRail({ secret, versions, onRestore, className, ...props }: VersionRailProps) {
   const last = versions[versions.length - 1];
   const [pick, setPick] = useState(last.n);
   const [current, setCurrent] = useState(last.n);
@@ -222,14 +222,14 @@ export const keyName = (text: string) =>
     .replace(/[^A-Za-z0-9]+/g, "_")
     .replace(/^_+/, "")
     .toUpperCase();
-export interface KeyNameFieldProps extends ComponentProps<"div"> {
+interface KeyNameFieldProps extends ComponentProps<"div"> {
   environment: string;
   /** The names this environment already has. */
   taken: string[];
   defaultText?: string;
   onNewVersion?: (name: string) => void;
 }
-export function KeyNameField({ environment, taken, defaultText = "", onNewVersion, ...props }: KeyNameFieldProps) {
+function KeyNameField({ environment, taken, defaultText = "", onNewVersion, ...props }: KeyNameFieldProps) {
   const [text, setText] = useState(defaultText);
   const id = useId();
   const name = keyName(text).replace(/_+$/, "");
@@ -279,13 +279,13 @@ export function KeyNameField({ environment, taken, defaultText = "", onNewVersio
 }
 
 /* ---------- RotationPlan ---------- */
-export interface RotationPlanProps extends Omit<ComponentProps<"fieldset">, "onChange"> {
+interface RotationPlanProps extends Omit<ComponentProps<"fieldset">, "onChange"> {
   /** When the value last changed, in milliseconds. */
   lastRotated: number;
   now?: number;
 }
 const DAY = 86_400_000;
-export function RotationPlan({ lastRotated, now = Date.now(), className, ...props }: RotationPlanProps) {
+function RotationPlan({ lastRotated, now = Date.now(), className, ...props }: RotationPlanProps) {
   const [every, setEvery] = useState("90");
   const [overlap, setOverlap] = useState("24");
   const step = Number(every);
@@ -355,20 +355,20 @@ export function RotationPlan({ lastRotated, now = Date.now(), className, ...prop
 }
 
 /* ---------- SyncTargets ---------- */
-export interface SyncTarget {
+interface SyncTarget {
   name: string;
   detail: string;
   /** The version the target holds, or null before its first sync. */
   version: number | null;
   error?: string;
 }
-export interface SyncTargetsProps extends ComponentProps<"section"> {
+interface SyncTargetsProps extends ComponentProps<"section"> {
   secret: string;
   version: number;
   targets: SyncTarget[];
   onSync?: (target: string) => Promise<void>;
 }
-export function SyncTargets({ secret, version, targets, onSync, className, ...props }: SyncTargetsProps) {
+function SyncTargets({ secret, version, targets, onSync, className, ...props }: SyncTargetsProps) {
   const [rows, setRows] = useState(targets);
   const [busy, setBusy] = useState<string[]>([]);
   const good = rows.filter((t) => t.version === version && !t.error).length;
@@ -447,14 +447,14 @@ export function SyncTargets({ secret, version, targets, onSync, className, ...pr
 }
 
 /* ---------- ReferenceField ---------- */
-export interface ReferenceFieldProps extends ComponentProps<"div"> {
+interface ReferenceFieldProps extends ComponentProps<"div"> {
   label: string;
   defaultText?: string;
   /** The names that can be referred to. */
   names: string[];
 }
 const PART = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-export function ReferenceField({ label, defaultText = "", names, ...props }: ReferenceFieldProps) {
+function ReferenceField({ label, defaultText = "", names, ...props }: ReferenceFieldProps) {
   const [text, setText] = useState(defaultText);
   const [caret, setCaret] = useState(-1);
   const [at, setAt] = useState(0);
@@ -578,12 +578,12 @@ export function ReferenceField({ label, defaultText = "", names, ...props }: Ref
 }
 
 /* ---------- UsageStrip ---------- */
-export interface UsageStripProps extends ComponentProps<"div"> {
+interface UsageStripProps extends ComponentProps<"div"> {
   /** Uses per day, oldest first; the last is today. */
   days: number[];
   last: string;
 }
-export function UsageStrip({ days, last, className, ...props }: UsageStripProps) {
+function UsageStrip({ days, last, className, ...props }: UsageStripProps) {
   const total = days.reduce((a, b) => a + b, 0);
   const top = Math.max(...days, 1);
   const quietDays = [...days].reverse().findIndex((n) => n > 0);
@@ -618,11 +618,11 @@ export function UsageStrip({ days, last, className, ...props }: UsageStripProps)
 }
 
 /* ---------- CopyAs ---------- */
-export interface CopyAsProps extends ComponentProps<"div"> {
+interface CopyAsProps extends ComponentProps<"div"> {
   /** What can be copied, the most common first. */
   formats: { label: string; text: string }[];
 }
-export function CopyAs({ formats, className, ...props }: CopyAsProps) {
+function CopyAs({ formats, className, ...props }: CopyAsProps) {
   const [said, setSaid] = useState("");
   const copy = (f: CopyAsProps["formats"][number]) =>
     void (navigator.clipboard?.writeText(f.text) ?? Promise.reject()).then(
@@ -641,7 +641,7 @@ export function CopyAs({ formats, className, ...props }: CopyAsProps) {
               <ChevronDown aria-hidden />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-80">
+          <DropdownMenuContent align="start" className="w-80">
             {formats.map((f) => (
               <DropdownMenuItem key={f.label} onSelect={() => copy(f)} className="flex-col items-start gap-0 py-1.5">
                 <span className="font-medium">{f.label}</span>
@@ -776,7 +776,7 @@ export const SECRETS: Candidate[] = [
     id: "usage-strip",
     name: "UsageStrip",
     where: "Secrets and Agents tables",
-    why: "“Updated 48d ago” does not say if a secret is in use. A month of calls in one cell shows what is busy, gone quiet or safe to remove.",
+    why: "“Updated 48d ago” does not say if a secret is in use. A month of calls in one cell shows what is busy, gone quiet or not used at all.",
     demo: () => (
       <ul className={cn(plate, "max-w-lg divide-y")}>
         {(

@@ -34,7 +34,7 @@ import { mono, plate, plural, quiet, ring, ringIn, small } from "./parts";
 import type { Candidate } from "./parts";
 
 /* ---------- AttentionQueue ---------- */
-export interface Attention {
+interface Attention {
   id: string;
   kind: "approval" | "expiring" | "failed";
   title: string;
@@ -42,7 +42,7 @@ export interface Attention {
   /** What the button does: "Review". */
   action: string;
 }
-export interface AttentionQueueProps extends ComponentProps<"section"> {
+interface AttentionQueueProps extends ComponentProps<"section"> {
   items: Attention[];
   onAct?: (id: string) => void;
 }
@@ -51,7 +51,7 @@ const NEED = {
   failed: { Icon: CircleAlert, tone: "text-(--destructive-text)", say: "Failed" },
   expiring: { Icon: Clock, tone: "text-muted-foreground", say: "Ends soon" },
 };
-export function AttentionQueue({ items, onAct, className, ...props }: AttentionQueueProps) {
+function AttentionQueue({ items, onAct, className, ...props }: AttentionQueueProps) {
   const [list, setList] = useState(items);
   const [later, setLater] = useState<Attention[]>([]);
   const drop = (id: string) => setList((l) => l.filter((x) => x.id !== id));
@@ -126,12 +126,12 @@ export function AttentionQueue({ items, onAct, className, ...props }: AttentionQ
 }
 
 /* ---------- SectionNav ---------- */
-export interface SectionNavProps extends ComponentProps<"nav"> {
+interface SectionNavProps extends ComponentProps<"nav"> {
   sections: { id: string; name: string; flag?: string }[];
   /** The box that scrolls. The page itself when left out. */
   root?: React.RefObject<HTMLElement | null>;
 }
-export function SectionNav({ sections, root, className, ...props }: SectionNavProps) {
+function SectionNav({ sections, root, className, ...props }: SectionNavProps) {
   const [on, setOn] = useState<string | undefined>(sections[0]?.id);
   useEffect(() => {
     const box = root?.current;
@@ -187,10 +187,10 @@ export function SectionNav({ sections, root, className, ...props }: SectionNavPr
 }
 
 /* ---------- ShortcutSheet ---------- */
-export interface ShortcutSheetProps extends ComponentProps<"div"> {
+interface ShortcutSheetProps extends ComponentProps<"div"> {
   groups: { name: string; keys: { does: string; press: string[] }[] }[];
 }
-export function ShortcutSheet({ groups, className, ...props }: ShortcutSheetProps) {
+function ShortcutSheet({ groups, className, ...props }: ShortcutSheetProps) {
   const [q, setQ] = useState("");
   const hits = groups
     .map((g) => ({
@@ -243,13 +243,13 @@ export function ShortcutSheet({ groups, className, ...props }: ShortcutSheetProp
 }
 
 /* ---------- EnvironmentSwitcher ---------- */
-export interface EnvironmentSwitcherProps extends ComponentProps<"div"> {
+interface EnvironmentSwitcherProps extends ComponentProps<"div"> {
   project: string;
   environments: { name: string; secrets: number; production?: boolean }[];
   defaultEnvironment: string;
   onSwitch?: (name: string) => void;
 }
-export function EnvironmentSwitcher({
+function EnvironmentSwitcher({
   project,
   environments,
   defaultEnvironment,
@@ -312,11 +312,11 @@ export function EnvironmentSwitcher({
 }
 
 /* ---------- CommandEquivalent ---------- */
-export interface CommandEquivalentProps extends ComponentProps<"div"> {
+interface CommandEquivalentProps extends ComponentProps<"div"> {
   /** The terminal commands that do what this page does. */
   commands: { does: string; run: string }[];
 }
-export function CommandEquivalent({ commands, className, ...props }: CommandEquivalentProps) {
+function CommandEquivalent({ commands, className, ...props }: CommandEquivalentProps) {
   return (
     <div data-slot="command-equivalent" className={className} {...props}>
       <Popover>
@@ -348,7 +348,7 @@ export function CommandEquivalent({ commands, className, ...props }: CommandEqui
 }
 
 /* ---------- EntityPeek ---------- */
-export interface EntityPeekProps extends Omit<ComponentProps<"button">, "children"> {
+interface EntityPeekProps extends Omit<ComponentProps<"button">, "children"> {
   name: string;
   icon: ReactNode;
   /** The few facts that answer "what is this?". */
@@ -356,7 +356,7 @@ export interface EntityPeekProps extends Omit<ComponentProps<"button">, "childre
   state?: ReactNode;
   href: string;
 }
-export function EntityPeek({ name, icon, facts, state, href, className, ...props }: EntityPeekProps) {
+function EntityPeek({ name, icon, facts, state, href, className, ...props }: EntityPeekProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -396,16 +396,16 @@ export function EntityPeek({ name, icon, facts, state, href, className, ...props
 }
 
 /* ---------- ConnectionTest ---------- */
-export interface TestStep {
+interface TestStep {
   name: string;
   /** Resolves with what it found, or throws an Error whose message says how to fix it. */
   run: () => Promise<string>;
 }
-export interface ConnectionTestProps extends ComponentProps<"section"> {
+interface ConnectionTestProps extends ComponentProps<"section"> {
   target: string;
   steps: TestStep[];
 }
-export function ConnectionTest({ target, steps, className, ...props }: ConnectionTestProps) {
+function ConnectionTest({ target, steps, className, ...props }: ConnectionTestProps) {
   const [found, setFound] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

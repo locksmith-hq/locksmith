@@ -15,13 +15,13 @@ import { gridMove, mono, plate, plural, quiet, ringIn, small } from "./parts";
 import type { Candidate } from "./parts";
 
 /* ---------- SaveBar ---------- */
-export interface SaveBarProps extends ComponentProps<"div"> {
+interface SaveBarProps extends ComponentProps<"div"> {
   /** The settings that differ from what is saved. The bar is empty when there are none. */
   changed: string[];
   onSave: () => Promise<void>;
   onDiscard: () => void;
 }
-export function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarProps) {
+function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const none = !changed.length;
@@ -73,7 +73,7 @@ export function SaveBar({ changed, onSave, onDiscard, className, ...props }: Sav
 
 /* ---------- UndoBar ---------- */
 export interface UndoBarProps extends ComponentProps<"div"> {
-  /** What was done: "Revoked codex-billing". */
+  /** What was done: "billing-old archived". Never for revoking access: that must take effect at once. */
   done: string;
   seconds?: number;
   onUndo: () => void;
@@ -137,13 +137,13 @@ export function hourRanges(on: boolean[]): string {
   }
   return out.join(", ") || "never";
 }
-export interface WeekHoursProps extends Omit<ComponentProps<"div">, "onChange"> {
+interface WeekHoursProps extends Omit<ComponentProps<"div">, "onChange"> {
   /** Seven days from Monday, 24 hours each. */
   defaultHours: boolean[][];
   zone: string;
   onChange?: (hours: boolean[][]) => void;
 }
-export function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHoursProps) {
+function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHoursProps) {
   const [hours, setHours] = useState(defaultHours);
   const [stop, setStop] = useState<[number, number]>([0, 9]);
   // While the pointer is down, every cell it enters takes this value.
@@ -241,20 +241,20 @@ export function WeekHours({ defaultHours, zone, onChange, className, ...props }:
 }
 
 /* ---------- RecoveryCodes ---------- */
-export interface RecoveryCodesProps extends ComponentProps<"section"> {
+interface RecoveryCodesProps extends ComponentProps<"section"> {
   codes: string[];
   onDone?: () => void;
 }
-export function RecoveryCodes({ codes, onDone, className, ...props }: RecoveryCodesProps) {
+function RecoveryCodes({ codes, onDone, className, ...props }: RecoveryCodesProps) {
   const [kept, setKept] = useState(false);
   const [said, setSaid] = useState("");
   const id = useId();
   const text = codes.join("\n");
   const download = () => {
-    const url = URL.createObjectURL(new Blob([`${text}\n`], { type: "text/plain" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: "locksmith-recovery-codes.txt" });
+    const href = `data:text/plain,${encodeURIComponent(`${text}
+`)}`;
+    const a = Object.assign(document.createElement("a"), { href, download: "locksmith-recovery-codes.txt" });
     a.click();
-    URL.revokeObjectURL(url);
     setSaid("Downloaded");
   };
   return (
@@ -316,7 +316,7 @@ export function RecoveryCodes({ codes, onDone, className, ...props }: RecoveryCo
 
 /* ---------- CidrField ---------- */
 /** An IPv4 address as a number, or null when it is not one. */
-export function ipv4(text: string): number | null {
+function ipv4(text: string): number | null {
   const parts = text.split(".");
   if (parts.length !== 4 || parts.some((p) => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return null;
   return parts.reduce((n, p) => n * 256 + Number(p), 0);
@@ -330,14 +330,14 @@ export function cidr(text: string): { from: number; size: number } | null {
   return { from: Math.floor(at / size) * size, size };
 }
 const dotted = (n: number) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join(".");
-export interface CidrFieldProps extends ComponentProps<"div"> {
+interface CidrFieldProps extends ComponentProps<"div"> {
   label: string;
   /** The address this person is on now, to warn before they lock themselves out. */
   yourIp: string;
   defaultText?: string;
 }
 // shortcut: IPv4 only; read ranges with an address library when this is kept and IPv6 is needed.
-export function CidrField({ label, yourIp, defaultText = "", ...props }: CidrFieldProps) {
+function CidrField({ label, yourIp, defaultText = "", ...props }: CidrFieldProps) {
   const [text, setText] = useState(defaultText);
   const id = useId();
   const range = cidr(text);
@@ -400,14 +400,14 @@ export function CidrField({ label, yourIp, defaultText = "", ...props }: CidrFie
 }
 
 /* ---------- RoleCompare ---------- */
-export interface RoleCompareProps extends Omit<ComponentProps<"fieldset">, "onChange"> {
+interface RoleCompareProps extends Omit<ComponentProps<"fieldset">, "onChange"> {
   roles: { name: string; people: number }[];
   /** What each role may do, in the order of `roles`. */
   can: { what: string; roles: boolean[] }[];
   current: string;
   onChange?: (role: string) => void;
 }
-export function RoleCompare({ roles, can, current, onChange, className, ...props }: RoleCompareProps) {
+function RoleCompare({ roles, can, current, onChange, className, ...props }: RoleCompareProps) {
   const [pick, setPick] = useState(current);
   const name = useId();
   const now = roles.findIndex((r) => r.name === current);
@@ -494,11 +494,11 @@ export const pairsFrom = (text: string): Pair[] =>
     const m = /^\s*([^\s:=#][^:=]*?)\s*[:=]\s*(.*?)\s*$/.exec(line);
     return m ? [{ key: m[1], value: m[2] }] : [];
   });
-export interface KeyValueEditorProps extends Omit<ComponentProps<"fieldset">, "defaultValue"> {
+interface KeyValueEditorProps extends Omit<ComponentProps<"fieldset">, "defaultValue"> {
   label: string;
   defaultValue: Pair[];
 }
-export function KeyValueEditor({ label, defaultValue, className, ...props }: KeyValueEditorProps) {
+function KeyValueEditor({ label, defaultValue, className, ...props }: KeyValueEditorProps) {
   const next = useRef(defaultValue.length);
   const [rows, setRows] = useState(() => defaultValue.map((p, id) => ({ ...p, id })));
   const box = useRef<HTMLFieldSetElement>(null);
@@ -613,22 +613,22 @@ function UndoDemo() {
   return (
     <div className="max-w-md space-y-3">
       <div className={cn(plate, "flex min-h-13 items-center justify-between gap-3 px-4", small)}>
-        <span className={cn("font-medium", state !== "on" && "text-muted-foreground line-through")}>codex-billing</span>
+        <span className={cn("font-medium", state !== "on" && "text-muted-foreground line-through")}>billing-old</span>
         {state === "on" ? (
           <Button size="sm" variant="outline" onClick={() => setState("going")}>
-            Revoke
+            Archive
           </Button>
         ) : state === "gone" ? (
           <Button size="sm" variant="ghost" onClick={() => setState("on")}>
             Start again
           </Button>
         ) : (
-          <Pill tone="warning">Revoking</Pill>
+          <Pill tone="warning">Archived</Pill>
         )}
       </div>
       <div className="min-h-12">
         {state === "going" && (
-          <UndoBar done="codex-billing revoked" onUndo={() => setState("on")} onEnd={() => setState("gone")} />
+          <UndoBar done="billing-old archived" onUndo={() => setState("on")} onEnd={() => setState("gone")} />
         )}
       </div>
     </div>
@@ -646,8 +646,8 @@ export const FORMS: Candidate[] = [
   {
     id: "undo-bar",
     name: "UndoBar",
-    where: "Revoke, remove and archive",
-    why: "Asking “are you sure?” every time teaches people to press yes. For steps that can be taken back, act now and offer a few seconds to undo. The clock waits while you point at it.",
+    where: "Projects and secrets, archive and remove",
+    why: "Asking “are you sure?” every time teaches people to press yes. For steps that can be taken back, act now and offer a few seconds to undo. The clock waits while you point at it. Not for revoking access, which takes effect at once.",
     demo: () => <UndoDemo />,
   },
   {

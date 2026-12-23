@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",
+    "cn": "^0.5.2",
     "lucide-react": "^1.92.0",
     "motion": "^15.0.2",
     "react": "^19.0.0",

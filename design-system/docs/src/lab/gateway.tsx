@@ -34,12 +34,12 @@ import { gridMove, mono, plate, plural, press, quiet, ring, small } from "./part
 import type { Candidate } from "./parts";
 
 /* ---------- AccessMatrix ---------- */
-export interface MatrixAgent {
+interface MatrixAgent {
   id: string;
   logo?: string;
   identity?: boolean;
 }
-export interface AccessMatrixProps extends Omit<ComponentProps<"div">, "onChange"> {
+interface AccessMatrixProps extends Omit<ComponentProps<"div">, "onChange"> {
   agents: MatrixAgent[];
   secrets: { name: string; scope: string; production?: boolean }[];
   /** The grants there are, as "agent/secret/scope". */
@@ -47,7 +47,7 @@ export interface AccessMatrixProps extends Omit<ComponentProps<"div">, "onChange
   /** Called with what to give and what to end, once the user applies. */
   onApply?: (change: { give: string[]; end: string[] }) => void;
 }
-export function AccessMatrix({ agents, secrets, granted, onApply, className, ...props }: AccessMatrixProps) {
+function AccessMatrix({ agents, secrets, granted, onApply, className, ...props }: AccessMatrixProps) {
   const [saved, setSaved] = useState(granted);
   const [on, setOn] = useState(granted);
   const [stop, setStop] = useState<[number, number]>([0, 0]);
@@ -95,7 +95,7 @@ export function AccessMatrix({ agents, secrets, granted, onApply, className, ...
                   const has = on.includes(key);
                   const dirty = has !== saved.includes(key);
                   return (
-                    <td key={a.id} className="p-1 text-center">
+                    <td key={a.id} className="p-1 text-center last:pr-3">
                       <button
                         type="button"
                         data-cell={`${r},${c}`}
@@ -164,13 +164,13 @@ export function AccessMatrix({ agents, secrets, granted, onApply, className, ...
 
 /* ---------- ExpiryCell ---------- */
 const HOUR = 3_600_000;
-export function until(at: number, now: number): string {
+function until(at: number, now: number): string {
   const m = Math.max(0, Math.round((at - now) / 60_000));
   if (m < 60) return `${m}m`;
   if (m < 48 * 60) return `${Math.floor(m / 60)}h${m % 60 && m < 600 ? ` ${m % 60}m` : ""}`;
   return `${Math.floor(m / 1440)}d`;
 }
-export interface ExpiryCellProps extends Omit<ComponentProps<"button">, "onChange"> {
+interface ExpiryCellProps extends Omit<ComponentProps<"button">, "onChange"> {
   /** What ends, for the panel's first line: "codex-billing on STRIPE_SECRET_KEY". */
   subject: string;
   /** When it ends in milliseconds, or null for no expiry. */
@@ -178,7 +178,7 @@ export interface ExpiryCellProps extends Omit<ComponentProps<"button">, "onChang
   onChange: (expiresAt: number | null) => void;
   now?: number;
 }
-export function ExpiryCell({ subject, expiresAt, onChange, now = Date.now(), className, ...props }: ExpiryCellProps) {
+function ExpiryCell({ subject, expiresAt, onChange, now = Date.now(), className, ...props }: ExpiryCellProps) {
   const [open, setOpen] = useState(false);
   const over = expiresAt !== null && expiresAt <= now;
   const soon = expiresAt !== null && !over && expiresAt - now < 24 * HOUR;
@@ -238,7 +238,7 @@ export function ExpiryCell({ subject, expiresAt, onChange, now = Date.now(), cla
 }
 
 /* ---------- AccessRequest ---------- */
-export interface AccessRequestProps extends ComponentProps<"section"> {
+interface AccessRequestProps extends ComponentProps<"section"> {
   agent: string;
   logo?: string;
   person?: string;
@@ -248,7 +248,7 @@ export interface AccessRequestProps extends ComponentProps<"section"> {
   /** The agent's own words. Shown as a quote, since nothing checks them. */
   reason?: string;
 }
-export function AccessRequest(p: AccessRequestProps) {
+function AccessRequest(p: AccessRequestProps) {
   const { agent, logo, person, secret, scope, call, reason, className, ...props } = p;
   const [state, setState] = useState<"asked" | "allowed" | "denied">("asked");
   const [length, setLength] = useState("once");
@@ -331,7 +331,7 @@ export function minutesOf(text: string): number | null {
   const unit = { m: 1, h: 60, d: 1440, w: 10_080 } as Record<string, number>;
   return [...t.matchAll(/(\d+)\s*([mhdw])/g)].reduce((sum, [, n, u]) => sum + Number(n) * unit[u], 0);
 }
-export interface DurationFieldProps extends Omit<ComponentProps<"div">, "onChange" | "defaultValue"> {
+interface DurationFieldProps extends Omit<ComponentProps<"div">, "onChange" | "defaultValue"> {
   label: string;
   defaultValue?: string;
   /** The longest the policy allows, written the same way: "7d". */
@@ -340,7 +340,7 @@ export interface DurationFieldProps extends Omit<ComponentProps<"div">, "onChang
   now?: number;
   onChange?: (minutes: number | null) => void;
 }
-export function DurationField(p: DurationFieldProps) {
+function DurationField(p: DurationFieldProps) {
   const {
     label,
     defaultValue = "8h",
@@ -413,17 +413,17 @@ export function DurationField(p: DurationFieldProps) {
 }
 
 /* ---------- DecisionTrace ---------- */
-export interface TraceStep {
+interface TraceStep {
   check: string;
   found: string;
   result: "pass" | "stop" | "skipped";
   href?: string;
 }
-export interface DecisionTraceProps extends ComponentProps<"section"> {
+interface DecisionTraceProps extends ComponentProps<"section"> {
   call: string;
   steps: TraceStep[];
 }
-export function DecisionTrace({ call, steps, className, ...props }: DecisionTraceProps) {
+function DecisionTrace({ call, steps, className, ...props }: DecisionTraceProps) {
   const stopped = steps.find((s) => s.result === "stop");
   const Icon = { pass: CircleCheck, stop: CircleX, skipped: CircleMinus };
   return (
@@ -480,13 +480,13 @@ export function DecisionTrace({ call, steps, className, ...props }: DecisionTrac
 }
 
 /* ---------- CallInspector ---------- */
-export interface CallHeader {
+interface CallHeader {
   name: string;
   value: string;
   /** Who put it there: the agent, or Locksmith adding or removing it on the way. */
   by?: "added" | "removed";
 }
-export interface CallInspectorProps extends ComponentProps<"section"> {
+interface CallInspectorProps extends ComponentProps<"section"> {
   method: string;
   url: string;
   status: number;
@@ -494,7 +494,7 @@ export interface CallInspectorProps extends ComponentProps<"section"> {
   request: CallHeader[];
   response: CallHeader[];
 }
-export function CallInspector(p: CallInspectorProps) {
+function CallInspector(p: CallInspectorProps) {
   const { method, url, status, ms, request, response, className, ...props } = p;
   const [side, setSide] = useState("request");
   const rows = side === "request" ? request : response;
@@ -552,20 +552,20 @@ export function CallInspector(p: CallInspectorProps) {
 }
 
 /* ---------- SessionTrack ---------- */
-export interface TrackCall {
+interface TrackCall {
   /** Seconds since the session started. */
   at: number;
   what: string;
   secret?: string;
   outcome: "ok" | "refused" | "failed";
 }
-export interface SessionTrackProps extends ComponentProps<"section"> {
+interface SessionTrackProps extends ComponentProps<"section"> {
   calls: TrackCall[];
   /** The session's length in seconds. */
   length: number;
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-export function SessionTrack({ calls, length, className, ...props }: SessionTrackProps) {
+function SessionTrack({ calls, length, className, ...props }: SessionTrackProps) {
   const [i, setI] = useState(
     calls.findIndex((c) => c.outcome !== "ok") === -1 ? 0 : calls.findIndex((c) => c.outcome !== "ok"),
   );
@@ -632,8 +632,8 @@ export function SessionTrack({ calls, length, className, ...props }: SessionTrac
 }
 
 /* ---------- ToolPolicy ---------- */
-export type Rule = "allow" | "ask" | "deny";
-export interface ToolPolicyProps extends Omit<ComponentProps<"div">, "onChange"> {
+type Rule = "allow" | "ask" | "deny";
+interface ToolPolicyProps extends Omit<ComponentProps<"div">, "onChange"> {
   groups: { name: string; note: string; tools: { name: string; rule: Rule }[] }[];
   onChange?: (tool: string, rule: Rule) => void;
 }
@@ -663,7 +663,7 @@ function RulePick({ value, label, onPick }: { value: Rule | ""; label: string; o
     </ToggleGroup>
   );
 }
-export function ToolPolicy({ groups, onChange, className, ...props }: ToolPolicyProps) {
+function ToolPolicy({ groups, onChange, className, ...props }: ToolPolicyProps) {
   const [rules, setRules] = useState<Record<string, Rule>>(() =>
     Object.fromEntries(groups.flatMap((g) => g.tools.map((t) => [t.name, t.rule]))),
   );
@@ -701,13 +701,13 @@ export function ToolPolicy({ groups, onChange, className, ...props }: ToolPolicy
 }
 
 /* ---------- ImpactList ---------- */
-export interface ImpactListProps extends ComponentProps<"section"> {
+interface ImpactListProps extends ComponentProps<"section"> {
   /** The step about to be taken: "Revoking STRIPE_SECRET_KEY". */
   action: string;
   /** What it reaches, or null while that is being read. */
   effects: { kind: string; stops: boolean; items: string[] }[] | null;
 }
-export function ImpactList({ action, effects, className, ...props }: ImpactListProps) {
+function ImpactList({ action, effects, className, ...props }: ImpactListProps) {
   const stops = (effects ?? []).filter((e) => e.stops).reduce((n, e) => n + e.items.length, 0);
   return (
     <section
@@ -754,11 +754,11 @@ export function ImpactList({ action, effects, className, ...props }: ImpactListP
 }
 
 /* ---------- LiveStrip ---------- */
-export interface LiveStripProps extends ComponentProps<"div"> {
+interface LiveStripProps extends ComponentProps<"div"> {
   agents: { name: string; logo?: string }[];
   last: string;
 }
-export function LiveStrip({ agents, last, className, ...props }: LiveStripProps) {
+function LiveStrip({ agents, last, className, ...props }: LiveStripProps) {
   const [paused, setPaused] = useState(false);
   return (
     <div
@@ -808,10 +808,10 @@ export function LiveStrip({ agents, last, className, ...props }: LiveStripProps)
 }
 
 /* ---------- FlowMap ---------- */
-export interface FlowMapProps extends ComponentProps<"figure"> {
+interface FlowMapProps extends ComponentProps<"figure"> {
   flows: { agent: string; logo?: string; host: string; calls: number; refused?: number }[];
 }
-export function FlowMap({ flows, className, ...props }: FlowMapProps) {
+function FlowMap({ flows, className, ...props }: FlowMapProps) {
   const [pick, setPick] = useState<string | null>(null);
   const [held, setHeld] = useState<string | null>(null);
   const on = pick ?? held;
@@ -912,13 +912,13 @@ export function covers(pattern: string, host: string): boolean {
   const p = pattern.trim().toLowerCase();
   return p.startsWith("*.") ? host.endsWith(p.slice(1)) && host.length > p.length - 1 : p === host;
 }
-export interface HostRuleFieldProps extends ComponentProps<"div"> {
+interface HostRuleFieldProps extends ComponentProps<"div"> {
   label: string;
   defaultPattern?: string;
   /** Hosts this workspace's agents called before, to test the pattern on. */
   seen: string[];
 }
-export function HostRuleField({ label, defaultPattern = "", seen, ...props }: HostRuleFieldProps) {
+function HostRuleField({ label, defaultPattern = "", seen, ...props }: HostRuleFieldProps) {
   const [text, setText] = useState(defaultPattern);
   const id = useId();
   const p = text.trim();

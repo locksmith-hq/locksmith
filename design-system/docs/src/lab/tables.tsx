@@ -171,14 +171,14 @@ export function QueryBar({ fields, defaultTokens = [], onChange, className, ...p
 }
 
 /* ---------- SavedViews ---------- */
-export interface SavedViewsProps extends ComponentProps<"div"> {
+interface SavedViewsProps extends ComponentProps<"div"> {
   views: { name: string; count: number }[];
   /** The filters differ from the open view's. */
   changed?: boolean;
   onOpen?: (name: string) => void;
   onSave?: (name: string) => void;
 }
-export function SavedViews({ views, changed = false, onOpen, onSave, className, ...props }: SavedViewsProps) {
+function SavedViews({ views, changed = false, onOpen, onSave, className, ...props }: SavedViewsProps) {
   const [list, setList] = useState(views);
   const [on, setOn] = useState(views[0]?.name);
   const [dirty, setDirty] = useState(changed);
@@ -252,11 +252,11 @@ export function SavedViews({ views, changed = false, onOpen, onSave, className, 
 }
 
 /* ---------- ColumnPicker ---------- */
-export interface ColumnPickerProps extends ComponentProps<"div"> {
+interface ColumnPickerProps extends ComponentProps<"div"> {
   columns: { name: string; shown: boolean; fixed?: boolean }[];
   onColumns?: (columns: ColumnPickerProps["columns"]) => void;
 }
-export function ColumnPicker({ columns, onColumns, className, ...props }: ColumnPickerProps) {
+function ColumnPicker({ columns, onColumns, className, ...props }: ColumnPickerProps) {
   const [list, setList] = useState(columns);
   const [said, setSaid] = useState("");
   const save = (next: typeof list) => {
@@ -404,13 +404,13 @@ export function PagerBar({ total, noun, sizes = [10, 25, 50], onPage, className,
 }
 
 /* ---------- InlineEdit ---------- */
-export interface InlineEditProps extends Omit<ComponentProps<"div">, "defaultValue"> {
+interface InlineEditProps extends Omit<ComponentProps<"div">, "defaultValue"> {
   label: string;
   defaultValue: string;
   /** Saves the text, or throws an Error whose message says what to change. */
   onSave: (text: string) => Promise<void>;
 }
-export function InlineEdit({ label, defaultValue, onSave, className, ...props }: InlineEditProps) {
+function InlineEdit({ label, defaultValue, onSave, className, ...props }: InlineEditProps) {
   const [value, setValue] = useState(defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -601,14 +601,14 @@ export function BulkProgress({ doing, done, items, run, className, ...props }: B
 }
 
 /* ---------- OutcomeBar ---------- */
-export interface OutcomeBarProps extends Omit<ComponentProps<"div">, "onSelect"> {
+interface OutcomeBarProps extends Omit<ComponentProps<"div">, "onSelect"> {
   label: string;
   parts: { name: string; count: number; tone: "good" | "wait" | "bad" | "off" }[];
   /** The one the list is filtered to, or null for all of them. */
   onSelect?: (name: string | null) => void;
 }
 const TONE = { good: "bg-brand", wait: "bg-warning", bad: "bg-destructive", off: "bg-(--control-border)" };
-export function OutcomeBar({ label, parts, onSelect, className, ...props }: OutcomeBarProps) {
+function OutcomeBar({ label, parts, onSelect, className, ...props }: OutcomeBarProps) {
   const [on, setOn] = useState<string | null>(null);
   const total = parts.reduce((t, p) => t + p.count, 0);
   const pick = (n: string) => {
@@ -663,13 +663,13 @@ export function OutcomeBar({ label, parts, onSelect, className, ...props }: Outc
 }
 
 /* ---------- Freshness ---------- */
-export interface FreshnessProps extends ComponentProps<"div"> {
+interface FreshnessProps extends ComponentProps<"div"> {
   state: "live" | "stale" | "offline";
   /** When the data on screen was read: "2:58 PM". */
   at: string;
   onRefresh: () => Promise<void>;
 }
-export function Freshness({ state, at, onRefresh, className, ...props }: FreshnessProps) {
+function Freshness({ state, at, onRefresh, className, ...props }: FreshnessProps) {
   const [busy, setBusy] = useState(false);
   return (
     <div data-slot="freshness" className={cn("inline-flex min-h-8 items-center gap-2", small, className)} {...props}>

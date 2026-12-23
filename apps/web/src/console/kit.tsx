@@ -259,7 +259,7 @@ export const warn = (message: string) => {
   if (message) toast.error(message);
 };
 
-/** A change that was kept for another user to approve: said as what it is, neither done nor failed. */
+/** A change that was kept and waits for approval: said as what it is, neither done nor failed. */
 export const sentForApproval = (what: string, project: string, id?: string | number) =>
   toast.info("Sent for approval", {
     id,

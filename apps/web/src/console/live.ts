@@ -987,7 +987,7 @@ export const remote = {
     try {
       await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
-      // The value was kept and waits for another user: the name stays, with no value until it is approved.
+      // The value was kept and waits for approval: the name stays, with no value until it is approved.
       if (waitsForApproval(e)) {
         list(0);
         throw e;

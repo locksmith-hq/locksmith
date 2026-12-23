@@ -513,7 +513,7 @@ enum Next {
 }
 
 /// Apply an open change in the asker's name, approved by the caller with a note of at most 500 characters. The caller of
-/// this function has checked that this user may decide the change and did not ask for it.
+/// this function has checked that this user may decide the change, a change of their own included.
 pub async fn approve(
     state: &AppState,
     org: OrgBinding,

@@ -44,6 +44,30 @@ test("the folded sidebar is remembered", async () => {
   expect(localStorage.getItem("locksmith.console.folded")).toBe("0");
 });
 
+test("a sidebar menu folds and unfolds by its chevron, on the same page", async () => {
+  const { user } = await openConsole("#/sm/overview");
+  const nav = within(screen.getByRole("navigation", { name: "Console" }));
+  const secrets = nav.getByRole("button", { name: "Secret Management pages" });
+  const agents = nav.getByRole("button", { name: "Agent Gateway pages" });
+  expect(secrets).toHaveAttribute("aria-expanded", "true");
+
+  await user.click(secrets);
+  expect(secrets).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(nav.queryByRole("link", { name: "Overview" })).toBeNull());
+
+  // Another menu's chevron shows its pages without going there, and one menu is open at a time.
+  await user.click(secrets);
+  await user.click(agents);
+  expect(agents).toHaveAttribute("aria-expanded", "true");
+  expect(secrets).toHaveAttribute("aria-expanded", "false");
+  expect(location.hash).toBe("#/sm/overview");
+
+  // Opening a page of another product unfolds that product.
+  await user.click(agents);
+  await goTo("#/access/sessions");
+  await waitFor(() => expect(agents).toHaveAttribute("aria-expanded", "true"));
+});
+
 test("the phone menu opens the same pages and closes on the way", async () => {
   const { user } = await openConsole("#/home");
   await user.click(screen.getByRole("button", { name: "Menu" }));

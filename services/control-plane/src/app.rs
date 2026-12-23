@@ -24,6 +24,7 @@ use crate::auth::abuse::{AbuseGuard, AbuseLimits};
 use crate::auth::external::ExternalVerifier;
 use crate::auth::human::HumanAuth;
 use crate::auth::{OrgBinding, ServiceToken};
+use crate::cluster_rewrap::ClusterRewrap;
 use crate::db::Database;
 use crate::integration_check::IntegrationCheck;
 use crate::issuer_admin::IssuerAdmin;
@@ -198,6 +199,7 @@ pub struct AppState {
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    cluster_rewrap: Option<Arc<dyn ClusterRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
@@ -247,6 +249,7 @@ impl AppState {
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            cluster_rewrap: None,
             version_reseal: None,
             mcp_check: None,
             integration_check: None,
@@ -517,6 +520,16 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// Where data keys are sealed to a Kubernetes cluster (the gateway). Without one, adding a cluster answers `503`.
+    pub fn with_cluster_rewrap(mut self, source: Arc<dyn ClusterRewrap>) -> Self {
+        self.cluster_rewrap = Some(source);
+        self
+    }
+
+    pub fn cluster_rewrap(&self) -> Option<&Arc<dyn ClusterRewrap>> {
+        self.cluster_rewrap.as_ref()
     }
 
     /// Where "Restore this version" re-seals an older value as a new version (the gateway). Without one, restoring

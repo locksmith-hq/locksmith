@@ -59,6 +59,7 @@ pub enum Kind {
     HubConnection,
     HubCallApproval,
     SecretChange,
+    KubernetesCluster,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -75,7 +76,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -111,6 +112,7 @@ impl Kind {
         Self::HubConnection,
         Self::HubCallApproval,
         Self::SecretChange,
+        Self::KubernetesCluster,
     ];
 
     /// The prefix before the underscore.
@@ -151,6 +153,7 @@ impl Kind {
             Self::HubConnection => "hcn",
             Self::HubCallApproval => "hap",
             Self::SecretChange => "chg",
+            Self::KubernetesCluster => "kcl",
         }
     }
 
@@ -193,6 +196,7 @@ impl Kind {
             Self::HubConnection => "hub_connections",
             Self::HubCallApproval => "hub_call_approvals",
             Self::SecretChange => "secret_changes",
+            Self::KubernetesCluster => "kubernetes_clusters",
         }
     }
 
@@ -309,6 +313,7 @@ impl Kind {
             "project_id" => Self::Project,
             "environment_id" => Self::Environment,
             "share_id" => Self::Share,
+            "cluster_id" => Self::KubernetesCluster,
             "ca_id" | "parent_id" => Self::CertificateAuthority,
             "certificate_id" => Self::Certificate,
             _ => return None,
@@ -419,6 +424,7 @@ mod tests {
             include_str!("../migrations/0133_hub_connections.sql"),
             include_str!("../migrations/0135_hub_call_approvals.sql"),
             include_str!("../migrations/0146_secret_changes.sql"),
+            include_str!("../migrations/0151_kubernetes_clusters.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

@@ -329,6 +329,12 @@ pub mod kind {
     pub const SHARE_CREATED: Code = Code::new("share.created");
     pub const SHARE_OPENED: Code = Code::new("share.opened");
     pub const SHARE_REVOKED: Code = Code::new("share.revoked");
+    /// A Kubernetes cluster that pulls an environment's secrets was added or removed: `project_id`, `environment_id`
+    /// and `cluster_id`. Never its name or token.
+    pub const KUBERNETES_CLUSTER_ADDED: Code = Code::new("kubernetes.cluster_added");
+    pub const KUBERNETES_CLUSTER_REMOVED: Code = Code::new("kubernetes.cluster_removed");
+    /// A cluster got a secret version for the first time: the ids above, `secret_id` and `version`. Never the value.
+    pub const KUBERNETES_DELIVERED: Code = Code::new("kubernetes.delivered");
     /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
     /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
@@ -617,6 +623,9 @@ pub mod kind {
         SHARE_CREATED,
         SHARE_OPENED,
         SHARE_REVOKED,
+        KUBERNETES_CLUSTER_ADDED,
+        KUBERNETES_CLUSTER_REMOVED,
+        KUBERNETES_DELIVERED,
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,
@@ -811,6 +820,8 @@ pub mod attr {
     pub const ENVIRONMENT_ID: Code = Code::new("environment_id");
     /// A share link (secret sharing).
     pub const SHARE_ID: Code = Code::new("share_id");
+    /// A Kubernetes cluster that pulls an environment's secrets.
+    pub const CLUSTER_ID: Code = Code::new("cluster_id");
     /// A certificate authority, its parent, and a certificate it issued.
     pub const CA_ID: Code = Code::new("ca_id");
     pub const PARENT_ID: Code = Code::new("parent_id");
@@ -956,6 +967,7 @@ pub mod attr {
         ENABLED,
         ENVIRONMENT_ID,
         SHARE_ID,
+        CLUSTER_ID,
         CA_ID,
         PARENT_ID,
         CERTIFICATE_ID,

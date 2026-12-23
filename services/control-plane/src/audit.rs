@@ -1704,6 +1704,40 @@ pub fn share_revoked(actor: Actor, f: &ShareFacts) -> Event {
     share(kind::SHARE_REVOKED, actor, f, Attrs::new())
 }
 
+/// What a Kubernetes cluster's event records: ids only.
+#[derive(Debug, Clone, Copy)]
+pub struct ClusterFacts {
+    pub org_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub cluster_id: Uuid,
+}
+
+fn cluster_attrs(f: &ClusterFacts) -> Attrs {
+    Attrs::new()
+        .id(attr::PROJECT_ID, f.project_id)
+        .id(attr::ENVIRONMENT_ID, f.environment_id)
+        .id(attr::CLUSTER_ID, f.cluster_id)
+}
+
+/// `kubernetes.cluster_added` or `kubernetes.cluster_removed` (`kind`).
+pub fn cluster_event(kind: Code, actor: Actor, f: &ClusterFacts) -> Event {
+    admin(kind, actor, Target::Org(f.org_id), cluster_attrs(f))
+}
+
+/// `kubernetes.delivered`: a cluster got a secret version for the first time. The actor is the API: the operator
+/// signs in as no user.
+pub fn cluster_delivered(f: &ClusterFacts, secret_id: Uuid, version: i32) -> Event {
+    admin(
+        kind::KUBERNETES_DELIVERED,
+        Actor::Service(Code::new("control_plane")),
+        Target::Secret(secret_id),
+        cluster_attrs(f)
+            .id(attr::SECRET_ID, secret_id)
+            .int(attr::VERSION, i64::from(version)),
+    )
+}
+
 /// What an integration event records: ids and the provider, never a name, a key or a value.
 #[derive(Debug, Clone)]
 pub struct IntegrationFacts {

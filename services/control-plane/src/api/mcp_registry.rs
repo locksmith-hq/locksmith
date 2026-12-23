@@ -25,6 +25,8 @@ use crate::problem::{ApiError, Kind};
 const MAX_LIMIT: i64 = 100;
 /// Longest cursor taken back: a server's name (201) and version (64) with room to spare.
 const MAX_CURSOR: usize = 512;
+/// The registry refuses a shorter search.
+const MIN_LIVE_SEARCH: usize = 3;
 /// What a cursor starts with: the registry's own cursor follows, or the mirror's offset.
 const LIVE: &str = "r:";
 const MIRROR: &str = "m:";
@@ -32,7 +34,8 @@ const MIRROR: &str = "m:";
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct McpRegistryFilter {
-    /// Words to look for in the server's title, name or description.
+    /// Words to look for in the server's name. The registry takes at least 3 characters: a shorter search finds only
+    /// what the API mirrored.
     pub search: Option<String>,
     /// At most 100; default 30.
     pub limit: Option<i64>,
@@ -213,11 +216,19 @@ pub async fn list(
             _ => return Err(bad_cursor()),
         },
     };
+    // The registry matches one run of characters of a name, and names have dashes where people type spaces.
+    let live_search = search
+        .as_deref()
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join("-"));
+    let too_short = live_search
+        .as_ref()
+        .is_some_and(|s| s.chars().count() < MIN_LIVE_SEARCH);
     if offset.is_none()
+        && !too_short
         && let Some(live) = state.mcp_registry()
     {
         let ask = Ask {
-            search: search.as_deref(),
+            search: live_search.as_deref(),
             cursor: live_cursor,
             limit,
         };

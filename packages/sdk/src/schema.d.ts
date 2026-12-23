@@ -6589,6 +6589,8 @@ export interface components {
             header: string | null;
             /** @description Listed but not connectable yet: the server signs in only with OAuth. */
             oauth_only: boolean;
+            /** @description Its place among the popular servers, 1 the most popular; `null` for one that is not among them. */
+            popular_rank: number | null;
             publisher: string;
             summary: string;
             template: string | null;
@@ -19227,7 +19229,10 @@ export interface operations {
     list_mcp_registry: {
         parameters: {
             query?: {
-                /** @description Words to look for in the server's title, name or description. */
+                /**
+                 * @description Words to look for in the server's name. The registry takes at least 3 characters: a shorter search finds only
+                 *     what the API mirrored.
+                 */
                 search?: string;
                 /** @description At most 100; default 30. */
                 limit?: number;

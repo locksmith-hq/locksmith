@@ -366,7 +366,8 @@ async fn the_gateway_reads_the_registry_for_an_api_that_cannot_reach_it() {
     let (unreachable, gateway) = (MockServer::start().await, MockServer::start().await);
     Mock::given(method("GET"))
         .and(path("/internal/v1/mcp-registry"))
-        .and(query_param("search", "context7"))
+        // Names have dashes where people type spaces.
+        .and(query_param("search", "context7-docs"))
         .and(query_param("limit", "30"))
         .and(header(
             "authorization",
@@ -380,9 +381,16 @@ async fn the_gateway_reads_the_registry_for_an_api_that_cannot_reach_it() {
     let w = live_world(&unreachable, Some(&gateway)).await;
     let olga = w.person("olga").await;
     let found = w.as_("olga").org(olga.org);
-    let found = found.get("/v1/mcp-registry?search=context7").await;
+    let found = found
+        .get("/v1/mcp-registry?search=%20context7%20%20docs")
+        .await;
     assert_eq!(titles(&found.expect(StatusCode::OK).body), ["Context7"]);
     assert!(unreachable.received_requests().await.unwrap().is_empty());
+    // The registry refuses a search under 3 characters, so it is not asked.
+    let short = w.as_("olga").org(olga.org);
+    let short = short.get("/v1/mcp-registry?search=c7").await;
+    assert!(titles(&short.expect(StatusCode::OK).body).is_empty());
+    assert_eq!(gateway.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

@@ -6025,6 +6025,14 @@
             "description": "Listed but not connectable yet: the server signs in only with OAuth.",
             "type": "boolean"
           },
+          "popular_rank": {
+            "description": "Its place among the popular servers, 1 the most popular; `null` for one that is not among them.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "publisher": {
             "type": "string"
           },
@@ -6058,7 +6066,8 @@
           "category",
           "website_url",
           "oauth_only",
-          "credential_optional"
+          "credential_optional",
+          "popular_rank"
         ],
         "type": "object"
       },
@@ -27142,7 +27151,7 @@
         "operationId": "list_mcp_registry",
         "parameters": [
           {
-            "description": "Words to look for in the server's title, name or description.",
+            "description": "Words to look for in the server's name. The registry takes at least 3 characters: a shorter search finds only\nwhat the API mirrored.",
             "in": "query",
             "name": "search",
             "required": false,

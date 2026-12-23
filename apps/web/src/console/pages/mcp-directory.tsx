@@ -34,6 +34,9 @@ const CATEGORY_LABELS: Record<Category, string> = {
   ai_and_automation: "AI and automation",
 };
 
+/** The registry refuses a shorter search. */
+const MIN_SEARCH = 3;
+
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
 
 /** Whether an entry matches the search: its name, publisher, summary or category. */
@@ -114,15 +117,23 @@ export function McpDirectory({
   );
   const address = /^https:\/\/\S+$/i.test(q.trim()) ? q.trim() : null;
   const search = address ? null : q.trim();
+  const tooShort = !!search && search.length < MIN_SEARCH;
   // All of the registry when the panel opens, then what matches, a moment after the last key press.
   useEffect(() => {
     if (search === null) return;
+    if (tooShort) {
+      setRegistry([]);
+      setNext(null);
+      setReading(null);
+      setRegistryFailed(false);
+      return;
+    }
     const t = setTimeout(() => readRegistry(search), search ? 250 : 0);
     return () => {
       clearTimeout(t);
       asked.current++;
     };
-  }, [search, readRegistry]);
+  }, [search, tooShort, readRegistry]);
   const [trying, setTrying] = useState(false);
   const [tried, setTried] = useState<{ url: string; problem?: string; oauth?: string } | null>(null);
   const tryAddress = (url: string) => {
@@ -145,6 +156,31 @@ export function McpDirectory({
   };
   const shown = address ? [] : catalog.filter((e) => matches(e, q));
   const connected = (e: McpCatalogEntry) => servers.filter((s) => s.catalog_key === e.catalog_key).length;
+  // A place to start, before anyone searches. Each server is in its category too.
+  const popular = q.trim()
+    ? []
+    : [...catalog].filter((e) => e.popular_rank !== null).sort((a, b) => a.popular_rank! - b.popular_rank!);
+  const row = (e: McpCatalogEntry) => (
+    <li key={e.catalog_key} className="min-w-0">
+      <Button
+        type="button"
+        variant="ghost"
+        className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
+        onClick={() => setPicked(e)}
+      >
+        <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate font-medium text-foreground">{e.display_name}</span>
+          <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
+        </span>
+        {connected(e) > 0 ? (
+          <Badge variant="secondary">Connected</Badge>
+        ) : (
+          e.oauth_only && <Badge variant="outline">Soon</Badge>
+        )}
+      </Button>
+    </li>
+  );
   return (
     <>
       {!picked && !pickedRegistry && (
@@ -197,10 +233,22 @@ export function McpDirectory({
                 )}
               </section>
             )}
-            {!address && shown.length === 0 && registry.length === 0 && !reading && !next && !registryFailed && (
-              <EmptyState kind="no-results" size="compact" title="No server matches">
-                Try another name, or add a custom server.
-              </EmptyState>
+            {!address &&
+              shown.length === 0 &&
+              registry.length === 0 &&
+              !reading &&
+              !next &&
+              !registryFailed &&
+              !tooShort && (
+                <EmptyState kind="no-results" size="compact" title="No server matches">
+                  Try another name, or add a custom server.
+                </EmptyState>
+              )}
+            {popular.length > 0 && (
+              <section aria-label="Popular" className="grid gap-1">
+                <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">Popular</h3>
+                <ul className="m-0 grid list-none gap-0.5 p-0 sm:grid-cols-2">{popular.map(row)}</ul>
+              </section>
             )}
             {CATEGORIES.map((c) => {
               const list = shown.filter((e) => e.category === c);
@@ -208,29 +256,7 @@ export function McpDirectory({
               return (
                 <section key={c} aria-label={CATEGORY_LABELS[c]} className="grid gap-1">
                   <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">{CATEGORY_LABELS[c]}</h3>
-                  <ul className="m-0 grid list-none gap-0.5 p-0">
-                    {list.map((e) => (
-                      <li key={e.catalog_key}>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="flex h-auto w-full items-center justify-start gap-3 px-2 py-2 text-left font-normal"
-                          onClick={() => setPicked(e)}
-                        >
-                          <ServerLogo catalogKey={e.catalog_key} name={e.display_name} size={24} />
-                          <span className="grid min-w-0 flex-1 gap-0.5">
-                            <span className="truncate font-medium text-foreground">{e.display_name}</span>
-                            <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
-                          </span>
-                          {connected(e) > 0 ? (
-                            <Badge variant="secondary">Connected</Badge>
-                          ) : (
-                            e.oauth_only && <Badge variant="outline">Soon</Badge>
-                          )}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
+                  <ul className="m-0 grid list-none gap-0.5 p-0">{list.map(row)}</ul>
                 </section>
               );
             })}
@@ -256,6 +282,11 @@ export function McpDirectory({
                 </span>
               </Button>
             </section>
+            {tooShort && searchRegistry && (
+              <p role="status" className="m-0 px-2 text-[12px] text-muted-foreground">
+                Type at least {MIN_SEARCH} characters to search the MCP Registry.
+              </p>
+            )}
             {!address && (registry.length > 0 || reading || next || registryFailed) && (
               <section aria-label="From the MCP Registry" className="grid gap-1">
                 <h3 className="m-0 px-2 text-[13px] font-medium text-muted-foreground">From the MCP Registry</h3>

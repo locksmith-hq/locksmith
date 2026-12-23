@@ -12,7 +12,7 @@ once for the workspace, from the Smith MCP directory or by its address. Agents r
 
 ## Connect a server
 
-Choose **Add server**. The panel lists the directory by category (developer tools, data and analytics, payments,
+Choose **Add server**. The panel opens on the popular servers, then lists the directory by category (developer tools, data and analytics, payments,
 productivity, AI and automation), with a search box.
 
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
@@ -21,7 +21,7 @@ productivity, AI and automation), with a search box.
   secret in a header** to use your own account. You can switch later on its Settings tab.
   A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
 - **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, a page at a
-  time: choose **Show more**, or search all of them by name. Locksmith reads the registry through the gateway, or
+  time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
   from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the
   panel shows the servers the API copied on its last daily read. Locksmith has not reviewed these: each is marked
   **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its

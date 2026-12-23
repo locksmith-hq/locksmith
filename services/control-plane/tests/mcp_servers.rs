@@ -506,6 +506,24 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
         .map(|e| e["catalog_key"].as_str().unwrap())
         .collect();
     assert_eq!(keyless, ["context7", "huggingface"]);
+    // A directory server that takes no credential connects with none.
+    let open = olga()
+        .post(
+            SERVERS,
+            json!({ "slug": "drawio", "display_name": "draw.io", "catalog_key": "drawio",
+                    "credential": { "auth": "none" } }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(open["url"], "https://mcp.draw.io/mcp");
+    let first = directory["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["popular_rank"] == 1)
+        .unwrap();
+    assert_eq!(first["catalog_key"], "context7");
     // `auth: none` serves with no secret.
     let none = olga()
         .post(SERVERS, open_server("open"))
@@ -514,7 +532,7 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
         .body;
     assert_eq!(none["secret_id"], Value::Null);
     assert_eq!(none["header"], Value::Null);
-    assert_eq!(kinds(&w, x.id).await, ["mcp.server_added"; 4]);
+    assert_eq!(kinds(&w, x.id).await, ["mcp.server_added"; 5]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

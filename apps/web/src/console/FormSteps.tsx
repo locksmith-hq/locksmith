@@ -140,7 +140,7 @@ export function FormSteps({
             key={s.name}
             data-form-step={i}
             hidden={i !== step}
-            className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5", className)}
+            className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 [&>fieldset]:min-w-0", className)}
           >
             {typeof s.body === "function" ? s.body(tried.has(s.name)) : s.body}
           </div>

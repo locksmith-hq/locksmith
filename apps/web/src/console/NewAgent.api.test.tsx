@@ -40,7 +40,9 @@ async function makeOne() {
   fireEvent.click(screen.getAllByRole("option")[0]!);
   click("Next");
   fireEvent.click(screen.getByRole("radio", { name: "Until removed" }));
-  fireEvent.click(within(screen.getByRole("group", { name: "Agent ends" })).getByRole("radio", { name: "30 days" }));
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Agent ends" })).getByRole("radio", { name: "30 days" }),
+  );
   const ip = screen.getByLabelText("IP allow-list");
   fireEvent.change(ip, { target: { value: "203.0.113.0/24" } });
   fireEvent.keyDown(ip, { key: "Enter" });

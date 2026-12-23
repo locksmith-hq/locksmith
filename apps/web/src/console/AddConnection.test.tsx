@@ -213,6 +213,7 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
+  next();
   const advanced = screen.getByRole("button", { name: "Advanced settings" });
   expect(advanced.getAttribute("aria-expanded")).toBe("false");
   typeToken(/access token/i);
@@ -392,6 +393,7 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
+  next();
   fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
   next();
   fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
@@ -434,6 +436,7 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
   expect(params.get("param_Service")).toBe("secretsmanager");
   expect(params.get("templateURL")).toBe("https://templates.s3.amazonaws.com/locksmith-sync-role.yaml");
   expect(screen.queryByLabelText(/Secret access key/)).toBeNull();
+  next();
   fireEvent.change(screen.getByLabelText(/Role ARN/), {
     target: { value: "arn:aws:iam::444455556666:role/locksmith-sync" },
   });
@@ -464,6 +467,7 @@ it("connects Google Cloud without a key: shows the account's name and whom it tr
   expect(trust).toContain("serviceAccount:gateway@locksmith-test.iam.gserviceaccount.com");
   expect(screen.queryByLabelText(/Service account key/)).toBeNull();
   const email = "locksmith-1a2b3c4d5e@acme-production.iam.gserviceaccount.com";
+  next();
   fireEvent.change(screen.getByLabelText(/Service account email/), { target: { value: email } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Google Cloud/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());

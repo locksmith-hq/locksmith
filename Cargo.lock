@@ -3440,9 +3440,12 @@ name = "ls-gateway"
 version = "0.1.1"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "base64 0.23.1",
  "bytes",
+ "flate2",
+ "futures-util",
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "http-body-util",

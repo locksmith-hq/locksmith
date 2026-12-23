@@ -18,6 +18,8 @@ use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
 use super::*;
+use crate::approvals::Held;
+use crate::approvals::testkit::{APPROVAL, StubApprovals, limits};
 use crate::audit::{MemoryAudit, RelayEvent};
 use crate::auth::testkit::StubJwks;
 use crate::auth::{AgentAuth, JwksSettings};
@@ -184,6 +186,7 @@ struct Harness {
     audit: Arc<MemoryAudit>,
     upstream: Arc<RecordingUpstream>,
     signer: AgentTokenSigner,
+    approvals: Arc<StubApprovals>,
 }
 
 impl Harness {
@@ -276,6 +279,7 @@ impl Harness {
             mcp_upstreams: Vec::new(),
         };
         let audit = Arc::new(audit);
+        let approvals = Arc::new(StubApprovals::default());
         let relay = Relay::new(
             auth,
             grants.clone(),
@@ -284,7 +288,9 @@ impl Harness {
             resolver.clone(),
             audit.clone(),
             RelayOptions::default(),
-        );
+        )
+        .with_approvals(approvals.clone())
+        .with_console_links(crate::approvals::testkit::console());
         let relay = Arc::new(match source {
             Some(s) => relay
                 .with_credentials(s)
@@ -311,6 +317,7 @@ impl Harness {
             audit,
             upstream,
             signer,
+            approvals,
         }
     }
 
@@ -817,6 +824,109 @@ async fn pg_revoke_grant_revoked_mid_session_closes_it_within_the_interval() {
     assert_eq!(
         closed(&events[1]).reason,
         crate::audit::CloseReason::Revoked
+    );
+}
+
+/// The agent's grant for `app` with these limits on databases.
+fn limited(databases: &str) -> Vec<Grant> {
+    let mut g = grant(APP);
+    g.limits = vec![limits("allow", databases, "allow")];
+    vec![g]
+}
+
+#[tokio::test]
+async fn pg_connection_waits_for_a_person_when_the_limits_say_so() {
+    let h = Harness::start().await;
+    h.grants.set(AGENT, limited("deny"));
+    let msgs = h.login("app", &h.valid_token()).await;
+    assert_eq!(sqlstate_of(&msgs), "28000");
+    assert!(h.approvals.previews().is_empty());
+
+    h.grants.set(AGENT, limited("approve"));
+    h.approvals.answers(Held::Waiting);
+    let msgs = h.login("app", &h.valid_token()).await;
+    assert_eq!(sqlstate_of(&msgs), "28000");
+    let told = String::from_utf8_lossy(&msgs.last().unwrap().1).into_owned();
+    assert!(
+        told.contains(&format!(
+            "waits for a person's approval: https://console.test/#/access/approvals/{APPROVAL} . Once approved, connect again."
+        )),
+        "{told}"
+    );
+    h.assert_untouched();
+    assert_eq!(
+        h.denied(),
+        [(Outcome::NoGrant, APP), (Outcome::Denied, APP)]
+    );
+    assert_eq!(
+        h.approvals.previews()[0],
+        serde_json::json!({
+            "method": "CONNECT", "host": "db.test", "path": "/app",
+            "action": {"kind": "database", "database": "app", "role": "app_rw"},
+        })
+    );
+
+    h.approvals.answers(Held::Pass);
+    h.login("app", &h.valid_token()).await;
+    assert_eq!(h.upstream.calls.load(Ordering::SeqCst), 1);
+    let opened = &h.wait_events(4).await[2];
+    assert!(matches!(opened.kind, EventKind::DbOpened));
+    assert_eq!(opened.approval_id.as_deref(), Some(APPROVAL));
+    let asked = h.approvals.asked.lock().unwrap();
+    assert!(asked.iter().all(|a| a.target_sha256.is_some()));
+}
+
+#[tokio::test]
+async fn pg_session_ends_with_its_approval() {
+    use crate::audit::CloseReason;
+    for (grants, status, reason) in [
+        // Ended or taken back, or the limits refuse databases now.
+        (
+            limited("approve"),
+            Some(Status::Expired),
+            CloseReason::Revoked,
+        ),
+        (
+            limited("deny"),
+            Some(Status::Approved),
+            CloseReason::Revoked,
+        ),
+        // Its state can't be read, again and again.
+        (limited("approve"), None, CloseReason::Error),
+    ] {
+        let h = Harness::start_full(
+            |_| {},
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            MemoryAudit::default(),
+            true,
+        )
+        .await;
+        h.grants.set(AGENT, limited("approve"));
+        h.approvals.answers(Held::Pass);
+        *h.approvals.status.lock().unwrap() = Some(Status::Approved);
+        let _open = open_session(&h, &h.valid_token()).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(h.audit.events().len(), 1, "an approved session goes on");
+        h.grants.set(AGENT, grants);
+        *h.approvals.status.lock().unwrap() = status;
+        assert_eq!(closed(&h.wait_events(2).await[1]).reason, reason);
+    }
+
+    // Limits set while a session is open end it: nobody approved it.
+    let h = Harness::start_full(
+        |_| {},
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        MemoryAudit::default(),
+        true,
+    )
+    .await;
+    let _open = open_session(&h, &h.valid_token()).await;
+    h.grants.set(AGENT, limited("approve"));
+    assert_eq!(
+        closed(&h.wait_events(2).await[1]).reason,
+        CloseReason::Revoked
     );
 }
 

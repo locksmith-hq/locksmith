@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { AgentLimits, ruleLine, toRow, toRule } from "./AgentLimits";
+import { AgentLimits, accessOf, ruleLine, toRow, toRule } from "./AgentLimits";
 
 const row = { effect: "allow" as const, methods: "", hosts: "", paths: "", max: "", per: "minute" as const };
 
@@ -33,13 +33,18 @@ test("an agent with no limits gets its first rule from the modal, and can lose t
   const { rerender } = render(<AgentLimits agent="ci-bot" limits={null} onSave={onSave} />);
   expect(screen.getByText(/None: it can make any call/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Limit what this agent can do" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));
   fireEvent.change(screen.getByLabelText("Methods"), { target: { value: "GET" } });
   fireEvent.change(screen.getByLabelText("Hosts"), { target: { value: "api.github.com" } });
   fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
   await waitFor(() =>
     expect(onSave).toHaveBeenCalledWith({
-      v: 1,
+      v: 2,
       rules: [{ effect: "allow", methods: ["GET"], hosts: ["api.github.com"], paths: [] }],
+      git: "allow",
+      databases: "allow",
+      cloud: "allow",
+      mcp: "rules",
     }),
   );
   rerender(
@@ -53,4 +58,52 @@ test("an agent with no limits gets its first rule from the modal, and can lose t
   fireEvent.click(screen.getByRole("button", { name: "Change limits" }));
   fireEvent.click(screen.getByRole("button", { name: "Remove all limits" }));
   await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(null));
+});
+
+test("limits with rules from before each kind had a choice refuse them all, and say so", () => {
+  const old = { v: 1, rules: [{ effect: "allow" as const, methods: ["GET"] }] };
+  expect(accessOf(old)).toEqual({ git: "deny", databases: "deny", cloud: "deny", mcp: "deny" });
+  expect(accessOf({ v: 1, rules: [] }).git).toBe("allow");
+  render(<AgentLimits agent="ci-bot" limits={old} onSave={vi.fn()} />);
+  expect(screen.getByText("Git: Deny, cloning included")).toBeTruthy();
+  expect(screen.getByText("Databases: Deny")).toBeTruthy();
+});
+
+test("Git, databases and cloud credentials are limited with no rule for HTTP calls", async () => {
+  const onSave = vi.fn(async () => {});
+  render(<AgentLimits agent="ci-bot" limits={null} onSave={onSave} />);
+  fireEvent.click(screen.getByRole("button", { name: "Limit what this agent can do" }));
+  for (const [kind, choice] of [
+    ["Git", "Ask before deletes and force pushes"],
+    ["Databases", "Ask before it connects"],
+    ["Cloud credentials", "Ask before they are issued"],
+  ]) {
+    fireEvent.keyDown(screen.getByLabelText(kind!), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: choice }));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      v: 2,
+      rules: [],
+      git: "approve_delete",
+      databases: "approve",
+      cloud: "approve",
+      mcp: "rules",
+    }),
+  );
+});
+
+test("saving limits that limit nothing leaves the agent without limits", async () => {
+  const onSave = vi.fn(async () => {});
+  const open = { v: 2, rules: [], git: "allow", databases: "allow", cloud: "allow", mcp: "rules" } as const;
+  const { rerender } = render(<AgentLimits agent="ci-bot" limits={null} onSave={onSave} />);
+  fireEvent.click(screen.getByRole("button", { name: "Limit what this agent can do" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(onSave).not.toHaveBeenCalled();
+  rerender(<AgentLimits agent="ci-bot" limits={{ ...open, rules: [] }} onSave={onSave} />);
+  fireEvent.click(screen.getByRole("button", { name: "Change limits" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(null));
 });

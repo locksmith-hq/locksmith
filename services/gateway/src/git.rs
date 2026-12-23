@@ -12,6 +12,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
+use ls_agent_token::limits::GitAccess;
 use ls_proxy::github::{Credential, TokenCache, parse_credential, pat_header, upstream_token};
 use ls_redact::{MIN_ENCODED_LEN, Redactor, Secret};
 use reqwest::header::{HeaderName, HeaderValue};
@@ -20,13 +21,15 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::approvals::{HeldAction, PassGuard, Refused};
 use crate::audit::{EventKind, Method as AuditMethod, Outcome, RelayEvent};
 use crate::auth::AgentIdentity;
 use crate::config::Binding;
 use crate::decrypt::{DecryptError, MaterialError};
 use crate::egress::{self, EgressError};
-use crate::grants::{allows_unlimited_relay, key_names};
-use crate::relay::{Relay, error};
+use crate::git_push::{self, Push};
+use crate::grants::{git_access, key_names};
+use crate::relay::{Relay, error, error_held};
 
 /// What a Git operation does to the repository; a grant for one does not allow the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -453,6 +456,8 @@ struct Call<'a> {
     post: bool,
     /// The Git server is one of the install's internal hosts.
     internal: bool,
+    /// The approval that let a held push through.
+    approval_id: Option<String>,
 }
 
 impl Call<'_> {
@@ -465,11 +470,27 @@ impl Call<'_> {
         };
         let mut ev = git_event(kind, &self.agent, self.binding, self.post, status);
         ev.internal = self.internal;
+        ev.approval_id = self.approval_id.clone();
         let ok = crate::relay::append_outcome(self.relay, ev).await;
         if !ok {
             tracing::error!(git.service = self.service.event(), "git event not appended");
         }
         ok
+    }
+
+    /// Record a push that was not let through by a person.
+    async fn held(&self, refused: &Refused) {
+        let kind = EventKind::GitDenied(Outcome::Denied);
+        let mut ev = git_event(kind, &self.agent, self.binding, self.post, None);
+        ev.internal = self.internal;
+        // As for a relayed call: with nobody to ask, the ledger says what it needed.
+        ev.refused_by = Some(match refused.slug {
+            "approval_unavailable" => "approval_required",
+            slug => slug,
+        });
+        if let Err(e) = self.relay.audit().append(ev).await {
+            tracing::error!(agent_id = %self.agent.agent_id, error.message = %e, "git denied event not appended");
+        }
     }
 
     async fn deny(&self, why: Outcome) {
@@ -511,6 +532,49 @@ fn agent_headers(headers: &HeaderMap) -> HeaderMap {
         out.insert(header::AUTHORIZATION, v);
     }
     out
+}
+
+/// What a push held for a person's approval is asked with: `says` is the limit that holds it.
+fn held_push(
+    agent: &AgentIdentity,
+    binding: &GitBinding,
+    target: &GitTarget,
+    says: GitAccess,
+    push: &Push,
+) -> HeldAction {
+    let repo = format!("{}/{}", target.owner, target.repo);
+    HeldAction {
+        agent_id: agent.agent_id,
+        token_jti: agent.jti,
+        secret_id: binding.secret_id,
+        rule_sha256: crate::approvals::limit_sha256("git", says),
+        payload_sha256: push.sha256(&binding.origin(), &repo),
+        // One push at a time: the next one brings other commits.
+        target_sha256: None,
+        preview: serde_json::json!({
+            "method": "PUSH",
+            "host": binding.host,
+            "path": format!("/{repo}"),
+            "action": push.preview(),
+        }),
+    }
+}
+
+/// The answer to a push that was not let through: Git's own, so that the person at the agent reads why, else a `403`.
+fn refuse_push(push: &Push, refused: &Refused, request_id: &str) -> Response {
+    let line = refused.line("This push", "Once approved, run the same git push again.");
+    let answer = push.refusal(&line).and_then(|report| {
+        Response::builder()
+            .header(
+                header::CONTENT_TYPE,
+                "application/x-git-receive-pack-result",
+            )
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header("x-request-id", request_id)
+            .body(Body::from(report))
+            .ok()
+    });
+    answer.unwrap_or_else(|| error_held(refused, request_id))
 }
 
 fn fail(status: StatusCode, slug: &'static str, request_id: &str) -> Response {
@@ -588,19 +652,21 @@ async fn handle(
                 return fail(StatusCode::BAD_GATEWAY, "grants_unavailable", &request_id);
             }
         };
+        let access = |id| git_access(&grants, id, now).unwrap_or(GitAccess::Deny);
         selected = select(
             some,
-            |id| allows_unlimited_relay(&grants, id, now),
+            |id| access(id) != GitAccess::Deny,
             host,
             rest,
             query.as_deref(),
             post,
-        );
+        )
+        .map(|(b, t)| (b, t, access(b.secret_id)));
         if !matches!(selected, Err((_, None))) {
             break;
         }
     }
-    let (binding, target) = match selected {
+    let (binding, target, access) = match selected {
         Ok(x) => x,
         Err((why, secret)) => {
             tracing::info!(agent_id = %agent.agent_id, reason = ?why, "git: request denied");
@@ -625,6 +691,7 @@ async fn handle(
         service: target.service,
         post,
         internal: false,
+        approval_id: None,
     };
 
     // Egress: origin and address guard; the client is pinned to the checked addresses.
@@ -679,6 +746,44 @@ async fn handle(
     else {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, "internal", &request_id);
     };
+
+    // A push the limits hold for a person: what it changes is read from its start, which goes on unchanged later.
+    let mut pass = PassGuard::none();
+    let mut body = Some(body);
+    let mut read = None;
+    if post && target.service == GitService::Push && access != GitAccess::Allow {
+        let encoded = headers
+            .get(header::CONTENT_ENCODING)
+            .is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"));
+        let started = match body.take() {
+            Some(b) if !encoded => git_push::read(b).await,
+            _ => Err(git_push::Unreadable::Malformed),
+        };
+        let (push, start) = match started {
+            Ok(x) => x,
+            Err(why) => {
+                tracing::info!(agent_id = %agent.agent_id, reason = why.as_str(), "git: held push could not be read");
+                call.deny(Outcome::Denied).await;
+                return fail(StatusCode::FORBIDDEN, "push_unreadable", &request_id);
+            }
+        };
+        let held = !push.is_probe() && (access != GitAccess::ApproveDelete || push.deletes());
+        if held {
+            let action = held_push(&agent, binding, &target, access, &push);
+            match crate::approvals::ask(&relay, action).await {
+                Ok((id, guard)) => {
+                    call.approval_id = id;
+                    pass = guard;
+                }
+                Err(refused) => {
+                    call.held(&refused).await;
+                    start.drain().await;
+                    return refuse_push(&push, &refused, &request_id);
+                }
+            }
+        }
+        read = Some(start);
+    }
 
     // Decrypt, build the header and the redactor, drop the value.
     let value = match relay
@@ -819,9 +924,13 @@ async fn handle(
         url,
     );
     req = req.headers(up_headers);
-    if post {
+    if let Some(start) = read {
+        req = req.body(reqwest::Body::wrap_stream(start.into_stream()));
+    } else if let Some(body) = body.filter(|_| post) {
         req = req.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
+    // From here on the push may have arrived, so its approval is used.
+    pass.used();
     let resp = match req.send().await {
         Ok(r) => r,
         Err(e) if e.is_timeout() => {

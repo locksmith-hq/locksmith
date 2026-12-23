@@ -138,11 +138,218 @@ impl std::fmt::Debug for CallBody {
     }
 }
 
+/// Most updates of one push kept in a preview.
+const MAX_UPDATES: usize = 20;
+/// Most push options, or things a cloud role may do, kept in a preview.
+const MAX_LINES: usize = 20;
+/// Longest name (a branch, a database, a role) kept in a preview, in bytes.
+const MAX_NAME: usize = 255;
+
+/// What an approval is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    /// One HTTP call.
+    Http,
+    /// The updates of one push.
+    GitPush,
+    /// A connection to a database.
+    Database,
+    /// Short-lived cloud credentials.
+    CloudCredentials,
+}
+
+impl ApprovalKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::GitPush => "git_push",
+            Self::Database => "database",
+            Self::CloudCredentials => "cloud_credentials",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self, sql::Error> {
+        Ok(match s {
+            "http" => Self::Http,
+            "git_push" => Self::GitPush,
+            "database" => Self::Database,
+            "cloud_credentials" => Self::CloudCredentials,
+            _ => return Err(sql::Error::Protocol("unknown approval kind".into())),
+        })
+    }
+}
+
+/// What a push does to a branch or tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GitChange {
+    Create,
+    /// It adds commits; the ones there stay.
+    Update,
+    /// It may drop commits: the push does not show that the new commit follows the old one.
+    Force,
+    Delete,
+}
+
+/// One branch or tag a push changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GitUpdate {
+    /// `refs/heads/main`.
+    #[serde(rename = "ref")]
+    #[schema(max_length = 255)]
+    pub name: String,
+    /// The commit it is at; absent for a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    /// The commit it moves to; absent when it is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<String>,
+    pub change: GitChange,
+}
+
+/// What a held action that is not an HTTP call does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HeldAction {
+    GitPush {
+        /// The ones that remove something first.
+        #[schema(max_items = 20)]
+        updates: Vec<GitUpdate>,
+        /// How many more branches and tags it changes.
+        #[serde(default)]
+        more: u32,
+        /// What the push asks the Git server besides (`git push -o`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(max_items = 20)]
+        options: Vec<String>,
+    },
+    Database {
+        #[schema(max_length = 255)]
+        database: String,
+        /// The database user the agent connects as; absent when one is made for the session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    CloudCredentials {
+        /// `aws`.
+        #[schema(max_length = 16)]
+        provider: String,
+        #[schema(max_length = 512)]
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        region: Option<String>,
+        duration_secs: u32,
+        /// What the credentials may do, a line each; empty: all that the role may.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(max_items = 20)]
+        allows: Vec<String>,
+    },
+}
+
+impl HeldAction {
+    fn kind(&self) -> ApprovalKind {
+        match self {
+            Self::GitPush { .. } => ApprovalKind::GitPush,
+            Self::Database { .. } => ApprovalKind::Database,
+            Self::CloudCredentials { .. } => ApprovalKind::CloudCredentials,
+        }
+    }
+
+    fn check(&self) -> Result<(), ApiError> {
+        let text = |s: &str, max: usize| {
+            !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
+        };
+        let commit = |c: &Option<String>| {
+            c.as_deref().is_none_or(|c| {
+                matches!(c.len(), 40 | 64)
+                    && c.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        };
+        let lines = |l: &[String]| l.len() <= MAX_LINES && l.iter().all(|s| text(s, MAX_NAME));
+        let ok = match self {
+            Self::GitPush {
+                updates, options, ..
+            } => {
+                !updates.is_empty()
+                    && updates.len() <= MAX_UPDATES
+                    && updates
+                        .iter()
+                        .all(|u| text(&u.name, MAX_NAME) && commit(&u.old) && commit(&u.new))
+                    && lines(options)
+            }
+            Self::Database { database, role } => {
+                text(database, MAX_NAME) && role.as_deref().is_none_or(|r| text(r, MAX_NAME))
+            }
+            Self::CloudCredentials {
+                provider,
+                role,
+                region,
+                allows,
+                ..
+            } => {
+                text(provider, 16)
+                    && text(role, MAX_PREVIEW_PART)
+                    && region.as_deref().is_none_or(|r| text(r, 64))
+                    && lines(allows)
+            }
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(ApiError::validation("invalid `preview.action`"))
+        }
+    }
+
+    /// Whether it removes something, or may.
+    fn deletes(&self) -> bool {
+        match self {
+            Self::GitPush { updates, .. } => updates
+                .iter()
+                .any(|u| matches!(u.change, GitChange::Force | GitChange::Delete)),
+            _ => false,
+        }
+    }
+}
+
+/// How a person may approve something, and whether a user with two-factor authentication enters a fresh code for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Terms {
+    /// This one action, once.
+    once: bool,
+    /// The same again for a while.
+    for_a_while: bool,
+    code: bool,
+}
+
+impl Terms {
+    /// `has_target`: the gateway said what an approval for a while would cover. `production`: the key is of a
+    /// production environment.
+    fn of(preview: &CallPreview, has_target: bool, production: bool) -> Self {
+        let deletes =
+            deletes(&preview.method) || preview.action.as_ref().is_some_and(HeldAction::deletes);
+        let kind = preview.kind();
+        Self {
+            // A client opens connections as it needs them, so one connection is not a unit a person can approve.
+            once: kind != ApprovalKind::Database,
+            for_a_while: has_target
+                && match kind {
+                    ApprovalKind::Http => !deletes,
+                    ApprovalKind::GitPush => false,
+                    ApprovalKind::Database => true,
+                    ApprovalKind::CloudCredentials => !production,
+                },
+            code: production && (deletes || kind == ApprovalKind::CloudCredentials),
+        }
+    }
+}
+
 /// What the person deciding sees of a held relay call.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallPreview {
-    /// Upper case.
+    /// Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials.
     #[schema(max_length = 16)]
     pub method: String,
     #[schema(max_length = 512)]
@@ -150,6 +357,9 @@ pub struct CallPreview {
     /// The path only, with anything shaped like a credential cut out.
     #[schema(max_length = 512)]
     pub path: String,
+    /// What is done, when it is not an HTTP call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<HeldAction>,
     /// The host or path is only its start.
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
@@ -172,7 +382,16 @@ pub struct CallPreview {
 }
 
 impl CallPreview {
+    fn kind(&self) -> ApprovalKind {
+        self.action
+            .as_ref()
+            .map_or(ApprovalKind::Http, HeldAction::kind)
+    }
+
     fn check(&self) -> Result<(), ApiError> {
+        if let Some(action) = &self.action {
+            action.check()?;
+        }
         let ok = !self.method.is_empty()
             && self.method.len() <= 16
             && self.method.bytes().all(|b| b.is_ascii_uppercase())
@@ -450,11 +669,11 @@ pub async fn held_relay(
                 let created: Option<(Uuid, String)> = sql::query_as(
                     "INSERT INTO agent_approvals (org_id, agent_id, session_id, requested_by, secret_id, \
                        operation_id, payload_sha256, rule_sha256, preview, expires_at, request_body, \
-                       target_sha256) \
+                       target_sha256, kind) \
                      SELECT $1, a.id, \
                        (SELECT s.id FROM agent_sessions s WHERE s.agent_id = a.id \
                           AND (s.token_jti = $3 OR s.earlier_jtis @> ARRAY[$3]) LIMIT 1), \
-                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb, $11 \
+                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb, $11, $12 \
                      FROM agents a JOIN secrets k ON k.org_id = a.org_id AND k.id = $4 \
                      WHERE a.id = $2 \
                      ON CONFLICT (org_id, agent_id, operation_id) WHERE state = 'open' DO NOTHING \
@@ -471,6 +690,7 @@ pub async fn held_relay(
                 .bind(OPEN_HOURS)
                 .bind(&kept)
                 .bind(&input.target_sha256)
+                .bind(input.preview.kind().as_str())
                 .fetch_optional(&mut *c)
                 .await?;
                 let id = match created {
@@ -710,6 +930,7 @@ pub struct AgentApproval {
     /// The key the call would use.
     pub secret_id: Option<Uuid>,
     pub secret_name: Option<String>,
+    pub kind: ApprovalKind,
     pub preview: CallPreview,
     pub state: ApprovalState,
     pub approve_scope: Option<ApproveScope>,
@@ -721,8 +942,10 @@ pub struct AgentApproval {
     /// Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
     /// asks first; they may still refuse.
     pub can_approve: bool,
-    /// Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
-    /// whose gateway did not say what it acts on.
+    /// Whether it can be approved for this once (`call`). A database connection is approved for a while instead.
+    pub can_approve_once: bool,
+    /// Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so are a push,
+    /// cloud credentials for production and a call whose gateway did not say what it acts on.
     pub can_approve_for_a_while: bool,
     /// An approval lets calls through until then; one call is used once (`spent_at`).
     #[serde(with = "time::serde::rfc3339::option")]
@@ -740,19 +963,37 @@ pub struct AgentApproval {
     pub created_at: OffsetDateTime,
 }
 
+/// A SQL condition: the limits document `$limits` asks a person first for what the approval `p` is about.
+macro_rules! asks {
+    ($limits:literal) => {
+        concat!(
+            "coalesce(CASE p.kind WHEN 'git_push' THEN ",
+            $limits,
+            " ->> 'git' LIKE 'approve%' WHEN 'database' THEN ",
+            $limits,
+            " ->> 'databases' = 'approve' WHEN 'cloud_credentials' THEN ",
+            $limits,
+            " ->> 'cloud' = 'approve' ELSE ",
+            $limits,
+            r#" @> '{"rules": [{"effect": "approve"}]}' END, false)"#
+        )
+    };
+}
+
 /// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
-/// the agent or on a grant whose limits the gateway checks for this key. Any such limit counts, not only the one that held the call: an agent's
+/// the agent or on a grant whose limits the gateway checks for this key. Any such limit for this kind of access counts, not only the one that held the call: an agent's
 /// own people could otherwise put a wider limit of their own in front of it and approve that.
 macro_rules! asked_by_admin {
     () => {
         concat!(
-            r#"((a.limits_by_admin AND coalesce(a.limits @> '{"rules": [{"effect": "approve"}]}', false))
-            OR EXISTS (SELECT 1 FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = k.id
+            "((a.limits_by_admin AND ",
+            asks!("a.limits"),
+            ") OR EXISTS (SELECT 1 FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = k.id
                JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
-               WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin
-                 AND g.limits @> '{"rules": [{"effect": "approve"}]}'
-                 AND ((g.secret_id = k.id AND g.mode = 'relay' AND (g.expires_at IS NULL OR g.expires_at > now()))
-                   OR "#,
+               WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin AND ",
+            asks!("g.limits"),
+            " AND ((g.secret_id = k.id AND g.mode = CASE p.kind WHEN 'cloud_credentials' THEN 'delegate' ELSE 'relay' END AND (g.expires_at IS NULL OR g.expires_at > now()))
+                   OR ",
             admin_scope_limit_applies!(),
             ")))"
         )
@@ -817,11 +1058,24 @@ pub(crate) async fn end_own_passes(
     Ok(())
 }
 
+/// A SQL condition on an approval `p`: a key it uses is of a production environment. The call may name any secret its
+/// binding combines, so the binding's others count too.
+macro_rules! in_production {
+    () => {
+        "(EXISTS (SELECT 1 FROM secrets x JOIN environments e ON e.org_id = x.org_id AND e.id = x.environment_id \
+           WHERE x.org_id = p.org_id AND x.id = p.secret_id AND e.production) \
+         OR EXISTS (SELECT 1 FROM gateway_binding_defs b \
+           JOIN secrets x ON x.org_id = b.org_id AND strpos(lower(b.spec::text), x.id::text) > 0 \
+           JOIN environments e ON e.org_id = x.org_id AND e.id = x.environment_id \
+           WHERE b.org_id = p.org_id AND strpos(lower(b.spec::text), p.secret_id::text) > 0 AND e.production))"
+    };
+}
+
 /// The columns of an approval, its agent and key, then `FROM` and the joins (aliases `p`, `a`, `k`).
 macro_rules! cols {
     () => {
         concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
-     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.target_sha256 IS NOT NULL AS has_target, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.target_sha256 IS NOT NULL AS has_target, ", in_production!(), " AS production, p.kind, p.state, p.approve_scope, p.decided_by, p.decided_at, \
      p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
      FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
      LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
@@ -838,6 +1092,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         method: String::new(),
         host: String::new(),
         path: String::new(),
+        action: None,
         truncated: false,
         query: None,
         headers: Vec::new(),
@@ -852,7 +1107,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         preview.body = kept.body;
     }
     let scope: Option<String> = r.try_get("approve_scope")?;
-    let for_a_while = r.try_get("has_target")? && !deletes(&preview.method);
+    let terms = Terms::of(&preview, r.try_get("has_target")?, r.try_get("production")?);
     let people = AgentPeople {
         person: r.try_get("owner_user_id")?,
         registered_by: r.try_get("created_by")?,
@@ -865,6 +1120,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         requested_by: r.try_get("requested_by")?,
         secret_id: r.try_get("secret_id")?,
         secret_name: r.try_get("secret_name")?,
+        kind: ApprovalKind::parse(r.try_get("kind")?)?,
         preview,
         state: ApprovalState::parse(r.try_get("state")?)?,
         approve_scope: scope.map(|s| {
@@ -880,7 +1136,8 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
             .map(utc),
         decision_note: r.try_get("decision_note")?,
         can_approve: may_approve(org, &people, r.try_get("asked_by_admin")?),
-        can_approve_for_a_while: for_a_while,
+        can_approve_once: terms.once,
+        can_approve_for_a_while: terms.for_a_while,
         pass_until: r
             .try_get::<Option<OffsetDateTime>, _>("pass_until")?
             .map(utc),
@@ -1037,22 +1294,19 @@ async fn decide(
         .with_org(org, move |c| {
             Box::pin(async move {
                 expire_due(&mut *c, org.org_id).await?;
-                // The call may name any secret its binding combines, so one of them in production makes it production.
-                let found: Option<(Uuid, String, String, bool, bool)> = sql::query_as(
-                    "SELECT p.agent_id, p.state, coalesce(p.preview ->> 'method', ''), p.target_sha256 IS NOT NULL, \
-                       EXISTS (SELECT 1 FROM secrets k JOIN environments e \
-                                 ON e.org_id = k.org_id AND e.id = k.environment_id \
-                               WHERE k.org_id = p.org_id AND e.production AND (k.id = p.secret_id \
-                                 OR EXISTS (SELECT 1 FROM gateway_binding_defs b WHERE b.org_id = p.org_id \
-                                      AND strpos(lower(b.spec::text), p.secret_id::text) > 0 \
-                                      AND strpos(lower(b.spec::text), k.id::text) > 0))) \
-                     FROM agent_approvals p WHERE p.id = $1 FOR UPDATE OF p",
-                )
+                let found: Option<(Uuid, String, String, bool, bool)> = sql::query_as(concat!(
+                    "SELECT p.agent_id, p.state, p.preview::text, p.target_sha256 IS NOT NULL, ",
+                    in_production!(),
+                    " FROM agent_approvals p WHERE p.id = $1 FOR UPDATE OF p",
+                ))
                 .bind(approval_id)
                 .fetch_optional(&mut *c)
                 .await?;
-                let (agent_id, current, method, has_target, production) =
+                let (agent_id, current, preview, has_target, production) =
                     found.ok_or_else(ApiError::not_found)?;
+                let preview: CallPreview = serde_json::from_str(&preview)
+                    .map_err(|_| ApiError::bare(crate::problem::Kind::Internal))?;
+                let terms = Terms::of(&preview, has_target, production);
                 let people =
                     agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove)
                         .await?;
@@ -1076,14 +1330,19 @@ async fn decide(
                         "this approval is no longer open",
                     ));
                 }
-                if matches!(scope, Some((ApproveScope::Rule, _))) && (deletes(&method) || !has_target)
-                {
-                    return Err(ApiError::validation(
-                        "this call can be approved once, not for a while",
-                    ));
-                }
-                if scope.is_some() && production && deletes(&method) {
-                    code?;
+                match scope {
+                    Some((ApproveScope::Rule, _)) if !terms.for_a_while => {
+                        return Err(ApiError::validation(
+                            "this can be approved once, not for a while",
+                        ));
+                    }
+                    Some((ApproveScope::Call, _)) if !terms.once => {
+                        return Err(ApiError::validation(
+                            "a database connection is approved for a while: send `scope` `rule`",
+                        ));
+                    }
+                    Some(_) if terms.code => code?,
+                    _ => {}
                 }
                 let (state_to, scope_text, minutes, decision) = match scope {
                     Some((ApproveScope::Call, m)) => ("approved", Some("call"), m, "approved"),
@@ -1205,6 +1464,7 @@ mod tests {
             method: m.into(),
             host: h.into(),
             path: path.into(),
+            action: None,
             truncated: false,
             query: None,
             headers: Vec::new(),

@@ -2920,14 +2920,14 @@ async fn callers_of(
     agent_ids: &[Uuid],
 ) -> Result<std::collections::BTreeMap<Uuid, mcp_access::Caller>, ApiError> {
     use std::collections::BTreeMap;
-    let people: Vec<(Uuid, Option<Uuid>)> = sql::query_as(
-        "SELECT a.id, p.connected_by FROM agents a \
+    let people: Vec<(Uuid, Option<Uuid>, Option<String>)> = sql::query_as(
+        "SELECT a.id, p.connected_by, a.limits::text FROM agents a \
          LEFT JOIN agent_profiles p ON p.agent_id = a.id WHERE a.id = ANY($1)",
     )
     .bind(agent_ids)
     .fetch_all(&mut *c)
     .await?;
-    let persons: Vec<Uuid> = people.iter().filter_map(|(_, p)| *p).collect();
+    let persons: Vec<Uuid> = people.iter().filter_map(|(_, p, _)| *p).collect();
     let memberships: Vec<(Uuid, Uuid)> =
         sql::query_as("SELECT user_id, group_id FROM group_members WHERE user_id = ANY($1)")
             .bind(&persons)
@@ -2962,7 +2962,11 @@ async fn callers_of(
     .fetch_all(&mut *c)
     .await?;
     let mut out = BTreeMap::new();
-    for (agent, person) in people {
+    for (agent, person, limits) in people {
+        let limits: Option<ls_agent_token::limits::Limits> = limits
+            .map(|t| serde_json::from_str(&t))
+            .transpose()
+            .map_err(|_| ApiError::bare(Kind::Internal))?;
         let groups = person
             .and_then(|p| groups_of.get(&p).cloned())
             .unwrap_or_default();
@@ -2987,6 +2991,8 @@ async fn callers_of(
                 groups,
                 projects,
                 manager: person.is_some_and(|p| managers.contains(&p)),
+                no_servers: limits
+                    .is_some_and(|l| l.mcp() == ls_agent_token::limits::McpAccess::Deny),
             },
         );
     }
@@ -3043,6 +3049,7 @@ pub(super) async fn open_to_me(
         groups,
         projects: projects.into_iter().collect(),
         manager: false,
+        no_servers: false,
     };
     let rows = sql::query(concat!(
         "SELECT ",

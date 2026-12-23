@@ -73,6 +73,10 @@ async-trait = "0.1.92"
 # the connection shared with the console's sessions (TLS with the workspace's rustls policy).
 ls-redis = { path = "../../crates/ls-redis" }
 hmac = "0.13"
+# The start of a held push: the commits in its pack (zlib, SHA-1 names). All three are in the tree already.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
+flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false }
 
 [dev-dependencies]
 # Tests only: the relay ledger tests run a real control plane in-process.

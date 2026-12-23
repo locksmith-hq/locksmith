@@ -1,9 +1,10 @@
 // Agent Gateway > Agents > Approvals: calls an agent's limits hold for approval (agent data model v2, V6).
 // A limit with "Ask for approval first" holds a matching call: the agent is refused at once and asks again later. Here
 // a user lets that exact call through once, lets calls to the same method, host and path through for a while, or
-// refuses it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
+// refuses it. A push, a connection to a database and cloud credentials are held the same way, each approved on the
+// terms the API offers for it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Search } from "lucide-react";
 import type { AgentApproval } from "@locksmith/control-plane-client";
@@ -57,14 +58,98 @@ const LASTS: [minutes: number, label: string][] = [
   [1440, "24 hours"],
 ];
 
-/** "POST api.stripe.com/v1/refunds". */
-export const callLine = (a: Pick<AgentApproval, "preview">) => `${a.preview.method} ${a.preview.host}${a.preview.path}`;
+type Action = NonNullable<AgentApproval["preview"]["action"]>;
+type Push = Extract<Action, { kind: "git_push" }>;
+
+/** "POST api.stripe.com/v1/refunds", "Push to github.com/acme/app". */
+export function callLine({ preview: p }: Pick<AgentApproval, "preview">): string {
+  switch (p.action?.kind) {
+    case "git_push":
+      return `Push to ${p.host}${p.path}`;
+    case "database":
+      return `Connect to ${p.action.database} on ${p.host}${p.action.role ? ` as ${p.action.role}` : ""}`;
+    case "cloud_credentials":
+      return `${p.action.provider.toUpperCase()} credentials for ${p.action.role}`;
+    default:
+      return `${p.method} ${p.host}${p.path}`;
+  }
+}
+
+const CHANGE: Record<Push["updates"][number]["change"], string> = {
+  delete: "Deletes",
+  force: "May drop commits from",
+  update: "Adds commits to",
+  create: "Creates",
+};
+
+/** "branch main", "tag v1", or the whole name of anything else. */
+const refName = (ref: string) =>
+  ref.startsWith("refs/heads/")
+    ? `branch ${ref.slice("refs/heads/".length)}`
+    : ref.startsWith("refs/tags/")
+      ? `tag ${ref.slice("refs/tags/".length)}`
+      : ref;
+
+/** "May drop commits from branch main (1a2b3c4 to 5d6e7f8)". */
+function updateLine(u: Push["updates"][number]): string {
+  const commits = [u.old, u.new].filter((c): c is string => typeof c === "string").map((c) => c.slice(0, 7));
+  return `${CHANGE[u.change]} ${refName(u.ref)}${commits.length ? ` (${commits.join(" to ")})` : ""}`;
+}
+
+/** The rest of a push with more changes than are listed. Those that remove something are listed first. */
+export function moreLine({ updates, more }: Push): string {
+  const last = updates.at(-1)?.change;
+  return last === "delete" || last === "force"
+    ? `And ${more} more, which may also delete or drop commits`
+    : `And ${more} more that only add`;
+}
+
+/** What each kind of approval is called, and what an approval of it covers. */
+const WORDS: Record<
+  AgentApproval["kind"],
+  { thing: string; approve: (agent: string) => string; once: string; exact: string; same: string; differs: string }
+> = {
+  http: {
+    thing: "call",
+    approve: (agent) => `Let ${agent}'s call through?`,
+    once: "This call, once",
+    exact:
+      "The same method, address, headers and body, within an hour. If the call fails before it reaches the service, it can try again.",
+    same: "Calls to this method, host and path",
+    differs: "The query, headers and body may differ, and you won't see them.",
+  },
+  git_push: {
+    thing: "push",
+    approve: (agent) => `Let ${agent}'s push through?`,
+    once: "This push, once",
+    exact: "The same branches, tags and commits, within an hour.",
+    same: "Pushes like this",
+    differs: "",
+  },
+  database: {
+    thing: "connection",
+    approve: (agent) => `Let ${agent} connect to this database?`,
+    once: "This connection, once",
+    exact: "",
+    same: "Connections to this database as this user",
+    differs: "You won't see the queries it runs. Its open connections end when the time is up.",
+  },
+  cloud_credentials: {
+    thing: "request for credentials",
+    approve: (agent) => `Give ${agent} these credentials?`,
+    once: "These credentials, once",
+    exact: "The same role, permissions and lifetime, within an hour.",
+    same: "The same credentials, each time it asks",
+    differs: "The role, permissions and lifetime stay the same. You won't see what the agent does with them.",
+  },
+};
 
 /** What an approved approval lets through, in words. */
 export function passLine(a: AgentApproval): string | null {
   if (a.state !== "approved" || !a.pass_until) return null;
-  if (a.approve_scope === "rule") return `Calls to this method, host and path, until ${localDateTime(a.pass_until)}`;
-  return a.spent_at ? "This call, once: used" : `This call, once, until ${localDateTime(a.pass_until)}`;
+  const { once, same } = WORDS[a.kind];
+  if (a.approve_scope === "rule") return `${same}, until ${localDateTime(a.pass_until)}`;
+  return a.spent_at ? `${once}: used` : `${once}, until ${localDateTime(a.pass_until)}`;
 }
 
 /** Rows that match a search of the agent, the key and the call. */
@@ -146,7 +231,8 @@ export function Approvals({
   const decided = (a: AgentApproval) => {
     setRows((rs) => (rs ?? []).map((x) => (x.id === a.id ? a : x)).filter((x) => state === "all" || x.state === state));
     setOpen(null);
-    say(a.state === "approved" ? `Let ${a.agent_name}'s call through` : `Refused ${a.agent_name}'s call`);
+    const what = `${a.agent_name}'s ${WORDS[a.kind].thing}`;
+    say(a.state === "approved" ? `Approved ${what}` : `Refused ${what}`);
   };
   return (
     <section className="grid gap-4">
@@ -243,13 +329,19 @@ export function Approvals({
                 </SheetTitle>
                 <SheetDescription className="font-mono">{callLine(chosen)}</SheetDescription>
               </SheetHeader>
-              <dl className="m-0 grid grid-cols-[120px_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 p-4 text-[13px] [&>dd]:m-0 [&>dt]:text-muted-foreground">
-                <dt>Method</dt>
-                <dd>{chosen.preview.method}</dd>
-                <dt>Host</dt>
-                <dd className="wrap-anywhere">{chosen.preview.host}</dd>
-                <dt>Path</dt>
-                <dd className="wrap-anywhere">{chosen.preview.path}</dd>
+              <dl className={`${FACTS} p-4`}>
+                {chosen.preview.action ? (
+                  <ActionFacts action={chosen.preview.action} preview={chosen.preview} />
+                ) : (
+                  <>
+                    <dt>Method</dt>
+                    <dd>{chosen.preview.method}</dd>
+                    <dt>Host</dt>
+                    <dd className="wrap-anywhere">{chosen.preview.host}</dd>
+                    <dt>Path</dt>
+                    <dd className="wrap-anywhere">{chosen.preview.path}</dd>
+                  </>
+                )}
                 {chosen.preview.truncated && (
                   <>
                     <dt>Address</dt>
@@ -308,11 +400,13 @@ export function Approvals({
                   </>
                 )}
               </dl>
-              <p className="m-0 px-4 text-[13px] text-muted-foreground">
-                {chosen.state === "open"
-                  ? "Locksmith cuts credentials out of what it shows, and deletes the query, headers and body once the call is decided. An approval of this call matches them exactly. Headers that only describe the agent's client, such as User-Agent and Accept, are not listed."
-                  : "The query, headers and body were deleted when this was decided."}
-              </p>
+              {chosen.kind === "http" && (
+                <p className="m-0 px-4 text-[13px] text-muted-foreground">
+                  {chosen.state === "open"
+                    ? "Locksmith cuts credentials out of what it shows, and deletes the query, headers and body once the call is decided. An approval of this call matches them exactly. Headers that only describe the agent's client, such as User-Agent and Accept, are not listed."
+                    : "The query, headers and body were deleted when this was decided."}
+                </p>
+              )}
             </>
           )}
         </SheetContent>
@@ -336,6 +430,9 @@ export function Approvals({
 const agentMark = (a: AgentApproval) => (
   <AgentLogo name={a.agent_name} type={a.requested_by ? "person" : "agent_identity"} />
 );
+
+const FACTS =
+  "m-0 grid grid-cols-[120px_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13px] [&>dd]:m-0 [&>dt]:text-muted-foreground";
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
 
@@ -405,6 +502,56 @@ function CallHeaders({ preview }: { preview: AgentApproval["preview"] }) {
   );
 }
 
+/** What a held push, connection or request for credentials is about, as rows of a definition list. */
+function ActionFacts({ action, preview }: { action: Action; preview: AgentApproval["preview"] }) {
+  const rows: [string, ReactNode][] =
+    action.kind === "git_push"
+      ? [
+          ["Repository", `${preview.host}${preview.path}`],
+          [
+            "Changes",
+            <ul key="changes" className="m-0 grid list-none gap-1 p-0" aria-label="Changes of this push">
+              {action.updates.map((u) => (
+                <li key={u.ref} className={u.change === "delete" || u.change === "force" ? "font-semibold" : undefined}>
+                  {updateLine(u)}
+                </li>
+              ))}
+              {(action.more ?? 0) > 0 && <li>{moreLine(action)}</li>}
+            </ul>,
+          ],
+          ...(action.options?.length ? [["Push options", action.options.join(", ")] as [string, ReactNode]] : []),
+        ]
+      : action.kind === "database"
+        ? [
+            ["Database", action.database],
+            ["Host", preview.host],
+            ["User", action.role ?? "Made for each connection"],
+          ]
+        : [
+            ["Role", action.role],
+            ...(action.region ? [["Region", action.region] as [string, ReactNode]] : []),
+            ["Lasts", `${Math.round(action.duration_secs / 60)} minutes`],
+            [
+              "Allows",
+              action.allows?.length ? (
+                <ul key="allows" className="m-0 grid list-none gap-1 p-0" aria-label="What the credentials allow">
+                  {action.allows.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              ) : (
+                "Everything the role may do"
+              ),
+            ],
+          ];
+  return rows.map(([name, what]) => (
+    <Fragment key={name}>
+      <dt>{name}</dt>
+      <dd className="min-w-0 wrap-anywhere">{what}</dd>
+    </Fragment>
+  ));
+}
+
 /** Everything a held call sends beside its method, host and path, for the window that approves it. */
 function WhatItSends({ a }: { a: AgentApproval }) {
   const { query, body, truncated } = a.preview;
@@ -429,6 +576,18 @@ function WhatItSends({ a }: { a: AgentApproval }) {
   );
 }
 
+function ForHowLong({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) {
+  return (
+    <Dropdown aria-label="For how long" value={String(minutes)} onChange={(v) => onChange(Number(v))}>
+      {LASTS.map(([m, label]) => (
+        <Option key={m} value={String(m)}>
+          For {label}
+        </Option>
+      ))}
+    </Dropdown>
+  );
+}
+
 function Decide({
   a,
   approve,
@@ -440,7 +599,9 @@ function Decide({
   onClose: () => void;
   onDecided: (a: AgentApproval) => void;
 }) {
-  const [scope, setScope] = useState<"call" | "rule">("call");
+  const words = WORDS[a.kind];
+  const once = a.can_approve_once;
+  const [scope, setScope] = useState<"call" | "rule">(once ? "call" : "rule");
   const [minutes, setMinutes] = useState(60);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -467,16 +628,29 @@ function Decide({
   return (
     <Modal onClose={onClose}>
       <ModalHeader icon={agentMark(a)} iconTone="plain">
-        <ModalTitle>{approve ? `Let ${a.agent_name}'s call through?` : `Refuse ${a.agent_name}'s call?`}</ModalTitle>
+        <ModalTitle>{approve ? words.approve(a.agent_name) : `Refuse ${a.agent_name}'s ${words.thing}?`}</ModalTitle>
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>
       <ModalBody className="grid gap-4">
-        {approve && <WhatItSends a={a} />}
+        {approve && a.preview.action ? (
+          <dl className={FACTS}>
+            <ActionFacts action={a.preview.action} preview={a.preview} />
+          </dl>
+        ) : (
+          approve && <WhatItSends a={a} />
+        )}
         {approve && !a.can_approve_for_a_while ? (
           <p className="m-0 text-[13px] text-muted-foreground">
-            This lets the call through once, within an hour, with the same method, address, headers and body.
+            {words.once}. {words.exact}
             {a.preview.method === "DELETE" && " Deletes are approved one at a time."}
           </p>
+        ) : approve && !once ? (
+          <div className="grid gap-1.5">
+            <p className="m-0 text-[13px] text-muted-foreground">
+              {words.same}, for as long as you choose. {words.differs}
+            </p>
+            <ForHowLong minutes={minutes} onChange={setMinutes} />
+          </div>
         ) : approve ? (
           <FieldSet>
             <FieldLegend variant="label">What to let through</FieldLegend>
@@ -487,16 +661,8 @@ function Decide({
             >
               {(
                 [
-                  [
-                    "call",
-                    "This call, once",
-                    "The same method, address, headers and body, within an hour. If the call fails before it reaches the service, it can try again.",
-                  ],
-                  [
-                    "rule",
-                    "Calls to this method, host and path, for a while",
-                    "The query, headers and body may differ, and you won't see them.",
-                  ],
+                  ["call", words.once, words.exact],
+                  ["rule", `${words.same}, for a while`, words.differs],
                 ] as const
               ).map(([v, t, d]) => (
                 <FieldLabel key={v} htmlFor={`approve-scope-${v}`}>
@@ -510,19 +676,11 @@ function Decide({
                 </FieldLabel>
               ))}
             </RadioGroup>
-            {scope === "rule" && (
-              <Dropdown aria-label="For how long" value={String(minutes)} onChange={(v) => setMinutes(Number(v))}>
-                {LASTS.map(([m, label]) => (
-                  <Option key={m} value={String(m)}>
-                    For {label}
-                  </Option>
-                ))}
-              </Dropdown>
-            )}
+            {scope === "rule" && <ForHowLong minutes={minutes} onChange={setMinutes} />}
           </FieldSet>
         ) : (
           <p className="m-0 text-[13px] text-muted-foreground">
-            The agent is told no. The same call is refused for an hour without asking again.
+            The agent is told no. The same {words.thing} is refused for an hour without asking again.
           </p>
         )}
         <div className="grid gap-1.5">

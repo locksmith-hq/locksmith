@@ -1362,7 +1362,7 @@ export interface paths {
         get?: never;
         /**
          * Limit what an agent can do
-         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
+         * @description Rules on every call the agent relays, whatever grant it uses (its person's access included): by method, upstream host and path, each allows (optionally at most so many calls a second, minute or hour), waits for a person's approval or denies. The first matching rule decides; once there is a rule, a call that matches none is denied. The rules speak of HTTP calls: a version 2 document also says what holds for Git (`approve_delete` asks before a push that removes a branch or tag, or may drop commits), databases, cloud credentials and MCP servers, and a version 1 document with rules refuses these. `null` takes the limits off. Workspace owners and admins, and the agent's own users; limits an owner or admin set can be changed or taken off only by an owner or admin (`403`). The gateway applies a change within its grant cache (10 seconds); a rate is counted by each gateway on its own.
          */
         put: operations["set_agent_limits"];
         post?: never;
@@ -4765,10 +4765,12 @@ export interface components {
              */
             can_approve: boolean;
             /**
-             * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
-             *     whose gateway did not say what it acts on.
+             * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so are a push,
+             *     cloud credentials for production and a call whose gateway did not say what it acts on.
              */
             can_approve_for_a_while: boolean;
+            /** @description Whether it can be approved for this once (`call`). A database connection is approved for a while instead. */
+            can_approve_once: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4781,6 +4783,7 @@ export interface components {
              */
             expires_at: string;
             id: string;
+            kind: components["schemas"]["ApprovalKind"];
             /**
              * Format: date-time
              * @description An approval lets calls through until then; one call is used once (`spent_at`).
@@ -4864,10 +4867,15 @@ export interface components {
         AgentKind: "user" | "agent_identity" | "platform";
         /** @description A limits document. */
         AgentLimits: {
+            cloud?: components["schemas"]["LimitEffect"] | null;
+            databases?: components["schemas"]["LimitEffect"] | null;
+            git?: components["schemas"]["LimitGit"] | null;
+            mcp?: components["schemas"]["LimitMcp"] | null;
             rules: components["schemas"]["LimitRule"][];
             /**
              * Format: int32
-             * @description Always 1.
+             * @description 2, or 1 for a document of rules alone: with any rule set, it refuses Git, databases, cloud credentials and MCP
+             *     servers.
              */
             v: number;
         };
@@ -5120,6 +5128,11 @@ export interface components {
              */
             seq: number;
         };
+        /**
+         * @description What an approval is about.
+         * @enum {string}
+         */
+        ApprovalKind: "http" | "git_push" | "database" | "cloud_credentials";
         /** @enum {string} */
         ApprovalState: "open" | "approved" | "denied" | "expired" | "withdrawn";
         /** @description A person's yes. */
@@ -5509,6 +5522,7 @@ export interface components {
         };
         /** @description What the person deciding sees of a held relay call. */
         CallPreview: {
+            action?: components["schemas"]["HeldAction"] | null;
             body?: components["schemas"]["CallBody"] | null;
             /**
              * @description The headers the agent sends, by name; an approval of the call covers them. Those that only say who is calling
@@ -5519,7 +5533,7 @@ export interface components {
             /** @description The call has more headers than are listed. */
             headers_truncated?: boolean;
             host: string;
-            /** @description Upper case. */
+            /** @description Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials. */
             method: string;
             /** @description The path only, with anything shaped like a credential cut out. */
             path: string;
@@ -6022,6 +6036,21 @@ export interface components {
              */
             principal?: string | null;
         };
+        /**
+         * @description What a push does to a branch or tag.
+         * @enum {string}
+         */
+        GitChange: "create" | "update" | "force" | "delete";
+        /** @description One branch or tag a push changes. */
+        GitUpdate: {
+            change: components["schemas"]["GitChange"];
+            /** @description The commit it moves to; absent when it is removed. */
+            new?: string | null;
+            /** @description The commit it is at; absent for a new one. */
+            old?: string | null;
+            /** @description `refs/heads/main`. */
+            ref: string;
+        };
         /** @description A setup started: open `start_url` in a popup and hand it `binding`. */
         GithubAppSetupStarted: {
             /**
@@ -6100,6 +6129,37 @@ export interface components {
             environment_id?: string | null;
             project_id: string;
             secret_id?: string | null;
+        };
+        /** @description What a held action that is not an HTTP call does. */
+        HeldAction: {
+            /** @enum {string} */
+            kind: "git_push";
+            /**
+             * Format: int32
+             * @description How many more branches and tags it changes.
+             */
+            more?: number;
+            /** @description What the push asks the Git server besides (`git push -o`). */
+            options?: string[];
+            /** @description The ones that remove something first. */
+            updates: components["schemas"]["GitUpdate"][];
+        } | {
+            database: string;
+            /** @enum {string} */
+            kind: "database";
+            /** @description The database user the agent connects as; absent when one is made for the session. */
+            role?: string | null;
+        } | {
+            /** @description What the credentials may do, a line each; empty: all that the role may. */
+            allows?: string[];
+            /** Format: int32 */
+            duration_secs: number;
+            /** @enum {string} */
+            kind: "cloud_credentials";
+            /** @description `aws`. */
+            provider: string;
+            region?: string | null;
+            role: string;
         };
         HeldAnswer: {
             outcome: components["schemas"]["HeldOutcome"];
@@ -6696,6 +6756,16 @@ export interface components {
          * @enum {string}
          */
         LimitEffect: "allow" | "approve" | "deny";
+        /**
+         * @description What an agent may do over Git. Ordered from the loosest to the strictest.
+         * @enum {string}
+         */
+        LimitGit: "allow" | "approve_delete" | "approve_push" | "deny";
+        /**
+         * @description Whether an agent may use MCP servers. Ordered from the loosest to the strictest.
+         * @enum {string}
+         */
+        LimitMcp: "rules" | "deny";
         /**
          * @description The window of a rate limit.
          * @enum {string}
@@ -8005,7 +8075,8 @@ export interface components {
              */
             agent_id: string;
             /**
-             * @description The approval that let the call through (`apv_...`, `relay.attempt` and `relay.outcome` only): the event then
+             * @description The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
+             *     `db.session.opened` and `aws.credentials.issued`): the event then
              *     names it (`request_id`) and who gave it (`approved_by`).
              */
             approval_id?: string | null;
@@ -8464,10 +8535,12 @@ export interface components {
                  */
                 can_approve: boolean;
                 /**
-                 * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
-                 *     whose gateway did not say what it acts on.
+                 * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so are a push,
+                 *     cloud credentials for production and a call whose gateway did not say what it acts on.
                  */
                 can_approve_for_a_while: boolean;
+                /** @description Whether it can be approved for this once (`call`). A database connection is approved for a while instead. */
+                can_approve_once: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -8480,6 +8553,7 @@ export interface components {
                  */
                 expires_at: string;
                 id: string;
+                kind: components["schemas"]["ApprovalKind"];
                 /**
                  * Format: date-time
                  * @description An approval lets calls through until then; one call is used once (`spent_at`).

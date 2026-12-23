@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { AgentApproval } from "@locksmith/control-plane-client";
-import { Approvals, callLine, matching, passLine } from "./Approvals";
+import { Approvals, callLine, matching, moreLine, passLine } from "./Approvals";
 import { refreshNow } from "./live-updates";
 
 const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   id: "apv_abcdefghij1234",
+  kind: "http",
   agent_id: "agt_1",
   agent_name: "billing-bot",
   session_id: null,
@@ -19,6 +20,7 @@ const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   decided_at: null,
   decision_note: "",
   can_approve: true,
+  can_approve_once: true,
   can_approve_for_a_while: true,
   pass_until: null,
   spent_at: null,
@@ -167,4 +169,94 @@ test("an answer for a filter the user has left is dropped", async () => {
   await waitFor(() => expect(load).toHaveBeenLastCalledWith("approved"));
   await act(async () => late([row()]));
   expect(screen.queryByText("POST api.stripe.com/v1/refunds")).toBeNull();
+});
+
+const push = (over: object = {}) =>
+  row({
+    kind: "git_push",
+    can_approve_for_a_while: false,
+    preview: {
+      method: "PUSH",
+      host: "github.com",
+      path: "/acme/app",
+      action: {
+        kind: "git_push",
+        updates: [
+          { ref: "refs/heads/old", old: "a".repeat(40), change: "delete" },
+          { ref: "refs/heads/main", old: "b".repeat(40), new: "c".repeat(40), change: "force" },
+          { ref: "refs/tags/v1", new: "d".repeat(40), change: "create" },
+        ],
+        more: 2,
+        ...over,
+      },
+    },
+  });
+
+test("a held push shows each branch and tag it changes, and is approved once", async () => {
+  render(<Approvals say={vi.fn()} load={async () => [push({ options: ["ci.skip"] })]} />);
+  expect(await screen.findByText("Push to github.com/acme/app")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(screen.getByText("Let billing-bot's push through?")).toBeTruthy();
+  const changes = [...screen.getByLabelText("Changes of this push").children].map((li) => li.textContent);
+  expect(changes).toEqual([
+    "Deletes branch old (aaaaaaa)",
+    "May drop commits from branch main (bbbbbbb to ccccccc)",
+    "Creates tag v1 (ddddddd)",
+    "And 2 more that only add",
+  ]);
+  expect(screen.getByText("ci.skip")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getByText(/This push, once\. The same branches, tags and commits/)).toBeTruthy();
+});
+
+test("when only deletes fit in the list, the rest is not said to be harmless", () => {
+  const { action } = push().preview;
+  if (action?.kind !== "git_push") throw new Error("not a push");
+  expect(moreLine({ ...action, updates: action.updates.slice(0, 2) })).toMatch(/may also delete/);
+});
+
+test("a connection to a database is approved for a while only", async () => {
+  const a = row({
+    kind: "database",
+    can_approve_once: false,
+    preview: {
+      method: "CONNECT",
+      host: "db.example.com",
+      path: "/billing",
+      action: { kind: "database", database: "billing", role: "app" },
+    },
+  });
+  expect(passLine({ ...a, state: "approved", approve_scope: "rule", pass_until: "2026-12-19T11:00:00Z" })).toMatch(
+    /^Connections to this database as this user, until /,
+  );
+  render(<Approvals say={vi.fn()} load={async () => [a]} />);
+  expect(await screen.findByText("Connect to billing on db.example.com as app")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(screen.getByText("Let billing-bot connect to this database?")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getByLabelText("For how long")).toBeTruthy();
+});
+
+test("held cloud credentials show the role and what they allow", async () => {
+  const role = "arn:aws:iam::111122223333:role/deploy";
+  const a = (allows?: string[]) =>
+    row({
+      kind: "cloud_credentials",
+      preview: {
+        method: "ASSUME",
+        host: "sts.amazonaws.com",
+        path: `/${role}`,
+        action: { kind: "cloud_credentials", provider: "aws", role, region: "eu-west-1", duration_secs: 900, allows },
+      },
+    });
+  const { unmount } = render(<Approvals say={vi.fn()} load={async () => [a(["s3:GetObject"])]} />);
+  fireEvent.click(await screen.findByText(`AWS credentials for ${role}`));
+  expect(await screen.findByText("s3:GetObject")).toBeTruthy();
+  expect(screen.getByText("15 minutes")).toBeTruthy();
+  expect(screen.queryByText(/Locksmith cuts credentials out/)).toBeNull();
+  unmount();
+  render(<Approvals say={vi.fn()} load={async () => [a()]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(screen.getByText("Everything the role may do")).toBeTruthy();
+  expect(screen.getByText("The same credentials, each time it asks, for a while")).toBeTruthy();
 });

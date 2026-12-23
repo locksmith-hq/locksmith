@@ -55,6 +55,9 @@ An agent's limits say which methods, hosts and paths it may call. A rule can all
 first. A call that needs approval is refused with `approval_required` and waits in the console under **Approvals**. The
 agent sends the same call again once someone approves it.
 
+The same limits have a choice each for Git, databases, cloud credentials and MCP servers. See
+[Git, databases and AWS](./git-databases-and-aws.md#limit-what-an-agent-can-do).
+
 The refusal carries `approval_id` and, when the gateway knows the console's address, `approval_url`, a link that opens
 the approval. The agent can ask how it stands with the `check_approval` tool, or with
 `GET /v1/approvals/{approval_id}?wait=50`, which answers as soon as someone decides and after 50 seconds at most. The

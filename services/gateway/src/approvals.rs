@@ -88,6 +88,21 @@ pub struct HeldCall<'a> {
     pub body: &'a [u8],
 }
 
+/// Something held that is not an HTTP call: a push, a connection to a database, cloud credentials.
+pub struct HeldAction {
+    pub agent_id: Uuid,
+    pub token_jti: Option<Uuid>,
+    pub secret_id: Uuid,
+    /// The limit that holds it ([`limit_sha256`]).
+    pub rule_sha256: String,
+    /// Exactly what is done ([`digest`]).
+    pub payload_sha256: String,
+    /// What an approval for a while covers; `None` when it can only be approved once.
+    pub target_sha256: Option<String>,
+    /// What the person sees, as the control plane's `CallPreview`. Nothing secret.
+    pub preview: serde_json::Value,
+}
+
 /// What the control plane answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
@@ -105,6 +120,12 @@ pub type HeldFuture<'a> = Pin<Box<dyn Future<Output = Option<Held>> + Send + 'a>
 /// Where held calls are asked. `None` answers refuse the call (fail closed).
 pub trait ApprovalSource: Send + Sync {
     fn held<'a>(&'a self, call: HeldCall<'a>) -> HeldFuture<'a>;
+
+    /// [`Self::held`] for something that is not an HTTP call.
+    fn action(&self, action: HeldAction) -> HeldFuture<'_> {
+        let _ = action;
+        Box::pin(async { None })
+    }
 
     /// Give back a one-call pass the call didn't use (it failed before it was sent). Best effort.
     fn release(
@@ -269,6 +290,86 @@ impl Drop for PassGuard {
             rt.spawn(async move { source.release(agent, id).await });
         }
     }
+}
+
+/// Why something held was not let through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub slug: &'static str,
+    pub approval_id: Option<String>,
+    /// The console page where a person decides it.
+    pub approval_url: Option<String>,
+}
+
+impl Refused {
+    pub fn status(&self) -> StatusCode {
+        match self.slug {
+            "approvals_busy" => StatusCode::TOO_MANY_REQUESTS,
+            _ => StatusCode::FORBIDDEN,
+        }
+    }
+
+    /// What to tell the person at the agent, for a client that shows them one line: `what` is `This push`.
+    pub fn line(&self, what: &str, again: &str) -> String {
+        match (self.slug, &self.approval_url) {
+            ("approval_required", Some(url)) => {
+                format!("{what} waits for a person's approval: {url} . {again}")
+            }
+            ("approval_required", None) => {
+                format!("{what} waits for a person's approval in the Locksmith console. {again}")
+            }
+            ("approval_denied", _) => format!("A person denied it. {what} was not let through."),
+            ("approvals_busy", _) => format!(
+                "{what} needs a person's approval, and this agent already has too many waiting."
+            ),
+            _ => format!(
+                "{what} needs a person's approval, and nobody can be asked for it right now."
+            ),
+        }
+    }
+}
+
+/// Ask a person about `action`. Let through: the approval's id, and the guard that gives a one-time pass back unless
+/// it is used. Fail closed: with nobody to ask, it is refused.
+pub async fn ask(
+    relay: &crate::relay::Relay,
+    action: HeldAction,
+) -> Result<(Option<String>, PassGuard), Refused> {
+    let agent_id = action.agent_id;
+    let answer = match relay.approvals() {
+        Some(source) => source.action(action).await.map(|held| (held, source)),
+        None => None,
+    };
+    let (slug, approval_id) = match answer {
+        Some((Held::Pass(id), source)) => {
+            tracing::info!(agent_id = %agent_id, "held by the agent's limits, let through by a person's approval");
+            return Ok((id.clone(), PassGuard::new(source.clone(), agent_id, id)));
+        }
+        Some((Held::Waiting(id), _)) => ("approval_required", id),
+        Some((Held::Denied(id), _)) => ("approval_denied", id),
+        Some((Held::Busy, _)) => ("approvals_busy", None),
+        None => ("approval_unavailable", None),
+    };
+    tracing::info!(agent_id = %agent_id, reason = slug, "held by the agent's limits");
+    Err(Refused {
+        slug,
+        approval_url: approval_id
+            .as_deref()
+            .filter(|_| slug == "approval_required")
+            .and_then(|id| relay.approval_link(id)),
+        approval_id,
+    })
+}
+
+/// A text the agent chose, as a person sees it: credentials cut out, no invisible characters, one line, and no longer
+/// than the control plane takes for a name.
+pub fn shown_name(text: &str) -> String {
+    const MAX: usize = 255;
+    let shown = visible(&REDACT.scrub(text)).replace(['\r', '\n', '\t'], " ");
+    if shown.len() <= MAX {
+        return shown;
+    }
+    format!("{}…", cut(&shown, MAX - '…'.len_utf8()))
 }
 
 #[derive(Serialize)]
@@ -612,15 +713,16 @@ fn shown_json(raw: &RawValue, depth: usize) -> Option<Shown<'_>> {
 }
 
 #[derive(Serialize)]
-struct Request<'a> {
+struct Request<'a, P> {
     agent_id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     token_jti: Option<Uuid>,
     secret_id: Uuid,
     rule_sha256: &'a str,
     payload_sha256: String,
-    target_sha256: String,
-    preview: Preview<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_sha256: Option<String>,
+    preview: P,
 }
 
 #[derive(Serialize)]
@@ -646,6 +748,22 @@ const TARGET_VERSION: &[u8] = b"locksmith.relay-target.v1";
 fn part(h: &mut Sha256, bytes: &[u8]) {
     h.update((bytes.len() as u64).to_be_bytes());
     h.update(bytes);
+}
+
+/// SHA-256 of `parts`, each with its length in front, after a `version` that keeps one kind's hashes from another's.
+pub fn digest<'a>(version: &[u8], parts: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut h = Sha256::new();
+    part(&mut h, version);
+    for p in parts {
+        part(&mut h, p);
+    }
+    hex(h)
+}
+
+/// The hash of a limit that is not a rule on HTTP calls: `git` that says `approve_push`.
+pub fn limit_sha256(kind: &str, says: impl Serialize) -> String {
+    let text = serde_json::json!({ kind: says }).to_string();
+    hex(Sha256::new_with_prefix(text))
 }
 
 fn hex(h: Sha256) -> String {
@@ -695,7 +813,53 @@ fn cut(s: &str, max: usize) -> &str {
     &s[..s.floor_char_boundary(max)]
 }
 
+impl ControlPlane {
+    /// Ask about something held; `body` is a [`Request`].
+    async fn ask_held(&self, body: Vec<u8>) -> Option<Held> {
+        let asked = self.internal_post_json(PATH, body, MAX_RESPONSE);
+        let (status, resp) = match tokio::time::timeout(TIMEOUT, asked).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(e)) => {
+                tracing::warn!(error = ?e, "held relay call could not be asked");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!("held relay call timed out");
+                return None;
+            }
+        };
+        if status != 200 {
+            tracing::warn!(status, "held relay call refused");
+            return None;
+        }
+        let reply: Reply = serde_json::from_slice(&resp).ok()?;
+        Some(match reply.outcome.as_str() {
+            "pass" => Held::Pass(approval_ref(reply.approval_id)),
+            "waiting" => Held::Waiting(approval_ref(reply.approval_id)),
+            "denied" => Held::Denied(approval_ref(reply.approval_id)),
+            "busy" => Held::Busy,
+            _ => return None,
+        })
+    }
+}
+
 impl ApprovalSource for ControlPlane {
+    fn action(&self, action: HeldAction) -> HeldFuture<'_> {
+        Box::pin(async move {
+            let body = serde_json::to_vec(&Request {
+                agent_id: action.agent_id,
+                token_jti: action.token_jti,
+                secret_id: action.secret_id,
+                rule_sha256: &action.rule_sha256,
+                payload_sha256: action.payload_sha256,
+                target_sha256: action.target_sha256,
+                preview: action.preview,
+            })
+            .ok()?;
+            self.ask_held(body).await
+        })
+    }
+
     fn held<'a>(&'a self, call: HeldCall<'a>) -> HeldFuture<'a> {
         Box::pin(async move {
             let body = serde_json::to_vec(&Request {
@@ -704,34 +868,11 @@ impl ApprovalSource for ControlPlane {
                 secret_id: call.secret_id,
                 rule_sha256: call.rule_sha256,
                 payload_sha256: payload_sha256(call.method, call.url, call.headers, call.body),
-                target_sha256: target_sha256(call.method, call.url),
+                target_sha256: Some(target_sha256(call.method, call.url)),
                 preview: Preview::of(&call),
             })
             .ok()?;
-            let asked = self.internal_post_json(PATH, body, MAX_RESPONSE);
-            let (status, resp) = match tokio::time::timeout(TIMEOUT, asked).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = ?e, "held relay call could not be asked");
-                    return None;
-                }
-                Err(_) => {
-                    tracing::warn!("held relay call timed out");
-                    return None;
-                }
-            };
-            if status != 200 {
-                tracing::warn!(status, "held relay call refused");
-                return None;
-            }
-            let reply: Reply = serde_json::from_slice(&resp).ok()?;
-            Some(match reply.outcome.as_str() {
-                "pass" => Held::Pass(approval_ref(reply.approval_id)),
-                "waiting" => Held::Waiting(approval_ref(reply.approval_id)),
-                "denied" => Held::Denied(approval_ref(reply.approval_id)),
-                "busy" => Held::Busy,
-                _ => return None,
-            })
+            self.ask_held(body).await
         })
     }
 
@@ -803,6 +944,83 @@ impl ApprovalSource for ControlPlane {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testkit {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// The approval every answer of [`StubApprovals`] is about.
+    pub const APPROVAL: &str = "apv_abcdefghij1234";
+
+    /// Gives every held action the answer that is set, and remembers what it was asked.
+    #[derive(Default)]
+    pub struct StubApprovals {
+        pub answer: Mutex<Option<Held>>,
+        pub status: Mutex<Option<Status>>,
+        pub asked: Mutex<Vec<HeldAction>>,
+        pub released: Mutex<Vec<String>>,
+    }
+
+    impl StubApprovals {
+        pub fn answers(&self, held: fn(Option<String>) -> Held) {
+            *self.answer.lock().unwrap() = Some(held(Some(APPROVAL.into())));
+        }
+
+        /// The previews of what was asked, in order.
+        pub fn previews(&self) -> Vec<serde_json::Value> {
+            let asked = self.asked.lock().unwrap();
+            asked.iter().map(|a| a.preview.clone()).collect()
+        }
+    }
+
+    impl ApprovalSource for StubApprovals {
+        fn held<'a>(&'a self, _call: HeldCall<'a>) -> HeldFuture<'a> {
+            Box::pin(async { None })
+        }
+
+        fn action(&self, action: HeldAction) -> HeldFuture<'_> {
+            self.asked.lock().unwrap().push(action);
+            let answer = self.answer.lock().unwrap().clone();
+            Box::pin(async move { answer })
+        }
+
+        fn release(
+            &self,
+            _agent_id: Uuid,
+            approval_id: String,
+        ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            self.released.lock().unwrap().push(approval_id);
+            Box::pin(async {})
+        }
+
+        fn status<'a>(
+            &'a self,
+            _agent_id: Uuid,
+            _approval_id: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Option<Status>> + Send + 'a>> {
+            let status = *self.status.lock().unwrap();
+            Box::pin(async move { status })
+        }
+    }
+
+    /// A console at `https://console.test`, for the links.
+    pub fn console() -> std::sync::Arc<crate::mcp_upstream::elicit::Elicitation> {
+        use crate::mcp_upstream::elicit::{Elicitation, Sealer};
+        std::sync::Arc::new(Elicitation::new(
+            Sealer::ephemeral(),
+            Some("https://console.test/".parse().unwrap()),
+        ))
+    }
+
+    /// Limits that say this of each kind of access and allow every HTTP call.
+    pub fn limits(git: &str, databases: &str, cloud: &str) -> ls_agent_token::limits::Limits {
+        serde_json::from_value(serde_json::json!({"v": 2, "rules": [], "git": git,
+            "databases": databases, "cloud": cloud, "mcp": "rules"}))
+        .unwrap()
     }
 }
 

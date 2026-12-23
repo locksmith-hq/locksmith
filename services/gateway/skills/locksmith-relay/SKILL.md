@@ -33,6 +33,7 @@ gives you the response with the secret removed.
 | `no_grant` | You have no grant for that secret. Follow the `locksmith-access` skill. |
 | `binding_required` | The secret is not bound to a host yet. Tell your user that an owner or admin must bind it on the Bindings page. |
 | `approval_required` | A person must approve this call first. Give your user the `approval_url` if there is one, then call `check_approval` with the `approval_id` and a `wait_seconds` of up to 50. Once it says `approved`, send exactly the same call again. |
+| `approval_required` from `git push`, a database or AWS credentials | The same: once it is approved, run the same command again. For a push, do not amend or add commits in between, or it asks again. |
 | `approval_denied` | A person said no. Do not retry or look for a workaround. |
 | `denied_address` | The host is private or internal. Do not retry with another address for the same host. |
 | `agent_blocked`, `agents_paused`, `workspace_held` | You are stopped for now. Tell your user and stop calling. |

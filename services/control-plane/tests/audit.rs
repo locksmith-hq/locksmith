@@ -186,10 +186,11 @@ async fn non_allow_listed_bodies_are_400() {
         with("agent_id", json!(CANARY)),
         with("version", json!(0)),
         with("status", json!(42)),
-        // `refused_by` is a closed set, and only on a relay's own `denied`.
+        // `refused_by` is a closed set, and only on the `denied` of a relayed call or a push.
         json!({"kind": "relay.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": CANARY}),
         json!({"kind": "relay.denied", "outcome": "no_grant", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "rate_limited"}),
-        json!({"kind": "git.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "rate_limited"}),
+        json!({"kind": "git.denied", "outcome": "no_grant", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "approval_required"}),
+        json!({"kind": "aws.credentials.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "refused_by": "approval_required"}),
         // `network` is a closed set, and only with a host.
         with("network", json!(CANARY)),
         with("network", json!("public")),

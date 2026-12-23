@@ -115,45 +115,69 @@ impl AwsSigner {
         body: &[u8],
         now: SystemTime,
     ) -> Vec<(HeaderName, HeaderValue)> {
-        let payload_hash = sigv4::hex_sha256(body);
-        let mut wire: Vec<(String, String)> = Vec::with_capacity(headers.len() + 2);
-        wire.push(("host".to_owned(), host(url)));
-        wire.push(("x-amz-content-sha256".to_owned(), payload_hash.clone()));
-        wire.extend(
-            headers
-                .iter()
-                .map(|(k, v)| ((*k).to_ascii_lowercase(), (*v).to_owned())),
-        );
-        let req = sigv4::Request {
-            method: method.as_str().to_owned(),
-            path: url.path().to_owned(),
-            query: url.query().unwrap_or("").to_owned(),
-            headers: wire,
-            payload_hash: payload_hash.clone(),
-        };
-        let amz_date = sigv4::amz_date(now);
-        let scope = Scope {
-            date: amz_date[..8].to_owned(),
-            region: self.region.clone(),
-            service: self.service.clone(),
-        };
-        let signed = sigv4::sign(&req, &self.creds, &scope, &amz_date, &[]);
-        let mut out = vec![(
-            HeaderName::from_static("x-amz-content-sha256"),
-            HeaderValue::from_str(&payload_hash).expect("hex is a valid header value"),
-        )];
-        for (name, value) in signed.headers {
-            // Every value is printable ASCII (checked credentials, hex, digits).
-            let Ok(mut v) = HeaderValue::from_str(value.as_str()) else {
-                continue;
-            };
-            if name != "x-amz-date" {
-                v.set_sensitive(true);
-            }
-            out.push((HeaderName::from_static(name), v));
-        }
-        out
+        sign(
+            &self.creds,
+            &self.region,
+            &self.service,
+            method,
+            url,
+            headers,
+            body,
+            now,
+        )
     }
+}
+
+/// [`AwsSigner::sign`] with credentials held elsewhere, which must be printable ASCII.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sign(
+    creds: &Credentials,
+    region: &str,
+    service: &str,
+    method: &reqwest::Method,
+    url: &Url,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    now: SystemTime,
+) -> Vec<(HeaderName, HeaderValue)> {
+    let payload_hash = sigv4::hex_sha256(body);
+    let mut wire: Vec<(String, String)> = Vec::with_capacity(headers.len() + 2);
+    wire.push(("host".to_owned(), host(url)));
+    wire.push(("x-amz-content-sha256".to_owned(), payload_hash.clone()));
+    wire.extend(
+        headers
+            .iter()
+            .map(|(k, v)| ((*k).to_ascii_lowercase(), (*v).to_owned())),
+    );
+    let req = sigv4::Request {
+        method: method.as_str().to_owned(),
+        path: url.path().to_owned(),
+        query: url.query().unwrap_or("").to_owned(),
+        headers: wire,
+        payload_hash: payload_hash.clone(),
+    };
+    let amz_date = sigv4::amz_date(now);
+    let scope = Scope {
+        date: amz_date[..8].to_owned(),
+        region: region.to_owned(),
+        service: service.to_owned(),
+    };
+    let signed = sigv4::sign(&req, creds, &scope, &amz_date, &[]);
+    let mut out = vec![(
+        HeaderName::from_static("x-amz-content-sha256"),
+        HeaderValue::from_str(&payload_hash).expect("hex is a valid header value"),
+    )];
+    for (name, value) in signed.headers {
+        // Every value is printable ASCII (checked credentials, hex, digits).
+        let Ok(mut v) = HeaderValue::from_str(value.as_str()) else {
+            continue;
+        };
+        if name != "x-amz-date" {
+            v.set_sensitive(true);
+        }
+        out.push((HeaderName::from_static(name), v));
+    }
+    out
 }
 
 fn valid_name(s: &str) -> bool {

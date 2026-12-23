@@ -321,6 +321,94 @@ pub fn endpoint_host(service: &str, region: &str, bucket: Option<&str>) -> Optio
     })
 }
 
+/// Services with one address for the whole partition, and the region their calls are signed for.
+const GLOBAL_HOSTS: &[(&str, &str, &str)] = &[
+    ("iam.amazonaws.com", "iam", "us-east-1"),
+    ("iam.us-gov.amazonaws.com", "iam", "us-gov-west-1"),
+    ("sts.amazonaws.com", "sts", "us-east-1"),
+    ("route53.amazonaws.com", "route53", "us-east-1"),
+    ("cloudfront.amazonaws.com", "cloudfront", "us-east-1"),
+    ("budgets.amazonaws.com", "budgets", "us-east-1"),
+    ("s3.amazonaws.com", "s3", "us-east-1"),
+];
+
+/// Services whose address does not start with their signing name, besides those of the model.
+const SIGNING_NAMES: &[(&str, &str)] = &[
+    ("bedrock-agent", "bedrock"),
+    ("bedrock-agent-runtime", "bedrock"),
+    ("bedrock-runtime", "bedrock"),
+    ("email", "ses"),
+    ("runtime.sagemaker", "sagemaker"),
+    ("streams.dynamodb", "dynamodb"),
+];
+
+/// The signing name and region of a call to `host`, one of AWS's own service addresses:
+/// `<service>.<region>.amazonaws.com[.cn]`, a virtual-hosted S3 bucket, or a service with one address for the whole
+/// partition. `None` for anything else, names under `amazonaws.com` that customers run themselves included (EC2 and
+/// load balancer names, API Gateway, databases): a signed call never goes there.
+pub fn signing_scope(host: &str) -> Option<(String, String)> {
+    let global = |h: &str| {
+        GLOBAL_HOSTS
+            .iter()
+            .find(|(name, ..)| *name == h)
+            .map(|(_, service, region)| ((*service).to_owned(), (*region).to_owned()))
+    };
+    if let Some(found) = global(host) {
+        return Some(found);
+    }
+    // `<bucket>.s3.amazonaws.com`, the address of a bucket before it had a region in it.
+    if host
+        .strip_suffix(".s3.amazonaws.com")
+        .is_some_and(dns_bucket)
+    {
+        return global("s3.amazonaws.com");
+    }
+    let (rest, china) = match host.strip_suffix(".amazonaws.com.cn") {
+        Some(rest) => (rest, true),
+        None => (host.strip_suffix(".amazonaws.com")?, false),
+    };
+    let (endpoint, region) = rest.rsplit_once('.')?;
+    if !region_name(region) || region.starts_with("cn-") != china {
+        return None;
+    }
+    let label = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let service = if let Some((name, _)) = table()
+        .services
+        .iter()
+        .find(|(_, svc)| svc.endpoint == endpoint)
+    {
+        name.as_str()
+    } else if let Some((_, name)) = SIGNING_NAMES.iter().find(|(at, _)| *at == endpoint) {
+        name
+    } else if endpoint.strip_suffix(".s3").is_some_and(dns_bucket) {
+        "s3"
+    } else if label(endpoint) {
+        endpoint
+    } else {
+        return None;
+    };
+    Some((service.to_owned(), region.to_owned()))
+}
+
+/// `us-east-1`, `us-gov-west-1`, `cn-north-1`: two or three letters, one or more words, a number.
+fn region_name(region: &str) -> bool {
+    let parts: Vec<&str> = region.split('-').collect();
+    let [area, words @ .., number] = parts.as_slice() else {
+        return false;
+    };
+    let letters = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase());
+    (2..=3).contains(&area.len())
+        && letters(area)
+        && !words.is_empty()
+        && words.iter().all(|w| letters(w))
+        && (1..=2).contains(&number.len())
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Whether `service` speaks only JSON protocols (`json`, `rest-json`), so its errors are JSON.
 pub fn json_protocol(service: &str) -> bool {
     table()
@@ -704,6 +792,57 @@ mod tests {
         "Content-Type",
         "application/x-www-form-urlencoded; charset=utf-8",
     );
+
+    #[test]
+    fn a_call_is_signed_for_the_service_and_region_of_an_aws_address_only() {
+        let scope = |h: &str| signing_scope(h);
+        let is = |h: &str, service: &str, region: &str| {
+            assert_eq!(scope(h), Some((service.into(), region.into())), "{h}");
+        };
+        is("dynamodb.eu-west-1.amazonaws.com", "dynamodb", "eu-west-1");
+        is("api.ecr.us-west-2.amazonaws.com", "ecr", "us-west-2");
+        is(
+            "monitoring.ap-southeast-2.amazonaws.com",
+            "monitoring",
+            "ap-southeast-2",
+        );
+        is(
+            "bedrock-runtime.us-east-1.amazonaws.com",
+            "bedrock",
+            "us-east-1",
+        );
+        is("sqs.us-gov-west-1.amazonaws.com", "sqs", "us-gov-west-1");
+        is(
+            "dynamodb.cn-north-1.amazonaws.com.cn",
+            "dynamodb",
+            "cn-north-1",
+        );
+        is("s3.eu-west-1.amazonaws.com", "s3", "eu-west-1");
+        is("app-bucket.s3.eu-west-1.amazonaws.com", "s3", "eu-west-1");
+        is("app-bucket.s3.amazonaws.com", "s3", "us-east-1");
+        is("iam.amazonaws.com", "iam", "us-east-1");
+        is("sts.amazonaws.com", "sts", "us-east-1");
+        for refused in [
+            "example.com",
+            "amazonaws.com",
+            "dynamodb.us-east-1.amazonaws.com.evil.example",
+            "dynamodb.us-east-1.evilamazonaws.com",
+            // Machines, load balancers, APIs and databases that customers run.
+            "ec2-203-0-113-7.compute-1.amazonaws.com",
+            "ec2-203-0-113-7.eu-west-1.compute.amazonaws.com",
+            "mine-1234.us-east-1.elb.amazonaws.com",
+            "abc123.execute-api.us-east-1.amazonaws.com",
+            "my-cache.abc123.us-east-1.cache.amazonaws.com",
+            "my-table.dynamodb.us-east-1.amazonaws.com",
+            // The wrong partition's suffix, an unknown global name, and no service.
+            "dynamodb.cn-north-1.amazonaws.com",
+            "dynamodb.us-east-1.amazonaws.com.cn",
+            "compute-1.amazonaws.com",
+            ".us-east-1.amazonaws.com",
+        ] {
+            assert_eq!(scope(refused), None, "{refused}");
+        }
+    }
 
     #[test]
     fn s3_rest_xml() {

@@ -45,6 +45,26 @@ never leaves the gateway.
 | `smith aws setup` | Adds a keyless AWS CLI profile whose credentials come from the gateway (`credential_process`). Writes no key. |
 | `smith aws teardown` | Removes that profile. |
 
+### Calls the gateway signs
+
+An agent signed in to a gateway needs no AWS credential to call AWS. It sends the call to the relay unsigned, and the
+gateway signs it:
+
+```sh
+smith relay --secret-id AWS_DEPLOY https://my-bucket.s3.eu-west-1.amazonaws.com/report.csv
+```
+
+- The secret needs an AWS binding, and the agent needs access to the secret.
+- The gateway takes the service and region from the address, which must be an AWS service in the role's partition. API
+  Gateway, load balancer and EC2 addresses are refused.
+- CloudTrail shows each agent as its own session, `locksmith-` and the agent's ID.
+- The agent can do what the role allows, except make AWS credentials. Use the role's own policies to narrow it.
+- Limits go by method, host and path. Many AWS services take every call as a `POST`, so **Read only** asks before those
+  reads too. An agent with limits can't name an AWS action in a `GET` call.
+- A call can send 1 MiB and get back 10 MiB. For more, or for the AWS CLI and Terraform, hand out credentials instead.
+
+### Credentials that are handed out
+
 Credentials from the gateway need a grant that allows delegation and a binding that allows issuing them. The
 credentials are visible to the process that receives them for their lifetime, so keep it short.
 

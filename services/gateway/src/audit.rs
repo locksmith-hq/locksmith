@@ -235,8 +235,8 @@ pub struct RelayEvent {
     /// The agent whose verified token made the call.
     pub agent_id: Uuid,
     pub secret_id: Uuid,
-    /// The secret version (`0` and not sent for `credential.issued`, which is not
-    /// version-bound).
+    /// The secret version; `0`, and not sent, for `credential.issued`, which is not version-bound, and for a cloud
+    /// role, which has no versions.
     pub version: u32,
     pub method: Option<Method>,
     /// The upstream host (no port), set only when the origin matched the binding.
@@ -687,8 +687,9 @@ impl HttpAudit {
             outcome,
             agent_id: ev.agent_id,
             secret_id: ev.secret_id,
-            // A short-lived credential is scoped to the secret, not to one version.
-            version: (ev.kind != EventKind::CredentialIssued).then_some(ev.version),
+            // A short-lived credential is scoped to the secret, not to one version, and a cloud role has none.
+            version: (ev.kind != EventKind::CredentialIssued && ev.version != 0)
+                .then_some(ev.version),
             method: ev.method.map(Method::as_str),
             host: ev.host,
             port: ev.port,

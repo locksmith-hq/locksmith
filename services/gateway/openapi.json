@@ -173,7 +173,7 @@
       "Grant": {
         "properties": {
           "allowed_origin": {
-            "description": "The origin this gateway sends the secret to; null when this gateway has no binding for it",
+            "description": "The origin this gateway sends the secret to (https://*.amazonaws.com for calls it signs for AWS); null when this gateway has no binding for it",
             "type": [
               "string",
               "null"
@@ -833,7 +833,7 @@
             "agent_token": []
           }
         ],
-        "summary": "Send one HTTP request with a granted secret injected by the gateway; the response comes back redacted",
+        "summary": "Send one HTTP request with a granted secret injected by the gateway, or signed by it for AWS; the response comes back redacted",
         "tags": [
           "agent"
         ]

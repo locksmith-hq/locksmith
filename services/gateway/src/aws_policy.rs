@@ -28,6 +28,27 @@ const CREDENTIAL_MINTING: &[&str] = &[
     "sts:GetSessionToken",
 ];
 
+/// Actions that make a long-lived credential of a user, which the answer to a signed call would hand to the agent.
+const KEY_MINTING: &[&str] = &[
+    "iam:CreateAccessKey",
+    "iam:CreateServiceSpecificCredential",
+    "iam:ResetServiceSpecificCredential",
+];
+
+/// The session policy of calls the gateway signs for an agent: all the role allows, except making AWS credentials, so
+/// none reaches the agent in an answer.
+pub fn relayed_session_policy() -> String {
+    let deny: Vec<&str> = [CREDENTIAL_MINTING, KEY_MINTING].concat();
+    json!({
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Effect": "Allow", "Action": "*", "Resource": "*"},
+            {"Effect": "Deny", "Action": deny, "Resource": "*"},
+        ]
+    })
+    .to_string()
+}
+
 /// What the gateway assumes the role with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

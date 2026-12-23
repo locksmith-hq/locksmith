@@ -280,6 +280,7 @@ pub async fn prepare_with(
                 trust: aws_trust.clone(),
                 http: oauth_http.clone(),
             }),
+            ..Default::default()
         },
         upkeep: config.upkeep,
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.

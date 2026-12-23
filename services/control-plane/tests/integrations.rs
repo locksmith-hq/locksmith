@@ -12,6 +12,7 @@ use ls_control_plane::auth::{OrgRole, ServiceToken};
 use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
 use ls_control_plane::integration_check::{CheckError, CheckFuture, IntegrationCheck, Outcome};
+use ls_control_plane::live::LiveBus;
 use ls_control_plane::oauth_apps::FixedOAuthApps;
 use ls_control_plane::project_access::{
     AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
@@ -82,6 +83,7 @@ struct Setup {
     state: ls_control_plane::app::AppState,
     gw: Arc<FakeGateway>,
     checks: Arc<FakeCheck>,
+    changes: LiveBus,
     org: Uuid,
     other: Uuid,
     project: Uuid,
@@ -145,7 +147,9 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
     let checks = Arc::new(FakeCheck::default());
     let checker: Arc<dyn IntegrationCheck> = checks.clone();
     let mut state = None;
-    let w = World::start_with(|s| {
+    let changes = LiveBus::default();
+    let bus = changes.clone();
+    let configure = |s: ls_control_plane::app::AppState| {
         let s = s
             .with_sync_runner(runner)
             .with_integration_check(checker)
@@ -161,6 +165,9 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
         };
         state = Some(s.clone());
         s
+    };
+    let w = World::start_on(configure, |pg| {
+        pg.app_db(PoolSettings::default()).with_live(bus)
     })
     .await;
     let org = new_org(&w, name).await;
@@ -211,6 +218,7 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
         state: state.unwrap(),
         gw,
         checks,
+        changes,
         org,
         other,
         project,
@@ -3364,6 +3372,8 @@ async fn a_queued_job_runs_the_due_sync_and_says_when_to_come_back() {
     assert_eq!(s.runs(), 0);
 
     time_passes(&s, sync).await;
+    assert_eq!(run(&s.state, s.other, Job::Syncs).await, Ok(None));
+    assert_eq!(s.runs(), 0, "each workspace has its own job");
     s.answer(transient());
     let wait = run(&s.state, s.org, Job::Syncs).await.unwrap().unwrap();
     assert!((20..=31).contains(&wait.as_secs()), "{wait:?}");
@@ -3373,4 +3383,26 @@ async fn a_queued_job_runs_the_due_sync_and_says_when_to_come_back() {
     s.answer(worked());
     assert_eq!(run(&s.state, s.org, Job::Syncs).await, Ok(None));
     assert_eq!(s.runs(), 2);
+}
+
+/// The next try of a person's failed run belongs to the automatic runs, so they must hear of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_failed_run_asks_for_its_next_try() {
+    let s = setup("int-retry").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let mut changes = s.changes.subscribe();
+    for (answer, again) in [(worked(), false), (transient(), true)] {
+        s.answer(answer);
+        s.w.anonymous()
+            .dev(s.org)
+            .post(&format!("/v1/syncs/{sync}/run"), json!({}))
+            .await
+            .expect(StatusCode::OK);
+        let mut asked = false;
+        while let Ok(change) = changes.try_recv() {
+            asked |= change.syncs;
+        }
+        assert_eq!(asked, again);
+    }
 }

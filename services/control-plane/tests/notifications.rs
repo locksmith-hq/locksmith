@@ -642,7 +642,10 @@ async fn the_background_pass_skips_a_deleted_org_without_an_error() {
     )
     .await;
     let db = w.pg.app_db(Default::default());
-    assert!(!ls_control_plane::notify::fanout::run_org(&db, bob.org, true).await);
+    assert_eq!(
+        ls_control_plane::notify::fanout::run_org(&db, bob.org, true).await,
+        ls_control_plane::notify::fanout::Reached::Deleted
+    );
     let mailer: Arc<dyn Mailer> = outbox.clone();
     ls_control_plane::notify::run_all(&db, Some(&mailer), None).await;
     assert!(outbox.sent().is_empty());
@@ -1160,4 +1163,43 @@ async fn a_queued_job_notifies_one_org_and_says_when_a_failed_email_is_due_again
     )
     .await;
     assert_eq!(run(&state, alice.org, Job::Notify).await, Ok(None));
+}
+
+/// A pass reads a limited number of ledger rows, and most of them tell nobody anything.
+#[tokio::test]
+async fn a_queued_job_comes_back_until_the_whole_ledger_is_read() {
+    use ls_control_plane::work::{Job, run};
+    let mut kept = None;
+    let w = World::start_with(|s| {
+        kept = Some(s.clone());
+        s
+    })
+    .await;
+    let state = kept.unwrap();
+    let bob = w.person("bob").await;
+    let org = bob.org;
+    w.pg.app_db(Default::default())
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                for _ in 0..500 {
+                    let quiet = audit::project_created(Actor::User(bob.id), org, Uuid::now_v7());
+                    audit::append(c, org, &quiet).await?;
+                }
+                audit::append(
+                    c,
+                    org,
+                    &audit::agents_paused(Actor::User(bob.id), org, true),
+                )
+                .await
+            })
+        })
+        .await
+        .map_err(|e: sql::Error| e)
+        .unwrap();
+    let mut passes = 1;
+    while run(&state, org, Job::Notify).await.unwrap().is_some() {
+        passes += 1;
+    }
+    assert_eq!(passes, 2);
+    assert!(has_kind(&inbox(&w, "bob").await, "agents.paused"));
 }

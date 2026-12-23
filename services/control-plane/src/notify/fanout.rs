@@ -23,22 +23,32 @@ use crate::problem::db_error_type;
 /// Ledger rows read per org and pass.
 const BATCH: i64 = 500;
 
+/// How far a pass over one org got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reached {
+    /// The end of its ledger.
+    End,
+    /// Not the end: more rows than one pass reads, another pass at work, or a failure. Run it again.
+    Part,
+    /// The org is deleted. It keeps its rows, and so its cursor, until the retention purge, but nobody in it is told
+    /// anything any more. That is no failure, so nothing is logged.
+    Deleted,
+}
+
 /// One org, in its own committed transaction. A failure is logged by name and never returned:
 /// one org's failure must not stop the others or a request, and no row data is logged.
-/// Returns whether the org is still there: a deleted org keeps its rows, and so its cursor, until the
-/// retention purge, but nobody in it is told anything any more. That is no failure, so nothing is logged.
-pub async fn run_org(db: &Database, org_id: Uuid, email: bool) -> bool {
-    let done: Result<u64, sql::Error> = db
+pub async fn run_org(db: &Database, org_id: Uuid, email: bool) -> Reached {
+    let done: Result<Reached, sql::Error> = db
         .with_org(org_id, move |c| {
             Box::pin(async move { process_org(c, org_id, email).await })
         })
         .await;
     match done {
-        Ok(_) => true,
-        Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => false,
+        Ok(reached) => reached,
+        Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => Reached::Deleted,
         Err(e) => {
             tracing::error!(org_id = %org_id, error.type = %db_error_type(&e), "notify.fanout failed for one org");
-            true
+            Reached::Part
         }
     }
 }
@@ -52,7 +62,11 @@ struct Rule {
 
 /// `email`: whether this deployment can send email. Without a mail transport no email delivery
 /// row is written.
-async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<u64, sql::Error> {
+async fn process_org(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    email: bool,
+) -> Result<Reached, sql::Error> {
     let cursor: Option<i64> =
         // SKIP LOCKED: when another pass holds the cursor it is doing this work, so an inbox read
         // does not queue behind it until the request times out (408).
@@ -63,7 +77,8 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
             .fetch_optional(&mut *c)
             .await?;
     let Some(cursor) = cursor else {
-        return Ok(0);
+        // The other pass may have read the ledger before the event this one was started for.
+        return Ok(Reached::Part);
     };
     // Agent sign-ins that end soon are written to the ledger here, so this pass tells their people.
     crate::api::agent_sign_in::remind_due(&mut *c, org_id).await?;
@@ -81,7 +96,7 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
     .fetch_all(&mut *c)
     .await?;
     let Some(last) = events.last() else {
-        return Ok(0);
+        return Ok(Reached::End);
     };
     let last_seq: i64 = last.try_get("seq")?;
 
@@ -123,7 +138,6 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         .collect();
     let members: HashSet<Uuid> = memberships.iter().map(|(id, _)| *id).collect();
 
-    let mut written = 0;
     for ev in &events {
         let Some(kind) = Kind::parse(ev.try_get("kind")?) else {
             continue;
@@ -226,7 +240,6 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
                 .execute(&mut *c)
                 .await?;
             }
-            written += 1;
         }
     }
     sql::query("UPDATE notification_cursors SET last_seq = $2 WHERE org_id = $1")
@@ -234,7 +247,11 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         .bind(last_seq)
         .execute(&mut *c)
         .await?;
-    Ok(written)
+    Ok(if events.len() < BATCH as usize {
+        Reached::End
+    } else {
+        Reached::Part
+    })
 }
 
 /// Whether a refused relay call waited for a person's approval that was open at that moment: `agent.approval_requested`

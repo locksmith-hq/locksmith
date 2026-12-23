@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::notify;
+use crate::notify::{self, fanout::Reached};
 use crate::problem::db_error_type;
 use crate::sync_auto::{AUTO_DELAY_SECS, AutoSync};
 
@@ -24,7 +24,9 @@ const SHORTEST_WAIT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Job {
-    /// Tell people about new events, in their inbox and by email.
+    /// Tell people about new events, in their inbox and by email. It also ends the requests nobody answered in time and
+    /// reminds people of sign-ins that end soon. No change starts those: a build that wants them on time while nobody
+    /// uses the workspace queues this job on a schedule too.
     Notify,
     /// Run the syncs that run by themselves and are due.
     Syncs,
@@ -52,7 +54,11 @@ pub async fn run(
     let due = match job {
         Job::Notify => {
             let mailer = state.mailer();
-            notify::catch_up(&db, org_id, mailer, state.console_url()).await;
+            match notify::catch_up(&db, org_id, mailer, state.console_url()).await {
+                Reached::Part => return Ok(Some(SHORTEST_WAIT)),
+                Reached::Deleted => return Ok(None),
+                Reached::End => {}
+            }
             match mailer {
                 Some(_) => notify::delivery::next_due(&db, org_id).await,
                 None => Ok(None),
@@ -63,7 +69,7 @@ pub async fn run(
                 return Ok(None);
             };
             let syncs = AutoSync::new(db, runner.clone());
-            syncs.run_pass().await;
+            syncs.run_org(org_id).await;
             syncs.next_due(org_id).await
         }
     }

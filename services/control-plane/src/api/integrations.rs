@@ -3174,6 +3174,10 @@ pub(crate) async fn finish_run(
             .bind(retry_after_secs(1))
             .execute(&mut *c)
             .await?;
+            // A person's run leaves the next try to the automatic runs. After one of those, whoever ran it already knows.
+            if retry && actor != crate::sync_auto::ACTOR {
+                crate::live::note_syncs_due(org_id);
+            }
             // The run signed in with the connection, or found it broken: that is its health too.
             let signed_in = matches!(&outcome, Ok(r) if r.error.is_none());
             let health = if signed_in { Some("ok") } else { error.as_deref() };

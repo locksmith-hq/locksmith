@@ -38,6 +38,9 @@ const ORGS_PER_PASS: usize = 50;
 /// Runs in flight at once in this process.
 const PARALLEL: usize = 4;
 
+/// Who the ledger says ran an automatic run.
+pub(crate) const ACTOR: Actor = Actor::Service(Code::new("control_plane"));
+
 /// What a pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Pass {
@@ -61,9 +64,18 @@ impl AutoSync {
     /// Runs every sync that is due now, org by org. Never fails: a failure is logged by name only and the org is
     /// looked at again on a later pass.
     pub async fn run_pass(&self) -> Pass {
+        self.run(ORGS_PER_PASS, None).await
+    }
+
+    /// Runs one org's syncs that are due now, no more than one claim's worth. Never fails, as [`Self::run_pass`].
+    pub async fn run_org(&self, org_id: Uuid) -> Pass {
+        self.run(1, Some(org_id)).await
+    }
+
+    async fn run(&self, orgs: usize, only: Option<Uuid>) -> Pass {
         let mut pass = Pass::default();
-        for _ in 0..ORGS_PER_PASS {
-            let claimed = match self.claim().await {
+        for _ in 0..orgs {
+            let claimed = match self.claim(only).await {
                 Ok(Some(c)) => c,
                 Ok(None) => break,
                 Err(e) => {
@@ -77,7 +89,6 @@ impl AutoSync {
             };
             pass.orgs += 1;
             let (org_id, syncs) = claimed;
-            let actor = Actor::Service(Code::new("control_plane"));
             let mut runs = tokio::task::JoinSet::new();
             let mut queue = syncs.into_iter();
             loop {
@@ -88,7 +99,7 @@ impl AutoSync {
                     let (db, runner) = (self.db.clone(), self.runner.clone());
                     runs.spawn(async move {
                         let outcome = runner.run(org_id, sync_id).await;
-                        finish_run(&db, org_id, sync_id, actor, facts, outcome).await
+                        finish_run(&db, org_id, sync_id, ACTOR, facts, outcome).await
                     });
                 }
                 match runs.join_next().await {
@@ -122,15 +133,20 @@ impl AutoSync {
         pass
     }
 
-    /// Claims the next org with due syncs: marks those syncs running and moves the org's time to its next due sync.
-    async fn claim(&self) -> Result<Option<(Uuid, Vec<(Uuid, IntegrationFacts)>)>, ApiError> {
+    /// Claims the next org with due syncs (`only`: that one, when it has some): marks those syncs running and moves the org's time to its next due sync.
+    async fn claim(
+        &self,
+        only: Option<Uuid>,
+    ) -> Result<Option<(Uuid, Vec<(Uuid, IntegrationFacts)>)>, ApiError> {
         self.db
             .without_org(move |c| {
                 Box::pin(async move {
                     let org: Option<Uuid> = sql::query_scalar(
                         "SELECT org_id FROM integration_sync_jobs WHERE due_at <= now() \
+                           AND ($1::uuid IS NULL OR org_id = $1) \
                          ORDER BY due_at, org_id LIMIT 1 FOR UPDATE SKIP LOCKED",
                     )
+                    .bind(only)
                     .fetch_optional(&mut *c)
                     .await?;
                     let Some(org_id) = org else {

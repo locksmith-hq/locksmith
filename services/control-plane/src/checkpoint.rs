@@ -12,7 +12,8 @@
 //! org to the transaction (RLS then applies to every ledger read and the checkpoint insert),
 //! marks the row examined, and decides. The row lock, held until the checkpoint commits, keeps
 //! two replicas from checkpointing one org at once; it is not the org's `audit_heads` lock, so
-//! appends never wait on a signature. A pass examines every row once.
+//! appends never wait on a signature. A pass examines every row that is not `idle` once: an org
+//! whose last event has a checkpoint is left alone until its next event (migration 0150).
 //!
 //! Each examined org gets an `audit.checkpoint` span with the org id, the head `seq` and the
 //! outcome only. Nothing here handles a secret value: the message and signature are public, and
@@ -42,6 +43,9 @@ pub const DEFAULT_EVERY: u64 = 1000;
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60);
 /// How often a pass runs. A checkpoint is therefore at most `max_age + tick` behind an event.
 pub const DEFAULT_TICK: Duration = Duration::from_secs(5);
+
+/// Orgs one pass checks at the same time. Each holds a database connection while its checkpoint is signed.
+const PARALLEL: usize = 4;
 
 /// How often a checkpoint pass that keeps failing emits its critical failure event; the passes
 /// in between still count as failures for the alert rule.
@@ -304,7 +308,7 @@ impl CheckpointJob {
         self
     }
 
-    /// Examine every org with a chain once, checkpointing those that are due. Orgs another pass
+    /// Examine every org with new events once, checkpointing those that are due. Orgs another pass
     /// holds are skipped. Stops at the first database error (the next pass retries); a signing
     /// failure only skips that org.
     pub async fn run_pass(&self) -> Result<PassReport, sql::Error> {
@@ -318,6 +322,20 @@ impl CheckpointJob {
                 })
             })
             .await?;
+        let parts =
+            futures_util::future::try_join_all((0..PARALLEL).map(|_| self.work(pass_start)))
+                .await?;
+        Ok(parts
+            .iter()
+            .fold(PassReport::default(), |all, part| PassReport {
+                examined: all.examined + part.examined,
+                signed: all.signed + part.signed,
+                failed: all.failed + part.failed,
+            }))
+    }
+
+    /// Claims and checks one org after another until none is left in this pass.
+    async fn work(&self, pass_start: OffsetDateTime) -> Result<PassReport, sql::Error> {
         let mut report = PassReport::default();
         loop {
             let signer = self.signer.clone();
@@ -405,7 +423,7 @@ impl CheckpointJob {
     }
 }
 
-/// Claim the next org not yet examined in this pass, bind it, and checkpoint it if due.
+/// Claim the next org with new events not yet examined in this pass, bind it, and checkpoint it if due.
 /// `None` when every org has been examined (or is held by another pass).
 async fn claim_and_check(
     c: &mut PgConnection,
@@ -414,7 +432,7 @@ async fn claim_and_check(
     schedule: Schedule,
 ) -> Result<Option<Outcome>, sql::Error> {
     let claimed: Option<Uuid> = sql::query_scalar(
-        "SELECT org_id FROM audit_checkpoint_jobs WHERE checked_at < $1
+        "SELECT org_id FROM audit_checkpoint_jobs WHERE NOT idle AND checked_at < $1
          ORDER BY checked_at, org_id LIMIT 1 FOR UPDATE SKIP LOCKED",
     )
     .bind(pass_start)
@@ -443,7 +461,33 @@ async fn claim_and_check(
         "audit.outcome",
         result.as_ref().map_or("error", |o| o.as_str()),
     );
-    result.map(Some)
+    let outcome = result?;
+    if matches!(outcome, Outcome::Signed { .. } | Outcome::Idle) {
+        rest(c, org_id).await?;
+    }
+    Ok(Some(outcome))
+}
+
+/// Mark the claimed org idle when its last event has a checkpoint. An append in flight holds the org's `audit_heads`
+/// row: then the org stays awake, and the next pass looks again.
+async fn rest(c: &mut PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    let head: Option<i64> =
+        sql::query_scalar("SELECT seq FROM audit_heads WHERE org_id = $1 FOR UPDATE SKIP LOCKED")
+            .bind(org_id)
+            .fetch_optional(&mut *c)
+            .await?;
+    let Some(head) = head else {
+        return Ok(());
+    };
+    sql::query(
+        "UPDATE audit_checkpoint_jobs SET idle = true WHERE org_id = $1 \
+         AND $2 <= (SELECT coalesce(max(seq), 0) FROM audit_checkpoints WHERE org_id = $1)",
+    )
+    .bind(org_id)
+    .bind(head)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
 }
 
 async fn check_org(

@@ -1039,6 +1039,9 @@ pub async fn catch_up(
     reached
 }
 
+/// Orgs one pass brings up to date at the same time.
+const PARALLEL: usize = 4;
+
 /// One pass over every org: what a long-running server does every minute, so email goes out
 /// while nobody has the console open. (Where the process sleeps between requests, the console's
 /// inbox reads do the same per org.)
@@ -1047,6 +1050,7 @@ pub async fn run_all(
     mailer: Option<&Arc<dyn mailer::Mailer>>,
     console_url: Option<&str>,
 ) {
+    use futures_util::StreamExt as _;
     // The cursor table is listable with no org bound (migration 0020); everything else needs one.
     let orgs: Result<Vec<Uuid>, sql::Error> = db
         .without_org(|c| {
@@ -1058,10 +1062,13 @@ pub async fn run_all(
         })
         .await;
     match orgs {
+        // Several at a time, so one slow org (a mail server that does not answer) does not hold up the others.
         Ok(orgs) => {
-            for org_id in orgs {
-                catch_up(db, org_id, mailer, console_url).await;
-            }
+            futures_util::stream::iter(orgs)
+                .for_each_concurrent(PARALLEL, |org_id| async move {
+                    catch_up(db, org_id, mailer, console_url).await;
+                })
+                .await;
         }
         Err(e) => tracing::error!(
             error.type = %crate::problem::db_error_type(&e),

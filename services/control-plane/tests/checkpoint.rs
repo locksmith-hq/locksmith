@@ -258,7 +258,7 @@ async fn checkpoint_at_threshold_verifies_under_the_published_key_only() {
     let walk = verify(rows.iter().map(Record::link), &[cp.body.checkpoint()]);
     assert!(walk.ok(), "{walk:?}");
 
-    assert_eq!(job.run_pass().await.unwrap(), report(1, 0, 0), "idle");
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0), "idle");
     f.append(org, 4).await;
     assert_eq!(job.run_pass().await.unwrap(), report(1, 0, 0), "4 < 5");
     f.append(org, 1).await;
@@ -296,6 +296,50 @@ async fn checkpoint_after_max_age_with_few_events() {
             .verify_strict(&cps[0].body.message(), &cps[0].signature)
             .is_ok()
     );
+}
+
+/// An org whose last event has a checkpoint is left alone, and its next event brings it back, also when that event was
+/// being written while the job wanted to leave it.
+#[tokio::test]
+async fn an_org_with_nothing_new_is_not_examined_until_its_next_event() {
+    let f = Fixture::start().await;
+    let (quiet, busy) = (f.org().await, f.org().await);
+    f.append(quiet, 2).await;
+    f.append(busy, 2).await;
+    let job = f.job(schedule(1, Duration::from_secs(3600)));
+    assert_eq!(job.run_pass().await.unwrap(), report(2, 2, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0));
+    f.append(busy, 1).await;
+    assert_eq!(job.run_pass().await.unwrap(), report(1, 1, 0));
+    assert_eq!(f.ledger(quiet).await.1.len(), 1);
+    assert_eq!(f.ledger(busy).await.1.len(), 2);
+
+    // An append that has not committed: the org is signed up to the event before it and stays awake.
+    f.append(busy, 1).await;
+    let (written, wait) = tokio::sync::oneshot::channel::<()>();
+    let (go_on, passed) = tokio::sync::oneshot::channel::<()>();
+    let append = f.db.with_org(busy, move |c| {
+        Box::pin(async move {
+            let e = audit::agent_created(DEV_AUTH_ACTOR, Uuid::now_v7());
+            audit::append(c, busy, &e).await?;
+            written.send(()).unwrap();
+            passed.await.unwrap();
+            Ok::<_, sql::Error>(())
+        })
+    });
+    let pass = async {
+        wait.await.unwrap();
+        let r = job.run_pass().await.unwrap();
+        go_on.send(()).unwrap();
+        r
+    };
+    let (appended, during) = tokio::join!(append, pass);
+    appended.unwrap();
+    assert_eq!(during, report(1, 1, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(1, 1, 0));
+    assert_eq!(job.run_pass().await.unwrap(), report(0, 0, 0));
+    let (rows, cps) = f.ledger(busy).await;
+    assert_eq!(cps.last().unwrap().body.seq, rows.len() as u64);
 }
 
 /// Each org gets its own checkpoint; two passes racing (two replicas) never sign one org twice.

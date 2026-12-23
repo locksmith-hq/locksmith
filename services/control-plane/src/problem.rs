@@ -44,6 +44,8 @@ pub enum Kind {
     StepUpRequired,
     /// The workspace does not accept the way this user signed in (Google, GitHub, password).
     SignInMethodNotAllowed,
+    /// The workspace opens only from its own network addresses, and this request came from another.
+    NetworkNotAllowed,
     /// The request names no workspace and the user belongs to none (decision WA-2): they create one first.
     NoWorkspace,
     NotFound,
@@ -70,7 +72,8 @@ impl Kind {
             | Kind::PolicyDenied
             | Kind::SecondStepRequired
             | Kind::StepUpRequired
-            | Kind::SignInMethodNotAllowed => StatusCode::FORBIDDEN,
+            | Kind::SignInMethodNotAllowed
+            | Kind::NetworkNotAllowed => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
@@ -99,6 +102,7 @@ impl Kind {
             Kind::SecondStepRequired => "second-step-required",
             Kind::StepUpRequired => "step-up-required",
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
+            Kind::NetworkNotAllowed => "network-not-allowed",
             Kind::NoWorkspace => "no-workspace",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
@@ -126,6 +130,7 @@ impl Kind {
             Kind::SecondStepRequired => "Two-factor authentication required",
             Kind::StepUpRequired => "Recent two-factor authentication required",
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
+            Kind::NetworkNotAllowed => "Network not allowed",
             Kind::NoWorkspace => "No workspace",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
@@ -317,6 +322,23 @@ impl ApiError {
             Kind::SignInMethodNotAllowed,
             format!(
                 "This workspace allows sign-in with {list} only. Sign out and sign in that way."
+            ),
+        )
+    }
+
+    /// `403`: the workspace opens only from its own network addresses. Names the caller's own address, so they can ask
+    /// for it to be added.
+    #[track_caller]
+    pub fn network_not_allowed(ip: Option<std::net::IpAddr>) -> Self {
+        let from = ip.map_or_else(
+            || "Your address could not be read".to_owned(),
+            |ip| format!("Your address, {ip}, is not one of them"),
+        );
+        Self::new(
+            Kind::NetworkNotAllowed,
+            format!(
+                "This workspace opens only from the network addresses it allows. {from}. Connect through your \
+                 company's network or VPN, or ask an owner or admin of the workspace to add your address."
             ),
         )
     }

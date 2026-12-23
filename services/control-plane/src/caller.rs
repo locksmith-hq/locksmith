@@ -1,23 +1,26 @@
 //! Who sent a request, as far as the API can tell, for the agent profiles on the Agents page
-//! (shown to workspace admins only). One use narrows access: an agent credential's IP allow-list
-//! (`agent_credentials.allowed_cidrs`) is checked against this address at token mint. A forged
-//! forwarding header counts only from a private peer, so it can get past an allow-list only from
-//! inside the network the API runs in; it never widens anything.
+//! (shown to workspace admins only). Two uses narrow access: an agent credential's IP allow-list
+//! (`agent_credentials.allowed_cidrs`), checked at token mint, and a paid build's workspace IP
+//! allowlist ([`crate::sign_in_policy::SignInPolicy::network_allowed`]), checked on every request
+//! of a signed-in user.
 //!
 //! The address is the socket peer, unless the peer is a loopback or private address: then a
-//! proxy in front of the API passed the request on (on Lambda: CloudFront, the function URL and
-//! the adapter), and its headers name the caller. `CloudFront-Viewer-Address` (set by
-//! CloudFront when its origin request policy forwards it) wins; otherwise the right-most
-//! `X-Forwarded-For` entry, the one the nearest proxy appended. CloudFront's viewer city and
-//! country, when forwarded, give a location.
+//! proxy in front of the API passed the request on, and names the caller
+//! ([`ls_service::rate_limit::client_ip_from`]): in the header `LOCKSMITH_CLIENT_IP_HEADER` names,
+//! when the install sets one, otherwise in the right-most `X-Forwarded-For` entry, the one the
+//! nearest proxy appended. No other header is believed, because a proxy passes on what the caller
+//! wrote in it. A forged header therefore counts only from inside the network the API runs in.
+//! CloudFront's viewer city and country, when forwarded, give a location, for display only.
 
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts};
-use axum::http::HeaderMap;
 use axum::http::request::Parts;
+use axum::http::{Extensions, HeaderMap, HeaderName};
+use ls_service::rate_limit::client_ip_from;
 
 use crate::agent_profile::{USER_AGENT_MAX, clean};
+use crate::app::AppState;
 
 /// What a request says about its sender, already cleaned.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -27,60 +30,32 @@ pub struct Caller {
     pub location: Option<String>,
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Caller {
+impl FromRequestParts<AppState> for Caller {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        let peer = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(a)| a.ip());
-        Ok(Self::of(peer, &parts.headers))
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = peer(&parts.extensions);
+        Ok(Self::of(peer, &parts.headers, state.client_ip_header()))
     }
+}
+
+fn peer(extensions: &Extensions) -> Option<IpAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(a)| a.ip())
+}
+
+/// The address a request came from (see the module docs), or `None` when nothing names it.
+pub fn address(state: &AppState, extensions: &Extensions, headers: &HeaderMap) -> Option<IpAddr> {
+    client_ip_from(peer(extensions), headers, state.client_ip_header()).map(|a| a.to_canonical())
 }
 
 /// The last value of a header, as text.
 fn header<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers.get_all(name).iter().next_back()?.to_str().ok()
-}
-
-/// An IP address in canonical form (IPv4-mapped IPv6 as IPv4).
-fn ip_of(raw: &str) -> Option<IpAddr> {
-    raw.trim().parse::<IpAddr>().ok().map(|a| a.to_canonical())
-}
-
-/// Whether `ip` is a proxy of ours: loopback, private, link-local or unique-local.
-fn is_local(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
-        IpAddr::V6(a) => {
-            a.is_loopback()
-                || (a.segments()[0] & 0xfe00) == 0xfc00
-                || (a.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
-/// `ip:port` or `[v6]:port` (`CloudFront-Viewer-Address`) without the port.
-fn without_port(raw: &str) -> Option<IpAddr> {
-    let v = raw.trim();
-    if let Ok(socket) = v.parse::<SocketAddr>() {
-        return Some(socket.ip().to_canonical());
-    }
-    ip_of(v.trim_start_matches('[').trim_end_matches(']'))
-}
-
-fn caller_ip(peer: Option<IpAddr>, headers: &HeaderMap) -> Option<IpAddr> {
-    let peer = peer.map(|a| a.to_canonical());
-    if let Some(public) = peer.filter(|a| !is_local(*a)) {
-        return Some(public);
-    }
-    if let Some(viewer) = header(headers, "cloudfront-viewer-address").and_then(without_port) {
-        return Some(viewer);
-    }
-    header(headers, "x-forwarded-for")
-        .and_then(|list| list.split(',').filter_map(ip_of).next_back())
-        .or(peer)
 }
 
 /// Percent-decoded when every escape is well formed and the result is UTF-8, as sent otherwise.
@@ -119,9 +94,9 @@ fn location(headers: &HeaderMap) -> Option<String> {
 }
 
 impl Caller {
-    pub fn of(peer: Option<IpAddr>, headers: &HeaderMap) -> Self {
+    pub fn of(peer: Option<IpAddr>, headers: &HeaderMap, trusted: Option<&HeaderName>) -> Self {
         Self {
-            ip: caller_ip(peer, headers).map(|a| a.to_string()),
+            ip: client_ip_from(peer, headers, trusted).map(|a| a.to_canonical().to_string()),
             user_agent: header(headers, "user-agent").and_then(|v| clean(v, USER_AGENT_MAX)),
             location: location(headers),
         }
@@ -154,7 +129,7 @@ mod tests {
 
     fn ip(peer: Option<&str>, pairs: &[(&'static str, &'static str)]) -> Option<String> {
         let peer = peer.map(|p| p.parse().unwrap());
-        caller_ip(peer, &headers(pairs)).map(|a| a.to_string())
+        Caller::of(peer, &headers(pairs), None).ip
     }
 
     #[test]
@@ -164,21 +139,22 @@ mod tests {
     }
 
     #[test]
-    fn behind_a_local_proxy_the_viewer_address_then_the_last_forwarded_entry() {
+    fn behind_a_local_proxy_only_the_last_forwarded_entry_counts() {
         let both = [
             ("cloudfront-viewer-address", "198.51.100.9:51234"),
             ("x-forwarded-for", "1.2.3.4, 203.0.113.7"),
         ];
         assert_eq!(
             ip(Some("127.0.0.1"), &both).as_deref(),
-            Some("198.51.100.9")
+            Some("203.0.113.7"),
+            "a header the caller can write must not name their address"
         );
         let forwarded = [("x-forwarded-for", "1.2.3.4, 203.0.113.7")];
         assert_eq!(
             ip(Some("::ffff:127.0.0.1"), &forwarded).as_deref(),
             Some("203.0.113.7")
         );
-        let v6 = [("cloudfront-viewer-address", "[2001:db8::1]:443")];
+        let v6 = [("x-forwarded-for", "2001:db8::1")];
         assert_eq!(ip(Some("10.0.0.5"), &v6).as_deref(), Some("2001:db8::1"));
         assert_eq!(ip(Some("127.0.0.1"), &[]).as_deref(), Some("127.0.0.1"));
         assert_eq!(
@@ -196,11 +172,11 @@ mod tests {
             ("cloudfront-viewer-city", "Tel%20Aviv"),
             ("cloudfront-viewer-country", "IL"),
         ]);
-        let c = Caller::of(None, &h);
+        let c = Caller::of(None, &h, None);
         assert_eq!(c.user_agent.as_deref(), Some("Mozilla/5.0 (Mac)"));
         assert_eq!(c.location.as_deref(), Some("Tel Aviv, IL"));
         assert_eq!(c.ip, None);
-        assert_eq!(Caller::of(None, &HeaderMap::new()), Caller::default());
+        assert_eq!(Caller::of(None, &HeaderMap::new(), None), Caller::default());
         assert_eq!(decoded("S%C3%A3o Paulo & Rio"), "São Paulo & Rio");
         assert_eq!(decoded("100%"), "100%");
         assert_eq!(decoded("%ff"), "%ff");

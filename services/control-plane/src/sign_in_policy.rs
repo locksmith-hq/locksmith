@@ -10,6 +10,8 @@
 //!   ([`SignInPolicy::signed_in`]);
 //! - say whether a sign-in method is accepted and whether the workspace's email code is needed, before the open rules
 //!   ([`SignInPolicy::verdict`]);
+//! - refuse a workspace to a user whose request comes from a network address it does not allow
+//!   ([`SignInPolicy::network_allowed`]);
 //! - refuse an invite to an address the workspace's directory manages, which joins through single sign-on instead
 //!   ([`SignInPolicy::invite_refusal`]);
 //! - vouch for an identity it kept from linking by email: trust its address with an invite to the workspace whose
@@ -27,6 +29,7 @@
 
 use std::borrow::Cow;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -120,6 +123,21 @@ pub trait SignInPolicy: Send + Sync {
         _org_id: Uuid,
     ) -> PolicyFuture<'a, SignInVerdict> {
         Box::pin(async { Ok(SignInVerdict::default()) })
+    }
+
+    /// Whether `user_id` may act in `org_id` from `ip`, the address the request came from (`None` when nothing names
+    /// it): a workspace's IP allowlist. Asked on every request of a signed-in user bound to a workspace and every call
+    /// of an app they authorized, after their membership and the sign-in rules, whatever the request does: it is the
+    /// workspace's own rule about where it opens, not a plan's. Never asked for agents, which have an allow-list of
+    /// their own on their access key, nor for service tokens. `true` in the open build.
+    fn network_allowed<'a>(
+        &'a self,
+        _db: &'a Database,
+        _org_id: Uuid,
+        _user_id: Uuid,
+        _ip: Option<IpAddr>,
+    ) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
     }
 
     /// Why an invite to `email` (lower case) may not be made or accepted in `org_id`, or `None` to allow it. Asked

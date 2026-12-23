@@ -17,6 +17,8 @@ export const SECOND_STEP = "urn:locksmith:problem:second-step-required";
 /** A change that wants a code entered in the last few minutes (restoring a project, say), even on a proven sign-in. */
 export const STEP_UP = "urn:locksmith:problem:step-up-required";
 export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allowed";
+/** The workspace has an IP allowlist and this computer's address is not on it. */
+export const NETWORK_NOT_ALLOWED = "urn:locksmith:problem:network-not-allowed";
 
 /** The problem type of an API error, if it has one. */
 export const problemType = (e: unknown) => (e as { problem?: { type?: string } } | null)?.problem?.type;
@@ -320,21 +322,30 @@ export function EmailCodePage({ api, done, signOut }: { api: CodeApi; done: () =
   );
 }
 
-/** The workspace does not accept how the user signed in. */
+/** The workspace does not accept how the user signed in, or the network they are on (`tryAgain`: they may change it). */
 export function NotAllowedPage({
+  title = "Sign in another way",
   detail,
   signOut,
   openOther,
+  tryAgain,
 }: {
+  title?: string;
   detail: string;
   signOut: () => void;
+  tryAgain?: () => void;
   /** Opens another workspace the user is in, which may accept this sign-in. */
   openOther?: () => void;
 }) {
   return (
-    <CardPage title="Sign in another way" lede={detail}>
+    <CardPage title={title} lede={detail}>
       <div className="flex w-full flex-col gap-2.5">
-        <Button size="lg" className="w-full" onClick={signOut}>
+        {tryAgain && (
+          <Button size="lg" className="w-full" onClick={tryAgain}>
+            Try again
+          </Button>
+        )}
+        <Button size="lg" variant={tryAgain ? "outline" : "default"} className="w-full" onClick={signOut}>
           Sign out
         </Button>
         {openOther && (

@@ -626,3 +626,17 @@ test("a workspace that refuses the sign-in's method shows how to sign in, with S
   expect(signOut).toHaveBeenCalledOnce();
   expect(refusedSignInPage(new Error("boom"), signOut)).toBeUndefined();
 });
+
+test("a workspace closed to this network says so, with Try again and the way to another workspace", () => {
+  const refused = Object.assign(new Error("Your address, 203.0.113.9, is not one of them."), {
+    problem: { type: "urn:locksmith:problem:network-not-allowed" },
+  });
+  const [signOut, other, again] = [vi.fn(), vi.fn(), vi.fn()];
+  render(refusedSignInPage(refused, signOut, other, again)!);
+  expect(screen.getByRole("heading", { name: "Not available from this network" })).toBeInTheDocument();
+  expect(screen.getByText(/203\.0\.113\.9/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open another workspace" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  for (const f of [again, other, signOut]) expect(f).toHaveBeenCalledOnce();
+});

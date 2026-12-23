@@ -25,19 +25,11 @@ import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
 import { previewInvite } from "./invite";
-import { refusedSignInPage, SignIn } from "./SignIn";
+import { refusedSignIn, refusedSignInPage, SignIn } from "./SignIn";
 import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
-import {
-  codeApi,
-  EmailCodePage,
-  InviteConfirmPage,
-  InviteRefusedPage,
-  METHOD_NOT_ALLOWED,
-  problemType,
-  SECOND_STEP,
-} from "./EmailCode";
+import { codeApi, EmailCodePage, InviteConfirmPage, InviteRefusedPage, problemType, SECOND_STEP } from "./EmailCode";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
@@ -238,7 +230,8 @@ async function open(): Promise<boolean> {
     );
     root.render(<Loader fill label="Signing in" />);
   };
-  // A workspace that refuses this sign-in's method (such as one that requires single sign-on) says how to sign in.
+  // A workspace that refuses this sign-in's method (such as one that requires single sign-on) or its network (an IP
+  // allowlist) says what to do.
   const notAllowed = (e: unknown, openOther?: () => void) =>
     root.render(refusedSignInPage(e, () => void auth.signOut(), openOther));
   let listed;
@@ -259,7 +252,7 @@ async function open(): Promise<boolean> {
       page((e as Error).message);
       return false;
     }
-    if (problemType(e) === METHOD_NOT_ALLOWED) {
+    if (refusedSignIn(e)) {
       notAllowed(e);
       return false;
     }
@@ -309,7 +302,7 @@ async function open(): Promise<boolean> {
         await askCode();
         continue;
       }
-      if (problemType(e) === METHOD_NOT_ALLOWED) {
+      if (refusedSignIn(e)) {
         // The way out: the workspace a single sign-on user signed in through, or another workspace they are in.
         const own = mine.find((o) => o.id === ssoWorkspace) ?? mine.find((o) => o.id !== chosen?.id);
         notAllowed(
@@ -425,7 +418,7 @@ async function open(): Promise<boolean> {
       chosen && { orgs: mine, chosen },
     );
   } catch (e) {
-    if (problemType(e) !== METHOD_NOT_ALLOWED) throw e;
+    if (!refusedSignIn(e)) throw e;
     notAllowed(e);
     return false;
   }

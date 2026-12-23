@@ -12,7 +12,7 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import type { AuthService, Provider } from "./auth";
 import { selfHosted } from "./runtimeSettings";
-import { METHOD_NOT_ALLOWED, NotAllowedPage, problemType } from "./EmailCode";
+import { METHOD_NOT_ALLOWED, NETWORK_NOT_ALLOWED, NotAllowedPage, problemType } from "./EmailCode";
 
 const CHOICES: Record<Provider, string> = {
   github: "Continue with GitHub",
@@ -273,11 +273,30 @@ export function SignIn({
   );
 }
 
+/** Whether the workspace refuses this sign-in: by its method, or by the network it comes from. */
+export const refusedSignIn = (e: unknown) => [METHOD_NOT_ALLOWED, NETWORK_NOT_ALLOWED].includes(problemType(e) ?? "");
+
 /**
- * The page for a sign-in the workspace refuses by its method (such as one that requires single sign-on): how to sign
- * in, with a way to sign out. Undefined for any other error, which the caller handles as before.
+ * The page for a sign-in the workspace refuses by its method (such as one that requires single sign-on) or by its
+ * network (an IP allowlist): what to do, with a way to sign out. Undefined for any other error, which the caller
+ * handles as before.
  */
-export function refusedSignInPage(e: unknown, signOut: () => void, openOther?: () => void) {
-  if (problemType(e) !== METHOD_NOT_ALLOWED) return undefined;
+export function refusedSignInPage(
+  e: unknown,
+  signOut: () => void,
+  openOther?: () => void,
+  tryAgain = () => location.reload(),
+) {
+  if (!refusedSignIn(e)) return undefined;
+  if (problemType(e) === NETWORK_NOT_ALLOWED)
+    return (
+      <NotAllowedPage
+        title="Not available from this network"
+        detail={(e as Error).message}
+        signOut={signOut}
+        openOther={openOther}
+        tryAgain={tryAgain}
+      />
+    );
   return <NotAllowedPage detail={(e as Error).message} signOut={signOut} openOther={openOther} />;
 }

@@ -48,6 +48,12 @@ const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string;
     keywords: ["user provisioning", "scim", "directory", "provisioning", "sync users"],
   },
   {
+    tab: "sign-in",
+    href: "#/settings/ip-allowlist",
+    title: "IP allowlist",
+    keywords: ["ip address", "cidr", "network", "vpn", "allow list", "whitelist", "firewall", "restrict access"],
+  },
+  {
     tab: "controls",
     title: "Workspace controls",
     keywords: ["pause", "resume", "hold", "stop", "quarantine", "freeze"],

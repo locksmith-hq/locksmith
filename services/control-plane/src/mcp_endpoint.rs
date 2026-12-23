@@ -549,6 +549,12 @@ async fn require_token(
         // same `401`: the app signs in again.
         return match hub_connections::by_access_token(&state, token).await {
             Ok(Some(conn)) => {
+                let ip = crate::caller::address(&state, request.extensions(), request.headers());
+                if let Err(e) =
+                    crate::auth::network_gate(&state, conn.org_id, conn.user_id, ip).await
+                {
+                    return e.into_response();
+                }
                 let conn = Arc::new(conn);
                 match crate::hub_step_up::check(&endpoint, &state, conn, request).await {
                     Ok(mut request) => {
@@ -580,6 +586,15 @@ async fn require_token(
             match mcp_tools::client_revoked(&state, &principal).await {
                 Ok(false) => {}
                 Ok(true) | Err(_) => return unauthorized(Some(&endpoint), true),
+            }
+            // A user no workspace can be found for is left to the tools, which refuse them with the reason.
+            if let Ok((user, org)) = mcp_tools::caller(&state, &principal).await {
+                let ip = crate::caller::address(&state, request.extensions(), request.headers());
+                if let Err(e) =
+                    crate::auth::network_gate(&state, org.org_id, user.user_id, ip).await
+                {
+                    return e.into_response();
+                }
             }
             request.extensions_mut().insert(principal);
             next.run(request).await

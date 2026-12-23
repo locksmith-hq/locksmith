@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -35,6 +36,8 @@ struct Connection {
     required: Mutex<bool>,
     /// The policy vouches for the email of an identity through the connection that its issuer left unverified.
     vouches: Mutex<bool>,
+    /// The only address the owner workspace opens from.
+    only_from: Mutex<Option<IpAddr>>,
 }
 
 fn through_connection(identity: &HumanIdentity) -> bool {
@@ -142,6 +145,18 @@ impl SignInPolicy for Connection {
             _ => SignInVerdict::default(),
         };
         Box::pin(async move { Ok(verdict) })
+    }
+
+    fn network_allowed<'a>(
+        &'a self,
+        _db: &'a Database,
+        org_id: Uuid,
+        _user_id: Uuid,
+        ip: Option<IpAddr>,
+    ) -> PolicyFuture<'a, bool> {
+        let only = *self.only_from.lock().unwrap();
+        let open = *self.owner.lock().unwrap() != Some(org_id) || only.is_none() || ip == only;
+        Box::pin(async move { Ok(open) })
     }
 
     fn connection_workspace<'a>(
@@ -771,4 +786,86 @@ async fn an_invite_is_taken_with_an_email_the_policy_vouches_for() {
         .await
         .expect(StatusCode::OK);
     assert_eq!(role_of(&w, org, "erin-sso").await.as_deref(), Some("admin"));
+}
+
+#[tokio::test]
+async fn a_workspace_closed_to_the_callers_network_refuses_it_and_leaves_their_others_open() {
+    let (w, policy) = world().await;
+    let alice = w.person("alice").await;
+    let (acme, org) = acme(&w).await;
+    *policy.owner.lock().unwrap() = Some(org);
+    *policy.only_from.lock().unwrap() = Some("203.0.113.7".parse().unwrap());
+    let from = |ip: &str| w.as_("alice").header("x-forwarded-for", ip);
+
+    from("203.0.113.7")
+        .org(org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    // Another address, one the caller wrote before the proxy's, and none at all.
+    for ip in ["198.51.100.9", "203.0.113.7, 198.51.100.9"] {
+        let r = from(ip)
+            .org(org)
+            .get("/v1/orgs/current")
+            .await
+            .expect(StatusCode::FORBIDDEN);
+        assert_eq!(
+            r.body["type"],
+            json!("urn:locksmith:problem:network-not-allowed")
+        );
+        let detail = r.body["detail"].as_str().unwrap();
+        assert!(detail.contains("198.51.100.9"), "{detail}");
+    }
+    let unknown = w.as_("alice").org(org).get("/v1/projects").await;
+    assert_eq!(unknown.status, StatusCode::FORBIDDEN);
+    from("198.51.100.9")
+        .org(org)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // The list of their workspaces still answers, so they can open another one.
+    let list = from("198.51.100.9")
+        .org(org)
+        .get("/v1/orgs")
+        .await
+        .expect(StatusCode::OK);
+    let ids: Vec<&str> = list.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&acme.as_str()) && ids.len() == 2, "{ids:?}");
+    from("198.51.100.9")
+        .org(alice.org)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_header_the_proxy_sets_names_the_caller() {
+    let policy = Arc::new(Connection::default());
+    let installed: Arc<dyn SignInPolicy> = policy.clone();
+    let w = World::start_with(move |s| {
+        s.with_sign_in_policy(installed)
+            .with_client_ip_header(Some("true-client-ip".parse().unwrap()))
+    })
+    .await;
+    let alice = w.person("alice").await;
+    *policy.owner.lock().unwrap() = Some(alice.org);
+    *policy.only_from.lock().unwrap() = Some("203.0.113.7".parse().unwrap());
+    let from = |name: &str| {
+        let call = w.as_("alice").org(alice.org);
+        call.header(name, "203.0.113.7")
+    };
+    from("true-client-ip")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+    from("x-forwarded-for")
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::FORBIDDEN);
 }

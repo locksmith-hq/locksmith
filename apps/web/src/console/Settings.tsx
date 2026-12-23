@@ -175,6 +175,7 @@ export function Settings({
   // Hidden only from a viewer whose role does not open them; a plan without them still shows where they are.
   const opensSso = opensPaid("settings/sso") !== false;
   const opensScim = opensPaid("settings/scim") !== false;
+  const opensAllowlist = opensPaid("settings/ip-allowlist") !== false;
   const noSignIn = !s.password && !s.google && !s.github;
   // Why Save is off, said in the save bar, which shows on every tab (the field may be on another one).
   const blocked = noSignIn
@@ -384,6 +385,21 @@ export function Settings({
               {toggle("emailCode", "Require 2FA", !r.canSend && !s.emailCode)}
             </SettingRow>
           </Card>
+          {opensAllowlist && (
+            <Card variant="panel" className="panel block" role="region" aria-label="IP allowlist" id="ip-allowlist">
+              <SettingRow
+                title="IP allowlist"
+                about="Users open this workspace only from the network addresses you list, in the console and through the API. Agents have a list of their own, on each access key."
+                badge={
+                  <>
+                    <GateBadge feature="ip-allowlist" /> <DocsLink topic="ip-allowlist" />
+                  </>
+                }
+              >
+                <Paid feature="ip-allowlist" action="Set up" />
+              </SettingRow>
+            </Card>
+          )}
         </>
       )}
 

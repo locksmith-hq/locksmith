@@ -338,6 +338,7 @@ test("old addresses of settings that moved open the page they act on, with their
   expect(movedSetting(["settings", "holds"])).toEqual({ href: "#/settings/controls" });
   expect(movedSetting(["settings", "sso"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
   expect(movedSetting(["settings", "scim"])).toEqual({ href: "#/settings/sign-in", focus: "sso" });
+  expect(movedSetting(["settings", "ip-allowlist"])).toEqual({ href: "#/settings/sign-in", focus: "ip-allowlist" });
   expect(movedSetting(["settings", "audit"])).toEqual({ href: "#/activity" });
   // The tabs that stay, and every other page, keep their address.
   expect(movedSetting(["settings", "sign-in"])).toBeUndefined();
@@ -384,6 +385,7 @@ test("a role that opens one paid page gets the way to it, and nothing else", () 
   expect(added("members/groups")).toEqual(["members"]);
   expect(added("settings/recovery")).toEqual(["projects"]);
   expect(added("settings/sso")).toEqual(["settings"]);
+  expect(added("settings/ip-allowlist")).toEqual(["settings"]);
   const settings = navModel(input({ ...member, opensPaid: (k) => k === "settings/scim" })).workspace.pages.at(-1);
   expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in"]);
 });

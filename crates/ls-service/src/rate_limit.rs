@@ -22,7 +22,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroU32;
 
 use axum::extract::Request;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use governor::clock::{Clock, DefaultClock};
@@ -174,6 +174,34 @@ fn last_forwarded(headers: &HeaderMap) -> Option<IpAddr> {
         .flat_map(|v| v.split(','))
         .filter_map(|s| s.trim().parse::<IpAddr>().ok())
         .next_back()
+}
+
+/// An address from a header value: `ip`, `ip:port` or `[v6]:port`.
+fn address(raw: &str) -> Option<IpAddr> {
+    let v = raw.trim();
+    v.parse::<std::net::SocketAddr>()
+        .map(|s| s.ip())
+        .or_else(|_| v.trim_start_matches('[').trim_end_matches(']').parse())
+        .ok()
+        .map(|ip: IpAddr| ip.to_canonical())
+}
+
+/// [`client_ip`] where the proxy in front names the caller in a header of its own, `trusted`: one it sets itself on
+/// every request, over anything the caller sent (`true-client-ip` set by a CloudFront function). Then only that header
+/// counts behind a local proxy, never `X-Forwarded-For`, and a request without it has no known address. Without
+/// `trusted` this is [`client_ip`].
+pub fn client_ip_from(
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    trusted: Option<&HeaderName>,
+) -> Option<IpAddr> {
+    let Some(name) = trusted else {
+        return client_ip(peer, headers);
+    };
+    match peer {
+        Some(p) if !is_local(p) => Some(p),
+        _ => address(headers.get_all(name).iter().next_back()?.to_str().ok()?),
+    }
 }
 
 /// The caller's address: the peer, or behind a local proxy the right-most `X-Forwarded-For` entry (see the module
@@ -331,6 +359,31 @@ mod tests {
             );
         }
         assert_eq!(status(&app, "/v1/thing", &[]).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn a_trusted_header_replaces_the_forwarded_one() {
+        let name = HeaderName::from_static("true-client-ip");
+        let of = |peer: &str, pairs: &[(&'static str, &'static str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.append(*k, HeaderValue::from_static(v));
+            }
+            client_ip_from(Some(peer.parse().unwrap()), &h, Some(&name)).map(|a| a.to_string())
+        };
+        let both = [
+            ("true-client-ip", "198.51.100.9"),
+            ("x-forwarded-for", "203.0.113.7"),
+        ];
+        assert_eq!(of("127.0.0.1", &both).as_deref(), Some("198.51.100.9"));
+        // Not set by the proxy: no address, rather than one the caller could have written.
+        assert_eq!(of("127.0.0.1", &both[1..]), None);
+        // Reached directly: the socket decides, whatever the headers say.
+        assert_eq!(of("192.0.2.4", &both).as_deref(), Some("192.0.2.4"));
+        let ported = [("true-client-ip", "[2001:db8::1]:443")];
+        assert_eq!(of("10.0.0.5", &ported).as_deref(), Some("2001:db8::1"));
+        let ported = [("true-client-ip", "198.51.100.9:51234")];
+        assert_eq!(of("10.0.0.5", &ported).as_deref(), Some("198.51.100.9"));
     }
 
     #[tokio::test]

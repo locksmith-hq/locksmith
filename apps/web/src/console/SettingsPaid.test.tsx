@@ -88,7 +88,12 @@ test("a viewer whose role does not open a paid setup does not see it, and one wh
     render(createElement(Settings, { tab: "sign-in", ws, say: () => {} }));
     render(createElement(PaidAction, { feature: "recovery", label: "Deleted projects" }));
   };
-  paid.needs = { "settings/sso": "made.sso", "settings/scim": "made.scim", "settings/recovery": "made.recovery" };
+  paid.needs = {
+    "settings/sso": "made.sso",
+    "settings/scim": "made.scim",
+    "settings/ip-allowlist": "made.list",
+    "settings/recovery": "made.recovery",
+  };
   setPermissions([]);
   show();
   expect(screen.queryByText("Single sign-on (SSO)")).toBeNull();
@@ -97,5 +102,6 @@ test("a viewer whose role does not open a paid setup does not see it, and one wh
   show();
   expect(screen.getByText("SCIM provisioning")).toBeTruthy();
   expect(screen.queryByText("Identity provider")).toBeNull();
+  expect(screen.queryByText("IP allowlist")).toBeNull();
   expect(screen.getByText("Deleted projects")).toBeTruthy();
 });

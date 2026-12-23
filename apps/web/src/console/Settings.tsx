@@ -229,7 +229,13 @@ export function Settings({
                   : "Shown in the selector at the top right and on invoices."
               }
             >
-              <Input aria-label="Name" value={s.name} onChange={(e) => set("name", e.target.value)} required />
+              <Input
+                aria-label="Name"
+                value={s.name}
+                disabled={fixed}
+                onChange={(e) => set("name", e.target.value)}
+                required
+              />
             </SettingRow>
             <SettingRow
               title="Icon"
@@ -237,19 +243,21 @@ export function Settings({
             >
               <span className="icon-ctl">
                 <WorkspaceIcon w={{ name: s.name || name, icon: ws.icon }} />
-                <Button asChild variant="outline" size="sm">
-                  <label>
-                    Upload
-                    <input
-                      type="file"
-                      accept={ICON_TYPES.join(",")}
-                      className="sr-only"
-                      aria-label="Upload a workspace icon"
-                      onChange={(e) => upload(e.target.files?.[0])}
-                    />
-                  </label>
-                </Button>
-                {ws.icon && (
+                {!fixed && (
+                  <Button asChild variant="outline" size="sm">
+                    <label>
+                      Upload
+                      <input
+                        type="file"
+                        accept={ICON_TYPES.join(",")}
+                        className="sr-only"
+                        aria-label="Upload a workspace icon"
+                        onChange={(e) => upload(e.target.files?.[0])}
+                      />
+                    </label>
+                  </Button>
+                )}
+                {!fixed && ws.icon && (
                   <Button variant="ghost" size="sm" type="button" onClick={removeIcon}>
                     Remove
                   </Button>
@@ -261,6 +269,7 @@ export function Settings({
                 )}
               </span>
             </SettingRow>
+            {fixed && <p className="text-muted-foreground">Only owners and admins change the name and icon.</p>}
             {/* A self-hosted install keeps its data where it runs: there is no region to show. */}
             {!selfHosted() && (
               <SettingRow

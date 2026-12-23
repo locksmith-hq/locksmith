@@ -2121,11 +2121,13 @@ async function readNew(): Promise<Learned | null> {
     ),
   );
   for (const g of grants) learnGrant(g, agentName.get(g.agent_id));
+  const read = lists.flatMap(({ at, secrets }) => secrets.map((s) => toSecret(at.project, at.env, s, [], agentName)));
+  // The ledger and the sessions name secrets from this list (refName).
+  const named = new Set(seed.secrets.map((s) => s.id));
+  seed.secrets.push(...read.filter((s) => !named.has(s.id)));
   useSecrets.set((now) => {
     const have = new Set(now.map((s) => s.id));
-    const added = lists.flatMap(({ at, secrets }) =>
-      secrets.filter((s) => !have.has(s.id)).map((s) => toSecret(at.project, at.env, s, [], agentName)),
-    );
+    const added = read.filter((s) => !have.has(s.id));
     return [...now, ...added].map((s) => {
       const given = grants.filter((g) => g.secret_id === s.id);
       if (!given.length) return s;

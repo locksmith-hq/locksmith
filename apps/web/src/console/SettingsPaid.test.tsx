@@ -40,6 +40,22 @@ test("the save bar says why Save is off, whichever tab holds the field", async (
   expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+test("a member reads the workspace's name and icon but cannot change them", async () => {
+  const { Settings } = await import("./Settings");
+  const { live } = await import("./data");
+  const ws = { name: "Acme", icon: "data:image/png;base64,AA==" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  live.on = true;
+  try {
+    render(createElement(Settings, { tab: "general", ws, say: () => {}, canManage: false }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByLabelText("Upload a workspace icon")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.getByText("Only owners and admins change the name and icon.")).toBeTruthy();
+  } finally {
+    live.on = false;
+  }
+});
+
 test("only a viewer who may delete the workspace sees that card on General", async () => {
   const { Settings } = await import("./Settings");
   const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];

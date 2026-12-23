@@ -1078,6 +1078,8 @@ test("what a connected app makes shows without a reload, and nothing is listed w
       grants: [expect.objectContaining({ agent: "app-bot" })],
     }),
   );
+  // Activity names it at once, not after a reload.
+  expect(refName("secret:sec_new")).toBe("made-by-app/qa/PAY_KEY");
   // Read once: the next look finds nothing newer.
   listProjects.mockClear();
   expect(await learnNew()).toBeNull();

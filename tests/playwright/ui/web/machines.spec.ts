@@ -17,6 +17,7 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   await form.getByPlaceholder("release-job").fill(machine);
   await form.getByRole("combobox", { name: "Signs in as" }).click();
   await page.getByRole("option", { name: agent }).click();
+  await form.getByRole("button", { name: "Next" }).click();
   await form.getByLabel("Repository").fill("acme/shop");
   await form.getByLabel("Branch").fill("release");
   const created = page.waitForResponse(

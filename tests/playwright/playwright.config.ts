@@ -2,7 +2,7 @@
 // service (backend/<service>). Each project names the stack it runs against; E2E_STACK (default `dev`) picks the
 // stack, and only its projects run. See README.md for where a new test goes.
 import { defineConfig, devices, type PlaywrightTestConfig, type Project } from "@playwright/test";
-import { currentStack, DEV, DOCS, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
+import { currentStack, DEV, DOCS, SAMPLE, devSealVerifyingKey, SELFHOST, type Stack } from "./stacks";
 import { TARGET } from "./stacks/target";
 
 type E2EProject = Project & { name: string; stack: Stack };
@@ -50,6 +50,19 @@ const projects: E2EProject[] = [
   },
   // The docs site: static pages, on a desktop and a phone screen.
   { name: "docs", stack: "docs", testDir: "ui/docs", use: { ...devices["Desktop Chrome"], baseURL: DOCS.url } },
+  // The console's form modals on sample data, on the smallest laptop screen (AGENTS.md: nobody scrolls to fill a form).
+  {
+    name: "forms",
+    stack: "sample",
+    testDir: "ui/forms",
+    use: {
+      ...devices["Desktop Chrome"],
+      viewport: { width: 1280, height: 720 },
+      baseURL: SAMPLE.url,
+      // A cold CI runner builds each page on its first visit.
+      actionTimeout: process.env.CI ? 20_000 : 5_000,
+    },
+  },
   // The product review (.claude/skills/run-e2e): a walk of every console page and checks of weak spots. A failure is a
   // finding to report, not a regression, so it runs only when asked for (`just e2e review`), never with the suites.
   ...(process.env.E2E_REVIEW
@@ -116,6 +129,21 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
       url: DOCS.url,
       reuseExistingServer: !process.env.CI,
       timeout: 300_000,
+    },
+  },
+  // The dev server, since ui/forms also mounts forms of its own, from source.
+  sample: {
+    fullyParallel: true,
+    timeout: 60_000,
+    expect: { timeout: 15_000 },
+    webServer: {
+      command: "npx vite --host localhost --port 5175 --strictPort",
+      cwd: "../../apps/web",
+      url: SAMPLE.url,
+      // An API address would replace the sample data.
+      env: { VITE_API_URL: "", VITE_OIDC_ISSUER: "", VITE_OIDC_CLIENT_ID: "" },
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
     },
   },
 };

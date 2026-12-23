@@ -23,6 +23,7 @@ const pick = async (label: string | RegExp, option: string | RegExp) => {
   await user.click(await screen.findByRole("combobox", { name: label }));
   await user.click(await screen.findByRole("option", { name: option }));
 };
+const next = (form: HTMLElement) => user.click(within(form).getByRole("button", { name: "Next" }));
 const GITHUB = "srv-github";
 
 test("a custom server is added with the access chosen, and its exceptions open next", async () => {
@@ -32,11 +33,13 @@ test("a custom server is added with the access chosen, and its exceptions open n
   await user.click(within(panel).getByRole("button", { name: /Custom server/ }));
   const form = await screen.findByRole("form", { name: "Add a custom server" });
   // Nothing is sent while a field is missing.
-  await user.click(within(form).getByRole("button", { name: "Add server" }));
-  expect(say).not.toHaveBeenCalled();
+  await next(form);
+  expect(within(form).getByLabelText("Name")).toBeInvalid();
   await user.type(within(form).getByLabelText("Name"), "Team notes");
   await user.type(within(form).getByLabelText("Address", { exact: true }), "https://mcp.notes.example/mcp");
+  await next(form);
   await user.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  await next(form);
   await pick("Project admins may allow", "Queries and changes");
   await pick("Users' agents, queries", "Allowed");
   await user.click(within(form).getByRole("button", { name: "Add server" }));
@@ -80,9 +83,11 @@ test("an exception for one agent on named tools is added, decides for that agent
   await pick("Agent", "claude-laptop");
   await user.click(within(form).getByRole("radio", { name: "Specific tools" }));
   await user.click(within(form).getByRole("checkbox", { name: /get_issue/ }));
+  await next(form);
   await user.click(within(form).getByRole("radio", { name: /^Deny/ }));
   await user.click(within(form).getByRole("checkbox", { name: /^Always deny/ }));
   await user.type(within(form).getByLabelText("Reason"), "Not this laptop");
+  await next(form);
   await user.click(within(form).getByRole("button", { name: "Add exception" }));
   await waitFor(() => expect(say).toHaveBeenCalledWith(expect.stringMatching(/^Deny: get_issue for .*claude-laptop/)));
   const row = () =>
@@ -122,6 +127,8 @@ test("an exception can go by kind, for a user's or a project's agents", async ()
     await user.click(await screen.findByRole("combobox", { name: box }));
     await user.click((await screen.findAllByRole("option"))[0]!);
     await pick("Kind of tools", kind);
+    await next(form);
+    await next(form);
     await user.click(within(form).getByRole("button", { name: "Add exception" }));
     await waitFor(() =>
       expect(say).toHaveBeenLastCalledWith(expect.stringContaining(`Allow: ${kind.toLowerCase()} for `)),
@@ -133,6 +140,7 @@ test("a group exception the plan does not have is never sent", async () => {
   open(`${GITHUB}/rules`);
   await user.click(await screen.findByRole("button", { name: /Add an exception/ }));
   await pick("For", /A group's agents/);
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
   expect(screen.getByRole("button", { name: "Add exception" })).toBeDisabled();
 });
 

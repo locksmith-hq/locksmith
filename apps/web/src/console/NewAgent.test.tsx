@@ -29,7 +29,7 @@ test("name and purpose are both needed before the next step", () => {
   expect(screen.getByText("An agent named ci-deploy already exists.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "nightly sync" } });
   fireEvent.change(screen.getByLabelText("Purpose"), { target: { value: "Syncs billing at night" } });
-  expect(screen.getByText("nightly-sync")).toBeTruthy();
+  expect(screen.getByText(/^Saved as/).textContent).toContain("nightly-sync");
   next();
   expect(current()?.textContent).toContain("Projects");
 });
@@ -64,8 +64,9 @@ test("picked projects narrow the access step to them", () => {
   const [first, second] = projects;
   fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`^${first!.id}`) }));
   next(/^Next$/);
-  expect(screen.getAllByText(new RegExp(first!.id)).length).toBeGreaterThan(0);
-  expect(screen.queryAllByText(new RegExp(second!.id))).toHaveLength(0);
+  const offered = screen.getAllByRole("option").map((o) => o.textContent);
+  expect(offered.some((t) => t!.includes(first!.id))).toBe(true);
+  expect(offered.some((t) => t!.includes(second!.id))).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   next();

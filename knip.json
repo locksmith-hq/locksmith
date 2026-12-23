@@ -92,7 +92,11 @@
         "{ui,backend}/**/*.spec.ts"
       ],
       "project": [
-        "**/*.ts"
+        "**/*.{ts,tsx}"
+      ],
+      "ignoreDependencies": [
+        "react",
+        "react-dom"
       ]
     },
     "packages/seal": {

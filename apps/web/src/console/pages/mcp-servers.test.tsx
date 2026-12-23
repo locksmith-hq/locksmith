@@ -402,7 +402,7 @@ test("the exception form asks who it is for before it calls the API", async () =
   render(<McpServers sub="s1/rules" say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add an exception/ }));
   const form = await screen.findByRole("form", { name: "Add an exception" });
-  fireEvent.click(within(form).getByRole("button", { name: "Add exception" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   expect(await within(form).findByText("Choose who the rule is for.")).toBeTruthy();
   expect(fake.createMcpRule).not.toHaveBeenCalled();
 });
@@ -607,11 +607,13 @@ test("a directory server that also works without a key connects with no sign-in,
   expect(within(detail).getByText(/None needed.*connect it with a Context7 API key/)).toBeTruthy();
   fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   const form = await screen.findByRole("form", { name: "Connect Context7" });
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).getByRole("radio", { name: "No sign-in" })).toBeChecked();
   fireEvent.click(within(form).getByRole("radio", { name: "A secret in a header" }));
   expect(within(form).getByText(/A Context7 API key\. The gateway sends it/)).toBeTruthy();
   fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
   fake.createMcpServer.mockClear();
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.submit(form);
   await waitFor(() =>
     expect(fake.createMcpServer).toHaveBeenCalledWith(
@@ -670,13 +672,16 @@ test("Connect waits for the gateway's check and says why it failed", async () =>
     target: { value: "https://mcp.example.com/mcp" },
   });
   fireEvent.change(within(form).getByLabelText("Address on the gateway"), { target: { value: "notes" } });
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
   const checking = await within(form).findByRole("button", { name: /Checking/ });
   expect(checking).toBeDisabled();
   refuse(new Error("the gateway could not reach the server at that address: check the URL"));
-  expect(await within(form).findByText("Couldn't connect")).toBeTruthy();
-  expect(within(form).getByText("The gateway could not reach the server at that address: check the URL.")).toBeTruthy();
+  expect(await within(form).findByRole("alert")).toHaveTextContent(
+    "Couldn't connect. The gateway could not reach the server at that address: check the URL.",
+  );
   expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
 });
 

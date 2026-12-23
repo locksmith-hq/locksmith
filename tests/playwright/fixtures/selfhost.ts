@@ -124,6 +124,7 @@ export async function shareSaved(page: Page, project: string, name: string, labe
   const sheet = page.getByRole("form", { name: "Share a secret" });
   await sheet.getByRole("radio", { name: "Saved secret" }).click();
   await sheet.getByLabel("Name", { exact: true }).fill(label);
+  await sheet.getByRole("button", { name: "Next" }).click();
   const confirm = sheet.getByLabel(`Type ${name} to confirm`);
   if (await confirm.isVisible()) await confirm.fill(name);
   await sheet.getByRole("button", { name: "Create link" }).click();

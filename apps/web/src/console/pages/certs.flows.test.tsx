@@ -49,9 +49,11 @@ test("a root is made with the subject and limits asked for, and its page opens",
   await user.type(screen.getByLabelText("Name"), " Lab Root ");
   await user.type(screen.getByLabelText("Organization"), "Acme Lab");
   await user.type(screen.getByLabelText("Country"), "il");
+  await click("Next");
   await user.type(screen.getByLabelText(/^Valid for \(years\)/), "3");
   await user.type(screen.getByLabelText(/^Intermediates below it/), "1");
   await user.type(screen.getByLabelText(/^Revocation list address/), "https://pki.acme.example/lab.crl");
+  await click("Next");
   await click("Make root");
   await waitFor(() => expect(say).toHaveBeenCalledWith("Lab Root is ready to sign"));
   const made = usePki.get().authorities.at(-1)!;
@@ -71,11 +73,16 @@ test("an authority form with mistakes says what is wrong at each field and makes
   render(<Authorities say={say} />);
   await click("New authority");
   await user.type(screen.getByLabelText("Country"), "1");
+  await click("Next");
+  for (const problem of ["Give it a name", "Two letters, such as IL"])
+    expect(screen.getByText(problem)).toBeInTheDocument();
+  await user.type(screen.getByLabelText(/^Name/), "Lab");
+  await user.clear(screen.getByLabelText(/^Country/));
+  await click("Next");
   await user.type(screen.getByLabelText(/^Valid for \(years\)/), "40");
   await user.type(screen.getByLabelText(/^Intermediates below it/), "11");
-  await click("Make intermediate");
-  for (const problem of ["Give it a name", "Two letters, such as IL", "1 to 10 years", "0 to 10"])
-    expect(screen.getByText(problem)).toBeInTheDocument();
+  await click("Next");
+  for (const problem of ["1 to 10 years", "0 to 10"]) expect(screen.getByText(problem)).toBeInTheDocument();
   expect(usePki.get().authorities).toHaveLength(sample.authorities.length);
 });
 
@@ -83,8 +90,12 @@ test("a name already taken is refused, and the form stays open to change it", as
   render(<Authorities say={say} />);
   await click("New authority");
   await user.type(screen.getByLabelText("Name"), "production tls");
+  await click("Next");
+  await click("Next");
   await click("Make intermediate");
   expect(await screen.findByText("An authority named production tls already exists")).toBeInTheDocument();
+  await click("Back");
+  await click("Back");
   await click("Cancel");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(say).not.toHaveBeenCalled();
@@ -94,11 +105,12 @@ test("a certificate is issued from a request, under the authority and for the us
   render(<Certificates say={say} />);
   await click("Issue certificate");
   const dialog = screen.getByRole("dialog");
-  await click("Issue");
+  await click("Next");
   expect(dialog.querySelector(".field-err")).not.toBeNull();
   await pick("Authority", "Service mesh");
   await user.click(screen.getByLabelText(/^Certificate request/));
   await user.paste(CSR);
+  await click("Next");
   await user.type(screen.getByRole("textbox", { name: /^Names/ }), "api.mesh.acme.internal{Enter}");
   const days = screen.getByLabelText(/^Valid for \(days\)/);
   await user.clear(days);
@@ -179,6 +191,8 @@ test("a new intermediate starts under the authority it was asked from", async ()
   render(<Authorities sub="ca_prod" say={say} />);
   await click("New intermediate");
   await user.type(screen.getByLabelText("Name"), "Payments TLS");
+  await click("Next");
+  await click("Next");
   await click("Make intermediate");
   await waitFor(() => expect(say).toHaveBeenCalledWith("Payments TLS is ready to sign"));
   expect(usePki.get().authorities.at(-1)).toMatchObject({ kind: "intermediate", parent_id: "ca_prod" });

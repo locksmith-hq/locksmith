@@ -125,6 +125,7 @@ test("Give access gives several users and agents keys and whole projects in one 
     within(within(sheet).getByRole("list", { name: "Chosen users and agents" })).getAllByRole("listitem"),
   ).toHaveLength(2);
 
+  fireEvent.click(within(sheet).getByRole("button", { name: "Next" }));
   // A key and a whole project.
   const what = within(sheet).getByRole("combobox", { name: "Search keys, environments and projects" });
   fireEvent.change(what, { target: { value: "DB_URL" } });
@@ -133,6 +134,7 @@ test("Give access gives several users and agents keys and whole projects in one 
   fireEvent.click(await within(sheet).findByRole("option", { name: /All secrets in every environment/ }));
   expect(within(sheet).getByText(/secrets added later are included/i)).toBeTruthy();
 
+  fireEvent.click(within(sheet).getByRole("button", { name: "Next" }));
   expect(within(sheet).getByText("4 grants to give")).toBeTruthy();
   expect(
     within(sheet).getByText(
@@ -161,11 +163,14 @@ test("an agent a user connected takes keys only", async () => {
     target: { value: "claude-code" },
   });
   fireEvent.click(await within(sheet).findByRole("option", { name: /claude-code/ }));
+  fireEvent.click(within(sheet).getByRole("button", { name: "Next" }));
   const what = within(sheet).getByRole("combobox", { name: "Search keys, environments and projects" });
   fireEvent.change(what, { target: { value: `${projects[0]!.id} every environment` } });
   fireEvent.click(await within(sheet).findByRole("option", { name: /All secrets in every environment/ }));
   expect(within(sheet).getByText(/keys only/)).toBeTruthy();
-  expect((within(sheet).getByRole("button", { name: "Give access" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Next" }));
+  // It stays on this step.
+  expect(within(sheet).queryByRole("button", { name: "Give access" })).toBeNull();
 });
 
 test("the filters sit behind one Filter button, and each pick shows as a chip that removes it", async () => {

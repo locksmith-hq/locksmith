@@ -17,7 +17,8 @@ import { Empty, Head, Icon, ago, warn, type PageProps, type Pages } from "../kit
 import { live } from "../data";
 import { agentNames, write } from "../live";
 import { toMachine, useAccess, type Kind } from "./access-store";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { FormSteps } from "../FormSteps";
+import { Modal, ModalDescription, ModalTitle } from "../Modal";
 import "./access.css";
 
 const pid = (project?: string) => project ?? "acme-api";
@@ -128,126 +129,141 @@ function Machines({ project, say }: PageProps) {
       )}
       {adding && (
         <Modal onClose={() => setAdding(false)}>
-          <form className="contents" onSubmit={create} aria-label="Add machine">
-            <ModalHeader>
-              <ModalTitle>Add a machine</ModalTitle>
-              <ModalDescription>
-                {live.on
-                  ? "No secret is stored for this machine. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
-                  : kind === "Token"
-                    ? "A token is the weakest choice: anyone who copies it can read these environments until you revoke it. Use GitHub Actions or Kubernetes when you can."
-                    : "No secret is stored for this machine. It proves who it is each time it asks."}
-              </ModalDescription>
-            </ModalHeader>
-            <ModalBody className="grid content-start gap-4">
-              <Field>
-                <FieldLabel required htmlFor="machine-name">
-                  Name
-                </FieldLabel>
-                <Input
-                  id="machine-name"
-                  name="name"
-                  required
-                  autoFocus
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="release-job"
-                />
-              </Field>
-              <Field>
-                <FieldLabel required>Proves who it is with</FieldLabel>
-                <Dropdown
-                  aria-required
-                  value={kind}
-                  onChange={(e) => setKind(e as Kind)}
-                  aria-label="Proves who it is with"
-                >
-                  <Option>GitHub Actions</Option>
-                  <Option>Kubernetes</Option>
-                  {!live.on && <Option>Token</Option>}
-                </Dropdown>
-              </Field>
-              {live.on && (
-                <Field>
-                  <FieldLabel required>Signs in as</FieldLabel>
-                  <Dropdown aria-required name="agent" aria-label="Signs in as">
-                    {agentNames().map((g) => (
-                      <Option key={g}>{g}</Option>
-                    ))}
-                  </Dropdown>
-                </Field>
-              )}
-              {live.on && kind === "Kubernetes" && (
-                <Field>
-                  <FieldLabel required htmlFor="machine-issuer">
-                    Cluster issuer
-                  </FieldLabel>
-                  <Input
-                    id="machine-issuer"
-                    name="issuer"
-                    type="url"
-                    required
-                    autoComplete="off"
-                    placeholder="https://oidc.example.com"
-                  />
-                </Field>
-              )}
-              {kind !== "Token" && (
-                <Field>
-                  <FieldLabel required htmlFor="machine-detail">
-                    {kind === "Kubernetes" ? "Service account" : "Repository"}
-                  </FieldLabel>
-                  <Input
-                    id="machine-detail"
-                    key={kind}
-                    name="detail"
-                    required
-                    autoComplete="off"
-                    placeholder={kind === "Kubernetes" ? "prod/release" : `acme/${id}`}
-                  />
-                </Field>
-              )}
-              {kind === "GitHub Actions" && (
-                <Field>
-                  <FieldLabel htmlFor="machine-branch">Branch</FieldLabel>
-                  <Input id="machine-branch" name="branch" autoComplete="off" placeholder="main" />
-                </Field>
-              )}
-              {live.on && (
-                <Field>
-                  <FieldLabel required htmlFor="machine-audience">
-                    Audience
-                  </FieldLabel>
-                  <Input
-                    id="machine-audience"
-                    name="audience"
-                    required
-                    autoComplete="off"
-                    defaultValue={defaultAudience()}
-                  />
-                </Field>
-              )}
-              {!live.on && (
-                <fieldset className="ac-fs">
-                  <legend className="ac-leg text-[13px] leading-5 font-semibold text-foreground">May read</legend>
-                  <div className="flex flex-wrap items-center gap-4">
-                    {a.envs.map((e) => (
-                      <label key={e} className="flex items-center ac-chk">
-                        <Checkbox name="env" value={e} defaultChecked={e !== a.prod} />
-                        {e}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Add machine</Button>
-            </ModalFooter>
-          </form>
+          <FormSteps
+            label="Add machine"
+            header={
+              <>
+                {" "}
+                <ModalTitle>Add a machine</ModalTitle>
+                <ModalDescription>
+                  {live.on
+                    ? "No secret is stored for this machine. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
+                    : kind === "Token"
+                      ? "A token is the weakest choice: anyone who copies it can read these environments until you revoke it. Use GitHub Actions or Kubernetes when you can."
+                      : "No secret is stored for this machine. It proves who it is each time it asks."}
+                </ModalDescription>
+              </>
+            }
+            submit="Add machine"
+            onSubmit={create}
+            steps={[
+              {
+                name: "Details",
+                body: (
+                  <>
+                    <Field>
+                      <FieldLabel required htmlFor="machine-name">
+                        Name
+                      </FieldLabel>
+                      <Input
+                        id="machine-name"
+                        name="name"
+                        required
+                        autoFocus
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="release-job"
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel required>Proves who it is with</FieldLabel>
+                      <Dropdown
+                        aria-required
+                        value={kind}
+                        onChange={(e) => setKind(e as Kind)}
+                        aria-label="Proves who it is with"
+                      >
+                        <Option>GitHub Actions</Option>
+                        <Option>Kubernetes</Option>
+                        {!live.on && <Option>Token</Option>}
+                      </Dropdown>
+                    </Field>
+                    {live.on && (
+                      <Field>
+                        <FieldLabel required>Signs in as</FieldLabel>
+                        <Dropdown aria-required name="agent" aria-label="Signs in as">
+                          {agentNames().map((g) => (
+                            <Option key={g}>{g}</Option>
+                          ))}
+                        </Dropdown>
+                      </Field>
+                    )}
+                  </>
+                ),
+              },
+              {
+                name: kind === "Token" ? "Access" : "Identity",
+                body: (
+                  <>
+                    {" "}
+                    {live.on && kind === "Kubernetes" && (
+                      <Field>
+                        <FieldLabel required htmlFor="machine-issuer">
+                          Cluster issuer
+                        </FieldLabel>
+                        <Input
+                          id="machine-issuer"
+                          name="issuer"
+                          type="url"
+                          required
+                          autoComplete="off"
+                          placeholder="https://oidc.example.com"
+                        />
+                      </Field>
+                    )}
+                    {kind !== "Token" && (
+                      <Field>
+                        <FieldLabel required htmlFor="machine-detail">
+                          {kind === "Kubernetes" ? "Service account" : "Repository"}
+                        </FieldLabel>
+                        <Input
+                          id="machine-detail"
+                          key={kind}
+                          name="detail"
+                          required
+                          autoComplete="off"
+                          placeholder={kind === "Kubernetes" ? "prod/release" : `acme/${id}`}
+                        />
+                      </Field>
+                    )}
+                    {kind === "GitHub Actions" && (
+                      <Field>
+                        <FieldLabel htmlFor="machine-branch">Branch</FieldLabel>
+                        <Input id="machine-branch" name="branch" autoComplete="off" placeholder="main" />
+                      </Field>
+                    )}
+                    {live.on && (
+                      <Field>
+                        <FieldLabel required htmlFor="machine-audience">
+                          Audience
+                        </FieldLabel>
+                        <Input
+                          id="machine-audience"
+                          name="audience"
+                          required
+                          autoComplete="off"
+                          defaultValue={defaultAudience()}
+                        />
+                      </Field>
+                    )}
+                    {!live.on && (
+                      <fieldset className="ac-fs">
+                        <legend className="ac-leg text-[13px] leading-5 font-semibold text-foreground">May read</legend>
+                        <div className="flex flex-wrap items-center gap-4">
+                          {a.envs.map((e) => (
+                            <label key={e} className="flex items-center ac-chk">
+                              <Checkbox name="env" value={e} defaultChecked={e !== a.prod} />
+                              {e}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    )}
+                  </>
+                ),
+              },
+            ]}
+          />
         </Modal>
       )}
       {once && (

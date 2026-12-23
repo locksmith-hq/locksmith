@@ -1162,7 +1162,7 @@ function Accounts({ say }: PageProps) {
                 {LEVEL[edited.level]}. Whoever loses access is disconnected when you save.
               </ModalDescription>
             </ModalHeader>
-            <ModalBody className="grid content-start gap-3">
+            <ModalBody className="grid content-start gap-3 pb-2">
               <WhoEditor label="Users, groups and agents" draft={who} setDraft={setWhoDraft} />
               {dropped.length > 0 && (
                 <p className="hint !mt-0 !text-(--warning-text)" role="status">

@@ -6,7 +6,7 @@
 import { localDateTime } from "./time";
 import { Check } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
+import { Alert, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
@@ -35,6 +35,7 @@ import { Head, Icon, NOW, When, ago, inTime } from "./kit";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
 import { isLive, linkFor, openSharedLink, send, sharedLinkOpens } from "./live";
 import { DocsLink } from "./docs";
+import { FormSteps } from "./FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 /** The limits the API takes: a link lives one minute to five years, and opens 1 to 999 times. */
@@ -218,202 +219,212 @@ export function ShareSheet({
           </ModalFooter>
         </>
       ) : (
-        <form className="contents" onSubmit={submit} aria-label="Share a secret" aria-busy={busy}>
-          <ModalHeader icon={secret && <Icon name="key" />}>
-            <ModalTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</ModalTitle>
-            <ModalDescription>
-              Create a link for someone outside this workspace. Agents cannot use share links.
-            </ModalDescription>
-            <DocsLink topic="share" />
-          </ModalHeader>
-          <ModalBody className="grid content-start gap-5 pb-2">
-            {(prod || noExpiry) && (
-              // Warnings first, one line each.
-              <div className="grid gap-2">
-                {prod && (
-                  <Alert variant="warning">
-                    <Icon name="alert" />
-                    <AlertTitle>Shares a production secret</AlertTitle>
-                  </Alert>
-                )}
-                {noExpiry && (
-                  <Alert variant="warning">
-                    <Icon name="alert" />
-                    <AlertTitle>{noViewLimit ? "Never expires and has no view limit" : "Never expires"}</AlertTitle>
-                  </Alert>
-                )}
-              </div>
-            )}
-            {!secret && (
-              <Field>
-                <FieldLabel id="share-what">Source</FieldLabel>
-                <ToggleGroup
-                  type="single"
-                  value={what}
-                  onValueChange={(v) => v && setWhat(v as typeof what)}
-                  aria-labelledby="share-what"
-                  size="sm"
-                  className="w-fit"
-                >
-                  <ToggleGroupItem value="secret" disabled={!secrets.length}>
-                    Saved secret
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="value">New value</ToggleGroupItem>
-                </ToggleGroup>
-              </Field>
-            )}
-            {secret ? (
-              <Card variant="panel" className="gap-1 p-4">
-                <span className="mono text-[13px] font-semibold">{secret.name}</span>
-                <span className="text-[13px] text-muted-foreground">
-                  v{secret.version} in {secret.project} / {secret.env}
-                </span>
-              </Card>
-            ) : what === "secret" ? (
-              <Field>
-                <FieldLabel required htmlFor="share-secret">
-                  Secret
-                </FieldLabel>
-                <Dropdown aria-required id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
-                  {secrets.map((x) => (
-                    <Option key={x.id} value={x.id}>
-                      {ref(x)}
-                    </Option>
-                  ))}
-                </Dropdown>
-                <FieldDescription>Shares the current version.</FieldDescription>
-              </Field>
-            ) : (
-              <SecretValueField
-                busy={busy}
-                relayed={false}
-                help="Encrypted in your browser. Locksmith cannot read it."
-              />
-            )}
-            <Field>
-              <FieldLabel required htmlFor="share-label">
-                Name
-              </FieldLabel>
-              <Input
-                id="share-label"
-                name="label"
-                required
-                autoComplete="off"
-                maxLength={200}
-                disabled={busy}
-                placeholder={s ? `${s.name} for the agency` : "Staging database password"}
-                key={s?.id ?? what}
-                defaultValue={s ? `${s.name} from ${s.env}` : ""}
-              />
-              <FieldDescription>Shown in the share list and to the recipient.</FieldDescription>
-            </Field>
-            <div className="grid gap-2">
-              <div className="grid grid-cols-[minmax(0,1fr)_120px] items-start gap-3">
-                <DatePicker
-                  label="Expiration date"
-                  required={!noExpiry}
-                  value={noExpiry ? "" : day}
-                  min={ymd(new Date())}
-                  max={ymd(latest)}
-                  presets={[1, 7, 30]}
-                  disabled={busy || noExpiry}
-                  onChange={setDay}
-                />
-                <div className="flex flex-col gap-1.5">
-                  <Label required={!noExpiry} htmlFor="share-time" className={noExpiry ? "opacity-50" : undefined}>
-                    Time
-                  </Label>
-                  <Input
-                    id="share-time"
-                    aria-required={!noExpiry}
-                    type="time"
-                    value={noExpiry ? "" : time}
-                    disabled={busy || noExpiry}
-                    aria-invalid={expiryProblem ? "true" : undefined}
-                    onChange={(e) => setTime(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div>
-                <Label className="w-fit font-normal">
-                  <Checkbox checked={noExpiry} disabled={busy} onCheckedChange={(on) => setNoExpiry(on === true)} />
-                  No expiration
-                </Label>
-              </div>
-              {!noExpiry && (
-                <p
-                  className={`m-0 text-[13px] ${expiryProblem ? "text-(--destructive-text)" : "text-muted-foreground"}`}
-                >
-                  {expiryProblem || `Expires ${localDateTime(at.getTime() / 1000, { zone: true })}.`}
-                </p>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <NumberField
-                label="Maximum views"
-                required={!noViewLimit}
-                value={noViewLimit ? Number.NaN : views}
-                min={1}
-                max={MAX_VIEWS}
-                step={1}
-                disabled={busy || noViewLimit}
-                error={viewsProblem || undefined}
-                help={noViewLimit ? undefined : `1 to ${MAX_VIEWS}.`}
-                onChange={setViews}
-              />
-              <div>
-                <Label className="w-fit font-normal">
-                  <Checkbox
-                    checked={noViewLimit}
-                    disabled={busy}
-                    onCheckedChange={(on) => setNoViewLimit(on === true)}
-                  />
-                  No view limit
-                </Label>
-              </div>
-            </div>
-            {s && prod && (
-              <Field>
-                <FieldLabel required htmlFor="share-confirm">
-                  Type {s.name} to confirm
-                </FieldLabel>
-                <Input
-                  aria-required
-                  id="share-confirm"
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="mono"
-                  placeholder={s.name}
-                />
-              </Field>
-            )}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-            <p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
-              <Icon name="lock" />
-              {s
-                ? "End-to-end encrypted: the value is never sent to this page, and only the link can decrypt it."
-                : "End-to-end encrypted: the decryption key exists only in the link."}
-            </p>
-          </ModalBody>
-          <ModalFooter>
-            <Button variant="ghost" type="button" disabled={busy} onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={busy || (!!s && prod && typed !== s.name) || !!expiryProblem || !!viewsProblem}
-            >
-              {busy && <Spinner />}
-              {busy ? "Creating link…" : "Create link"}
-            </Button>
-          </ModalFooter>
-        </form>
+        <FormSteps
+          label="Share a secret"
+          icon={secret && <Icon name="key" />}
+          header={
+            <>
+              <ModalTitle>{secret ? `Share ${secret.name}` : "Share a secret"}</ModalTitle>
+              <ModalDescription>
+                Create a link for someone outside this workspace. Agents cannot use share links.
+              </ModalDescription>
+              <DocsLink topic="share" />
+            </>
+          }
+          submit="Create link"
+          busy={busy}
+          busyLabel="Creating link…"
+          disabled={(!!s && prod && typed !== s.name) || !!expiryProblem || !!viewsProblem}
+          error={error}
+          onSubmit={submit}
+          steps={[
+            {
+              name: "Secret",
+              body: (
+                <>
+                  {prod && (
+                    <Alert variant="warning">
+                      <Icon name="alert" />
+                      <AlertTitle>Shares a production secret</AlertTitle>
+                    </Alert>
+                  )}
+                  {!secret && (
+                    <Field>
+                      <FieldLabel id="share-what">Source</FieldLabel>
+                      <ToggleGroup
+                        type="single"
+                        value={what}
+                        onValueChange={(v) => v && setWhat(v as typeof what)}
+                        aria-labelledby="share-what"
+                        size="sm"
+                        className="w-fit"
+                      >
+                        <ToggleGroupItem value="secret" disabled={!secrets.length}>
+                          Saved secret
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="value">New value</ToggleGroupItem>
+                      </ToggleGroup>
+                    </Field>
+                  )}
+                  {secret ? (
+                    <Card variant="panel" className="gap-1 p-4">
+                      <span className="mono text-[13px] font-semibold">{secret.name}</span>
+                      <span className="text-[13px] text-muted-foreground">
+                        v{secret.version} in {secret.project} / {secret.env}
+                      </span>
+                    </Card>
+                  ) : what === "secret" ? (
+                    <Field>
+                      <FieldLabel required htmlFor="share-secret">
+                        Secret
+                      </FieldLabel>
+                      <Dropdown aria-required id="share-secret" value={picked} onChange={setPicked} aria-label="Secret">
+                        {secrets.map((x) => (
+                          <Option key={x.id} value={x.id}>
+                            {ref(x)}
+                          </Option>
+                        ))}
+                      </Dropdown>
+                      <FieldDescription>Shares the current version.</FieldDescription>
+                    </Field>
+                  ) : (
+                    <SecretValueField
+                      busy={busy}
+                      relayed={false}
+                      help="Encrypted in your browser. Locksmith cannot read it."
+                    />
+                  )}
+                  <Field>
+                    <FieldLabel required htmlFor="share-label">
+                      Name
+                    </FieldLabel>
+                    <Input
+                      id="share-label"
+                      name="label"
+                      required
+                      autoComplete="off"
+                      maxLength={200}
+                      disabled={busy}
+                      placeholder={s ? `${s.name} for the agency` : "Staging database password"}
+                      key={s?.id ?? what}
+                      defaultValue={s ? `${s.name} from ${s.env}` : ""}
+                    />
+                    <FieldDescription>Shown in the share list and to the recipient.</FieldDescription>
+                  </Field>
+                  <p className="m-0 flex gap-2 text-[13px] text-muted-foreground">
+                    <Icon name="lock" />
+                    {s
+                      ? "End-to-end encrypted: the value is never sent to this page, and only the link can decrypt it."
+                      : "End-to-end encrypted: the decryption key exists only in the link."}
+                  </p>
+                </>
+              ),
+            },
+            {
+              name: "Limits",
+              body: (
+                <>
+                  {noExpiry && (
+                    <Alert variant="warning">
+                      <Icon name="alert" />
+                      <AlertTitle>{noViewLimit ? "Never expires and has no view limit" : "Never expires"}</AlertTitle>
+                    </Alert>
+                  )}
+                  <div className="grid gap-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_120px] items-start gap-3">
+                      <DatePicker
+                        label="Expiration date"
+                        required={!noExpiry}
+                        value={noExpiry ? "" : day}
+                        min={ymd(new Date())}
+                        max={ymd(latest)}
+                        presets={[1, 7, 30]}
+                        disabled={busy || noExpiry}
+                        onChange={setDay}
+                      />
+                      <div className="flex flex-col gap-1.5">
+                        <Label
+                          required={!noExpiry}
+                          htmlFor="share-time"
+                          className={noExpiry ? "opacity-50" : undefined}
+                        >
+                          Time
+                        </Label>
+                        <Input
+                          id="share-time"
+                          aria-required={!noExpiry}
+                          type="time"
+                          value={noExpiry ? "" : time}
+                          disabled={busy || noExpiry}
+                          aria-invalid={expiryProblem ? "true" : undefined}
+                          onChange={(e) => setTime(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <Label className="w-fit font-normal">
+                        <Checkbox
+                          checked={noExpiry}
+                          disabled={busy}
+                          onCheckedChange={(on) => setNoExpiry(on === true)}
+                        />
+                        No expiration
+                      </Label>
+                    </div>
+                    {!noExpiry && (
+                      <p
+                        className={`m-0 text-[13px] ${expiryProblem ? "text-(--destructive-text)" : "text-muted-foreground"}`}
+                      >
+                        {expiryProblem || `Expires ${localDateTime(at.getTime() / 1000, { zone: true })}.`}
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid gap-2">
+                    <NumberField
+                      label="Maximum views"
+                      required={!noViewLimit}
+                      value={noViewLimit ? Number.NaN : views}
+                      min={1}
+                      max={MAX_VIEWS}
+                      step={1}
+                      disabled={busy || noViewLimit}
+                      error={viewsProblem || undefined}
+                      help={noViewLimit ? undefined : `1 to ${MAX_VIEWS}.`}
+                      onChange={setViews}
+                    />
+                    <div>
+                      <Label className="w-fit font-normal">
+                        <Checkbox
+                          checked={noViewLimit}
+                          disabled={busy}
+                          onCheckedChange={(on) => setNoViewLimit(on === true)}
+                        />
+                        No view limit
+                      </Label>
+                    </div>
+                  </div>
+                  {s && prod && (
+                    <Field>
+                      <FieldLabel required htmlFor="share-confirm">
+                        Type {s.name} to confirm
+                      </FieldLabel>
+                      <Input
+                        aria-required
+                        id="share-confirm"
+                        value={typed}
+                        onChange={(e) => setTyped(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="mono"
+                        placeholder={s.name}
+                      />
+                    </Field>
+                  )}
+                </>
+              ),
+            },
+          ]}
+        />
       )}
     </Modal>
   );

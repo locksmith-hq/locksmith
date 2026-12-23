@@ -3,6 +3,7 @@
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
 import { localDate, localDateTime } from "../time";
 import { DocsLink } from "../docs";
+import { FormSteps } from "../FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -717,7 +718,6 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
   const [names, setNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tried, setTried] = useState(false);
   const at = usable.some((x) => x.id === pick) ? pick : (usable[0]?.id ?? "");
   const a = pki.authorities.find((x) => x.id === at);
   const max = Math.min(398, Math.max(1, daysLeft(a?.not_after) ?? 398));
@@ -729,13 +729,9 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
     setCsr("");
     setNames([]);
     setError(null);
-    setTried(false);
     onClose();
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (problem || daysProblem || !at) return;
+  const submit = () => {
     setBusy(true);
     setError(null);
     issue(at, {
@@ -759,142 +755,159 @@ function IssueDialog({ open, onClose, say, ca }: { open: boolean; onClose: () =>
   if (!open) return null;
   return (
     <Modal wide onClose={close}>
-      <form className="contents" onSubmit={submit} noValidate>
-        <ModalHeader>
-          <ModalTitle>Issue a certificate</ModalTitle>
-          <ModalDescription>
-            Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
-            that machine.
-          </ModalDescription>
-          <DocsLink topic="certificates" />
-        </ModalHeader>
-        <ModalBody className="grid content-start gap-4 ct-form">
-          {usable.length === 0 ? (
-            <Alert>
-              <AlertDescription>
-                No authority can issue right now. Make one, or turn one on, under Authorities.
-              </AlertDescription>
-            </Alert>
-          ) : (
-            <>
-              <div className="ct-row2">
-                <Label className="grid gap-1.5">
-                  <span>
-                    Authority
-                    <RequiredMark />
-                  </span>
-                  <Dropdown
-                    aria-required
-                    value={at}
-                    onChange={(v) => setPick(String(v))}
-                    aria-label="Authority"
-                    className="w-full"
-                  >
-                    {usable.map((x) => (
-                      <Option key={x.id} value={x.id}>
-                        {x.name}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Label>
-                <Label className="grid gap-1.5">
-                  <span>
-                    Use
-                    <RequiredMark />
-                  </span>
-                  <Dropdown
-                    aria-required
-                    value={profile}
-                    onChange={(v) => setProfile(String(v))}
-                    aria-label="Use"
-                    className="w-full"
-                  >
-                    {PROFILES.map(([id, l]) => (
-                      <Option key={id} value={id}>
-                        {l}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                </Label>
-              </div>
-              {a && (
-                <p className="text-muted-foreground small m-0">
-                  Signed with {algorithmName(a.algorithm)}
-                  {a.permitted_dns.length > 0 && <> · only names under {a.permitted_dns.join(", ")}</>}
-                </p>
-              )}
-              <Label className="grid gap-1.5">
-                <span>
-                  Certificate request
-                  <RequiredMark />
-                </span>
-                <Textarea
-                  aria-required
-                  className="mono ct-csr"
-                  value={csr}
-                  onChange={(e) => setCsr(e.target.value)}
-                  placeholder={"-----BEGIN CERTIFICATE REQUEST-----\n…\n-----END CERTIFICATE REQUEST-----"}
-                  aria-invalid={tried && !!problem}
-                  rows={7}
-                />
-                {tried && problem && <span className="field-err">{problem}</span>}
-              </Label>
-              <div className="text-muted-foreground small -mt-2 grid gap-1.5">
-                <span>
-                  A certificate request (CSR) holds the public key and the names to certify. Make it where the
-                  certificate will be used, so the private key never leaves that machine:
-                </span>
-                <CodeBlock size="sm">
-                  <CodeBlockContent language="bash">{CSR_COMMAND}</CodeBlockContent>
-                  <CodeBlockActions>
-                    <CodeBlockCopyButton value={CSR_COMMAND} />
-                  </CodeBlockActions>
-                </CodeBlock>
-              </div>
-              <div className="ct-row2">
-                <TagsInput
-                  label="Names"
-                  value={names}
-                  onChange={setNames}
-                  mono
-                  validate={dnsProblem}
-                  placeholder="api.acme.example"
-                  help="Leave empty to use the names the request asks for."
-                />
-                <Label className="grid gap-1.5 content-start">
-                  <span>
-                    Valid for (days)
-                    <RequiredMark />
-                  </span>
-                  <Input
-                    aria-required
-                    inputMode="numeric"
-                    value={days}
-                    onChange={(e) => setDays(e.target.value)}
-                    aria-invalid={tried && !!daysProblem}
-                  />
-                  <span className={tried && daysProblem ? "field-err" : "text-muted-foreground small"}>
-                    {tried && daysProblem ? daysProblem : `90 is usual; at most ${max}.`}
-                  </span>
-                </Label>
-              </div>
-            </>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={close} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || usable.length === 0}>
-            Issue
-          </Button>
-        </ModalFooter>
-      </form>
+      <FormSteps
+        label="Issue a certificate"
+        className="ct-form"
+        header={
+          <>
+            <ModalTitle>Issue a certificate</ModalTitle>
+            <ModalDescription>
+              Paste a certificate request made where the key lives. Locksmith signs it, and the private key never leaves
+              that machine.
+            </ModalDescription>
+            <DocsLink topic="certificates" />
+          </>
+        }
+        submit="Issue"
+        busy={busy}
+        disabled={usable.length === 0}
+        error={error}
+        onSubmit={submit}
+        steps={
+          usable.length === 0
+            ? [
+                {
+                  name: "Request",
+                  body: (
+                    <Alert>
+                      <AlertDescription>
+                        No authority can issue right now. Make one, or turn one on, under Authorities.
+                      </AlertDescription>
+                    </Alert>
+                  ),
+                },
+              ]
+            : [
+                {
+                  name: "Request",
+                  check: () => !problem && !!at,
+                  body: (tried) => (
+                    <>
+                      <div className="ct-row2">
+                        <Label className="grid gap-1.5">
+                          <span>
+                            Authority
+                            <RequiredMark />
+                          </span>
+                          <Dropdown
+                            aria-required
+                            value={at}
+                            onChange={(v) => setPick(String(v))}
+                            aria-label="Authority"
+                            className="w-full"
+                          >
+                            {usable.map((x) => (
+                              <Option key={x.id} value={x.id}>
+                                {x.name}
+                              </Option>
+                            ))}
+                          </Dropdown>
+                        </Label>
+                        <Label className="grid gap-1.5">
+                          <span>
+                            Use
+                            <RequiredMark />
+                          </span>
+                          <Dropdown
+                            aria-required
+                            value={profile}
+                            onChange={(v) => setProfile(String(v))}
+                            aria-label="Use"
+                            className="w-full"
+                          >
+                            {PROFILES.map(([id, l]) => (
+                              <Option key={id} value={id}>
+                                {l}
+                              </Option>
+                            ))}
+                          </Dropdown>
+                        </Label>
+                      </div>
+                      {a && (
+                        <p className="text-muted-foreground small m-0">
+                          Signed with {algorithmName(a.algorithm)}
+                          {a.permitted_dns.length > 0 && <> · only names under {a.permitted_dns.join(", ")}</>}
+                        </p>
+                      )}
+                      <Label className="grid gap-1.5">
+                        <span>
+                          Certificate request
+                          <RequiredMark />
+                        </span>
+                        <Textarea
+                          aria-required
+                          className="mono ct-csr"
+                          value={csr}
+                          onChange={(e) => setCsr(e.target.value)}
+                          placeholder={"-----BEGIN CERTIFICATE REQUEST-----\n…\n-----END CERTIFICATE REQUEST-----"}
+                          aria-invalid={tried && !!problem}
+                          rows={5}
+                        />
+                        {tried && problem && <span className="field-err">{problem}</span>}
+                      </Label>
+                      <div className="text-muted-foreground small -mt-2 grid gap-1.5">
+                        <span>
+                          A certificate request (CSR) holds the public key and the names to certify. Make it where the
+                          certificate will be used, so the private key never leaves that machine:
+                        </span>
+                        <CodeBlock size="sm">
+                          <CodeBlockContent language="bash">{CSR_COMMAND}</CodeBlockContent>
+                          <CodeBlockActions>
+                            <CodeBlockCopyButton value={CSR_COMMAND} />
+                          </CodeBlockActions>
+                        </CodeBlock>
+                      </div>
+                    </>
+                  ),
+                },
+                {
+                  name: "Certificate",
+                  check: () => !daysProblem,
+                  body: (tried) => (
+                    <>
+                      <div className="ct-row2">
+                        <TagsInput
+                          label="Names"
+                          value={names}
+                          onChange={setNames}
+                          mono
+                          validate={dnsProblem}
+                          placeholder="api.acme.example"
+                          help="Leave empty to use the names the request asks for."
+                        />
+                        <Label className="grid gap-1.5 content-start">
+                          <span>
+                            Valid for (days)
+                            <RequiredMark />
+                          </span>
+                          <Input
+                            aria-required
+                            inputMode="numeric"
+                            value={days}
+                            onChange={(e) => setDays(e.target.value)}
+                            aria-invalid={tried && !!daysProblem}
+                          />
+                          <span className={tried && daysProblem ? "field-err" : "text-muted-foreground small"}>
+                            {tried && daysProblem ? daysProblem : `90 is usual; at most ${max}.`}
+                          </span>
+                        </Label>
+                      </div>
+                    </>
+                  ),
+                },
+              ]
+        }
+      />
     </Modal>
   );
 }
@@ -1001,7 +1014,6 @@ function AuthorityDialog({
   const [crl, setCrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tried, setTried] = useState(false);
   const root = kind === "root";
   const at = parents.some((x) => x.id === under) ? under : (parents[0]?.id ?? "");
   const p = pki.authorities.find((a) => a.id === at);
@@ -1018,13 +1030,9 @@ function AuthorityDialog({
     setName("");
     setCn("");
     setError(null);
-    setTried(false);
     onClose();
   };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (nameProblem || yProblem || plProblem || cProblem || (!root && !at)) return;
+  const submit = () => {
     setBusy(true);
     setError(null);
     createAuthority({
@@ -1058,186 +1066,206 @@ function AuthorityDialog({
   if (!open) return null;
   return (
     <Modal wide onClose={close}>
-      <form className="contents" onSubmit={submit} noValidate>
-        <ModalHeader>
-          <ModalTitle>New authority</ModalTitle>
-          <ModalDescription>
-            Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can export
-            it.
-          </ModalDescription>
-          <DocsLink topic="certificates" />
-        </ModalHeader>
-        <ModalBody className="grid content-start gap-4 ct-form">
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            value={kind}
-            onValueChange={(v) => v && setKind(v as "root" | "intermediate")}
-            aria-label="Kind"
-            className="ct-kind"
-          >
-            <ToggleGroupItem value="root">Root</ToggleGroupItem>
-            <ToggleGroupItem value="intermediate" disabled={parents.length === 0}>
-              Intermediate
-            </ToggleGroupItem>
-          </ToggleGroup>
-          <p className="text-muted-foreground small m-0">
-            {root
-              ? "A root is the top of a hierarchy. Your systems trust it, and it signs intermediates. Keep it for that alone."
-              : "An intermediate is signed by an authority above it, and issues certificates. Use one per environment or purpose."}
-          </p>
-          {!root && (
-            <Label className="grid gap-1.5">
-              <span>
-                Signed by
-                <RequiredMark />
-              </span>
-              <Dropdown
-                aria-required
-                value={at}
-                onChange={(v) => setUnder(String(v))}
-                aria-label="Signed by"
-                className="w-full"
-              >
-                {parents.map((x) => (
-                  <Option key={x.id} value={x.id}>
-                    {x.name}
-                  </Option>
-                ))}
-              </Dropdown>
-            </Label>
-          )}
-          <div className="ct-row2">
-            <Label className="grid gap-1.5 content-start">
-              <span>
-                Name
-                <RequiredMark />
-              </span>
-              <Input
-                aria-required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={root ? "Acme Root" : "Production TLS"}
-                aria-invalid={tried && !!nameProblem}
-              />
-              {tried && nameProblem && <span className="field-err">{nameProblem}</span>}
-            </Label>
-            <Label className="grid gap-1.5 content-start">
-              Common name
-              <Input value={cn} onChange={(e) => setCn(e.target.value)} placeholder={name || "Same as the name"} />
-            </Label>
-            <Label className="grid gap-1.5 content-start">
-              Organization
-              <Input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="Acme Ltd" />
-            </Label>
-            <Label className="grid gap-1.5 content-start">
-              Country
-              <Input
-                value={country}
-                maxLength={2}
-                onChange={(e) => setCountry(e.target.value)}
-                placeholder="IL"
-                aria-invalid={tried && !!cProblem}
-              />
-              {tried && cProblem && <span className="field-err">{cProblem}</span>}
-            </Label>
-          </div>
-          <Label className="grid gap-1.5">
-            Signs with
-            <Dropdown
-              value={algorithm}
-              onChange={(v) => setAlgorithm(String(v))}
-              aria-label="Signs with"
-              className="w-full"
-            >
-              {ALGORITHMS.map(([id, l]) => (
-                <Option key={id} value={id}>
-                  {l}
-                </Option>
-              ))}
-            </Dropdown>
-            <span className={algorithm === "ecdsa-p256" ? "ct-warn small" : "text-muted-foreground small"}>
-              {algo?.[2]}
-            </span>
-          </Label>
-          <div className="ct-row2">
-            <Label className="grid gap-1.5 content-start">
-              Valid for (years)
-              <Input
-                inputMode="numeric"
-                value={years}
-                placeholder={String(defYears)}
-                onChange={(e) => setYears(e.target.value)}
-                aria-invalid={tried && !!yProblem}
-              />
-              <span className={tried && yProblem ? "field-err" : "text-muted-foreground small"}>
-                {tried && yProblem
-                  ? yProblem
-                  : root
-                    ? "Default 10, at most 25."
-                    : `Default 5. Never past ${p ? day(p.not_after) : "its parent's end"}.`}
-              </span>
-            </Label>
-            <Label className="grid gap-1.5 content-start">
-              Intermediates below it
-              <Input
-                inputMode="numeric"
-                value={pathLen}
-                placeholder={root ? "No limit" : "0"}
-                onChange={(e) => setPathLen(e.target.value)}
-                aria-invalid={tried && !!plProblem}
-              />
-              <span className={tried && plProblem ? "field-err" : "text-muted-foreground small"}>
-                {tried && plProblem ? plProblem : "How many levels may follow it."}
-              </span>
-            </Label>
-          </div>
-          <div className="ct-row2">
-            <TagsInput
-              label="Only these names"
-              value={permitted}
-              onChange={setPermitted}
-              mono
-              validate={dnsProblem}
-              placeholder="acme.example"
-              help="It issues only for these and the names under them."
-            />
-            <TagsInput
-              label="Never these names"
-              value={excluded}
-              onChange={setExcluded}
-              mono
-              validate={dnsProblem}
-              placeholder="admin.acme.example"
-              help="Refused even when allowed above."
-            />
-          </div>
-          <Label className="grid gap-1.5">
-            Revocation list address
-            <Input
-              value={crl}
-              onChange={(e) => setCrl(e.target.value)}
-              placeholder="https://pki.acme.example/crl/production.crl"
-            />
-            <span className="text-muted-foreground small">
-              Written into what it signs, so systems know where to check.
-            </span>
-          </Label>
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={close} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>
-            {root ? "Make root" : "Make intermediate"}
-          </Button>
-        </ModalFooter>
-      </form>
+      <FormSteps
+        label="New authority"
+        className="ct-form"
+        header={
+          <>
+            <ModalTitle>New authority</ModalTitle>
+            <ModalDescription>
+              Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can
+              export it.
+            </ModalDescription>
+            <DocsLink topic="certificates" />
+          </>
+        }
+        submit={root ? "Make root" : "Make intermediate"}
+        busy={busy}
+        error={error}
+        onSubmit={submit}
+        steps={[
+          {
+            name: "Identity",
+            check: () => !nameProblem && !cProblem && (root || !!at),
+            body: (tried) => (
+              <>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  value={kind}
+                  onValueChange={(v) => v && setKind(v as "root" | "intermediate")}
+                  aria-label="Kind"
+                  className="ct-kind"
+                >
+                  <ToggleGroupItem value="root">Root</ToggleGroupItem>
+                  <ToggleGroupItem value="intermediate" disabled={parents.length === 0}>
+                    Intermediate
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                <p className="text-muted-foreground small m-0">
+                  {root
+                    ? "A root is the top of a hierarchy. Your systems trust it, and it signs intermediates. Keep it for that alone."
+                    : "An intermediate is signed by an authority above it, and issues certificates. Use one per environment or purpose."}
+                </p>
+                {!root && (
+                  <Label className="grid gap-1.5">
+                    <span>
+                      Signed by
+                      <RequiredMark />
+                    </span>
+                    <Dropdown
+                      aria-required
+                      value={at}
+                      onChange={(v) => setUnder(String(v))}
+                      aria-label="Signed by"
+                      className="w-full"
+                    >
+                      {parents.map((x) => (
+                        <Option key={x.id} value={x.id}>
+                          {x.name}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                  </Label>
+                )}
+                <div className="ct-row2">
+                  <Label className="grid gap-1.5 content-start">
+                    <span>
+                      Name
+                      <RequiredMark />
+                    </span>
+                    <Input
+                      aria-required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={root ? "Acme Root" : "Production TLS"}
+                      aria-invalid={tried && !!nameProblem}
+                    />
+                    {tried && nameProblem && <span className="field-err">{nameProblem}</span>}
+                  </Label>
+                  <Label className="grid gap-1.5 content-start">
+                    Common name
+                    <Input
+                      value={cn}
+                      onChange={(e) => setCn(e.target.value)}
+                      placeholder={name || "Same as the name"}
+                    />
+                  </Label>
+                  <Label className="grid gap-1.5 content-start">
+                    Organization
+                    <Input value={org} onChange={(e) => setOrg(e.target.value)} placeholder="Acme Ltd" />
+                  </Label>
+                  <Label className="grid gap-1.5 content-start">
+                    Country
+                    <Input
+                      value={country}
+                      maxLength={2}
+                      onChange={(e) => setCountry(e.target.value)}
+                      placeholder="IL"
+                      aria-invalid={tried && !!cProblem}
+                    />
+                    {tried && cProblem && <span className="field-err">{cProblem}</span>}
+                  </Label>
+                </div>
+              </>
+            ),
+          },
+          {
+            name: "Key and validity",
+            check: () => !yProblem && !plProblem,
+            body: (tried) => (
+              <>
+                <Label className="grid gap-1.5">
+                  Signs with
+                  <Dropdown
+                    value={algorithm}
+                    onChange={(v) => setAlgorithm(String(v))}
+                    aria-label="Signs with"
+                    className="w-full"
+                  >
+                    {ALGORITHMS.map(([id, l]) => (
+                      <Option key={id} value={id}>
+                        {l}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                  <span className={algorithm === "ecdsa-p256" ? "ct-warn small" : "text-muted-foreground small"}>
+                    {algo?.[2]}
+                  </span>
+                </Label>
+                <div className="ct-row2">
+                  <Label className="grid gap-1.5 content-start">
+                    Valid for (years)
+                    <Input
+                      inputMode="numeric"
+                      value={years}
+                      placeholder={String(defYears)}
+                      onChange={(e) => setYears(e.target.value)}
+                      aria-invalid={tried && !!yProblem}
+                    />
+                    <span className={tried && yProblem ? "field-err" : "text-muted-foreground small"}>
+                      {tried && yProblem
+                        ? yProblem
+                        : root
+                          ? "Default 10, at most 25."
+                          : `Default 5. Never past ${p ? day(p.not_after) : "its parent's end"}.`}
+                    </span>
+                  </Label>
+                  <Label className="grid gap-1.5 content-start">
+                    Intermediates below it
+                    <Input
+                      inputMode="numeric"
+                      value={pathLen}
+                      placeholder={root ? "No limit" : "0"}
+                      onChange={(e) => setPathLen(e.target.value)}
+                      aria-invalid={tried && !!plProblem}
+                    />
+                    <span className={tried && plProblem ? "field-err" : "text-muted-foreground small"}>
+                      {tried && plProblem ? plProblem : "How many levels may follow it."}
+                    </span>
+                  </Label>
+                </div>
+                <Label className="grid gap-1.5">
+                  Revocation list address
+                  <Input
+                    value={crl}
+                    onChange={(e) => setCrl(e.target.value)}
+                    placeholder="https://pki.acme.example/crl/production.crl"
+                  />
+                  <span className="text-muted-foreground small">
+                    Written into what it signs, so systems know where to check.
+                  </span>
+                </Label>
+              </>
+            ),
+          },
+          {
+            name: "Name limits",
+            body: (
+              <div className="ct-row2">
+                <TagsInput
+                  label="Only these names"
+                  value={permitted}
+                  onChange={setPermitted}
+                  mono
+                  validate={dnsProblem}
+                  placeholder="acme.example"
+                  help="It issues only for these and the names under them."
+                />
+                <TagsInput
+                  label="Never these names"
+                  value={excluded}
+                  onChange={setExcluded}
+                  mono
+                  validate={dnsProblem}
+                  placeholder="admin.acme.example"
+                  help="Refused even when allowed above."
+                />
+              </div>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }

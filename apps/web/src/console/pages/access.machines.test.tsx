@@ -20,13 +20,16 @@ const form = async (kind?: string) => {
     await user.click(within(f).getByRole("combobox", { name: "Proves who it is with" }));
     await user.click(await screen.findByRole("option", { name: kind }));
   }
-  return { f, submit: () => user.click(within(f).getByRole("button", { name: "Add machine" })) };
+  /** Goes to the second step, which says what proves it. */
+  const next = () => user.click(within(f).getByRole("button", { name: "Next" }));
+  return { f, next, submit: () => user.click(within(f).getByRole("button", { name: "Add machine" })) };
 };
 
 test("a GitHub job is tied to its repository and branch, and does not get production by default", async () => {
-  const { f, submit } = await form();
-  expect(within(f).getByRole("checkbox", { name: "production" })).not.toBeChecked();
+  const { f, next, submit } = await form();
   await user.type(within(f).getByLabelText("Name"), "Release Job");
+  await next();
+  expect(within(f).getByRole("checkbox", { name: "production" })).not.toBeChecked();
   await user.type(within(f).getByLabelText("Repository"), "acme/release");
   await submit();
   expect(say).toHaveBeenCalledWith("Added machine release-job");
@@ -35,9 +38,10 @@ test("a GitHub job is tied to its repository and branch, and does not get produc
 });
 
 test("a token is shown once, until the person says it is copied", async () => {
-  const { f, submit } = await form("Token");
+  const { f, next, submit } = await form("Token");
   expect(f).toHaveTextContent("A token is the weakest choice");
   await user.type(within(f).getByLabelText("Name"), "old-cron");
+  await next();
   await submit();
   expect(screen.getByText("Copy the token for old-cron now")).toBeInTheDocument();
   expect(row("old-cron")).toHaveTextContent("Weakest");
@@ -46,15 +50,19 @@ test("a token is shown once, until the person says it is copied", async () => {
 });
 
 test("a machine needs an environment, and a name of its own", async () => {
-  const { f, submit } = await form("Kubernetes");
+  const { f, next, submit } = await form("Kubernetes");
   await user.type(within(f).getByLabelText("Name"), "api-workers");
+  await next();
   await user.type(within(f).getByLabelText("Service account"), "prod/api-workers");
   await submit();
   expect(say).toHaveBeenLastCalledWith("A machine called api-workers already exists");
+  await user.click(within(f).getByRole("button", { name: "Back" }));
   await user.type(within(f).getByLabelText("Name"), "-2");
+  await next();
   for (const box of within(f).getAllByRole("checkbox")) if (box.ariaChecked === "true") await user.click(box);
   await submit();
   expect(say).toHaveBeenLastCalledWith("Pick at least one environment");
+  await user.click(within(f).getByRole("button", { name: "Back" }));
   await user.click(within(f).getByRole("button", { name: "Cancel" }));
   expect(row("api-workers-2")).toBeUndefined();
 });

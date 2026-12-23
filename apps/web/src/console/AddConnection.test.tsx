@@ -74,6 +74,9 @@ const open = (onConnect = vi.fn(async () => {})) =>
     <AddConnection providers={sampleProviders} projects={["acme-api"]} onClose={() => {}} onConnect={onConnect} />,
   );
 
+/** Goes from the form's first step, the connection's details, to its sign-in. */
+const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
 /** Fills in the token a form asks for, so it can be sent. */
 const typeToken = (label: RegExp) => fireEvent.change(screen.getByLabelText(label), { target: { value: "token" } });
 const showComing = () => fireEvent.click(screen.getByRole("radio", { name: /Coming/ }));
@@ -168,6 +171,7 @@ it("asks for the target the sign-in is checked on and sends it", async () => {
   typeToken(/token/i);
   fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
   fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
+  next();
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
   expect(screen.getByRole("button", { name: "Checking…" })).toBeTruthy();
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
@@ -198,7 +202,7 @@ it("says what is missing under the field itself, and takes it back once the fiel
   expect(screen.getByRole("alert").textContent).toMatch(/is required/);
   const token = screen.getByLabelText(/API token/);
   expect(token.getAttribute("aria-invalid")).toBe("true");
-  expect(document.activeElement).toBe(token);
+  await waitFor(() => expect(document.activeElement).toBe(token));
   expect(onConnect).not.toHaveBeenCalled();
   typeToken(/API token/);
   expect(screen.queryByText(/is required/)).toBeNull();
@@ -209,6 +213,7 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
+  next();
   const advanced = screen.getByRole("button", { name: "Advanced settings" });
   expect(advanced.getAttribute("aria-expanded")).toBe("false");
   typeToken(/access token/i);
@@ -221,6 +226,7 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   expect(onConnect).not.toHaveBeenCalled();
   fireEvent.change(url, { target: { value: "https://git.acme.com/api/v3" } });
   fireEvent.click(advanced);
+  next();
   fireEvent.submit(form);
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { config: Record<string, string> } }];
@@ -254,6 +260,7 @@ const startSignIn = async (popup: Popup, onConnect = vi.fn(async () => {})) => {
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
   fireEvent.click(system(/GitLab/));
+  next();
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitLab" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   return onConnect;
@@ -265,6 +272,7 @@ it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", asy
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
   fireEvent.click(system(/GitLab/));
+  next();
   // Without a sign-in yet, Connect asks for one.
   fireEvent.submit(await screen.findByRole("form", { name: /Connect GitLab/ }));
   expect(await screen.findByText("Sign in with GitLab first.")).toBeTruthy();
@@ -332,6 +340,7 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
   oauth.appsGate = new Promise((r) => (answer = r));
   open();
   fireEvent.click(system(/GitLab/));
+  next();
   expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText(/Project or personal access token/), { target: { value: "typed" } });
   answer();
@@ -343,6 +352,7 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
 it("offers a token instead of OAuth", async () => {
   open();
   fireEvent.click(system(/GitLab/));
+  next();
   fireEvent.click(await screen.findByRole("button", { name: "Use a token instead" }));
   expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
 });
@@ -352,12 +362,13 @@ it("connects Azure Key Vault with a Microsoft sign-in, or with an app registrati
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Azure Key Vault/));
+  fireEvent.change(screen.getByLabelText("Vault name"), { target: { value: "acme-production" } });
+  next();
   expect(await screen.findByRole("button", { name: "Sign in with Microsoft" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use an app registration instead" }));
   fireEvent.change(screen.getByLabelText(/tenant/), { target: { value: "tenant-1" } });
   fireEvent.change(screen.getByLabelText(/client\) ID/), { target: { value: "app-1" } });
   fireEvent.change(screen.getByLabelText(/Client secret/), { target: { value: "app-secret-for-test" } });
-  fireEvent.change(screen.getByLabelText("Vault name"), { target: { value: "acme-production" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Azure Key Vault/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: Record<string, unknown> }];
@@ -382,12 +393,14 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
+  next();
+  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
+  next();
   fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   expect(oauth.started).toEqual(["acme-api:github"]);
   fromGateway("locksmith-oauth", popup);
   expect(await screen.findByText("Installed on GitHub")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect GitHub/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [
@@ -409,6 +422,8 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/AWS Secrets Manager/));
+  fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
+  next();
   expect(await screen.findByLabelText("Trusted principal")).toHaveProperty(
     "value",
     "arn:aws:iam::111122223333:role/locksmith-gateway",
@@ -421,10 +436,10 @@ it("connects AWS with an IAM role: shows what the role trusts and sends only the
   expect(params.get("param_Service")).toBe("secretsmanager");
   expect(params.get("templateURL")).toBe("https://templates.s3.amazonaws.com/locksmith-sync-role.yaml");
   expect(screen.queryByLabelText(/Secret access key/)).toBeNull();
+  next();
   fireEvent.change(screen.getByLabelText(/Role ARN/), {
     target: { value: "arn:aws:iam::444455556666:role/locksmith-sync" },
   });
-  fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-west-1" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect AWS Secrets Manager/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [
@@ -444,14 +459,16 @@ it("connects Google Cloud without a key: shows the account's name and whom it tr
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Google Cloud Secret Manager/));
+  fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "acme-production" } });
+  next();
   expect(await screen.findByLabelText("Service account ID")).toHaveProperty("value", "locksmith-1a2b3c4d5e");
   const trust = screen.getByTestId("gcp-service-account-trust").textContent!;
   expect(trust).toContain("gcloud iam service-accounts create locksmith-1a2b3c4d5e");
   expect(trust).toContain("serviceAccount:gateway@locksmith-test.iam.gserviceaccount.com");
   expect(screen.queryByLabelText(/Service account key/)).toBeNull();
   const email = "locksmith-1a2b3c4d5e@acme-production.iam.gserviceaccount.com";
+  next();
   fireEvent.change(screen.getByLabelText(/Service account email/), { target: { value: email } });
-  fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "acme-production" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Google Cloud/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [

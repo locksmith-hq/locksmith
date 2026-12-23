@@ -60,7 +60,7 @@ export function SecretPicker({
   return (
     <Command label="Search secrets" className="h-auto border shadow-none">
       <CommandInput aria-required autoFocus={autoFocus} placeholder="Search secrets" />
-      <CommandList className="max-h-72">
+      <CommandList className="max-h-56">
         <CommandEmpty>No secret matches.</CommandEmpty>
         <CommandGroup>
           {offered.map((s) => (

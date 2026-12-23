@@ -13,7 +13,8 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
+import { FormSteps } from "./FormSteps";
+import { Modal, ModalDescription, ModalTitle } from "./Modal";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { GATEWAY_PLACEHOLDER, agentAddresses } from "./agentLogin";
 import { projects } from "./data";
@@ -253,11 +254,7 @@ function AddPlatform({
       )
     );
   };
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const bad = checkPlatform({ name, issuer }, taken);
-    setError(bad);
-    if (bad) return;
+  const submit = () => {
     const p: Platform = {
       name: name.trim(),
       issuer: issuer.trim(),
@@ -275,121 +272,142 @@ function AddPlatform({
   };
   return (
     <Modal onClose={onClose} wide>
-      <form className="contents" onSubmit={submit} aria-label="Add platform" noValidate>
-        <ModalHeader>
-          <ModalTitle>Add platform</ModalTitle>
-          <ModalDescription>
-            Trust grants signed by an agent platform. Its agents sign in without an access key.
-          </ModalDescription>
-          <DocsLink topic="connect" />
-        </ModalHeader>
-        <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
-          <Field data-invalid={error?.field === "name" || undefined}>
-            <FieldLabel required htmlFor="platform-name">
-              Name
-            </FieldLabel>
-            <Input
-              aria-required
-              id="platform-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-              autoComplete="off"
-              placeholder="Claude agents"
-            />
-            {error?.field === "name" && <FieldError>{error.message}</FieldError>}
-          </Field>
-          <Field data-invalid={error?.field === "issuer" || undefined}>
-            <FieldLabel required htmlFor="platform-issuer">
-              Issuer URL
-            </FieldLabel>
-            <Input
-              aria-required
-              id="platform-issuer"
-              value={issuer}
-              onChange={(e) => setIssuer(e.target.value)}
-              type="url"
-              autoComplete="off"
-              spellCheck={false}
-              className="mono"
-              placeholder="https://identity.example.com/issuers/…"
-            />
-            {error?.field === "issuer" ? (
-              <FieldError>{error.message}</FieldError>
-            ) : (
-              <FieldDescription>Copy it from the platform's workload identity settings.</FieldDescription>
-            )}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="platform-workspace">Platform workspace</FieldLabel>
-            <Input
-              id="platform-workspace"
-              value={workspace}
-              onChange={(e) => setWorkspace(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              className="mono"
-            />
-            <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel id="platform-access">Default access{access.length > 0 && ` (${access.length})`}</FieldLabel>
-            <FieldDescription>
-              Each agent from this platform gets this access the first time it signs in. You can change an agent's
-              access later on the Grants page.
-            </FieldDescription>
-            {access.length > 0 && (
-              <div className="grid gap-1.5" role="list" aria-label="Chosen projects and environments">
-                {access.map((a) => {
-                  const t = targetFrom(pickOf(a), []);
-                  return (
-                    t && (
-                      <div role="listitem" key={a}>
-                        <Picked label={`Remove ${describe(t)}`} onRemove={() => drop(a)}>
-                          <TargetRow t={t} />
-                        </Picked>
-                      </div>
-                    )
-                  );
-                })}
-              </div>
-            )}
-            <Command
-              label="Search projects and environments"
-              filter={everyWord}
-              className="h-auto rounded-md border shadow-none"
-            >
-              <CommandInput placeholder="Search projects and environments" />
-              <CommandList className="max-h-64">
-                <CommandEmpty>Nothing matches.</CommandEmpty>
-                {projects.some((p) => free(p.id)) && (
-                  <CommandGroup heading="Whole projects">
-                    {projects
-                      .filter((p) => free(p.id))
-                      .map((p) => option(p.id, `${p.id} all secrets every environment project`))}
-                  </CommandGroup>
+      <FormSteps
+        label="Add platform"
+        header={
+          <>
+            <ModalTitle>Add platform</ModalTitle>
+            <ModalDescription>
+              Trust grants signed by an agent platform. Its agents sign in without an access key.
+            </ModalDescription>
+            <DocsLink topic="connect" />
+          </>
+        }
+        submit="Add platform"
+        busy={busy}
+        onSubmit={submit}
+        steps={[
+          {
+            name: "Platform",
+            check: () => {
+              const bad = checkPlatform({ name, issuer }, taken);
+              setError(bad);
+              return !bad;
+            },
+            body: (
+              <>
+                <Field data-invalid={error?.field === "name" || undefined}>
+                  <FieldLabel required htmlFor="platform-name">
+                    Name
+                  </FieldLabel>
+                  <Input
+                    aria-required
+                    id="platform-name"
+                    aria-invalid={error?.field === "name" || undefined}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    autoFocus
+                    autoComplete="off"
+                    placeholder="Claude agents"
+                  />
+                  {error?.field === "name" && <FieldError>{error.message}</FieldError>}
+                </Field>
+                <Field data-invalid={error?.field === "issuer" || undefined}>
+                  <FieldLabel required htmlFor="platform-issuer">
+                    Issuer URL
+                  </FieldLabel>
+                  <Input
+                    aria-required
+                    id="platform-issuer"
+                    aria-invalid={error?.field === "issuer" || undefined}
+                    value={issuer}
+                    onChange={(e) => setIssuer(e.target.value)}
+                    type="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="mono"
+                    placeholder="https://identity.example.com/issuers/…"
+                  />
+                  {error?.field === "issuer" ? (
+                    <FieldError>{error.message}</FieldError>
+                  ) : (
+                    <FieldDescription>Copy it from the platform's workload identity settings.</FieldDescription>
+                  )}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="platform-workspace">Platform workspace</FieldLabel>
+                  <Input
+                    id="platform-workspace"
+                    value={workspace}
+                    onChange={(e) => setWorkspace(e.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="mono"
+                  />
+                  <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
+                </Field>
+              </>
+            ),
+          },
+          {
+            name: "Default access",
+            body: (
+              <Field>
+                <FieldLabel id="platform-access">Default access{access.length > 0 && ` (${access.length})`}</FieldLabel>
+                <FieldDescription>
+                  Each agent from this platform gets this access the first time it signs in. You can change an agent's
+                  access later on the Grants page.
+                </FieldDescription>
+                {access.length > 0 && (
+                  <div
+                    className="grid max-h-28 gap-1.5 overflow-y-auto"
+                    role="list"
+                    aria-label="Chosen projects and environments"
+                  >
+                    {access.map((a) => {
+                      const t = targetFrom(pickOf(a), []);
+                      return (
+                        t && (
+                          <div role="listitem" key={a}>
+                            <Picked label={`Remove ${describe(t)}`} onRemove={() => drop(a)}>
+                              <TargetRow t={t} />
+                            </Picked>
+                          </div>
+                        )
+                      );
+                    })}
+                  </div>
                 )}
-                {envs.some(free) && (
-                  <CommandGroup heading="Environments">
-                    {envs.filter(free).map((e) => option(e, `${e.replace("/", " ")} all secrets environment`))}
-                  </CommandGroup>
+                <Command
+                  label="Search projects and environments"
+                  filter={everyWord}
+                  className="h-auto rounded-md border shadow-none"
+                >
+                  <CommandInput placeholder="Search projects and environments" />
+                  <CommandList className="max-h-64">
+                    <CommandEmpty>Nothing matches.</CommandEmpty>
+                    {projects.some((p) => free(p.id)) && (
+                      <CommandGroup heading="Whole projects">
+                        {projects
+                          .filter((p) => free(p.id))
+                          .map((p) => option(p.id, `${p.id} all secrets every environment project`))}
+                      </CommandGroup>
+                    )}
+                    {envs.some(free) && (
+                      <CommandGroup heading="Environments">
+                        {envs.filter(free).map((e) => option(e, `${e.replace("/", " ")} all secrets environment`))}
+                      </CommandGroup>
+                    )}
+                  </CommandList>
+                </Command>
+                {access.length === 0 && (
+                  <FieldDescription>None picked: new agents get no access until you give it.</FieldDescription>
                 )}
-              </CommandList>
-            </Command>
-            {access.length === 0 && (
-              <FieldDescription>None picked: new agents get no access until you give it.</FieldDescription>
-            )}
-          </Field>
-        </ModalBody>
-        <ModalFooter>
-          <Button variant="outline" type="button" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>
-            Add platform
-          </Button>
-        </ModalFooter>
-      </form>
+              </Field>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }

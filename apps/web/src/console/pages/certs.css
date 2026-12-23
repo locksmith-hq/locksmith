@@ -51,7 +51,7 @@
 .ct-col { display: grid; gap: 16px; min-width: 0; }
 .ct-gap { margin-top: 12px; }
 .ct-row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
-.ct-csr { min-height: 140px; font-size: 12px; }
+.ct-csr { min-height: 112px; font-size: 12px; }
 .ct-kind { justify-self: start; }
 .ct-warn { color: var(--warning-text); }
 .field-err { color: var(--destructive-text); font-size: 13px; font-weight: 600; }

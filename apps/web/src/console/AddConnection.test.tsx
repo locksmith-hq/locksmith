@@ -341,6 +341,24 @@ it("offers a token instead of OAuth", async () => {
   expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
 });
 
+it("connects Azure Key Vault with a Microsoft sign-in, or with an app registration instead", async () => {
+  oauth.apps = ["azure-key-vault"];
+  const onConnect = vi.fn(async () => {});
+  open(onConnect);
+  fireEvent.click(system(/Azure Key Vault/));
+  expect(await screen.findByRole("button", { name: "Sign in with Microsoft" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use an app registration instead" }));
+  fireEvent.change(screen.getByLabelText(/tenant/), { target: { value: "tenant-1" } });
+  fireEvent.change(screen.getByLabelText(/client\) ID/), { target: { value: "app-1" } });
+  fireEvent.change(screen.getByLabelText(/Client secret/), { target: { value: "app-secret-for-test" } });
+  fireEvent.change(screen.getByLabelText("Vault name"), { target: { value: "acme-production" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Azure Key Vault/ }));
+  await waitFor(() => expect(onConnect).toHaveBeenCalled());
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: Record<string, unknown> }];
+  expect(JSON.stringify(draft.body)).not.toContain("app-secret-for-test");
+  expect(draft.body.check_scope).toEqual({ vault: "acme-production" });
+});
+
 it("shows only the token sign-in when the install has no OAuth app for the provider", async () => {
   oauth.apps = [];
   open();

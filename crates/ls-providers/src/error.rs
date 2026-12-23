@@ -18,6 +18,10 @@ pub enum ProviderError {
     Invalid,
     /// A network failure, timeout or 5xx: worth retrying.
     Transient,
+    /// The entry is ours now, but does not have its value yet: a write that first makes or recovers the entry stopped
+    /// halfway. Worth retrying; if that fails too, the runtime keeps the entry as managed, so the next run writes it
+    /// instead of taking it for someone else's.
+    Unfinished,
     /// The provider cannot do this (capability not in its manifest).
     Unsupported,
     /// The request would leave the hosts the manifest allows.
@@ -27,7 +31,10 @@ pub enum ProviderError {
 impl ProviderError {
     /// Whether the runtime may retry the same call.
     pub fn is_retryable(self) -> bool {
-        matches!(self, Self::Transient | Self::RateLimited { .. })
+        matches!(
+            self,
+            Self::Transient | Self::Unfinished | Self::RateLimited { .. }
+        )
     }
 
     /// A stable slug for status rows and audit events.
@@ -38,7 +45,7 @@ impl ProviderError {
             Self::RateLimited { .. } => "rate_limited",
             Self::Conflict => "conflict",
             Self::Invalid => "invalid",
-            Self::Transient => "transient",
+            Self::Transient | Self::Unfinished => "transient",
             Self::Unsupported => "unsupported",
             Self::EgressDenied => "egress_denied",
         }

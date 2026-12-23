@@ -1146,11 +1146,13 @@ async fn git_redact_unaudited_response_is_withheld() {
 
 // ---- D1 task 5: a large push is streamed, not buffered ----
 
-/// Resident set size of this process in bytes (Linux; `None` elsewhere).
-fn rss_bytes() -> Option<usize> {
+/// The private memory of this process in bytes (Linux; `None` elsewhere): the resident set without its file-backed
+/// pages, which are mostly the test binary's own code being paged in (12 of the 17 MB the resident set grows by).
+fn private_bytes() -> Option<usize> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: usize = statm.split_whitespace().nth(1)?.parse().ok()?;
-    Some(pages * 4096)
+    let mut fields = statm.split_whitespace().skip(1).map(str::parse::<usize>);
+    let (resident, shared) = (fields.next()?.ok()?, fields.next()?.ok()?);
+    Some(resident.saturating_sub(shared) * 4096)
 }
 
 /// A 50 MB `git-receive-pack` body goes through the gateway to an upstream that drains it
@@ -1214,15 +1216,15 @@ async fn git_large_push_is_streamed_with_bounded_memory() {
     );
     let gw = start_gateway(vec![binding], &[(RW, PAT.as_bytes().to_vec())], None).await;
 
-    // Sample the resident set while the push runs.
-    let base_rss = rss_bytes();
+    // Sample the private memory while the push runs.
+    let base = private_bytes();
     let peak = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let sampler = {
         let (peak, stop) = (peak.clone(), stop.clone());
         tokio::spawn(async move {
             while !stop.load(Ordering::SeqCst) {
-                if let Some(r) = rss_bytes() {
+                if let Some(r) = private_bytes() {
                     peak.fetch_max(r, Ordering::SeqCst);
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1260,11 +1262,11 @@ async fn git_large_push_is_streamed_with_bounded_memory() {
     let kinds: Vec<EventKind> = gw.audit.events().into_iter().map(|e| e.kind).collect();
     assert_eq!(kinds, vec![EventKind::GitPush(Outcome::Ok)], "{kinds:?}");
 
-    if let Some(base) = base_rss {
+    if let Some(base) = base {
         let grew = peak.load(Ordering::SeqCst).saturating_sub(base);
         assert!(
             grew < BOUND,
-            "resident set grew {grew} bytes during a {TOTAL} byte push (bound {BOUND})"
+            "private memory grew {grew} bytes during a {TOTAL} byte push (bound {BOUND})"
         );
     }
 }

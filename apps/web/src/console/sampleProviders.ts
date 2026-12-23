@@ -103,6 +103,58 @@ export const sampleProviders: IntegrationProvider[] = [
     available: true,
   },
   {
+    id: "azure-key-vault",
+    name: "Azure Key Vault",
+    category: "cloud",
+    docs: "https://learn.microsoft.com/azure/key-vault/secrets/about-secrets",
+    capabilities: {
+      import: true,
+      sync_out: true,
+      delete: true,
+      write_only: false,
+      granularity: ["per-key", "json-blob"],
+    },
+    auth: [
+      {
+        method: "oauth2",
+        label: "Sign in with Microsoft",
+        fields: [{ name: "token", label: "Microsoft sign-in", sealed: true, required: true }],
+      },
+      {
+        method: "oauth2-client-credentials",
+        label: "App registration",
+        fields: [
+          {
+            name: "tenant_id",
+            label: "Directory (tenant) ID",
+            sealed: false,
+            required: true,
+            example: "00000000-0000-0000-0000-000000000000",
+          },
+          {
+            name: "client_id",
+            label: "Application (client) ID",
+            sealed: false,
+            required: true,
+            example: "00000000-0000-0000-0000-000000000000",
+          },
+          {
+            name: "client_secret",
+            label: "Client secret",
+            sealed: true,
+            required: true,
+            help: "The secret's value, not its ID. Give the app the Key Vault Secrets Officer role on the vault.",
+          },
+        ],
+      },
+    ],
+    config: [],
+    scope: [{ name: "vault", label: "Vault name", sealed: false, required: true, example: "acme-production" }],
+    check_scope: ["vault"],
+    options: [],
+    available: true,
+  },
+  {
     id: "bitbucket",
     name: "Bitbucket Pipelines",
     category: "ci",

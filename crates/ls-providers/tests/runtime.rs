@@ -504,3 +504,52 @@ async fn a_retry_never_waits_past_the_deadline() {
     assert_eq!(r.failed.len(), 1);
     assert!(matches!(r.failed[0].1, ProviderError::RateLimited { .. }));
 }
+
+/// Azure Key Vault's naming: no `_`, and names in any case are one secret.
+#[tokio::test]
+async fn names_without_underscores_and_in_any_case() {
+    let m = ls_providers::registry::find("azure-key-vault").unwrap();
+    let opts = SyncOptions::default();
+    let names = SyncNames::default();
+    let desired = d(&[
+        ("DATABASE_URL", "a"),
+        ("DATABASE-URL", "b"),
+        ("API_KEY", "c"),
+        ("NEW_KEY", "d"),
+        ("BAD.NAME", "e"),
+    ]);
+    // `database-url` was there before Locksmith; `Api-Key` is ours, kept there in another case.
+    let remote = [
+        ls_providers::RemoteKey::named("database-url"),
+        ls_providers::RemoteKey::named("Api-Key"),
+        ls_providers::RemoteKey::named("Old-Key"),
+    ];
+    let managed: BTreeSet<String> = ["API-KEY".to_owned(), "OLD-KEY".to_owned()].into();
+    let values: BTreeMap<String, SecretBytes> = d(&[("Api-Key", "c")]).into_iter().collect();
+    let plan = runtime::plan_sync(
+        &m,
+        &opts,
+        &names,
+        &desired,
+        &remote,
+        Some(&values),
+        &managed,
+    )
+    .unwrap();
+    let got: Vec<(&str, Action)> = plan
+        .steps
+        .iter()
+        .map(|s| (s.remote.as_str(), s.action))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("database-url", Action::SkipUnmanaged),
+            ("DATABASE-URL", Action::SkipDuplicate),
+            ("Api-Key", Action::Unchanged),
+            ("NEW-KEY", Action::Create),
+            ("BAD.NAME", Action::SkipInvalidName),
+            ("OLD-KEY", Action::Delete),
+        ]
+    );
+}

@@ -18,12 +18,14 @@
 pub const MAX_CHOICES: usize = 500;
 
 pub mod aws;
+pub mod azure;
 pub mod error;
 pub mod github;
 pub mod http;
 pub mod manifest;
 pub mod model;
 pub mod registry;
+mod rest;
 pub mod runtime;
 pub mod sealed_box;
 pub mod template;
@@ -33,6 +35,7 @@ pub mod testing;
 use async_trait::async_trait;
 
 pub use aws::AwsProvider;
+pub use azure::AzureKeyVaultProvider;
 pub use error::{ManifestError, ProviderError};
 pub use github::GithubProvider;
 pub use http::HttpProvider;
@@ -74,7 +77,12 @@ pub trait Provider: Send + Sync {
 }
 
 /// The native adapters this build has, by manifest id.
-const NATIVE: &[&str] = &["aws-parameter-store", "aws-secrets-manager", "github"];
+const NATIVE: &[&str] = &[
+    "aws-parameter-store",
+    "aws-secrets-manager",
+    "azure-key-vault",
+    "github",
+];
 
 /// Whether this build can run the provider: every HTTP manifest, and the native ones it has an adapter for.
 pub fn runs(m: &Manifest) -> bool {
@@ -103,6 +111,14 @@ pub fn build(
         }
         (manifest::Adapter::Native, "aws-secrets-manager" | "aws-parameter-store") => {
             let p = AwsProvider::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }
+        (manifest::Adapter::Native, "azure-key-vault") => {
+            let p = AzureKeyVaultProvider::new(manifest, client, auth)?;
             Ok(Box::new(if allow_http {
                 p.allow_http_for_tests()
             } else {

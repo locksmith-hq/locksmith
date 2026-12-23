@@ -593,7 +593,12 @@ impl Store {
                 used.store(generation, Ordering::SeqCst);
                 match op(conn).await {
                     Ok(v) => return Ok(v),
-                    Err(e) if attempt == 0 && (e.is_io_error() || e.is_connection_dropped()) => {
+                    // Not after a command that ran out of time: none is left for another connection.
+                    Err(e)
+                        if attempt == 0
+                            && !e.is_timeout()
+                            && (e.is_io_error() || e.is_connection_dropped()) =>
+                    {
                         self.forget(generation).await;
                     }
                     Err(e) => {
@@ -611,13 +616,15 @@ impl Store {
             Ok(r) => r,
             Err(_) => {
                 tracing::warn!(store = self.name, "redis store did not answer in time");
-                // The connection may be stuck mid-reply; the next call opens a new one.
                 let generation = used.load(Ordering::SeqCst);
-                if let Ok(mut slot) = self.conn.try_lock()
-                    && generation != 0
-                    && slot.0 == generation
-                {
-                    slot.1 = None;
+                if let Ok(mut slot) = self.conn.try_lock() {
+                    if slot.1.is_none() {
+                        // Time ran out while connecting, before the connection's own limit could say so.
+                        self.connect_failed(Unavailable);
+                    } else if slot.0 == generation {
+                        // The connection may be stuck mid-reply; the next call opens a new one.
+                        slot.1 = None;
+                    }
                 }
                 Err(Unavailable)
             }
@@ -889,5 +896,40 @@ mod tests {
         assert_eq!(ping(&s).await, Err(Unavailable));
         assert!(started.elapsed() < OP_TIMEOUT + Duration::from_secs(1));
         assert_eq!(ping(&s).await.as_deref(), Ok("PONG"));
+    }
+
+    #[tokio::test]
+    async fn a_store_that_hangs_after_a_dropped_connection_is_not_waited_for_twice() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        // The first connection dies on use. The next is accepted and never answered, and the call's time runs out
+        // before that connection's own does.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            while let Ok(len @ 1..) = first.read(&mut buf).await {
+                let sent = String::from_utf8_lossy(&buf[..len]).into_owned();
+                if sent.contains("PING") {
+                    break;
+                }
+                let commands = sent.lines().filter(|l| l.starts_with('*')).count();
+                let _ = first.write_all("+OK\r\n".repeat(commands).as_bytes()).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(first);
+            std::future::pending::<()>().await;
+            drop(listener);
+        });
+        let url = format!("redis://127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        assert_eq!(ping(&s).await, Err(Unavailable));
+        let started = Instant::now();
+        assert_eq!(ping(&s).await, Err(Unavailable));
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "refused in {:?}",
+            started.elapsed()
+        );
     }
 }

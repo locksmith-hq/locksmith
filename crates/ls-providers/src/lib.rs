@@ -20,6 +20,7 @@ pub const MAX_CHOICES: usize = 500;
 pub mod aws;
 pub mod azure;
 pub mod error;
+pub mod gcp;
 pub mod github;
 pub mod http;
 pub mod manifest;
@@ -37,6 +38,7 @@ use async_trait::async_trait;
 pub use aws::AwsProvider;
 pub use azure::AzureKeyVaultProvider;
 pub use error::{ManifestError, ProviderError};
+pub use gcp::GcpSecretManagerProvider;
 pub use github::GithubProvider;
 pub use http::HttpProvider;
 pub use manifest::Manifest;
@@ -81,6 +83,7 @@ const NATIVE: &[&str] = &[
     "aws-parameter-store",
     "aws-secrets-manager",
     "azure-key-vault",
+    "gcp-secret-manager",
     "github",
 ];
 
@@ -119,6 +122,14 @@ pub fn build(
         }
         (manifest::Adapter::Native, "azure-key-vault") => {
             let p = AzureKeyVaultProvider::new(manifest, client, auth)?;
+            Ok(Box::new(if allow_http {
+                p.allow_http_for_tests()
+            } else {
+                p
+            }))
+        }
+        (manifest::Adapter::Native, "gcp-secret-manager") => {
+            let p = GcpSecretManagerProvider::new(manifest, client, auth)?;
             Ok(Box::new(if allow_http {
                 p.allow_http_for_tests()
             } else {

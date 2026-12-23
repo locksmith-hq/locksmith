@@ -141,6 +141,7 @@ pub enum AuthMode {
     Oauth2ClientCredentials,
     GithubApp,
     AwsRole,
+    GcpServiceAccountKey,
     GcpWorkloadIdentity,
     AzureFederated,
     VaultJwt,

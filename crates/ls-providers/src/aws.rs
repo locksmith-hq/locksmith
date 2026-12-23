@@ -607,7 +607,8 @@ impl AwsProvider {
             .map(|_| ())
     }
 
-    /// Creates the secret; one that exists gets the value, or with `only_new` is left as it is ([`ProviderError::Conflict`]).
+    /// Creates the secret; one that exists gets the value, or with `only_new` is left as it is
+    /// ([`ProviderError::Conflict`]). One scheduled for deletion is restored and written either way ([`Provider::put_new`]).
     async fn sm_put(
         &self,
         scope: &Scope,
@@ -665,13 +666,18 @@ impl AwsProvider {
         }
         self.plain(scope, "RestoreSecret", json!({"SecretId": id}), true)
             .await
-            .map_err(|e| e.kind)?;
+            .map_err(|e| match e.kind {
+                // It may have gone through.
+                ProviderError::Transient => ProviderError::Unfinished,
+                kind => kind,
+            })?;
+        // From here on the old value is back under this sync's name.
         self.sm_put_value(scope, id, value)
             .await
-            .map_err(|e| e.kind)
+            .map_err(|_| ProviderError::Unfinished)
     }
 
-    /// Writes each item. With `only_new` an entry that exists is left as it is and answers [`ProviderError::Conflict`].
+    /// Writes each item. With `only_new` an entry in use is left as it is and answers [`ProviderError::Conflict`].
     async fn write(
         &self,
         scope: &Scope,

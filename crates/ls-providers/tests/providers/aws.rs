@@ -26,7 +26,7 @@ use ls_providers::aws::{Credentials, authorization};
 use ls_providers::testing::conformance;
 use ls_providers::{
     AuthContext, AwsProvider, Item, Provider, ProviderError, RemoteKey, Scope, SecretBytes,
-    registry,
+    registry, runtime,
 };
 use serde_json::{Value, json};
 use wiremock::{MockServer, Request, Respond, ResponseTemplate};
@@ -46,6 +46,8 @@ pub struct Aws {
     pub params: Arc<Mutex<BTreeMap<String, String>>>,
     /// Secrets whose deletion AWS refuses while they are active (a primary secret with replicas).
     pub replicated: Arc<Mutex<BTreeSet<String>>>,
+    /// Operations throttled the next time they are called.
+    pub throttled: Arc<Mutex<BTreeSet<String>>>,
     /// Operations called, in order.
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The session token a request must carry and sign, when set.
@@ -122,6 +124,9 @@ impl Aws {
         let mut s = self.secrets.lock().unwrap();
         let mut deleted = self.deleted.lock().unwrap();
         let id = text(b, "SecretId").or(text(b, "Name")).map(str::to_owned);
+        if self.throttled.lock().unwrap().remove(op) {
+            return error("ThrottlingException");
+        }
         match op {
             "ListSecrets" => {
                 let max = b.get("MaxResults").and_then(Value::as_u64).unwrap_or(100) as usize;
@@ -472,6 +477,56 @@ async fn secrets_manager_restores_a_secret_scheduled_for_deletion() {
             "secretsmanager.PutSecretValue",
         ]
     );
+}
+
+/// A key removed and added back finds its secret scheduled for deletion, and out of the listing. The write after the
+/// restore can fail; the old value is live again by then, so the next try writes over it instead of taking the secret
+/// for someone else's.
+#[tokio::test]
+async fn a_sync_restores_a_secret_scheduled_for_deletion_and_finishes_a_throttled_write() {
+    for attempts in [4, 1] {
+        let fake = Aws::default();
+        fake.secrets
+            .lock()
+            .unwrap()
+            .insert("app/TOKEN".into(), "old".into());
+        fake.deleted.lock().unwrap().insert("app/TOKEN".into());
+        fake.throttled
+            .lock()
+            .unwrap()
+            .insert("PutSecretValue".into());
+        let server = serve(fake.clone()).await;
+        let p = aws("aws-secrets-manager", SECRET, None);
+        let s = sm_scope(&server, "app/");
+        let want = [("TOKEN".to_owned(), SecretBytes::new(b"new".to_vec()))];
+        let mut managed = BTreeSet::new();
+        let retry = runtime::Retry {
+            attempts,
+            base: std::time::Duration::from_millis(1),
+            ..runtime::Retry::default()
+        };
+        // Out of tries in the first run, the second one finishes it.
+        for run in 1..=2 {
+            let listed = p.list(&s).await.unwrap();
+            let plan = runtime::plan_sync(
+                p.manifest(),
+                &runtime::SyncOptions::default(),
+                &runtime::SyncNames::default(),
+                &want,
+                &listed,
+                None,
+                &managed,
+            )
+            .unwrap();
+            let r = runtime::apply_sync(&p, &s, &plan, &want, &managed, retry)
+                .await
+                .unwrap();
+            assert!(r.managed.contains("TOKEN"));
+            assert_eq!(r.failed.is_empty(), attempts > 1 || run == 2);
+            managed = r.managed;
+        }
+        assert_eq!(fake.secrets.lock().unwrap()["app/TOKEN"], "new");
+    }
 }
 
 #[tokio::test]

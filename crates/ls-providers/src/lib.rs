@@ -78,6 +78,10 @@ pub trait Provider: Send + Sync {
     /// Create entries the listing did not show. An entry that is there after all (made since, by someone else) is
     /// [`ProviderError::Conflict`] and keeps its value. The default is [`Provider::put`], for a provider whose API
     /// cannot refuse to replace: there the listing is the only guard.
+    ///
+    /// An entry scheduled for deletion, where the provider keeps those for a while, is restored and written: nothing
+    /// can read it any more, its old value stays as an earlier version, and refusing would keep a key that was removed
+    /// and added back from syncing until the provider forgets it.
     async fn put_new(
         &self,
         scope: &Scope,

@@ -134,14 +134,16 @@ jobs:
           fetch-depth: 0
       - run: bash scripts/apt-install.sh libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: llvm-tools
       # The shards build the same thing, so they share one cache; only shard 1 saves it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: rust-test
+          shared-key: rust-test-coverage
           save-if: ${{ matrix.shard == 1 }}
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: just,cargo-nextest@0.9.152
+          tool: just,cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
       # The Postgres tests (ls-pg-test) start postgres:18 containers; pull the image once before they all ask for it.
       # Best effort: a pull that still fails after three tries leaves it to ls-pg-test, which retries pulls itself.
       - name: pre-pull postgres:18
@@ -153,6 +155,12 @@ jobs:
           echo "::warning title=postgres:18 pre-pull failed::the tests pull it themselves"
       # One Postgres for the shard: each migrated test gets a copy of a template migrated once (LS_PG_TEST_PORT below).
       - run: just pg-test-server 55432
+      # The test run also measures which lines it runs. One pool of profile files for all processes (no %p): nextest
+      # starts a process per test, and a file for each would fill the disk.
+      - name: measure coverage
+        run: |
+          cargo llvm-cov show-env | sed -E "s/^([A-Z_]+)='(.*)'\$/\1=\2/" >>"$GITHUB_ENV"
+          echo "LLVM_PROFILE_FILE=$GITHUB_WORKSPACE/target/locksmith-%8m.profraw" >>"$GITHUB_ENV"
       # Profile `ci` (.config/nextest.toml): one retry and a JUnit report. The report becomes check-run annotations,
       # the one place cloud agents can read a failure (job logs are blocked by their proxy).
       # A pull request tests the crates it changes and every crate that depends on them
@@ -172,20 +180,55 @@ jobs:
           LS_PG_TEST_PORT: 55432
       - if: always()
         run: python3 scripts/junit-annotate.py target/nextest/ci/junit.xml
+      - name: coverage of this shard
+        run: |
+          compgen -G 'target/*.profraw' >/dev/null || { echo "no test ran in this shard"; exit 0; }
+          cargo llvm-cov report --lcov --output-path "coverage-$SHARD.lcov"
+        env:
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-${{ matrix.shard }}.lcov
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Every crate keeps 85% of its lines run by tests (scripts/coverage.toml). A pull request is asked about the crates it
+  # tests, main about all of them.
+  rust-coverage:
+    needs: rust-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+          path: target/coverage
+      - run: |
+          set -o pipefail
+          shopt -s nullglob
+          python3 -I scripts/coverage.py ${BASE_REF:+--affected "origin/$BASE_REF"} target/coverage/*.lcov | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE_REF: ${{ github.base_ref }}
 
   # The required check (ruleset main-threads). Fails when any Rust job failed or was cancelled; passes when they
   # passed, or were skipped because the pull request changes nothing Rust reads.
   rust:
-    needs: [changes, rust-lint, rust-test]
+    needs: [changes, rust-lint, rust-test, rust-coverage]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: every Rust job passed or was skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.rust-lint.result }} ${{ needs.rust-test.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.rust-lint.result }} ${{ needs.rust-test.result }} ${{ needs.rust-coverage.result }}
         run: |
-          echo "changes, rust-lint, rust-test: $RESULTS"
+          echo "changes, rust-lint, rust-test, rust-coverage: $RESULTS"
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done

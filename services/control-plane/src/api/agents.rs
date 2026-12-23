@@ -1227,7 +1227,7 @@ pub struct SetLimits {
 }
 
 /// The document as stored, after the rules every document keeps.
-fn limits_json(limits: &Option<Limits>) -> Result<Option<String>, ApiError> {
+pub(super) fn limits_json(limits: Option<&Limits>) -> Result<Option<String>, ApiError> {
     match limits {
         None => Ok(None),
         Some(l) => {
@@ -1260,7 +1260,7 @@ pub async fn set_agent_limits(
     ApiPath(agent_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<SetLimits>,
 ) -> Result<Json<Agent>, ApiError> {
-    let stored = limits_json(&input.limits)?;
+    let stored = limits_json(input.limits.as_ref())?;
     let limits = input.limits;
     let rules = limits.as_ref().map(|l| l.rules.len());
     let agent = state
@@ -1332,7 +1332,7 @@ pub async fn set_grant_limits(
     ApiPath((agent_id, grant_id)): ApiPath<(Uuid, Uuid)>,
     ApiJson(input): ApiJson<SetLimits>,
 ) -> Result<Json<GrantLimits>, ApiError> {
-    let stored = limits_json(&input.limits)?;
+    let stored = limits_json(input.limits.as_ref())?;
     let limits = input.limits;
     let rules = limits.as_ref().map(|l| l.rules.len());
     let limits = state

@@ -30,7 +30,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::agent_reach::admin_scope_limit_applies;
+use super::agent_reach::{admin_scope_limit_applies, environment_limit_applies};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{InternalWriteErrors, ListErrors, WriteErrors};
 use super::{Page, PageParams, Paged};
@@ -981,8 +981,9 @@ macro_rules! asks {
 }
 
 /// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
-/// the agent or on a grant whose limits the gateway checks for this key. Any such limit for this kind of access counts, not only the one that held the call: an agent's
-/// own people could otherwise put a wider limit of their own in front of it and approve that.
+/// the agent, on the key's environment or on a grant whose limits the gateway checks for this key. Any such limit for
+/// this kind of access counts, not only the one that held the call: an agent's own people could otherwise put a wider
+/// limit of their own in front of it and approve that.
 macro_rules! asked_by_admin {
     () => {
         concat!(
@@ -995,7 +996,12 @@ macro_rules! asked_by_admin {
             " AND ((g.secret_id = k.id AND g.mode = CASE p.kind WHEN 'cloud_credentials' THEN 'delegate' ELSE 'relay' END AND (g.expires_at IS NULL OR g.expires_at > now()))
                    OR ",
             admin_scope_limit_applies!(),
-            ")))"
+            ")) OR EXISTS (SELECT 1 FROM secrets s JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
+               WHERE s.org_id = p.org_id AND s.id = k.id AND ",
+            environment_limit_applies!(),
+            " AND ",
+            asks!("e.agent_limits"),
+            "))"
         )
     };
 }
@@ -1053,6 +1059,26 @@ pub(crate) async fn end_own_passes(
     .bind(people.person)
     .bind(people.registered_by)
     .bind(me)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// [`end_own_passes`] for every agent the limits of an environment, just set, hold for: whoever set them, since a
+/// project's admin may not approve past them for their own agent either. The caller has the environment locked.
+pub(crate) async fn end_environment_passes(
+    c: &mut PgConnection,
+    environment_id: Uuid,
+) -> Result<(), ApiError> {
+    sql::query(concat!(
+        "UPDATE agent_approvals p SET pass_until = now() FROM agents a, secrets s, environments e \
+         WHERE e.id = $1 AND s.org_id = e.org_id AND s.environment_id = e.id \
+           AND p.org_id = s.org_id AND p.secret_id = s.id AND a.org_id = p.org_id AND a.id = p.agent_id \
+           AND p.state = 'approved' AND p.pass_until > now() \
+           AND p.decided_by IN (a.owner_user_id, a.created_by) AND ",
+        environment_limit_applies!()
+    ))
+    .bind(environment_id)
     .execute(c)
     .await?;
     Ok(())
@@ -1311,7 +1337,15 @@ async fn decide(
                     agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove)
                         .await?;
                 if scope.is_some() {
-                    // Limits being set right now count: see `end_own_passes`.
+                    // Limits being set right now count: see `end_own_passes` and `end_environment_passes`.
+                    sql::query(
+                        "SELECT 1 FROM environments e JOIN secrets s ON s.org_id = e.org_id AND s.environment_id = e.id \
+                         JOIN agent_approvals p ON p.org_id = s.org_id AND p.secret_id = s.id \
+                         WHERE p.id = $1 FOR SHARE OF e",
+                    )
+                    .bind(approval_id)
+                    .fetch_optional(&mut *c)
+                    .await?;
                     sql::query("SELECT 1 FROM agents WHERE id = $1 FOR SHARE")
                         .bind(agent_id)
                         .fetch_optional(&mut *c)

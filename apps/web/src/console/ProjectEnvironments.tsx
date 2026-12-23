@@ -8,8 +8,11 @@ import { Card } from "@locksmith-hq/ui/card";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
+import { Switch } from "@locksmith-hq/ui/switch";
+import { Bot } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { choiceName, LimitsModal } from "./AgentLimits";
 import * as seed from "./data";
 import { write } from "./live";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -26,6 +29,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
   const [gone, setGone] = useState<string | null>(null);
   // Taking the tag off a production environment asks first: its guards go with it.
   const [untag, setUntag] = useState<string | null>(null);
+  const [limiting, setLimiting] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   // Who may give production access also decides the production tag (owners, admins, the project's admins): the
   // server refuses anyone else, so the console offers them neither the tag nor removing a production environment.
@@ -51,6 +55,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
         change(() => {
           p.envs = without(p.envs, e);
           p.prod = without(p.prod, e);
+          seed.moveLimits(p, e);
           setGone(null);
           toast.success(`Removed ${e}`);
         }),
@@ -99,11 +104,22 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
               const prod = p.prod.includes(e);
               return (
                 <li key={e}>
-                  <a className="mono ls-link min-w-0 wrap-anywhere" href={`#/secrets/${part(p.id)}/secrets/${part(e)}`}>
-                    {e}
-                  </a>
-                  {prod && <Badge className="tag-prod">Production</Badge>}
-                  <span className="ml-auto" />
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <a
+                      className="mono ls-link min-w-0 wrap-anywhere"
+                      href={`#/secrets/${part(p.id)}/secrets/${part(e)}`}
+                    >
+                      {e}
+                    </a>
+                    {prod && <Badge className="tag-prod">Production</Badge>}
+                    {p.agentLimits?.[e] && (
+                      <span className="muted inline-flex min-w-0 items-center gap-1.5 text-[13px]">
+                        <Bot className="size-3.5 shrink-0" aria-hidden />
+                        <span className="sr-only">Agents:</span>
+                        {choiceName(p.agentLimits[e].limits)}
+                      </span>
+                    )}
+                  </span>
                   <RowActions
                     name={e}
                     actions={[
@@ -111,6 +127,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
                         label: "Open secrets",
                         run: () => (location.hash = `#/secrets/${part(p.id)}/secrets/${part(e)}`),
                       },
+                      ...(managesProduction ? [{ label: "Limit agents", run: () => setLimiting(e) }] : []),
                       ...(!managesProduction
                         ? []
                         : prod
@@ -146,6 +163,14 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
           </div>
         </Card>
       </div>
+      {limiting && (
+        <EnvironmentLimits
+          p={p}
+          env={limiting}
+          onSaved={() => redraw((n) => n + 1)}
+          onClose={() => setLimiting(null)}
+        />
+      )}
       {untag && (
         <ConfirmDialog
           open
@@ -171,6 +196,66 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
         </ConfirmDialog>
       )}
     </Wrap>
+  );
+}
+
+/** What agents may do without asking with the secrets of one environment, now and those connected later. */
+function EnvironmentLimits({
+  p,
+  env,
+  onSaved,
+  onClose,
+}: {
+  p: seed.Project;
+  env: string;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const now = p.agentLimits?.[env];
+  const [identities, setIdentities] = useState(now?.agentIdentities ?? true);
+  return (
+    <LimitsModal
+      title={`Limit what agents can do in ${env}`}
+      about="The strictest limit on an agent wins."
+      logo={<Bot />}
+      limits={now?.limits ?? null}
+      onSave={(limits) =>
+        new Promise((done, failed) =>
+          write(
+            (r) => r.setEnvironmentLimits(p.id, env, limits, identities),
+            () => {
+              seed.moveLimits(p, env);
+              if (limits) p.agentLimits = { ...p.agentLimits, [env]: { limits, agentIdentities: identities } };
+              onSaved();
+              toast.success(limits ? `Agent limits saved for ${env}` : `Agent limits removed from ${env}`);
+              done();
+            },
+            (message) => failed(new Error(message)),
+          ),
+        )
+      }
+      onClose={onClose}
+      more={{
+        name: "Agents",
+        body: (
+          <>
+            <label className="flex items-start justify-between gap-4 text-[13px]">
+              <span className="grid gap-0.5">
+                <span className="font-semibold">Apply to agent identities</span>
+                <span className="text-muted-foreground">
+                  CI jobs and servers wait too, until someone approves their call. Off: only users' agents are limited.
+                </span>
+              </span>
+              <Switch aria-label="Apply to agent identities" checked={identities} onCheckedChange={setIdentities} />
+            </label>
+            <p className="m-0 text-[13px] text-muted-foreground">
+              These limits apply to every agent that uses this environment's secrets. Users can't approve past them for
+              their own agents: an owner or admin does.
+            </p>
+          </>
+        ),
+      }}
+    />
   );
 }
 

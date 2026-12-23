@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Deletion: the row leaves, the record stays</h1>
-    <p class="note">Nothing is deleted for real. Projects, environments, secrets, versions, agents and grants are copied to <code>deleted_rows</code> by a trigger before they leave; a sealed value stays sealed there, and only the database owner role can read the table. A deleted organization cannot be restored from the console. The purge (<code>src/purge.rs</code>) removes kept rows after the days an operator sets, or after the plan&rsquo;s restore window when that is longer; it is off until then, and it does not remove a deleted organization&rsquo;s own rows.</p>
+    <p class="note">Nothing is deleted for real. Projects, environments, secrets, versions, agents and grants are copied to <code>deleted_rows</code> by a trigger before they leave; a sealed value stays sealed there, and only the database owner role can read the table. A deleted organization cannot be restored from the console. The purge (<code>src/purge.rs</code>) removes kept rows after the days an operator sets, or after the plan&rsquo;s restore window when it has one that is longer; it is off until then, and it does not remove a deleted organization&rsquo;s own rows.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

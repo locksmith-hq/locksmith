@@ -4,15 +4,15 @@
 //! grow until this runs. It is off until an operator says how many days to keep
 //! ([`crate::config::ENV_PURGE_DELETED_AFTER_DAYS`]), because what it removes cannot be brought back.
 //!
-//! A workspace keeps its history for that many days or for as far back as its plan can restore, whichever is longer. The
-//! database functions it calls (migration 0151) refuse to remove anything kept in the last 30 days.
+//! A workspace keeps its history for that many days or, when its plan can restore a project, for as far back as that
+//! goes, whichever is longer. The database functions it calls (migration 0151) refuse to remove anything kept in the last 30 days.
 //!
 //! It removes no live row, no audit event and no organization: a deleted organization's own rows are still in their
 //! tables, marked, and are not purged here.
 
 use std::time::Duration;
 
-use ls_entitlements::Limit;
+use ls_entitlements::{Feature, Limit};
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -22,12 +22,52 @@ use crate::problem::{ApiError, db_error_type};
 
 /// The fewest days an operator may set, and the fewest the database accepts.
 pub const MIN_DAYS: u32 = 30;
-/// The longest any plan can restore back, in days: what a plan with no limit of its own keeps.
+/// The longest any plan can restore back, in days: what a plan that restores with no limit of its own keeps.
 const LONGEST_RESTORE_DAYS: i64 = 365;
 /// Rows removed in one transaction.
 const BATCH: i32 = 5_000;
-/// How often a server that runs all the time purges.
-pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When a server that runs all the time purges.
+#[derive(Debug, Clone, Copy)]
+pub struct Schedule {
+    /// The wait before the first pass: a start is busy enough.
+    pub first: Duration,
+    /// Time from one pass to the next.
+    pub every: Duration,
+    /// How often to look whether a pass that is due may run now.
+    pub look: Duration,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            first: Duration::from_secs(10 * 60),
+            every: Duration::from_secs(24 * 60 * 60),
+            look: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Purges on `schedule`. A pass that is due waits until `may_run`: an on-demand database is reached only while requests
+/// use it, so a daily pass that found it paused would otherwise be lost.
+pub fn spawn(
+    db: Database,
+    keep_days: u32,
+    schedule: Schedule,
+    may_run: impl Fn() -> bool + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut due = tokio::time::Instant::now() + schedule.first;
+        loop {
+            tokio::time::sleep_until(due).await;
+            while !may_run() {
+                tokio::time::sleep(schedule.look).await;
+            }
+            run_all(&db, keep_days).await;
+            due = tokio::time::Instant::now() + schedule.every;
+        }
+    })
+}
 
 /// What one pass did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -93,8 +133,11 @@ async fn purge_batch(db: &Database, org: Option<Uuid>, keep_days: u32) -> Result
                 Some(org) => {
                     // Not Database::with_org, which refuses a deleted org: its history is purged too.
                     ls_audit::pg::bind_org(c, org).await?;
-                    let restore = plans::read(c, org).await?.limits.get(Limit::RestoreDays);
-                    days = days.max(restore.unwrap_or(LONGEST_RESTORE_DAYS));
+                    let plan = plans::read(c, org).await?;
+                    if plan.has(Feature::PointInTimeRecovery) {
+                        let restore = plan.limits.get(Limit::RestoreDays);
+                        days = days.max(restore.unwrap_or(LONGEST_RESTORE_DAYS));
+                    }
                     "SELECT purge_kept_rows($1, $2)"
                 }
             };

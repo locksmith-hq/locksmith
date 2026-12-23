@@ -47,7 +47,8 @@ pub struct AwsBinding {
     /// Cap on the lifetime of vended credentials, seconds.
     #[serde(default = "default_max_duration")]
     pub max_duration_secs: u32,
-    /// Version of the base-credential secret decrypted for the STS call. Default 1.
+    /// Version of the base-credential secret decrypted for the STS call. The control plane names the newest; 1 in a
+    /// bindings file.
     #[serde(default = "default_version")]
     pub version: u32,
 }

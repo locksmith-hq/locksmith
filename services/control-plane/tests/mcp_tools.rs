@@ -1600,7 +1600,7 @@ async fn mcp_an_app_never_unmarks_production() {
 }
 
 #[tokio::test]
-async fn mcp_a_server_connects_with_the_secrets_latest_version() {
+async fn mcp_a_server_follows_the_secrets_newest_version() {
     let (f, mut alice, _bob, a, _b) = two_people().await;
     let (err, out) = alice
         .call(
@@ -1611,13 +1611,14 @@ async fn mcp_a_server_connects_with_the_secrets_latest_version() {
         .await;
     assert!(!err, "{out}");
     let mut c = f.pg.admin().await;
-    let version: i32 = query_scalar("SELECT secret_version FROM mcp_servers WHERE secret_id = $1")
-        .bind(a.secret)
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
+    let version: Option<i32> =
+        query_scalar("SELECT secret_version FROM mcp_servers WHERE secret_id = $1")
+            .bind(a.secret)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
     c.close().await.unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, None);
 }
 
 #[tokio::test]

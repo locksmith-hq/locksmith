@@ -359,6 +359,68 @@ async fn the_gateway_reads_the_named_orgs_bindings_as_its_document_and_nothing_e
     assert!(!r.body.to_string().contains(&y.s1.to_string()));
 }
 
+/// Git, AWS and MCP requests name no version, so the document does: the newest one, unless the binding's own spec or the
+/// server's credential names another. Saving a new value reaches the agents without anyone editing a binding.
+#[tokio::test]
+async fn the_document_names_each_secrets_newest_version() {
+    let w = world().await;
+    let x = org_with_secrets(&w, "newest").await;
+    let (pinned, third) = {
+        let mut m = w.pg.make(x.id).await;
+        let env = m.place("q", "f").await.env;
+        (m.secret(env, "pinned").await, m.secret(env, "third").await)
+    };
+    let git = |secret: Uuid| json!({ "secret_id": secret, "host": "github.com", "repo_prefix": "acme", "services": ["fetch"] });
+    let mut kept = git(pinned);
+    kept["version"] = json!(1);
+    let aws = json!({
+        "secret_id": x.s2, "role_arn": "arn:aws:iam::123456789012:role/deploy", "region": "us-east-1",
+    });
+    for (path, body) in [
+        (
+            BINDINGS,
+            json!({ "kind": "git", "name": "git", "spec": git(x.s1) }),
+        ),
+        (
+            BINDINGS,
+            json!({ "kind": "git", "name": "kept", "spec": kept }),
+        ),
+        (
+            BINDINGS,
+            json!({ "kind": "aws", "name": "aws", "spec": aws }),
+        ),
+        (
+            "/v1/mcp-servers",
+            json!({
+                "slug": "linear", "display_name": "Linear", "url": "https://mcp.example.com/mcp",
+                "credential": { "auth": "secret_header", "secret_id": third },
+            }),
+        ),
+    ] {
+        let r = w.anonymous().dev(x.id).post(path, body).await;
+        r.expect(StatusCode::CREATED);
+    }
+    let versions = async || {
+        let r = gateway(&w, x.id).get(DOCUMENT).await.expect(StatusCode::OK);
+        let b = r.body;
+        [
+            b["git_binding"][0]["version"].clone(),
+            b["git_binding"][1]["version"].clone(),
+            b["aws_binding"][0]["version"].clone(),
+            b["mcp_upstream"][0]["version"].clone(),
+        ]
+    };
+    for newest in 1..=2 {
+        let mut m = w.pg.make(x.id).await;
+        for secret in [x.s1, x.s2, pinned, third] {
+            m.version(secret, newest).await;
+        }
+        drop(m);
+        let n = json!(newest);
+        assert_eq!(versions().await, [n.clone(), json!(1), n.clone(), n]);
+    }
+}
+
 /// Bindings Locksmith makes itself are never refused, so an org can hold more than one page of them.
 #[tokio::test]
 async fn an_org_with_more_than_one_page_of_bindings_loses_none() {

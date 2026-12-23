@@ -265,10 +265,10 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   ...hostOf(e.attrs),
 });
 /**
- * An environment change that set or took off the production tag reads as that, not as a plain change, and the hold
+ * An environment change says which one it was (production tag, approval for secret changes, approvers), and the hold
  * behind Pause agents reads as the button does.
  */
-function labelOf(e: AuditEvent): string {
+export function labelOf(e: { kind: string; attrs?: unknown }): string {
   if (e.kind === "workspace.held" || e.kind === "workspace.released") {
     const hold = (e.attrs as { hold?: unknown } | null)?.hold;
     const key = typeof hold === "string" ? hold : (hold as { text?: unknown } | undefined)?.text;
@@ -276,7 +276,11 @@ function labelOf(e: AuditEvent): string {
     return e.kind === "workspace.held" ? "agents.paused" : "agents.resumed";
   }
   if (e.kind !== "environment.changed") return e.kind;
-  const tag = (e.attrs as { production?: { code?: unknown } } | null)?.production?.code;
+  const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
+  if (attrs?.change?.code === "approvers") return "environment.approvers_set";
+  const approval = attrs?.require_approval?.code;
+  if (approval) return approval === "on" ? "environment.approval_on" : "environment.approval_off";
+  const tag = attrs?.production?.code;
   return tag === "on" ? "environment.tagged_production" : tag === "off" ? "environment.untagged_production" : e.kind;
 }
 /**

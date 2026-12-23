@@ -10,6 +10,7 @@ import {
   chooseOrg,
   openableOrgs,
   hasOlderEvents,
+  labelOf,
   learnNew,
   load,
   onLearned,
@@ -1328,6 +1329,16 @@ test("workspace events name the environment, project or user they are about, not
   expect(aboutOf({ target: "secret:s1", attrs: { project_id: { id: "p91" } } })).toBeUndefined();
   expect(refName("project:prj_gone")).toBe("A removed project");
   expect(refName("environment:unknown/unknown")).toBe("A removed environment");
+});
+
+test("an environment change is named after what it changed", () => {
+  const label = (attrs: Record<string, { code: string }>) => labelOf({ kind: "environment.changed", attrs });
+  expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
+  expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
+  expect(label({ require_approval: { code: "off" } })).toBe("environment.approval_off");
+  expect(label({ production: { code: "on" } })).toBe("environment.tagged_production");
+  expect(label({ production: { code: "off" } })).toBe("environment.untagged_production");
+  expect(label({})).toBe("environment.changed");
 });
 
 test("the first load's fan-out runs a few reads at a time and keeps their order", async () => {

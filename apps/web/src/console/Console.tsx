@@ -1625,6 +1625,7 @@ export function Console() {
                         tab={here?.page.id === "settings" ? here.section.id : "general"}
                         ws={ws}
                         say={say}
+                        canEdit={acl.can("workspace.settings")}
                         canManage={acl.can("sign_in.rules")}
                         canLoosen={acl.can("sign_in.loosen")}
                         canHold={acl.can("holds.manage")}

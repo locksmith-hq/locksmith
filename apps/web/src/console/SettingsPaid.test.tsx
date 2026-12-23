@@ -46,11 +46,25 @@ test("a member reads the workspace's name and icon but cannot change them", asyn
   const ws = { name: "Acme", icon: "data:image/png;base64,AA==" } as unknown as Parameters<typeof Settings>[0]["ws"];
   live.on = true;
   try {
-    render(createElement(Settings, { tab: "general", ws, say: () => {}, canManage: false }));
+    render(createElement(Settings, { tab: "general", ws, say: () => {}, canEdit: false }));
     expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByLabelText("Upload a workspace icon")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(screen.getByText("Only owners and admins change the name and icon.")).toBeTruthy();
+    expect(screen.getByText("Your role does not change the name and icon.")).toBeTruthy();
+  } finally {
+    live.on = false;
+  }
+});
+
+test("a role that edits the workspace but not its sign-in rules still changes the name and icon", async () => {
+  const { Settings } = await import("./Settings");
+  const { live } = await import("./data");
+  const ws = { name: "Acme" } as unknown as Parameters<typeof Settings>[0]["ws"];
+  live.on = true;
+  try {
+    render(createElement(Settings, { tab: "general", ws, say: () => {}, canEdit: true, canManage: false }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByLabelText("Upload a workspace icon")).toBeTruthy();
   } finally {
     live.on = false;
   }

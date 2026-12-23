@@ -460,7 +460,7 @@ function RegistryDetail({
             </span>
           </Fact>
           <Fact label="Sign-in">
-            {e.header ? (
+            {e.header && (!found || found.sign_in === "key") ? (
               <>
                 A key in the <span className="mono">{e.header}</span> header, kept as a secret in Locksmith, so agents
                 never hold it.{e.header_hint ? ` The registry says: ${e.header_hint}` : ""}

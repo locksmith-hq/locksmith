@@ -284,6 +284,31 @@ async fn approving_a_production_delete_takes_a_fresh_code_from_a_user_with_two_f
     approve('4', "POST").await.expect(StatusCode::OK);
     production(false).await;
     approve('5', "DELETE").await.expect(StatusCode::OK);
+
+    // The key is now the username of a binding whose password is in production: naming the username does not avoid the
+    // code.
+    let password = {
+        let mut m = w.pg.make(x.id).await;
+        let env = m.place("live", "production").await.env;
+        m.secret(env, "password").await
+    };
+    w.exec(
+        "UPDATE environments e SET production = true FROM secrets k WHERE k.id = $1 AND e.id = k.environment_id",
+        &[password],
+    )
+    .await;
+    as_in(&w, "olga", x.id)
+        .post(
+            "/v1/gateway-bindings",
+            json!({ "kind": "http", "name": "basic", "spec": {
+                "secret_id": password, "origin": "https://api.stripe.com", "auth": "basic",
+                "username": { "secret_id": key },
+            } }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let r = approve('6', "DELETE").await;
+    problem(&r, StatusCode::FORBIDDEN, "step-up-required");
 }
 
 /// The gateway's own record that it refused a call to wait for an approval.

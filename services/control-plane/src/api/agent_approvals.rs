@@ -955,11 +955,15 @@ async fn decide(
         .with_org(org, move |c| {
             Box::pin(async move {
                 expire_due(&mut *c, org.org_id).await?;
+                // The call may name any secret its binding combines, so one of them in production makes it production.
                 let found: Option<(Uuid, String, String, bool, bool)> = sql::query_as(
                     "SELECT p.agent_id, p.state, coalesce(p.preview ->> 'method', ''), p.target_sha256 IS NOT NULL, \
                        EXISTS (SELECT 1 FROM secrets k JOIN environments e \
                                  ON e.org_id = k.org_id AND e.id = k.environment_id \
-                               WHERE k.org_id = p.org_id AND k.id = p.secret_id AND e.production) \
+                               WHERE k.org_id = p.org_id AND e.production AND (k.id = p.secret_id \
+                                 OR EXISTS (SELECT 1 FROM gateway_binding_defs b WHERE b.org_id = p.org_id \
+                                      AND strpos(lower(b.spec::text), p.secret_id::text) > 0 \
+                                      AND strpos(lower(b.spec::text), k.id::text) > 0))) \
                      FROM agent_approvals p WHERE p.id = $1 FOR UPDATE OF p",
                 )
                 .bind(approval_id)

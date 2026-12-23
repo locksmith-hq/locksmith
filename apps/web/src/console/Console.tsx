@@ -4,6 +4,7 @@ import {
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
+  SidebarMenuAction,
   SidebarMenuFlyout,
   SidebarMenuFlyoutButton,
   SidebarMenuFlyoutContent,
@@ -17,7 +18,7 @@ import {
   SidebarTrigger,
 } from "@locksmith-hq/ui/sidebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
-import { Collapsible, CollapsibleContent } from "@locksmith-hq/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -976,6 +977,11 @@ export function Console() {
     mcpRequests: "mcp/requests" in paid.pages,
   });
   const here = current(nav, route);
+  // The sidebar menu that is unfolded: the open page's, until its chevron folds it or another one's opens. Going to
+  // another product unfolds that one.
+  const [unfolded, setUnfolded] = useState({ at: here?.product?.id, open: here?.product?.id });
+  if (unfolded.at !== here?.product?.id) setUnfolded({ at: here?.product?.id, open: here?.product?.id });
+  const openMenu = (id: string | undefined) => setUnfolded((m) => ({ ...m, open: id }));
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's
   // own page), Integrations, the gateway's Policies, and the products that do not read the scope (Certificates, Access
   // Broker, Security), and creating or switching a workspace.
@@ -1279,17 +1285,21 @@ export function Console() {
               {list.map((p) => {
                 const open = (pg: (typeof p.pages)[number]) => (here?.page === pg ? "page" : undefined);
                 return (
-                  // Only the product holding the open page is open: opening another closes it, both animated.
-                  <Collapsible key={p.id} asChild open={here?.product === p}>
+                  // One product is unfolded at a time: opening another folds it, both animated.
+                  <Collapsible
+                    key={p.id}
+                    asChild
+                    open={unfolded.open === p.id}
+                    onOpenChange={(o) => openMenu(o ? p.id : undefined)}
+                  >
                     <SidebarMenuItem data-open={here?.product === p || undefined}>
                       {/* Folded, hovering or focusing a product shows its name and pages beside the rail. */}
                       <SidebarMenuFlyout>
                         <SidebarMenuFlyoutTrigger>
                           <SidebarMenuButton asChild>
-                            <a href={p.href}>
+                            <a href={p.href} onClick={() => openMenu(p.id)}>
                               <Icon name={p.icon} />
                               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                              <ChevronRight className="chev ml-auto" aria-hidden="true" />
                             </a>
                           </SidebarMenuButton>
                         </SidebarMenuFlyoutTrigger>
@@ -1304,6 +1314,12 @@ export function Console() {
                           ))}
                         </SidebarMenuFlyoutContent>
                       </SidebarMenuFlyout>
+                      {/* Folds and unfolds the pages without leaving the open one. */}
+                      <CollapsibleTrigger asChild>
+                        <SidebarMenuAction className="chev" aria-label={`${p.name} pages`}>
+                          <ChevronRight aria-hidden="true" />
+                        </SidebarMenuAction>
+                      </CollapsibleTrigger>
                       <CollapsibleContent className="nav-pages">
                         <SidebarMenuSub>
                           {p.pages.map((pg) => (

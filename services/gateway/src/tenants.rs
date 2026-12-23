@@ -419,6 +419,12 @@ pub(crate) mod tests {
         )
         .unwrap();
         Shared {
+            oauth_http: crate::http_client::build(
+                std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(5),
+                None,
+            )
+            .unwrap(),
             control_plane,
             jwks,
             unwrapper: Arc::new(transit),

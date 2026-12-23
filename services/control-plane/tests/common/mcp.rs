@@ -72,6 +72,8 @@ impl ProjectAccessSource for RowAccess {
 #[derive(Default)]
 pub struct FakeCheck {
     pub answer: Mutex<Option<Outcome>>,
+    /// Given once, before `answer`.
+    pub first: Mutex<Option<Outcome>>,
     pub ran: Mutex<Vec<(Uuid, Uuid)>>,
 }
 
@@ -91,6 +93,11 @@ impl FakeCheck {
         *self.answer.lock().unwrap() = Some(Outcome::Tools(tools));
     }
 
+    /// Fails the next check only.
+    pub fn fails_once(&self, reason: &str) {
+        *self.first.lock().unwrap() = Some(Outcome::Failed(reason.to_owned()));
+    }
+
     pub fn fails(&self, reason: &str) {
         *self.answer.lock().unwrap() = Some(Outcome::Failed(reason.to_owned()));
     }
@@ -99,6 +106,9 @@ impl FakeCheck {
 impl McpCheck for FakeCheck {
     fn run(&self, org_id: Uuid, check_id: Uuid) -> CheckFuture<'_> {
         self.ran.lock().unwrap().push((org_id, check_id));
+        if let Some(first) = self.first.lock().unwrap().take() {
+            return Box::pin(async move { Ok(first) });
+        }
         let answer = self
             .answer
             .lock()

@@ -496,6 +496,10 @@ pub struct McpUpstream {
     /// Header value with exactly one `{secret}` placeholder.
     #[serde(default)]
     pub template: Option<String>,
+    /// Each user signs in to the server with OAuth: an agent uses its user's account ([`crate::mcp_accounts`]). Only
+    /// for an org's server, which then has no secret.
+    #[serde(default)]
+    pub oauth: bool,
     /// Decision for a tool without a rule in `tools` (config-file upstreams). Default `hide`.
     #[serde(default = "default_mcp_decision")]
     pub default: ToolDecision,
@@ -634,6 +638,9 @@ impl McpUpstream {
             (None, _, _) => return Err("secret_id"),
             (_, None, _) => return Err("header"),
             (_, _, None) => return Err("template"),
+        }
+        if self.oauth && (self.server_id.is_none() || self.secret_id.is_some()) {
+            return Err("oauth");
         }
         if self.version == 0 {
             return Err("version");

@@ -421,7 +421,7 @@ pub(crate) fn names_token(col: &str) -> String {
 
 /// Deletes the project's (`None`: the workspace's own) typed-in tokens that no connection names and that are older than `grace_secs` (a connect
 /// that failed, a token since replaced). `deleted_rows` keeps the copy. `environment_id` narrows it to one
-/// environment's.
+/// environment's. An MCP server's sign-ins are not a connection's: `mcp_oauth.rs` keeps and drops those.
 pub(crate) async fn drop_unused_tokens(
     c: &mut PgConnection,
     project_id: Option<Uuid>,
@@ -432,7 +432,7 @@ pub(crate) async fn drop_unused_tokens(
     sql::query(AssertSqlSafe(format!(
         "DELETE FROM integration_credentials t \
          WHERE t.project_id IS NOT DISTINCT FROM $1 AND ($2::uuid IS NULL OR t.environment_id = $2) \
-           AND t.created_at < now() - make_interval(secs => $3) \
+           AND t.created_at < now() - make_interval(secs => $3) AND t.provider IS DISTINCT FROM 'mcp' \
            AND NOT EXISTS (SELECT 1 FROM integration_connections n WHERE n.org_id = t.org_id AND {named})"
     )))
     .bind(project_id)

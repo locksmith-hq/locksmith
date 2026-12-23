@@ -485,6 +485,8 @@ pub enum OwnAsk {
     Approval { request: String },
     /// The server's credential is missing: try the call again.
     Credential,
+    /// The agent's user has no working account at the server: try the call again.
+    Account,
 }
 
 /// The gateway's state of one call between rounds. Sealed; the agent never reads it.

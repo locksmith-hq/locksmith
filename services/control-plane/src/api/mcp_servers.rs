@@ -34,7 +34,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{
     CreateErrors, DeleteErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors,
 };
-use super::utc;
+use super::{mcp_oauth, utc};
 use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit;
@@ -70,6 +70,8 @@ pub enum ServerAuth {
     None,
     /// The gateway sends `header: template`, the template's `{secret}` replaced by the secret.
     SecretHeader,
+    /// Each user signs in with OAuth and their agents use their own account (`/v1/mcp-servers/{id}/accounts`).
+    Oauth,
 }
 
 impl ServerAuth {
@@ -77,7 +79,14 @@ impl ServerAuth {
         match self {
             Self::None => "none",
             Self::SecretHeader => "secret_header",
+            Self::Oauth => "oauth",
         }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::None, Self::SecretHeader, Self::Oauth]
+            .into_iter()
+            .find(|a| a.as_str() == s)
     }
 }
 
@@ -174,6 +183,10 @@ pub struct McpServer {
     /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
     /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
     pub credential_hidden: bool,
+    /// For a server whose users sign in with OAuth: whether the caller may use it and has an account there that
+    /// works. `null` for every other server.
+    #[schema(required = true)]
+    pub my_sign_in: Option<mcp_oauth::McpMySignIn>,
     /// What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP.
     pub user_input: UserInput,
     #[schema(required = true)]
@@ -309,6 +322,10 @@ pub struct McpServerList {
 #[serde(deny_unknown_fields)]
 pub struct ServerCredential {
     pub auth: ServerAuth,
+    /// Required for `oauth`: the caller's finished sign-in to this address (`POST /v1/mcp-servers/oauth-flows`). It
+    /// becomes their own account there.
+    #[serde(default)]
+    pub flow_id: Option<Uuid>,
     /// Required for `secret_header`; a secret that no gateway binding and no other server uses.
     pub secret_id: Option<Uuid>,
     /// Leave out to always use the secret's newest version.
@@ -376,11 +393,7 @@ macro_rules! server_columns {
 
 fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
     let auth: String = r.try_get("auth")?;
-    let auth = if auth == "none" {
-        ServerAuth::None
-    } else {
-        ServerAuth::SecretHeader
-    };
+    let auth = ServerAuth::parse(&auth).ok_or_else(|| ApiError::bare(Kind::Internal))?;
     let max: String = r.try_get("project_grant_max")?;
     let enabled: bool = r.try_get("enabled")?;
     let secret_id: Option<Uuid> = r.try_get("secret_id")?;
@@ -410,6 +423,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             .map(|o| check_failed(o).to_owned()),
         disconnected_at: super::agents::optional_utc(r, "disconnected_at")?,
         credential_hidden: false,
+        my_sign_in: None,
         user_input: UserInput {
             forms: r.try_get("input_forms")?,
             links: r.try_get("input_links")?,
@@ -490,6 +504,7 @@ pub(crate) fn server_url(s: &str) -> Result<(), ApiError> {
 /// A credential, checked, with the catalog's defaults filled in.
 struct Credential {
     auth: ServerAuth,
+    flow_id: Option<Uuid>,
     secret_id: Option<Uuid>,
     secret_version: Option<i32>,
     header: Option<String>,
@@ -500,19 +515,25 @@ fn credential(
     input: ServerCredential,
     entry: Option<&mcp_catalog::Entry>,
 ) -> Result<Credential, ApiError> {
+    if (input.auth == ServerAuth::Oauth) != input.flow_id.is_some() {
+        return Err(ApiError::validation(
+            "`credential.flow_id` is required for `auth: oauth`, and only then",
+        ));
+    }
     match input.auth {
-        ServerAuth::None => {
+        ServerAuth::None | ServerAuth::Oauth => {
             if input.secret_id.is_some()
                 || input.header.is_some()
                 || input.template.is_some()
                 || input.secret_version.is_some()
             {
                 return Err(ApiError::validation(
-                    "`credential` with `auth: none` takes no secret, header or template",
+                    "`credential` with `auth: none` or `auth: oauth` takes no secret, header or template",
                 ));
             }
             Ok(Credential {
-                auth: ServerAuth::None,
+                auth: input.auth,
+                flow_id: input.flow_id,
                 secret_id: None,
                 secret_version: None,
                 header: None,
@@ -540,6 +561,7 @@ fn credential(
             }
             Ok(Credential {
                 auth: ServerAuth::SecretHeader,
+                flow_id: None,
                 secret_id: Some(secret_id),
                 secret_version: input.secret_version,
                 header: Some(header),
@@ -830,7 +852,8 @@ pub async fn list(
                 } else {
                     my_groups(c, &org).await?
                 };
-                rows.iter()
+                let mut items = rows
+                    .iter()
                     .map(|r| {
                         let s = server_from_row(r)?;
                         let power = if everywhere > Power::Member {
@@ -842,7 +865,9 @@ pub async fn list(
                         };
                         Ok(as_seen_by(s, power))
                     })
-                    .collect::<Result<Vec<_>, ApiError>>()
+                    .collect::<Result<Vec<_>, ApiError>>()?;
+                mcp_oauth::mark_mine(c, &org, &mut items).await?;
+                Ok::<_, ApiError>(items)
             })
         })
         .await?;
@@ -871,7 +896,8 @@ pub async fn get_one(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let server = load_server(c, server_id, false).await?;
+                let mut server = load_server(c, server_id, false).await?;
+                mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
                 let power = power(c, &org, server.steward_group_id).await?;
                 Ok::<_, ApiError>(as_seen_by(server, power))
             })
@@ -921,11 +947,6 @@ pub async fn create(
         ),
         None => None,
     };
-    if entry.is_some_and(|e| e.oauth_only) {
-        return Err(ApiError::validation(
-            "that server signs in only with OAuth, which the gateway cannot do yet",
-        ));
-    }
     let url = match (&entry, input.url) {
         (Some(e), None) => e.url.to_owned(),
         (Some(_), Some(_)) => {
@@ -938,6 +959,11 @@ pub async fn create(
     };
     server_url(&url)?;
     let cred = credential(input.credential, entry)?;
+    if entry.is_some_and(|e| e.oauth_only) && cred.auth != ServerAuth::Oauth {
+        return Err(ApiError::validation(
+            "that server signs its users in with OAuth only: send `auth: oauth`",
+        ));
+    }
     let source = if entry.is_some() { "catalog" } else { "custom" };
     let max = input.project_grant_max.unwrap_or(GrantMax::Read);
     let defaults = default_columns(&input.default_access.unwrap_or_default());
@@ -960,11 +986,16 @@ pub async fn create(
             let header = cred.header.clone();
             let template = cred.template.clone();
             let (auth, secret_id, version) = (cred.auth, cred.secret_id, cred.secret_version);
+            let flow_id = cred.flow_id;
             move |c| {
                 Box::pin(async move {
                     if let Some(secret_id) = secret_id {
                         require_free_secret(c, secret_id, None).await?;
                     }
+                    let sign_in = match flow_id {
+                        Some(f) => Some(mcp_oauth::finished(c, org.user, f, &url).await?),
+                        None => None,
+                    };
                     if wants_approve && !approvals_on(c, org.org_id).await? {
                         return Err(plan_approvals());
                     }
@@ -986,7 +1017,8 @@ pub async fn create(
                     }
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, \
-                         template, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                         template, created_by, oauth_credential_id, oauth_account_id) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                     )
                     .bind(org.org_id)
                     .bind(url)
@@ -996,6 +1028,8 @@ pub async fn create(
                     .bind(header)
                     .bind(template)
                     .bind(org.user)
+                    .bind(sign_in.map(|s| s.credential_id))
+                    .bind(None::<Uuid>)
                     .fetch_one(&mut *c)
                     .await?;
                     Ok(id)
@@ -1070,7 +1104,7 @@ pub async fn create(
                 .bind(input.display_name.trim())
                 .bind(source)
                 .bind(input.catalog_key)
-                .bind(url)
+                .bind(&url)
                 .bind(cred.auth.as_str())
                 .bind(cred.secret_id)
                 .bind(cred.secret_version)
@@ -1089,7 +1123,11 @@ pub async fn create(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(|| ApiError::conflict("an MCP server with that slug exists"))?;
-                let server = server_from_row(&row)?;
+                let mut server = server_from_row(&row)?;
+                if let Some(flow_id) = cred.flow_id {
+                    mcp_oauth::claim(c, &org, flow_id, server.id, &url).await?;
+                    mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
+                }
                 record_tools(c, org.org_id, server.id, seen).await?;
                 let event = audit::mcp_server_checked(
                     org.actor(),
@@ -1158,7 +1196,11 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
             "the server refused the credential: check that the key is right and has not expired"
         }
         "upstream_oauth_required" => {
-            "the server signs users in with OAuth, which Locksmith does not support yet"
+            "the server signs its users in with OAuth: sign in to it instead of sending a key"
+        }
+        "sign_in_needed" => "your sign-in to the server ended or was refused: sign in again",
+        "sign_in_unavailable" => {
+            "the gateway could not use your sign-in to the server this time: try again"
         }
         "denied_address" => {
             "that address is private or internal, and this gateway may not reach it"
@@ -1218,6 +1260,10 @@ pub(crate) fn outcome_slug(reason: &str) -> String {
 /// its status, and the tools it listed. A server whose secret was deleted is not tried. If the server's settings
 /// changed while the check ran, the answer is dropped: it described the old settings. A gateway that does not
 /// answer changes nothing and is an error.
+///
+/// A server whose users sign in with OAuth is checked with the default account of `user`, else with no credential:
+/// asking for a sign-in is then the answer of a server that works. One user's account that ended is theirs to sign in
+/// to again, never the server's failure.
 pub async fn check_saved(
     db: &crate::db::Database,
     checker: &dyn mcp_check::McpCheck,
@@ -1226,56 +1272,123 @@ pub async fn check_saved(
     user: Option<Uuid>,
     actor: ls_audit::Actor,
 ) -> Result<McpServer, ApiError> {
+    match check_once(db, checker, org_id, server_id, user, true, actor).await? {
+        Some(server) => Ok(server),
+        // The account did not work, which says nothing about the server: ask it with no credential.
+        None => check_once(db, checker, org_id, server_id, user, false, actor)
+            .await?
+            .ok_or_else(|| ApiError::bare(Kind::Internal)),
+    }
+}
+
+/// Keeps how one check ended, on its row and in the audit log: the gateway may have sent a credential.
+async fn check_ended(
+    c: &mut PgConnection,
+    actor: ls_audit::Actor,
+    org_id: Uuid,
+    server_id: Uuid,
+    secret_id: Option<Uuid>,
+    check_id: Uuid,
+    outcome: &str,
+) -> Result<(), ApiError> {
+    sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
+        .bind(check_id)
+        .bind(outcome)
+        .execute(&mut *c)
+        .await?;
+    let reason = if outcome == "ok" {
+        None
+    } else {
+        Some(Text::parse(outcome).map_err(|_| ApiError::bare(Kind::Internal))?)
+    };
+    let event = audit::mcp_server_checked(actor, org_id, secret_id, Some(server_id), reason);
+    audit::append(c, org_id, &event).await?;
+    Ok(())
+}
+
+/// One check of [`check_saved`], with the account of `user` only if `use_account`. `None`: that account's sign-in did
+/// not work, and the server's status is as it was.
+async fn check_once(
+    db: &crate::db::Database,
+    checker: &dyn mcp_check::McpCheck,
+    org_id: Uuid,
+    server_id: Uuid,
+    user: Option<Uuid>,
+    use_account: bool,
+    actor: ls_audit::Actor,
+) -> Result<Option<McpServer>, ApiError> {
     let started = db
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let s = load_server(c, server_id, false).await?;
                 if s.auth == ServerAuth::SecretHeader && s.secret_id.is_none() {
-                    return Ok::<_, ApiError>((s.updated_at, None, None));
+                    return Ok::<_, ApiError>((s.updated_at, None, None, false, false));
                 }
+                let oauth = s.auth == ServerAuth::Oauth;
+                let account = if oauth && use_account {
+                    mcp_oauth::check_account(c, server_id, user).await?
+                } else {
+                    None
+                };
+                let auth = if oauth && account.is_none() {
+                    ServerAuth::None
+                } else {
+                    s.auth
+                };
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, \
-                     template, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                     template, created_by, oauth_credential_id, oauth_account_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(&s.url)
-                .bind(s.auth.as_str())
+                .bind(auth.as_str())
                 .bind(s.secret_id)
                 .bind(s.secret_version)
                 .bind(&s.header)
                 .bind(&s.template)
                 .bind(user)
+                .bind(account.map(|(_, credential)| credential))
+                .bind(account.map(|(id, _)| id))
                 .fetch_one(&mut *c)
                 .await?;
-                Ok((s.updated_at, Some(id), s.secret_id))
+                Ok((s.updated_at, Some(id), s.secret_id, oauth, account.is_some()))
             })
         })
         .await?;
-    let (seen_at, check_id, secret_id) = started;
+    let (seen_at, check_id, secret_id, oauth, with_account) = started;
     let (outcome, tools) = match check_id {
         None => ("secret_unavailable".to_owned(), Vec::new()),
         Some(check_id) => match checker.run(org_id, check_id).await {
             Ok(mcp_check::Outcome::Tools(tools)) => ("ok".to_owned(), seen_tools(tools)),
+            Ok(mcp_check::Outcome::Failed(reason))
+                if oauth
+                    && matches!(
+                        reason.as_str(),
+                        "upstream_oauth_required" | "upstream_unauthorized"
+                    ) =>
+            {
+                ("ok".to_owned(), Vec::new())
+            }
+            Ok(mcp_check::Outcome::Failed(reason))
+                if with_account
+                    && matches!(reason.as_str(), "sign_in_needed" | "sign_in_unavailable") =>
+            {
+                db.with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        check_ended(c, actor, org_id, server_id, secret_id, check_id, &reason).await
+                    })
+                })
+                .await?;
+                return Ok(None);
+            }
             Ok(mcp_check::Outcome::Failed(reason)) => (outcome_slug(&reason), Vec::new()),
             Err(e) => {
                 tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server re-check failed");
                 db.with_org(org_id, move |c| {
                     Box::pin(async move {
-                        sql::query("UPDATE mcp_server_checks SET outcome = 'gateway_unavailable' WHERE id = $1")
-                            .bind(check_id)
-                            .execute(&mut *c)
-                            .await?;
-                        let reason = Text::parse("gateway_unavailable")
-                            .map_err(|_| ApiError::bare(Kind::Internal))?;
-                        let event = audit::mcp_server_checked(
-                            actor,
-                            org_id,
-                            secret_id,
-                            Some(server_id),
-                            Some(reason),
-                        );
-                        audit::append(c, org_id, &event).await?;
-                        Ok::<_, ApiError>(())
+                        let ended = "gateway_unavailable";
+                        check_ended(c, actor, org_id, server_id, secret_id, check_id, ended).await
                     })
                 })
                 .await?;
@@ -1289,24 +1402,11 @@ pub async fn check_saved(
     db.with_org(org_id, move |c| {
         Box::pin(async move {
             if let Some(check_id) = check_id {
-                sql::query("UPDATE mcp_server_checks SET outcome = $2 WHERE id = $1")
-                    .bind(check_id)
-                    .bind(&outcome)
-                    .execute(&mut *c)
-                    .await?;
-                // The gateway sent the credential: every try is in the audit log.
-                let reason = if outcome == "ok" {
-                    None
-                } else {
-                    Some(Text::parse(&outcome).map_err(|_| ApiError::bare(Kind::Internal))?)
-                };
-                let event =
-                    audit::mcp_server_checked(actor, org_id, secret_id, Some(server_id), reason);
-                audit::append(c, org_id, &event).await?;
+                check_ended(c, actor, org_id, server_id, secret_id, check_id, &outcome).await?;
             }
             let current = load_server(c, server_id, true).await?;
             if current.updated_at != seen_at {
-                return Ok(current);
+                return Ok(Some(current));
             }
             if !tools.is_empty() {
                 record_tools(c, org_id, server_id, tools).await?;
@@ -1330,7 +1430,7 @@ pub async fn check_saved(
                 server.disconnected_at,
             )
             .await?;
-            Ok(server)
+            Ok(Some(server))
         })
     })
     .await
@@ -1493,6 +1593,7 @@ pub async fn update(
                     require_free_secret(c, secret_id, Some(server_id)).await?;
                 }
                 let new_defaults = input.default_access.as_ref().map(default_columns);
+                let flow_id = cred.as_ref().and_then(|c| c.flow_id);
                 // A new credential ends the bridge from an old binding: from now on the server's rules decide.
                 let row = sql::query(concat!(
                     "UPDATE mcp_servers SET \
@@ -1561,7 +1662,16 @@ pub async fn update(
                     audit::append(c, org.org_id, &event).await?;
                 }
                 record_server(c, kind::MCP_SERVER_CHANGED, &org, server_id).await?;
-                let server = server_from_row(&row)?;
+                let mut server = server_from_row(&row)?;
+                if let Some(flow_id) = flow_id {
+                    mcp_oauth::claim(c, &org, flow_id, server_id, &server.url).await?;
+                }
+                // Accounts work only at the address their users signed in to, and only while the server uses them.
+                if current.auth == ServerAuth::Oauth {
+                    let keep = (server.auth == ServerAuth::Oauth).then_some(server.url.as_str());
+                    mcp_oauth::drop_clients(c, server_id, keep).await?;
+                }
+                mcp_oauth::mark_mine(c, &org, std::slice::from_mut(&mut server)).await?;
                 // A new address or credential that worked ends a disconnect.
                 audit::mcp_server_link_changed(
                     c,
@@ -1615,8 +1725,14 @@ async fn check_patch(
                 let entry = current.catalog_key.as_deref().and_then(mcp_catalog::find);
                 let cred = match credential_in {
                     Some(cr) => credential(cr, entry)?,
+                    None if current.auth == ServerAuth::Oauth => {
+                        return Err(ApiError::validation(
+                            "sign in at the new address first: send it with a `credential` of `auth: oauth`",
+                        ));
+                    }
                     None => Credential {
                         auth: current.auth,
+                        flow_id: None,
                         secret_id: current.secret_id,
                         secret_version: current.secret_version,
                         header: current.header.clone(),
@@ -1630,18 +1746,26 @@ async fn check_patch(
                         "the server's secret was deleted: send a `credential` with another",
                     ));
                 }
+                let url = url.unwrap_or(current.url);
+                let sign_in = match cred.flow_id {
+                    Some(f) => Some(mcp_oauth::finished(c, org.user, f, &url).await?),
+                    None => None,
+                };
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO mcp_server_checks (org_id, url, auth, secret_id, secret_version, header, \
-                     template, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                     template, created_by, oauth_credential_id, oauth_account_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                 )
                 .bind(org.org_id)
-                .bind(url.unwrap_or(current.url))
+                .bind(url)
                 .bind(cred.auth.as_str())
                 .bind(cred.secret_id)
                 .bind(cred.secret_version)
                 .bind(cred.header)
                 .bind(cred.template)
                 .bind(org.user)
+                .bind(sign_in.map(|s| s.credential_id))
+                .bind(None::<Uuid>)
                 .fetch_one(&mut *c)
                 .await?;
                 Ok((id, cred.secret_id))
@@ -2887,6 +3011,69 @@ async fn eval_rules(
         .collect()
 }
 
+/// Which of `servers` the signed-in user may sign in to: those they manage, and those whose rules or defaults open
+/// something to the agents they connect. Whether a server is switched on does not matter here.
+pub(super) async fn open_to_me(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    servers: &[&McpServer],
+) -> Result<BTreeSet<Uuid>, ApiError> {
+    let all = || servers.iter().map(|s| s.id).collect::<BTreeSet<_>>();
+    let Some(me) = org.user else {
+        return Ok(BTreeSet::new());
+    };
+    if servers.is_empty() || workspace_power(org) > Power::Member {
+        return Ok(all());
+    }
+    let groups: BTreeSet<Uuid> = my_groups(c, org).await?.into_iter().collect();
+    // As `callers_of` puts an agent in projects: its user's, and those of its own whole-project grants.
+    let projects: Vec<Uuid> = sql::query_scalar(
+        "SELECT project_id FROM project_members WHERE user_id = $1 OR group_id = ANY($2) \
+         UNION SELECT g.project_id FROM agent_grants g JOIN agent_profiles p ON p.agent_id = g.agent_id \
+         WHERE p.connected_by = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())",
+    )
+    .bind(me)
+    .bind(groups.iter().copied().collect::<Vec<_>>())
+    .fetch_all(&mut *c)
+    .await?;
+    let caller = mcp_access::Caller {
+        // No agent of theirs in particular: a rule on one agent only narrows what its user has.
+        agent: Uuid::nil(),
+        person: Some(me),
+        groups,
+        projects: projects.into_iter().collect(),
+        manager: false,
+    };
+    let rows = sql::query(concat!(
+        "SELECT ",
+        rule_columns!(),
+        " FROM mcp_access_rules WHERE server_id = ANY($1)"
+    ))
+    .bind(servers.iter().map(|s| s.id).collect::<Vec<_>>())
+    .fetch_all(c)
+    .await?;
+    let mut rules: std::collections::BTreeMap<Uuid, Vec<mcp_access::Rule>> = Default::default();
+    for r in &rows {
+        let server_id: Uuid = r.try_get("server_id")?;
+        if let Some(s) = servers.iter().find(|s| s.id == server_id) {
+            let rule = eval_rule(r, s.project_grant_max)?;
+            rules.entry(server_id).or_default().push(rule);
+        }
+    }
+    let now = OffsetDateTime::now_utc();
+    Ok(servers
+        .iter()
+        .filter(|s| {
+            let rules = rules.get(&s.id).map_or(&[][..], Vec::as_slice);
+            s.steward_group_id
+                .is_some_and(|g| caller.groups.contains(&g))
+                || (mcp_access::reachable_with(&caller, true, &s.default_access, rules, now)
+                    && !mcp_access::denied_all(&caller, rules, now))
+        })
+        .map(|s| s.id)
+        .collect())
+}
+
 fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
     let (decision, reason) = match d {
         mcp_access::Decision::Allow { rule } => (
@@ -3313,7 +3500,7 @@ async fn record_tools(
 
 /// A server serves only when it is on and, if it needs a secret, still has one.
 fn server_on(server: &McpServer) -> bool {
-    server.enabled && (server.auth == ServerAuth::None || server.secret_id.is_some())
+    server.enabled && (server.auth != ServerAuth::SecretHeader || server.secret_id.is_some())
 }
 
 /// A tool as the gateway saw it in the server's `tools/list`.
@@ -3689,6 +3876,9 @@ pub struct McpServerCheck {
     /// Holds `{secret}` once; never the secret.
     #[schema(required = true)]
     pub template: Option<String>,
+    /// For a server whose users sign in with OAuth: the sign-in to try it with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<mcp_oauth::McpAccountSignIn>,
 }
 
 #[utoipa::path(
@@ -3723,7 +3913,7 @@ pub async fn check_spec(
                     "UPDATE mcp_server_checks SET outcome = 'running' \
                      WHERE id = $1 AND org_id = $2 AND outcome IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
-                     RETURNING url, auth, secret_id, header, template, \
+                     RETURNING url, auth, secret_id, header, template, oauth_credential_id, oauth_account_id, \
                        COALESCE(secret_version, (SELECT max(v.version) FROM secret_versions v \
                          WHERE v.org_id = mcp_server_checks.org_id \
                            AND v.secret_id = mcp_server_checks.secret_id)) AS secret_version",
@@ -3731,7 +3921,7 @@ pub async fn check_spec(
                 .bind(check_id)
                 .bind(org_id)
                 .bind(CHECK_WINDOW_SECS as f64)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 let auth: String = row.try_get("auth")?;
@@ -3748,6 +3938,12 @@ pub async fn check_spec(
                     version: version.and_then(|v| u32::try_from(v).ok()),
                     header: row.try_get("header")?,
                     template: row.try_get("template")?,
+                    oauth: match row.try_get::<Option<Uuid>, _>("oauth_credential_id")? {
+                        Some(id) => Some(
+                            mcp_oauth::check_sign_in(c, id, row.try_get("oauth_account_id")?).await?,
+                        ),
+                        None => None,
+                    },
                 })
             })
         })
@@ -3788,6 +3984,10 @@ pub(crate) async fn upstreams(c: &mut PgConnection) -> Result<Vec<serde_json::Va
             fields.insert("template".into(), s.template.unwrap_or_default().into());
         }
         if let Some(fields) = entry.as_object_mut() {
+            // Left out for every other server: a gateway of an older version refuses a field it does not know.
+            if s.auth == ServerAuth::Oauth {
+                fields.insert("oauth".into(), true.into());
+            }
             fields.insert(
                 "user_input".into(),
                 serde_json::json!({

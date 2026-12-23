@@ -116,6 +116,8 @@ import {
   sameDefaults,
   sampleState,
   serverPatch,
+  signedIn,
+  signInChoices,
   slugify,
   subjectInText,
   subjectLabel,
@@ -132,10 +134,13 @@ import {
   type RuleForm,
   type RuleRisk,
   type ServerForm,
+  type SignInChoice,
   type SubjectKind,
   type ToolsKind,
 } from "./mcp-servers-data";
 import { sampleAgentAccess, sampleCallEvents, sampleMap, sampleRulesNaming } from "./mcp-access-data";
+import { AccountsTab, sampleAccounts } from "./McpAccounts";
+import { McpSignIn } from "./McpSignIn";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
 import { McpDirectory } from "./mcp-directory";
@@ -220,6 +225,12 @@ type Api = Pick<
   | "updateMcpServer"
   | "checkMcpServerConnection"
   | "probeMcpServer"
+  | "startMcpSignIn"
+  | "listMcpAccounts"
+  | "startMcpAccountSignIn"
+  | "updateMcpAccount"
+  | "deleteMcpAccount"
+  | "setMcpAgentAccount"
   | "setMcpServerIcon"
   | "deleteMcpServer"
   | "listMcpServerTools"
@@ -272,6 +283,7 @@ const sampleApi: Api = {
       check_problem: null,
       disconnected_at: null,
       credential_hidden: false,
+      my_sign_in: body.credential.auth === "oauth" ? "connected" : null,
       user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
       created_by: viewer()?.email ?? null,
       created_at: now(),
@@ -281,6 +293,11 @@ const sampleApi: Api = {
     rows.servers.push(s);
     rows.tools[s.id] = [];
     rows.rules[s.id] = [];
+    if (s.auth === "oauth")
+      rows.accounts[s.id] = {
+        items: [{ id: "acc-1", name: "Account", is_default: true, status: "connected", signed_in_at: now() }],
+        agents: [],
+      };
     return s;
   },
   updateMcpServer: async (id, p) => {
@@ -302,6 +319,7 @@ const sampleApi: Api = {
             secret_version: c.secret_version ?? null,
             header: c.header ?? null,
             template: c.template ?? null,
+            my_sign_in: c.auth === "oauth" ? "connected" : null,
           }
         : {}),
       updated_at: now(),
@@ -332,6 +350,7 @@ const sampleApi: Api = {
       slug: host,
     };
   },
+  ...sampleAccounts(() => sampleRows()),
   setMcpServerIcon: async (id, icon) => {
     const s = sampleRows().servers.find((x) => x.id === id);
     if (!s) return notFound();
@@ -537,8 +556,15 @@ function TextField({
   );
 }
 
-/** How the gateway signs in: a secret in a header, or nothing. A catalog server's shape is fixed, unless it
- * also works without a key. */
+const ALL_CHOICES: readonly SignInChoice[] = ["oauth", "secret_header", "none"];
+const SIGN_IN_LABEL: Record<SignInChoice, string> = {
+  oauth: "OAuth",
+  secret_header: "A secret in a header",
+  none: "No sign-in",
+};
+
+/** How the gateway signs in: each user's own account (OAuth), one secret in a header, or nothing. A catalog server
+ * offers only the ways it has. */
 function CredentialFields({
   f,
   set,
@@ -546,7 +572,7 @@ function CredentialFields({
   secrets,
   offered,
   hint,
-  fixedAuth,
+  choices,
 }: {
   f: ServerForm;
   set: (p: Partial<ServerForm>) => void;
@@ -554,13 +580,14 @@ function CredentialFields({
   secrets: readonly Secret[];
   offered: readonly Secret[];
   hint?: string;
-  fixedAuth: boolean;
+  choices: readonly SignInChoice[];
 }) {
   const chosen = secrets.find((s) => s.id === f.secretId);
+  const url = f.url.trim();
   return (
     <FieldSet>
       <FieldLegend>How the gateway signs in</FieldLegend>
-      {!fixedAuth && (
+      {choices.length > 1 && (
         <ToggleGroup
           type="single"
           variant="outline"
@@ -569,11 +596,34 @@ function CredentialFields({
           onValueChange={(v) => v && set({ auth: v as ServerForm["auth"] })}
           aria-label="Sign-in"
         >
-          <ToggleGroupItem value="secret_header">A secret in a header</ToggleGroupItem>
-          <ToggleGroupItem value="none">No sign-in</ToggleGroupItem>
+          {choices.map((c) => (
+            <ToggleGroupItem key={c} value={c}>
+              {SIGN_IN_LABEL[c]}
+            </ToggleGroupItem>
+          ))}
         </ToggleGroup>
       )}
-      {f.auth === "secret_header" ? (
+      {f.auth === "oauth" ? (
+        <Field data-invalid={!!errs.signIn || undefined}>
+          <FieldDescription>Each user signs in with their own account, and their agents use it.</FieldDescription>
+          <McpSignIn
+            key={url}
+            name={f.displayName.trim() || "the server"}
+            ownClient
+            done={signedIn(f)}
+            start={(client) =>
+              call((r) =>
+                r.startMcpSignIn({
+                  ...(f.catalogKey ? { catalog_key: f.catalogKey } : { url }),
+                  ...(client ? { client } : {}),
+                }),
+              )
+            }
+            onDone={(flow) => set({ flowId: flow.id, signedInUrl: url })}
+          />
+          {errs.signIn && <FieldError>{errs.signIn}</FieldError>}
+        </Field>
+      ) : f.auth === "secret_header" ? (
         <>
           <Field data-invalid={!!errs.secret || undefined}>
             <FieldLabel required id="mcp-secret">
@@ -734,9 +784,11 @@ function ProbeFound({ probe }: { probe: McpProbe }) {
           ? `It answered with no sign-in and offers ${names.length} ${names.length === 1 ? "tool" : "tools"}${
               names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ", and more" : ""}` : ""
             }.`
-          : `It asks for a key. Pick the secret that holds it${
-              probe.registry?.header_hint ? ` (the MCP Registry says: ${probe.registry.header_hint})` : ""
-            }.`}
+          : probe.sign_in === "oauth"
+            ? "It signs users in with OAuth."
+            : `It asks for a key. Pick the secret that holds it${
+                probe.registry?.header_hint ? ` (the MCP Registry says: ${probe.registry.header_hint})` : ""
+              }.`}
       </AlertDescription>
     </Alert>
   );
@@ -959,7 +1011,7 @@ function ConnectModal({
                 secrets={all}
                 offered={offered}
                 hint={entry?.credential_hint}
-                fixedAuth={!!entry && !entry.credential_optional}
+                choices={entry ? signInChoices(entry) : ALL_CHOICES}
               />
             ),
           },
@@ -1177,6 +1229,16 @@ function ServerList({ say }: { say: (note: string) => void }) {
                   <TableCell className="small text-muted-foreground">
                     {s.auth === "none" ? (
                       "None"
+                    ) : s.auth === "oauth" ? (
+                      s.my_sign_in === "connected" ? (
+                        "Your account"
+                      ) : s.my_sign_in === "no_access" ? (
+                        "No access"
+                      ) : (
+                        <a href={`${BASE}/${s.id}/accounts`}>
+                          <Pill tone="warning">{s.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}</Pill>
+                        </a>
+                      )
                     ) : s.credential_hidden ? (
                       "Set by an admin"
                     ) : s.secret_id ? (
@@ -1230,6 +1292,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
 const TABS = [
   ["tools", "Tools"],
   ["skills", "Skills"],
+  ["accounts", "Accounts"],
   ["rules", "Access rules"],
   ["check", "Check access"],
   ["settings", "Settings"],
@@ -2476,7 +2539,7 @@ function SettingsTab({
             errs={errs}
             secrets={all}
             offered={current && !offered.includes(current) ? [current, ...offered] : offered}
-            fixedAuth={!!server.catalog_key && !entry?.credential_optional}
+            choices={server.catalog_key ? (entry ? signInChoices(entry) : [server.auth]) : ALL_CHOICES}
             hint={entry?.credential_hint}
           />
           {f.auth === "secret_header" && (
@@ -2516,7 +2579,8 @@ function SettingsTab({
             Delete this server
           </h2>
           <p className="m-0 mt-1 text-sm text-muted-foreground">
-            Agents lose its tools at once, and its rules and tool reviews are deleted. The secret stays.
+            Agents lose its tools at once, and its rules and tool reviews are deleted.{" "}
+            {server.auth === "oauth" ? "Every user's sign-in to it is deleted too." : "The secret stays."}
           </p>
         </div>
         <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
@@ -2551,7 +2615,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
     call((r) => r.listMcpRules(id)).then(setRules, (e: Error) => setPart(e.message));
   }, [id]);
   useEffect(load, [load]);
-  const tabs = TABS.filter(([k]) => k !== "settings" || admin);
+  const tabs = TABS.filter(([k]) => (k === "settings" ? admin : k === "accounts" ? server?.auth === "oauth" : true));
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
   // One list from the API: a server's skills are the entries named `skill.<name>`.
   const plainTools = tools.filter((t) => !isSkill(t));
@@ -2604,6 +2668,32 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         )}
       </Head>
       <Issues server={server} admin={admin} checking={checking} onCheck={checkNow} />
+      {server.auth === "oauth" && server.my_sign_in === "no_access" && at !== "accounts" && (
+        <Alert className="mb-4">
+          <AlertDescription>
+            No access rule lets your agents use {server.display_name}. Ask a workspace admin.
+          </AlertDescription>
+        </Alert>
+      )}
+      {server.auth === "oauth" &&
+        server.my_sign_in !== "connected" &&
+        server.my_sign_in !== "no_access" &&
+        at !== "accounts" && (
+          <Alert className="mb-4">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                {server.my_sign_in === "needs_sign_in"
+                  ? `Your sign-in to ${server.display_name} ended, so your agents can't use it.`
+                  : `Your agents use ${server.display_name} with your account. Sign in to it first.`}
+              </span>
+              <Button asChild variant="outline" size="sm">
+                <a href={`${BASE}/${server.id}/accounts`}>
+                  {server.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}
+                </a>
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
       <PageTabs
         label={server.display_name}
         current={at}
@@ -2632,6 +2722,14 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         {at === "skills" && <ToolsTab server={server} tools={skills} setTools={setTools} say={say} kind="skill" />}
         {at === "rules" && (
           <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
+        )}
+        {at === "accounts" && (
+          <AccountsTab
+            server={server}
+            call={call}
+            say={say}
+            onChange={(my_sign_in) => setServer({ ...server, my_sign_in })}
+          />
         )}
         {at === "check" && <CheckTab server={server} rules={rules} />}
         {at === "settings" && (

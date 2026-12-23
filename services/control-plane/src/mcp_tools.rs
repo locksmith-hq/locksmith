@@ -1184,6 +1184,8 @@ async fn create_mcp_server(
             url: a.url,
             credential: mcp_servers::ServerCredential {
                 auth,
+                // Signing in with OAuth takes a browser window: the console does it.
+                flow_id: None,
                 secret_id: a.secret_id,
                 secret_version: None,
                 header: a.header,

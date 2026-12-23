@@ -31,13 +31,14 @@ use crate::config::McpUpstream;
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Internal, Unwrapper};
 use crate::egress::Resolver;
 use crate::internal_hosts::InternalHosts;
+use crate::mcp_accounts::{Account, Fault, McpAccounts};
 use crate::mcp_upstream::catalogue;
 use crate::mcp_upstream::hop::{HopDeps, HopError};
 
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/mcp-checks/{check_id}/run";
 /// Largest spec read from the control plane.
-const MAX_SPEC: usize = 8 * 1024;
+const MAX_SPEC: usize = 32 * 1024;
 /// The longest a check may take, every page of `tools/list` included. The control plane waits a little longer.
 const CHECK_LIMIT: Duration = Duration::from_secs(20);
 /// How long the connection to the server may take to open.
@@ -53,6 +54,8 @@ pub struct CheckState {
     pub internal_hosts: Arc<InternalHosts>,
     /// A fixed-org gateway serves only its own org; the shared gateway serves every org.
     pub fixed_org: Option<Uuid>,
+    /// For refreshing a user's sign-in: public addresses only.
+    pub oauth_http: reqwest::Client,
     /// Tests only: a loopback, plain-`http` server stands in for the upstream.
     pub local_test_upstream: bool,
 }
@@ -71,6 +74,9 @@ struct Spec {
     header: Option<String>,
     #[serde(default)]
     template: Option<String>,
+    /// The sign-in of the user who asked, for a server users sign in to with OAuth.
+    #[serde(default)]
+    oauth: Option<Account>,
 }
 
 /// One tool the server listed, as the gateway reports it when an agent lists them.
@@ -175,6 +181,7 @@ async fn carry_out(
         secret_id: spec.secret_id,
         header: spec.header,
         template: spec.template,
+        oauth: spec.oauth.is_some(),
         default: ls_mcp_server::upstream::ToolDecision::Hide,
         allow_private_hosts: state.local_test_upstream,
         version: spec.version.unwrap_or(1),
@@ -187,11 +194,26 @@ async fn carry_out(
         state.unwrapper.clone(),
         Arc::new(DekCache::new(CacheSettings::default())),
     );
+    let accounts = McpAccounts::new(
+        org,
+        cp.clone(),
+        state.unwrapper.clone(),
+        decryptor.clone(),
+        state.oauth_http.clone(),
+    );
+    let sign_in = match &spec.oauth {
+        Some(account) => Some(accounts.open(account).await.map_err(|f| match f {
+            Fault::Ended => HopError::SignInNeeded.slug(),
+            Fault::Gone | Fault::Passing => HopError::SignInUnavailable.slug(),
+        })?),
+        None => None,
+    };
     let deps = HopDeps {
         decryptor: &decryptor,
         resolver: state.resolver.as_ref(),
         internal_hosts: state.internal_hosts.as_ref(),
         connect_timeout: CONNECT_TIMEOUT,
+        sign_in: sign_in.as_ref(),
     };
     // No agent is calling: the hop's log span names the nil agent.
     let nobody = AgentIdentity {

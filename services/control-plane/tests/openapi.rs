@@ -288,7 +288,7 @@ fn no_secret_field_in_any_response_schema() {
     ];
     // Names that match the patterns below but carry no credential.
     // A workspace hold's `key` names who owns the hold (`billing.suspension`), never a secret.
-    const BENIGN: [(&str, &str); 11] = [
+    const BENIGN: [(&str, &str); 13] = [
         ("Hold", "key"),
         ("AccessHold", "key"),
         ("OAuthMetadata", "id_token_signing_alg_values_supported"),
@@ -303,6 +303,9 @@ fn no_secret_field_in_any_response_schema() {
         ("McpServer", "secret_version"),
         // An RSA signing key encrypted under a seed only the gateway unwraps; the gateway alone reads this answer.
         ("KmsVersionMaterial", "sealed_private_key"),
+        // Where an MCP server's authorization server gives tokens, and how Locksmith proves itself there.
+        ("McpOAuthClient", "token_endpoint"),
+        ("McpOAuthClient", "token_auth"),
     ];
     const FORBIDDEN: [&str; 9] = [
         "value",

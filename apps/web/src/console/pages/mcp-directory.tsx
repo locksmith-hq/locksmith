@@ -1,7 +1,6 @@
 // Smith MCP's directory: the side panel behind Add server. It lists the curated servers by category, each with its
 // company's mark, publisher and what it does, plus a custom server by address. Picking one opens its detail panel:
-// what it does, how the gateway signs in to it, its links, and Connect. A server that signs in only with OAuth is
-// listed so people find it, but says it cannot be connected yet. After the curated list come the MCP Registry's remote
+// what it does, how the gateway signs in to it, its links, and Connect. After the curated list come the MCP Registry's remote
 // servers, a page at a time, searched on the API and marked "From the MCP Registry": Locksmith has not
 // reviewed them, and connecting one checks it like any custom server.
 import { DocsLink } from "../docs";
@@ -36,6 +35,8 @@ const CATEGORY_LABELS: Record<Category, string> = {
 
 /** The registry refuses a shorter search. */
 const MIN_SEARCH = 3;
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 const CATEGORIES = Object.keys(CATEGORY_LABELS) as Category[];
 
@@ -134,8 +135,26 @@ export function McpDirectory({
       asked.current++;
     };
   }, [search, tooShort, readRegistry]);
+  // A registry entry rarely says how its server signs in, so its address is tried first. One that can't be tried opens
+  // its form all the same: connecting it says what is wrong.
+  const connectRegistry = (e: McpRegistryServer) => {
+    if (!probe || !onConnectProbed) return onConnectRegistry?.(e);
+    setTrying(true);
+    probe(e.url).then(
+      (p) => {
+        setTrying(false);
+        const known = p.catalog_key ? catalog.find((c) => c.catalog_key === p.catalog_key) : undefined;
+        if (known) onConnect(known);
+        else onConnectProbed({ ...p, registry: p.registry ?? e, display_name: e.title });
+      },
+      () => {
+        setTrying(false);
+        onConnectRegistry?.(e);
+      },
+    );
+  };
   const [trying, setTrying] = useState(false);
-  const [tried, setTried] = useState<{ url: string; problem?: string; oauth?: string } | null>(null);
+  const [tried, setTried] = useState<{ url: string; problem?: string } | null>(null);
   const tryAddress = (url: string) => {
     if (!probe) return;
     setTrying(true);
@@ -145,7 +164,6 @@ export function McpDirectory({
         setTrying(false);
         const known = p.catalog_key ? catalog.find((e) => e.catalog_key === p.catalog_key) : undefined;
         if (known) setPicked(known);
-        else if (p.sign_in === "oauth") setTried({ url, oauth: p.display_name });
         else onConnectProbed?.(p);
       },
       (e: Error) => {
@@ -173,11 +191,7 @@ export function McpDirectory({
           <span className="truncate font-medium text-foreground">{e.display_name}</span>
           <span className="truncate text-[12px] text-muted-foreground">{e.summary}</span>
         </span>
-        {connected(e) > 0 ? (
-          <Badge variant="secondary">Connected</Badge>
-        ) : (
-          e.oauth_only && <Badge variant="outline">Soon</Badge>
-        )}
+        {connected(e) > 0 && <Badge variant="secondary">Connected</Badge>}
       </Button>
     </li>
   );
@@ -224,11 +238,6 @@ export function McpDirectory({
                 {tried?.url === address && tried.problem && (
                   <p role="alert" className="m-0 text-[13px] text-destructive">
                     {tried.problem.charAt(0).toUpperCase() + tried.problem.slice(1)}
-                  </p>
-                )}
-                {tried?.url === address && tried.oauth && (
-                  <p role="status" className="m-0 text-[13px]">
-                    {tried.oauth} signs users in with OAuth, which Locksmith does not support yet.
                   </p>
                 )}
               </section>
@@ -342,7 +351,8 @@ export function McpDirectory({
           entry={pickedRegistry}
           connected={servers.filter((s) => s.url === pickedRegistry.url).length}
           onBack={() => setPickedRegistry(null)}
-          onConnect={() => onConnectRegistry?.(pickedRegistry)}
+          busy={trying}
+          onConnect={() => connectRegistry(pickedRegistry)}
         />
       )}
       {picked && (
@@ -383,11 +393,14 @@ function external(href: string, text: string) {
 function RegistryDetail({
   entry: e,
   connected,
+  busy,
   onBack,
   onConnect,
 }: {
   entry: McpRegistryServer;
   connected: number;
+  /** Its address is being tried. */
+  busy: boolean;
   onBack: () => void;
   onConnect: () => void;
 }) {
@@ -412,7 +425,7 @@ function RegistryDetail({
                 never hold it.{e.header_hint ? ` The registry says: ${e.header_hint}` : ""}
               </>
             ) : (
-              "None listed. Connect checks the server, and says so if it asks for a sign-in."
+              "None listed. Connect finds out."
             )}
           </Fact>
           <Fact label="Tools">
@@ -441,8 +454,9 @@ function RegistryDetail({
         <Button type="button" variant="outline" onClick={onBack}>
           Back
         </Button>
-        <Button type="button" onClick={onConnect}>
-          Connect
+        <Button type="button" disabled={busy} onClick={onConnect}>
+          {busy && <Spinner />}
+          {busy ? "Trying the address…" : "Connect"}
         </Button>
       </ModalFooter>
     </Modal>
@@ -474,15 +488,23 @@ function ServerDetail({
         <dl className="m-0 grid gap-5">
           <Fact label="Publisher">{e.publisher}</Fact>
           <Fact label="Sign-in">
-            {e.oauth_only ? (
-              <>{e.display_name} signs in with OAuth. Connecting it through the gateway is coming soon.</>
+            {e.oauth ? (
+              <>
+                Each user signs in with their own {e.display_name} account (OAuth), and their agents use it.
+                {!e.oauth_only && (
+                  <>
+                    {" "}
+                    Or one key for everyone: {lowerFirst(e.credential_hint)}, kept as a secret in Locksmith.
+                    {e.credential_optional && " It also works with no sign-in."}
+                  </>
+                )}
+              </>
             ) : e.auth === "none" ? (
               "None. The server takes no credential."
             ) : e.credential_optional ? (
               <>
-                None needed. To use your own account, connect it with{" "}
-                {e.credential_hint.charAt(0).toLowerCase() + e.credential_hint.slice(1)}, kept as a secret in Locksmith
-                so agents never hold it.
+                None needed. To use your own account, connect it with {lowerFirst(e.credential_hint)}, kept as a secret
+                in Locksmith so agents never hold it.
               </>
             ) : (
               <>
@@ -511,7 +533,7 @@ function ServerDetail({
         <Button type="button" variant="outline" onClick={onBack}>
           Back
         </Button>
-        <Button type="button" disabled={e.oauth_only} onClick={onConnect}>
+        <Button type="button" onClick={onConnect}>
           Connect
         </Button>
       </ModalFooter>

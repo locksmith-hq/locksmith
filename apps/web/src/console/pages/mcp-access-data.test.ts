@@ -18,7 +18,7 @@ const NOW = Date.parse("2026-12-12T10:00:00Z");
 
 test("one agent on every sample server: read tools allowed, the denied and unreviewed ones hidden", () => {
   const a = sampleAgentAccess(sampleState(), "claude-laptop", NOW);
-  expect(a.servers).toHaveLength(1);
+  expect(a.servers).toHaveLength(2);
   const gh = a.servers[0]!;
   expect(gh.server).toEqual({
     server_id: "srv-github",
@@ -40,10 +40,12 @@ test("one agent on every sample server: read tools allowed, the denied and unrev
 
 test("a server turned off reaches no agent", () => {
   const rows = sampleState();
-  rows.servers[0]!.enabled = false;
+  for (const s of rows.servers) s.enabled = false;
   const m = sampleMap(rows, ["a", "b"], NOW);
   expect(m.cells.map((c) => [c.agent_id, c.reachable, c.allow])).toEqual([
     ["a", false, 0],
+    ["a", false, 0],
+    ["b", false, 0],
     ["b", false, 0],
   ]);
   expect(cellText(m.cells[0]!)).toBe("No access");

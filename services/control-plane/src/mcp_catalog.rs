@@ -1,7 +1,7 @@
 //! Smith MCP's curated directory: the hosted MCP servers the console offers to connect. Each entry was checked
-//! against its vendor's own documentation and its entry in the official MCP Registry when it was added. An entry the
-//! gateway can sign in to takes a credential in a header; an `oauth_only` entry is listed so people find it, but
-//! cannot be connected until the gateway signs in with OAuth. A `credential_optional` entry also answers with no
+//! against its vendor's own documentation and its entry in the official MCP Registry when it was added. An `oauth`
+//! entry signs each user in with OAuth, which the console offers first; one that is not `oauth_only` also takes a
+//! credential in a header, shared by everyone. A `credential_optional` entry also answers with no
 //! credential at all. A custom server covers anything else.
 
 use serde::Serialize;
@@ -29,7 +29,9 @@ pub struct Entry {
     pub category: Category,
     /// The publisher's page for the server.
     pub website_url: &'static str,
-    /// The server signs in only with OAuth, which the gateway cannot do yet: listed, not connectable.
+    /// The server signs its users in with OAuth, and the gateway can register there by itself.
+    pub oauth: bool,
+    /// OAuth is its only sign-in.
     pub oauth_only: bool,
     /// The server also lists and runs its tools with no credential (`auth: none`); a key adds the caller's account.
     pub credential_optional: bool,
@@ -72,6 +74,7 @@ const fn bearer(
         summary,
         category,
         website_url,
+        oauth: false,
         oauth_only: false,
         credential_optional: false,
     }
@@ -80,6 +83,12 @@ const fn bearer(
 /// A server that also works with no credential at all.
 const fn or_without_credential(mut entry: Entry) -> Entry {
     entry.credential_optional = true;
+    entry
+}
+
+/// A server that also signs its users in with OAuth. (GitHub and Render do too, but register no client by themselves.)
+const fn or_oauth(mut entry: Entry) -> Entry {
+    entry.oauth = true;
     entry
 }
 
@@ -106,6 +115,8 @@ const fn open(
         website_url,
     );
     entry.credential_hint = "No sign-in";
+    entry.auth = ServerAuth::None;
+    entry.oauth = false;
     entry.oauth_only = false;
     entry
 }
@@ -126,7 +137,7 @@ const fn oauth(
         key,
         display_name,
         url,
-        auth: ServerAuth::None,
+        auth: ServerAuth::Oauth,
         header: None,
         template: None,
         docs_url,
@@ -135,6 +146,7 @@ const fn oauth(
         summary,
         category,
         website_url,
+        oauth: true,
         oauth_only: true,
         credential_optional: false,
     }
@@ -154,7 +166,7 @@ const ENTRIES: &[Entry] = &[
         "https://github.com/github/github-mcp-server",
     ),
     // https://docs.stripe.com/mcp
-    bearer(
+    or_oauth(bearer(
         "stripe",
         "Stripe",
         "https://mcp.stripe.com",
@@ -164,9 +176,9 @@ const ENTRIES: &[Entry] = &[
         "Customers, products, payments, invoices and refunds.",
         Category::Payments,
         "https://docs.stripe.com/mcp",
-    ),
+    )),
     // MCP Registry com.apify/apify-mcp-server: `Authorization: Bearer <apify-api-token>`, required.
-    bearer(
+    or_oauth(bearer(
         "apify",
         "Apify",
         "https://mcp.apify.com/",
@@ -176,10 +188,10 @@ const ENTRIES: &[Entry] = &[
         "Run scrapers and crawlers from Apify Store and read their results.",
         Category::AiAndAutomation,
         "https://mcp.apify.com",
-    ),
+    )),
     // MCP Registry co.huggingface/hf-mcp-server: `Authorization` with a Hugging Face API token.
     // Without a token it searches public content (tried 2026-12-23: initialize and tools/list answer).
-    or_without_credential(bearer(
+    or_oauth(or_without_credential(bearer(
         "huggingface",
         "Hugging Face",
         "https://huggingface.co/mcp",
@@ -189,9 +201,9 @@ const ENTRIES: &[Entry] = &[
         "Search models, datasets and papers, and run Spaces.",
         Category::AiAndAutomation,
         "https://github.com/huggingface/hf-mcp-server",
-    )),
+    ))),
     // https://linear.app/docs/mcp: "supports passing OAuth token and API keys directly in the Authorization: Bearer"
-    bearer(
+    or_oauth(bearer(
         "linear",
         "Linear",
         "https://mcp.linear.app/mcp",
@@ -201,9 +213,9 @@ const ENTRIES: &[Entry] = &[
         "Find, create and update issues, projects and documents.",
         Category::Productivity,
         "https://linear.app",
-    ),
+    )),
     // https://supabase.com/docs/guides/ai-tools/mcp: a personal access token in `Authorization: Bearer`.
-    bearer(
+    or_oauth(bearer(
         "supabase",
         "Supabase",
         "https://mcp.supabase.com/mcp",
@@ -213,9 +225,9 @@ const ENTRIES: &[Entry] = &[
         "Projects, tables, SQL, migrations, logs and Edge Functions.",
         Category::DataAndAnalytics,
         "https://supabase.com/mcp",
-    ),
+    )),
     // https://neon.com/docs/ai/connect-mcp-clients-to-neon: `Authorization: Bearer <NEON_API_KEY>`.
-    bearer(
+    or_oauth(bearer(
         "neon",
         "Neon",
         "https://mcp.neon.tech/mcp",
@@ -225,9 +237,9 @@ const ENTRIES: &[Entry] = &[
         "Postgres projects, branches, SQL and schema migrations.",
         Category::DataAndAnalytics,
         "https://neon.com",
-    ),
+    )),
     // https://posthog.com/docs/model-context-protocol: a personal API key with the MCP Server preset.
-    bearer(
+    or_oauth(bearer(
         "posthog",
         "PostHog",
         "https://mcp.posthog.com/mcp",
@@ -237,7 +249,7 @@ const ENTRIES: &[Entry] = &[
         "Analytics queries, feature flags, experiments and errors.",
         Category::DataAndAnalytics,
         "https://posthog.com",
-    ),
+    )),
     // https://render.com/docs/mcp-server: `Authorization: Bearer <YOUR_API_KEY>`.
     bearer(
         "render",
@@ -329,6 +341,61 @@ const ENTRIES: &[Entry] = &[
         Category::DeveloperTools,
         "https://about.gitlab.com",
     ),
+    // Tried 2026-12-23: asks for OAuth, and its authorization server registers clients.
+    oauth(
+        "sentry",
+        "Sentry",
+        "https://mcp.sentry.dev/mcp",
+        "https://mcp.sentry.dev/",
+        "Sentry",
+        "Issues, errors, traces and releases.",
+        Category::DeveloperTools,
+        "https://sentry.io",
+    ),
+    // Tried 2026-12-23: asks for OAuth, and its authorization server registers clients.
+    oauth(
+        "cloudflare",
+        "Cloudflare",
+        "https://mcp.cloudflare.com/mcp",
+        "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
+        "Cloudflare",
+        "Workers, DNS, storage and the rest of the Cloudflare API.",
+        Category::DeveloperTools,
+        "https://www.cloudflare.com",
+    ),
+    // Tried 2026-12-23: asks for OAuth, and its authorization server registers clients.
+    oauth(
+        "miro",
+        "Miro",
+        "https://mcp.miro.com/",
+        "https://developers.miro.com/docs/miro-mcp",
+        "Miro",
+        "Read boards and add diagrams, documents and notes to them.",
+        Category::Productivity,
+        "https://miro.com",
+    ),
+    // Tried 2026-12-23: asks for OAuth, and its authorization server registers clients.
+    oauth(
+        "canva",
+        "Canva",
+        "https://mcp.canva.com/mcp",
+        "https://www.canva.dev/docs/apps/mcp/",
+        "Canva",
+        "Find, create and export designs.",
+        Category::Productivity,
+        "https://www.canva.com",
+    ),
+    // Tried 2026-12-23: asks for OAuth, and its authorization server registers clients.
+    oauth(
+        "intercom",
+        "Intercom",
+        "https://mcp.intercom.com/mcp",
+        "https://developers.intercom.com/docs/guides/mcp",
+        "Intercom",
+        "Conversations, tickets, contacts and help articles.",
+        Category::Productivity,
+        "https://www.intercom.com",
+    ),
 ];
 
 /// The directory's popular servers, most popular first: the connectable entries whose own repository has the most
@@ -339,9 +406,13 @@ const POPULAR: &[&str] = &[
     "github",
     "apify",
     "drawio",
+    "notion",
     "supabase",
+    "figma",
     "stripe",
     "microsoft-learn",
+    "atlassian",
+    "sentry",
     "neon",
 ];
 
@@ -375,7 +446,9 @@ pub struct McpCatalogEntry {
     pub summary: &'static str,
     pub category: Category,
     pub website_url: &'static str,
-    /// Listed but not connectable yet: the server signs in only with OAuth.
+    /// The server signs its users in with OAuth: offer it first, and the credential `auth` describes as the other way.
+    pub oauth: bool,
+    /// OAuth is its only sign-in.
     pub oauth_only: bool,
     /// The server also works with no credential: connect it with `auth: none`, or with the key `auth` describes.
     pub credential_optional: bool,
@@ -405,6 +478,7 @@ pub fn catalog() -> McpCatalog {
             summary: e.summary,
             category: e.category,
             website_url: e.website_url,
+            oauth: e.oauth,
             oauth_only: e.oauth_only,
             credential_optional: e.credential_optional,
             popular_rank: POPULAR.iter().position(|k| *k == e.key).map(|i| i + 1),
@@ -423,7 +497,7 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for key in POPULAR {
             assert!(seen.insert(key), "{key} twice");
-            assert!(find(key).is_some_and(|e| !e.oauth_only), "{key}");
+            assert!(find(key).is_some(), "{key}");
         }
     }
 
@@ -455,12 +529,11 @@ mod tests {
             }
             assert!(!e.summary.is_empty() && e.summary.len() <= 100, "{}", e.key);
             assert!(!e.publisher.is_empty(), "{}", e.key);
-            // An OAuth-only entry has no header to fill; a connectable one has exactly the shape create expects.
-            if e.oauth_only {
-                assert!(e.auth == ServerAuth::None && e.header.is_none() && e.template.is_none());
-            } else {
-                assert!(e.auth == ServerAuth::None || e.header.is_some() && e.template.is_some());
-            }
+            // Only an entry that takes a key has a header to fill, with exactly the shape create expects.
+            let key = e.auth == ServerAuth::SecretHeader;
+            assert!(e.header.is_some() == key && e.template.is_some() == key);
+            assert_eq!(e.oauth_only, e.auth == ServerAuth::Oauth, "{}", e.key);
+            assert!(e.oauth || !e.oauth_only, "{}", e.key);
             // "Also works without a key" only means something for an entry that takes one.
             assert!(
                 !e.credential_optional || e.auth == ServerAuth::SecretHeader,

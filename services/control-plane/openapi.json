@@ -3817,6 +3817,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "mcp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpFlow",
+                "description": "For the provider `mcp`: the server, and the client the browser was sent on with."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "provider": {
             "type": "string"
           }
@@ -3882,6 +3893,17 @@
           "flow_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "mcp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpFlow",
+                "description": "For the provider `mcp`: the server, and the client to use."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provider": {
             "type": "string"
@@ -6126,6 +6148,187 @@
         ],
         "type": "object"
       },
+      "McpAccount": {
+        "description": "One of the caller's accounts at a server. Never a token.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "is_default": {
+            "description": "The account the caller's agents use when none is picked for them.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "signed_in_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/McpAccountStatus"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_default",
+          "status",
+          "signed_in_at"
+        ],
+        "type": "object"
+      },
+      "McpAccountAgent": {
+        "description": "One of the caller's agents, and the account picked for it.",
+        "properties": {
+          "account_id": {
+            "description": "`null`: it uses the default account.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "name",
+          "account_id"
+        ],
+        "type": "object"
+      },
+      "McpAccountChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "description": "One of the caller's accounts at the server; `null` for the default one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "type": "object"
+      },
+      "McpAccountList": {
+        "properties": {
+          "agents": {
+            "description": "The agents the caller connected, by name.",
+            "items": {
+              "$ref": "#/components/schemas/McpAccountAgent"
+            },
+            "type": "array"
+          },
+          "items": {
+            "description": "The default first, then by name.",
+            "items": {
+              "$ref": "#/components/schemas/McpAccount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "agents"
+        ],
+        "type": "object"
+      },
+      "McpAccountPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "is_default": {
+            "description": "`true` makes it the default. To stop it being the default, make another one the default.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 60,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "McpAccountSignIn": {
+        "description": "The sign-in the gateway uses at a server: a sealed token set by id, and the client it was made with.",
+        "properties": {
+          "account_id": {
+            "description": "The account, whose token set the gateway may refresh; `null` for a sign-in whose server is not saved yet.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client": {
+            "$ref": "#/components/schemas/McpOAuthClient"
+          },
+          "credential_id": {
+            "description": "The sealed token set (version 1 of this id).",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "credential_id",
+          "client"
+        ],
+        "type": "object"
+      },
+      "McpAccountStatus": {
+        "description": "Whether an account works.",
+        "enum": [
+          "connected",
+          "needs_sign_in"
+        ],
+        "type": "string"
+      },
+      "McpAgentAccount": {
+        "properties": {
+          "account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAccountSignIn",
+                "description": "With `connected` only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/McpAgentAccountStatus"
+          }
+        },
+        "required": [
+          "status",
+          "account"
+        ],
+        "type": "object"
+      },
+      "McpAgentAccountStatus": {
+        "description": "Whether an agent has an account to use at a server.",
+        "enum": [
+          "connected",
+          "needs_sign_in",
+          "not_connected",
+          "no_user"
+        ],
+        "type": "string"
+      },
       "McpCallOutcome": {
         "description": "The outcome of an agent MCP call.",
         "enum": [
@@ -6190,8 +6393,12 @@
               "null"
             ]
           },
+          "oauth": {
+            "description": "The server signs its users in with OAuth: offer it first, and the credential `auth` describes as the other way.",
+            "type": "boolean"
+          },
           "oauth_only": {
-            "description": "Listed but not connectable yet: the server signs in only with OAuth.",
+            "description": "OAuth is its only sign-in.",
             "type": "boolean"
           },
           "popular_rank": {
@@ -6234,6 +6441,7 @@
           "summary",
           "category",
           "website_url",
+          "oauth",
           "oauth_only",
           "credential_optional",
           "popular_rank"
@@ -6289,6 +6497,15 @@
         ],
         "type": "object"
       },
+      "McpClientSource": {
+        "description": "How the gateway got a client.",
+        "enum": [
+          "registered",
+          "metadata_document",
+          "manual"
+        ],
+        "type": "string"
+      },
       "McpDefaultAccess": {
         "additionalProperties": false,
         "description": "A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`\nhides everything: no access until an admin opens it.",
@@ -6316,6 +6533,43 @@
           "hide"
         ],
         "type": "string"
+      },
+      "McpFlow": {
+        "description": "What the gateway signs a user in to an MCP server with.",
+        "properties": {
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpOAuthClient",
+                "description": "The client to use; `null`: discover the authorization server and register one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manual_client_confidential": {
+            "description": "The typed-in client has a secret.",
+            "type": "boolean"
+          },
+          "manual_client_id": {
+            "description": "The client id an admin typed in, to use with what the gateway discovers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "client",
+          "manual_client_id",
+          "manual_client_confidential"
+        ],
+        "type": "object"
       },
       "McpInputAction": {
         "description": "What the user did with a relayed question.",
@@ -6391,6 +6645,27 @@
         ],
         "type": "string"
       },
+      "McpManualClient": {
+        "additionalProperties": false,
+        "description": "Locksmith as an admin registered it at the vendor by hand, for a server that registers no client by itself.",
+        "properties": {
+          "client_id": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "secret_ref": {
+            "description": "The client's secret, stored sealed first (`POST /v1/integrations/credentials`). Leave out for a public client.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "client_id"
+        ],
+        "type": "object"
+      },
       "McpMapAgent": {
         "description": "An agent on the map.",
         "properties": {
@@ -6453,6 +6728,77 @@
           "allow",
           "approve",
           "hidden"
+        ],
+        "type": "object"
+      },
+      "McpMySignIn": {
+        "description": "How the caller stands with a server whose users sign in with OAuth.",
+        "enum": [
+          "connected",
+          "needs_sign_in",
+          "not_connected",
+          "no_access"
+        ],
+        "type": "string"
+      },
+      "McpOAuthClient": {
+        "description": "Locksmith's client at a server's authorization server. Its secret by id only.",
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "iss_required": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "manual": {
+            "description": "An admin registered it by hand, so the gateway never replaces it.",
+            "type": "boolean"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_credential_id": {
+            "description": "The sealed client secret (version 1 of this id); `null` for a public client.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token_auth": {
+            "$ref": "#/components/schemas/McpTokenAuth"
+          },
+          "token_endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "client_id",
+          "token_auth",
+          "secret_credential_id",
+          "scope",
+          "resource",
+          "iss_required",
+          "redirect_uri",
+          "manual"
         ],
         "type": "object"
       },
@@ -6850,6 +7196,17 @@
           "id": {
             "type": "string"
           },
+          "my_sign_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpMySignIn",
+                "description": "For a server whose users sign in with OAuth: whether the caller may use it and has an account there that\nworks. `null` for every other server."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project_grant_max": {
             "$ref": "#/components/schemas/GrantMax"
           },
@@ -6928,6 +7285,7 @@
           "check_problem",
           "disconnected_at",
           "credential_hidden",
+          "my_sign_in",
           "user_input",
           "created_by",
           "created_at",
@@ -6970,6 +7328,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "oauth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAccountSignIn",
+                "description": "For a server whose users sign in with OAuth: the sign-in to try it with."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "secret_id": {
@@ -7156,6 +7525,23 @@
         ],
         "type": "string"
       },
+      "McpSignInEnded": {
+        "additionalProperties": false,
+        "description": "The token set the server or its authorization server refused.",
+        "properties": {
+          "client_refused": {
+            "description": "The authorization server no longer knows the client either: the next sign-in registers another.",
+            "type": "boolean"
+          },
+          "credential_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_ref"
+        ],
+        "type": "object"
+      },
       "McpTierDefaults": {
         "additionalProperties": false,
         "description": "A default for each reviewed risk. A tool nobody reviewed is always hidden by default.",
@@ -7176,6 +7562,15 @@
           "destructive"
         ],
         "type": "object"
+      },
+      "McpTokenAuth": {
+        "description": "How a client proves itself at the token endpoint.",
+        "enum": [
+          "none",
+          "basic",
+          "post"
+        ],
+        "type": "string"
       },
       "McpTool": {
         "properties": {
@@ -8540,6 +8935,27 @@
         ],
         "type": "object"
       },
+      "NewMcpAccountSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "description": "One of the caller's accounts at this server, to sign in to it again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What to call the new account; \"Account\", \"Account 2\"... without one.",
+            "maxLength": 60,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "NewMcpAgentCall": {
         "additionalProperties": false,
         "description": "One agent MCP call, as the gateway records it: who, which tool, and how it ended. There is no\nfield for arguments or a result.",
@@ -8581,6 +8997,82 @@
           "agent_id",
           "tool",
           "outcome"
+        ],
+        "type": "object"
+      },
+      "NewMcpOAuthClient": {
+        "additionalProperties": false,
+        "description": "The client the gateway will sign the user in with.",
+        "properties": {
+          "authorization_endpoint": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "client_id": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "iss_required": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "redirect_uri": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "resource": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "scope": {
+            "maxLength": 8192,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SealedTokenSet",
+                "description": "A registered client's secret, sealed to the workspace's key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret_expires_at": {
+            "description": "When that secret ends (Unix seconds).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/McpClientSource"
+          },
+          "token_auth": {
+            "$ref": "#/components/schemas/McpTokenAuth"
+          },
+          "token_endpoint": {
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "client_id",
+          "token_auth",
+          "resource",
+          "redirect_uri"
         ],
         "type": "object"
       },
@@ -8722,6 +9214,35 @@
           "display_name",
           "credential"
         ],
+        "type": "object"
+      },
+      "NewMcpSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_key": {
+            "description": "A catalog entry, or the server's `url`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpManualClient"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewMcpUpstreamCall": {
@@ -9568,6 +10089,13 @@
       "OAuthFlow": {
         "description": "How a sign-in went. Never a token.",
         "properties": {
+          "account_id": {
+            "description": "Once done, for a sign-in to a saved MCP server (provider `mcp`): the caller's account there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "credential_ref": {
             "description": "Once done: the token set, for the connection's sign-in field (`{\"credential_ref\": ...}`).",
             "type": [
@@ -13097,7 +13625,8 @@
       "ServerAuth": {
         "enum": [
           "none",
-          "secret_header"
+          "secret_header",
+          "oauth"
         ],
         "type": "string"
       },
@@ -13107,6 +13636,13 @@
         "properties": {
           "auth": {
             "$ref": "#/components/schemas/ServerAuth"
+          },
+          "flow_id": {
+            "description": "Required for `oauth`: the caller's finished sign-in to this address (`POST /v1/mcp-servers/oauth-flows`). It\nbecomes their own account there.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "header": {
             "description": "Defaults to the catalog entry's, or `Authorization`.",
@@ -15580,6 +16116,104 @@
         ]
       }
     },
+    "/internal/v1/gateway/mcp-servers/{server_id}/agents/{agent_id}/account": {
+      "get": {
+        "operationId": "get_mcp_agent_account",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Agent id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "The account an agent uses at an MCP server: its user's (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/gateway/mcp-servers/{server_id}/decisions": {
       "post": {
         "operationId": "decide_mcp_tools",
@@ -16812,6 +17446,319 @@
         ]
       }
     },
+    "/internal/v1/mcp-accounts/{account_id}/oauth-credential": {
+      "put": {
+        "operationId": "store_refreshed_mcp_account",
+        "parameters": [
+          {
+            "description": "Account id",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshedTokenSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account signs in with it from now on"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "description": "The account no longer signs in with `replaces`"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Store an MCP account's refreshed token set (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/mcp-accounts/{account_id}/oauth-refresh": {
+      "post": {
+        "operationId": "lease_mcp_account_refresh",
+        "parameters": [
+          {
+            "description": "Account id",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshLease"
+                }
+              }
+            },
+            "description": "Granted, busy or replaced"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Ask to refresh an MCP account's access token (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/mcp-accounts/{account_id}/sign-in-ended": {
+      "post": {
+        "operationId": "end_mcp_account_sign_in",
+        "parameters": [
+          {
+            "description": "Account id",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpSignInEnded"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Noted, or the account signs in with another token set by now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (including another org's secret)"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "An MCP account's sign-in no longer works: its user has to sign in again (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/mcp-checks/{check_id}": {
       "get": {
         "operationId": "get_mcp_server_check",
@@ -17769,6 +18716,130 @@
           }
         ],
         "summary": "Store a sign-in's sealed token set, or why it failed (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/oauth-flows/{flow_id}/mcp-client": {
+      "put": {
+        "operationId": "store_mcp_oauth_client",
+        "parameters": [
+          {
+            "description": "Flow id",
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMcpOAuthClient"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored: the flow uses it"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "description": "No such MCP sign-in under way in this org"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Keep the client the gateway signs a user in to an MCP server with (gateway only)",
         "tags": [
           "internal"
         ]
@@ -27728,6 +28799,105 @@
         ]
       }
     },
+    "/v1/mcp-servers/oauth-flows": {
+      "post": {
+        "operationId": "start_mcp_server_oauth_flow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMcpSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthFlowStarted"
+                }
+              }
+            },
+            "description": "Started: open `start_url`, then read the flow (`GET /v1/integrations/oauth-flows/{flow_id}`)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway, or it did not answer"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Start signing in with OAuth to an MCP server being connected (owners and admins)",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp-servers/probe": {
       "post": {
         "description": "Owners and admins. The gateway tries the URL with no credential: the answer says whether the server needs no sign-in (with its tools), a key or an OAuth sign-in, and what the curated directory or the MCP Registry knows about that URL. Nothing is saved but the audited try. A URL that cannot be reached is a `422` with the reason.",
@@ -28242,6 +29412,557 @@
           }
         ],
         "summary": "Preview what a change to a server's access would do",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/accounts": {
+      "get": {
+        "operationId": "list_mcp_accounts",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAccountList"
+                }
+              }
+            },
+            "description": "The caller's own accounts only"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Your accounts at an MCP server, and which of your agents use them",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/accounts/oauth-flows": {
+      "post": {
+        "operationId": "start_mcp_account_oauth_flow",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMcpAccountSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthFlowStarted"
+                }
+              }
+            },
+            "description": "Started: open `start_url`, then read the flow (`GET /v1/integrations/oauth-flows/{flow_id}`)"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway, or it did not answer"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Start signing in to an MCP server with an account of yours",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/accounts/{account_id}": {
+      "delete": {
+        "operationId": "delete_mcp_account",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Account id",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected: no agent uses it from now on"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Disconnect an account of yours from an MCP server",
+        "tags": [
+          "mcp"
+        ]
+      },
+      "patch": {
+        "operationId": "update_mcp_account",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Account id",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAccountPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Rename an account of yours at an MCP server, or make it your default",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp-servers/{server_id}/agents/{agent_id}/account": {
+      "put": {
+        "operationId": "set_mcp_agent_account",
+        "parameters": [
+          {
+            "description": "Server id",
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An agent the caller connected",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpAccountChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Pick which of your accounts one of your agents uses at an MCP server",
         "tags": [
           "mcp"
         ]

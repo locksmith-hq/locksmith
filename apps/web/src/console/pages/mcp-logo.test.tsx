@@ -8,7 +8,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE=";
 test("every directory entry has a mark here, except the brands Simple Icons does not carry", () => {
   // SAMPLE_CATALOG mirrors the control plane's directory (mcp_catalog.rs); a new entry needs its mark too, or a
   // place on this list of brands with no Simple Icons mark, which show initials.
-  const noMark = ["apify", "context7", "microsoft-learn"];
+  const noMark = ["apify", "canva", "context7", "microsoft-learn"];
   const keys = SAMPLE_CATALOG.map((e) => e.catalog_key).filter((k) => !noMark.includes(k));
   expect(Object.keys(CATALOG_LOGOS).sort()).toEqual(keys.sort());
   for (const { svg } of Object.values(CATALOG_LOGOS)) expect(svg.startsWith("<svg")).toBe(true);

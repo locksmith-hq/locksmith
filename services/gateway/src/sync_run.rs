@@ -586,10 +586,12 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
                     cp,
                     unwrapper: state.unwrapper.as_ref(),
                     decryptor,
-                    apps: &state.oauth_apps,
-                    manifest,
+                    vendor: crate::oauth_broker::Vendor::Provider {
+                        apps: &state.oauth_apps,
+                        manifest,
+                    },
                     org,
-                    connection_id,
+                    holder: connection_id.map(crate::oauth_broker::Holder::Connection),
                     http,
                 };
                 crate::oauth_broker::access_token(&refresher, id, raw).await?

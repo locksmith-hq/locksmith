@@ -47,6 +47,31 @@ pub fn builder() -> Result<reqwest::ClientBuilder, BuildError> {
         .no_proxy())
 }
 
+/// As [`builder`], trusting only the certificate authorities in `pem`: for a server with its own, such as the
+/// Kubernetes API a pod calls. The OS trust store is not used.
+pub fn builder_trusting(pem: &str) -> Result<reqwest::ClientBuilder, BuildError> {
+    use rustls::pki_types::pem::PemObject as _;
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
+        roots
+            .add(cert.map_err(|_| BuildError)?)
+            .map_err(|_| BuildError)?;
+    }
+    if roots.is_empty() {
+        return Err(BuildError);
+    }
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| BuildError)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy())
+}
+
 /// As [`builder`], for the blocking client.
 #[cfg(feature = "blocking")]
 pub fn blocking_builder() -> Result<reqwest::blocking::ClientBuilder, BuildError> {
@@ -116,6 +141,28 @@ mod tests {
             .collect();
         assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
         assert!(groups.contains(&rustls::NamedGroup::X25519));
+    }
+
+    /// A public test certificate; its key was thrown away.
+    const CA: &str = "-----BEGIN CERTIFICATE-----\n\
+MIIBejCCASGgAwIBAgIUYTjhwWZdXX3YS1HIx5sYIHIuVnUwCgYIKoZIzj0EAwIw\n\
+EjEQMA4GA1UEAwwHdGVzdC1jYTAgFw0yNjEyMjMwNjM0NTJaGA8yMTI2MTEyOTA2\n\
+MzQ1MlowEjEQMA4GA1UEAwwHdGVzdC1jYTBZMBMGByqGSM49AgEGCCqGSM49AwEH\n\
+A0IABASZfad4c4YrS535dscPLzGYRSGWA8reCHlgjqewONM63MCTH//KMuXad4A2\n\
+JpSGzBhICiSSSGgFELajb1QIt62jUzBRMB0GA1UdDgQWBBQWXOm0iWTEmMGZuf8k\n\
+exyhUKiaHzAfBgNVHSMEGDAWgBQWXOm0iWTEmMGZuf8kexyhUKiaHzAPBgNVHRMB\n\
+Af8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIAn2V3SbFFIqDd6M/1/HRZ6Yc+QV\n\
+MPAJ8yZOHR5q7qN9AiAU/gPmIVKFJwQxihqdty9Vp+ALm8SHOeoR6j+pKAXuyQ==\n\
+-----END CERTIFICATE-----";
+
+    /// A private authority is used only when there is one: text without a certificate is an error, never a client
+    /// that trusts something else.
+    #[test]
+    fn a_private_authority_must_hold_a_certificate() {
+        assert!(builder_trusting(CA).unwrap().build().is_ok());
+        for bad in ["", "not a certificate", &CA[..80]] {
+            assert!(builder_trusting(bad).is_err());
+        }
     }
 
     /// Built once: every caller gets a clone of the same configuration.

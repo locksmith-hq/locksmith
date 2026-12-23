@@ -921,6 +921,14 @@ export const settings = [
  * fails on a variable that is in neither list, so a new one is either documented or explained here.
  */
 export const notForSelfHosting = {
+  LOCKSMITH_CLUSTER_URL:
+    "Read by the Kubernetes operator in a cluster that pulls secrets; its Helm chart sets it (secrets/kubernetes-sync).",
+  LOCKSMITH_CLUSTER_TOKEN:
+    "Read by the Kubernetes operator in a cluster that pulls secrets; its Helm chart sets it (secrets/kubernetes-sync).",
+  LOCKSMITH_KUBERNETES_SECRET:
+    "Read by the Kubernetes operator in a cluster that pulls secrets; its Helm chart sets it (secrets/kubernetes-sync).",
+  LOCKSMITH_KUBERNETES_INTERVAL:
+    "Read by the Kubernetes operator in a cluster that pulls secrets; its Helm chart sets it (secrets/kubernetes-sync).",
   // Development only.
   LOCKSMITH_DEV_AUTH: "development sign-in without an issuer; refused by release builds",
   LOCKSMITH_ALLOW_DEV_AUTH: "development sign-in without an issuer; refused by release builds",

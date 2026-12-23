@@ -25,6 +25,7 @@ import { can } from "../permissions";
 import { Empty, Head, Icon, ago, plural, secrets, type PageProps } from "../kit";
 import { envsOf, pid } from "./lifecycleStore";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { KubernetesClusters } from "../KubernetesClusters";
 import { AddConnection, companyIcon } from "../AddConnection";
 import { CheckNow, HealthBadge } from "../ConnectionHealth";
 
@@ -892,6 +893,8 @@ export function LiveSyncs({ project, say }: PageProps) {
           }}
         />
       )}
+      {loaded && !failed && <KubernetesClusters project={p} say={say} />}
+
       {removing && (
         <ConfirmDialog
           danger

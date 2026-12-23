@@ -49,6 +49,7 @@ const sync = (id: string, name: string, providerId: string) => ({
 const fake = {
   listIntegrationProviders: vi.fn(async () => [provider("vercel", "Vercel"), provider("acme-ci", "Acme CI")]),
   listConnections: vi.fn(async () => [connection("c1", "Web team", "vercel"), connection("c2", "Build", "acme-ci")]),
+  listClusters: vi.fn(async () => []),
   listSyncs: vi.fn(async () => [sync("y1", "staging to web", "vercel"), sync("y2", "staging to build", "acme-ci")]),
 };
 

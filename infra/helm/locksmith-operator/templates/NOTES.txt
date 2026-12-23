@@ -1,0 +1,7 @@
+The operator keeps the Kubernetes Secret {{ .Values.secretName }} equal to one Locksmith environment.
+
+  kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "operator.fullname" . }}
+  kubectl describe secret -n {{ .Release.Namespace }} {{ .Values.secretName }}     # the names, not the values
+
+A pod that mounts the Secret as files sees a change within a minute or two. One that reads it as environment variables
+sees it when it restarts.

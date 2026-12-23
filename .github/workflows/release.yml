@@ -315,6 +315,18 @@ jobs:
             echo "$REGISTRY/charts/locksmith@$digest" >> images.txt
           fi
 
+      # The operator's chart (docs: secrets/kubernetes-sync) is published to the registry only, not as a release file.
+      - name: Operator Helm chart (package; push unless dry run)
+        run: |
+          helm package infra/helm/locksmith-operator --version "$VERSION" --app-version "$VERSION" -d "$RUNNER_TEMP"
+          if [ "$DRY_RUN" != true ]; then
+            out="$(helm push "$RUNNER_TEMP/locksmith-operator-$VERSION.tgz" "oci://$REGISTRY/charts" 2>&1)"
+            echo "$out"
+            digest="$(printf '%s\n' "$out" | awk '/^Digest:/{print $2}')"
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "helm push printed no digest" >&2; exit 1; }
+            echo "$REGISTRY/charts/locksmith-operator@$digest" >> images.txt
+          fi
+
       - name: SBOM (CycloneDX, source tree at this ref)
         run: syft scan dir:. -o cyclonedx-json=sbom.cdx.json
 

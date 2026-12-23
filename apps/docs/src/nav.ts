@@ -53,6 +53,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/secrets/add-and-edit-secrets/" },
           { route: "/secrets/run-with-secrets/" },
           { route: "/secrets/share-links/" },
+          { route: "/secrets/kubernetes-sync/" },
           { route: "/secrets/point-in-time-recovery/" },
           { route: "/secrets/dynamic-secrets/" },
         ],

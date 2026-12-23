@@ -379,7 +379,8 @@ export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly strin
   displayName: e?.display_name ?? "",
   slug: e ? slugify(e.catalog_key, taken) : "",
   url: e?.url ?? "",
-  auth: e?.auth ?? "secret_header",
+  // A server that also works without a key starts with none: nothing to create before trying it.
+  auth: e?.credential_optional ? "none" : (e?.auth ?? "secret_header"),
   secretId: "",
   secretVersion: null,
   header: e?.header ?? "Authorization",
@@ -595,8 +596,60 @@ export function newRuleBody(f: RuleForm, idOf: (kind: SubjectKind, key: string) 
 // Sample data, for the console without a control plane. It runs the same rules as the gateway, simplified.
 
 const T0 = "2026-12-01T09:00:00Z";
+/** A few made-up servers, as the control plane lists the MCP Registry's. */
+export const SAMPLE_REGISTRY: McpRegistryServer[] = [
+  { name: "com.example/calendar", title: "Calendar", description: "Meetings, rooms and free time.", header: null },
+  { name: "com.example/notes", title: "Team Notes", description: "Notes for teams.", header: "Authorization" },
+  { name: "io.github.example/weather", title: "Weather", description: "Forecasts by city.", header: null },
+].map((e) => ({
+  ...e,
+  listing_id: e.name,
+  publisher: e.name.startsWith("io.github.") ? "example" : "example.com",
+  version: "1.0.0",
+  url: `https://${e.name.split("/")[1]}.example.com/mcp`,
+  website_url: "https://example.com",
+  repository_url: null,
+  header_is_credential: !!e.header,
+  header_hint: null,
+  icon: null,
+}));
+
 /** The catalog as the control plane serves it (`mcp_catalog.rs`). */
 export const SAMPLE_CATALOG: McpCatalogEntry[] = [
+  {
+    catalog_key: "microsoft-learn",
+    display_name: "Microsoft Learn",
+    url: "https://learn.microsoft.com/api/mcp",
+    auth: "none",
+    header: null,
+    template: null,
+    docs_url: "https://learn.microsoft.com/en-us/training/support/mcp",
+    credential_hint: "No sign-in",
+    publisher: "Microsoft",
+    summary: "Search and read Microsoft's official documentation and code samples.",
+    category: "developer_tools",
+    website_url: "https://github.com/microsoftdocs/mcp",
+    oauth_only: false,
+    credential_optional: false,
+    popular_rank: 7,
+  },
+  {
+    catalog_key: "drawio",
+    display_name: "draw.io",
+    url: "https://mcp.draw.io/mcp",
+    auth: "none",
+    header: null,
+    template: null,
+    docs_url: "https://github.com/jgraph/drawio-mcp",
+    credential_hint: "No sign-in",
+    publisher: "draw.io",
+    summary: "Turn Mermaid, XML or CSV into editable diagrams.",
+    category: "productivity",
+    website_url: "https://www.drawio.com",
+    oauth_only: false,
+    credential_optional: false,
+    popular_rank: 4,
+  },
   {
     catalog_key: "context7",
     display_name: "Context7",
@@ -611,6 +664,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "developer_tools",
     website_url: "https://context7.com",
     oauth_only: false,
+    credential_optional: true,
+    popular_rank: 1,
   },
   {
     catalog_key: "github",
@@ -627,6 +682,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "developer_tools",
     website_url: "https://github.com/github/github-mcp-server",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: 2,
   },
   {
     catalog_key: "gitlab",
@@ -642,6 +699,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "developer_tools",
     website_url: "https://about.gitlab.com",
     oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "render",
@@ -657,6 +716,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "developer_tools",
     website_url: "https://render.com",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "neon",
@@ -672,6 +733,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "data_and_analytics",
     website_url: "https://neon.com",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: 8,
   },
   {
     catalog_key: "posthog",
@@ -687,6 +750,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "data_and_analytics",
     website_url: "https://posthog.com",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "supabase",
@@ -702,6 +767,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "data_and_analytics",
     website_url: "https://supabase.com/mcp",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: 5,
   },
   {
     catalog_key: "stripe",
@@ -717,6 +784,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "payments",
     website_url: "https://docs.stripe.com/mcp",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: 6,
   },
   {
     catalog_key: "atlassian",
@@ -733,6 +802,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "productivity",
     website_url: "https://www.atlassian.com",
     oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "figma",
@@ -748,6 +819,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "productivity",
     website_url: "https://www.figma.com",
     oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "linear",
@@ -763,6 +836,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "productivity",
     website_url: "https://linear.app",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "notion",
@@ -778,6 +853,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "productivity",
     website_url: "https://www.notion.com",
     oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
   },
   {
     catalog_key: "apify",
@@ -793,6 +870,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "ai_and_automation",
     website_url: "https://mcp.apify.com",
     oauth_only: false,
+    credential_optional: false,
+    popular_rank: 3,
   },
   {
     catalog_key: "huggingface",
@@ -808,6 +887,8 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     category: "ai_and_automation",
     website_url: "https://github.com/huggingface/hf-mcp-server",
     oauth_only: false,
+    credential_optional: true,
+    popular_rank: null,
   },
 ];
 

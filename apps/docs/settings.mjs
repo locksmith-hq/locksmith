@@ -500,7 +500,7 @@ export const settings = [
     group: "server",
     default: "`1`",
     meaning:
-      "`1`: once a day the server reads the public list of servers in the official MCP Registry, and keeps the remote ones for Smith MCP's directory, with their logos. The requests are anonymous `GET`s that send nothing about the install. `0` turns it off; the directory then shows Locksmith's curated servers only.",
+      "`1`: Smith MCP's directory lists the official MCP Registry's remote servers, read when a user opens or searches it (through the gateway when there is one). Once a day the server also keeps a copy, with logos, for when the registry can't be reached. What a user searches for goes to the registry. The requests are anonymous `GET`s that send nothing else about the install. `0` turns all of it off; the directory then shows Locksmith's curated servers only.",
   },
   {
     name: "LOCKSMITH_PURGE_DELETED_AFTER_DAYS",

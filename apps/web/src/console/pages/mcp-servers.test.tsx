@@ -90,6 +90,8 @@ const fake = {
       category: "payments" as const,
       website_url: "https://docs.stripe.com/mcp",
       oauth_only: false,
+      credential_optional: false,
+      popular_rank: 1,
     },
     {
       catalog_key: "notion",
@@ -105,6 +107,25 @@ const fake = {
       category: "productivity" as const,
       website_url: "https://www.notion.com",
       oauth_only: true,
+      credential_optional: false,
+      popular_rank: null,
+    },
+    {
+      catalog_key: "context7",
+      display_name: "Context7",
+      url: "https://mcp.context7.com/mcp",
+      auth: "secret_header" as const,
+      header: "Authorization",
+      template: "Bearer {secret}",
+      docs_url: "https://context7.com/docs/resources/all-clients",
+      credential_hint: "A Context7 API key",
+      publisher: "Upstash",
+      summary: "Current documentation and code examples for libraries.",
+      category: "developer_tools" as const,
+      website_url: "https://context7.com",
+      oauth_only: false,
+      credential_optional: true,
+      popular_rank: 2,
     },
   ]),
   listMcpServers: vi.fn(async () => [server]),
@@ -119,8 +140,10 @@ const fake = {
     display_name: "Notes",
     slug: "notes",
   })),
-  listMcpRegistry: vi.fn(async (search?: string) =>
-    [
+  listMcpRegistry: vi.fn(async (search?: string, _cursor?: string) => ({
+    next_cursor: null as string | null,
+    mirrored_at: null,
+    items: [
       {
         listing_id: "a1b2c3d4e5f6a1b2c3d4e5f6",
         name: "com.example/notes",
@@ -137,7 +160,7 @@ const fake = {
         icon: null,
       },
     ].filter((e) => !search || e.title.toLowerCase().includes(search.toLowerCase())),
-  ),
+  })),
   createMcpServer: vi.fn(async (): Promise<McpServer> => server),
   getMcpServer: vi.fn(async () => server),
   updateMcpServer: vi.fn(async (_id: string, p: { enabled?: boolean | null }) => ({ ...server, ...p })),
@@ -572,6 +595,49 @@ test("a server that signs in only with OAuth says so and cannot be connected yet
   expect(within(detail).getByRole("button", { name: "Connect" })).toBeDisabled();
 });
 
+test("a directory server that also works without a key connects with no sign-in, or with a key", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Add an MCP server" })).getAllByRole("button", {
+      name: /Context7/,
+    })[0]!,
+  );
+  const detail = await screen.findByRole("dialog", { name: "Context7" });
+  expect(within(detail).getByText(/None needed.*connect it with a Context7 API key/)).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
+  const form = await screen.findByRole("form", { name: "Connect Context7" });
+  expect(within(form).getByRole("radio", { name: "No sign-in" })).toBeChecked();
+  fireEvent.click(within(form).getByRole("radio", { name: "A secret in a header" }));
+  expect(within(form).getByText(/A Context7 API key\. The gateway sends it/)).toBeTruthy();
+  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fake.createMcpServer.mockClear();
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(fake.createMcpServer).toHaveBeenCalledWith(
+      expect.objectContaining({ catalog_key: "context7", credential: { auth: "none" } }),
+    ),
+  );
+});
+
+test("a directory server's settings offer No sign-in only when it works without a key", async () => {
+  fake.getMcpServer.mockResolvedValueOnce({
+    ...server,
+    slug: "context7",
+    display_name: "Context7",
+    catalog_key: "context7",
+  });
+  const { unmount } = render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("radio", { name: "No sign-in" }));
+  fake.updateMcpServer.mockClear();
+  fireEvent.submit(screen.getByRole("form", { name: "Server settings" }));
+  await waitFor(() => expect(fake.updateMcpServer).toHaveBeenCalledWith("s1", { credential: { auth: "none" } }));
+  unmount();
+  render(<McpServers sub="s1/settings" say={vi.fn()} />);
+  await screen.findByText("GitHub's own logo, set by the catalog.");
+  expect(screen.queryByRole("radio", { name: "No sign-in" })).toBeNull();
+});
+
 test("Custom server opens the form with a logo upload", async () => {
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
@@ -618,13 +684,10 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
-  // Unreviewed servers come up in a search only.
-  expect(within(panel).queryByRole("region", { name: "From the MCP Registry" })).toBeNull();
-  expect(fake.listMcpRegistry).not.toHaveBeenCalled();
-  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "notes" } });
+  // All of the registry is there before anyone searches.
   const section = await within(panel).findByRole("region", { name: "From the MCP Registry" });
   expect(within(section).getByText(/Not reviewed by Locksmith/)).toBeTruthy();
-  fireEvent.click(within(section).getByRole("button", { name: /Team Notes/ }));
+  fireEvent.click(await within(section).findByRole("button", { name: /Team Notes/ }));
   const detail = await screen.findByRole("dialog", { name: "Team Notes" });
   expect(within(detail).getByText("From the MCP Registry")).toBeTruthy();
   expect(within(detail).getByText(/Locksmith has not reviewed this server/)).toBeTruthy();
@@ -678,9 +741,63 @@ test("a search with no curated match still finds MCP Registry servers on the API
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
   fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "team notes" } });
-  await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes"));
+  await waitFor(() => expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("team notes", undefined));
   expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
   expect(within(panel).queryByText("No server matches")).toBeNull();
+});
+
+test("the panel opens on the popular servers, and a search leaves them out", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  const popular = await within(panel).findByRole("region", { name: "Popular" });
+  expect(
+    within(popular)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual([expect.stringContaining("Stripe"), expect.stringContaining("Context7")]);
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Search servers" }), { target: { value: "stripe" } });
+  expect(within(panel).queryByRole("region", { name: "Popular" })).toBeNull();
+  expect(within(panel).getByRole("button", { name: /Stripe/ })).toBeTruthy();
+});
+
+test("a search too short for the registry says so and does not ask it", async () => {
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
+  await within(panel).findByRole("button", { name: /Team Notes/ });
+  fake.listMcpRegistry.mockClear();
+  const box = within(panel).getByRole("textbox", { name: "Search servers" });
+  fireEvent.change(box, { target: { value: "te" } });
+  expect(within(panel).getByText("Type at least 3 characters to search the MCP Registry.")).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: /Team Notes/ })).toBeNull();
+  fireEvent.change(box, { target: { value: "team" } });
+  expect(await within(panel).findByRole("button", { name: /Team Notes/ })).toBeTruthy();
+  expect(fake.listMcpRegistry.mock.calls).toEqual([["team", undefined]]);
+});
+
+test("Show more adds the registry's next page, and a page that fails can be tried again", async () => {
+  const [one] = (await fake.listMcpRegistry()).items;
+  const page = (title: string, next: string | null) => ({
+    items: [{ ...one!, listing_id: title, title }],
+    next_cursor: next,
+    mirrored_at: null,
+  });
+  fake.listMcpRegistry
+    .mockResolvedValueOnce(page("Alpha", "r:a"))
+    .mockRejectedValueOnce(new Error("down"))
+    .mockResolvedValueOnce(page("Beta", null));
+  render(<McpServers say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
+  const section = await screen.findByRole("region", { name: "From the MCP Registry" });
+  fireEvent.click(await within(section).findByRole("button", { name: "Show more" }));
+  expect(await within(section).findByText("The MCP Registry could not be read.")).toBeTruthy();
+  expect(within(section).getByRole("button", { name: /Alpha/ })).toBeTruthy();
+  fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+  expect(await within(section).findByRole("button", { name: /Beta/ })).toBeTruthy();
+  expect(fake.listMcpRegistry).toHaveBeenLastCalledWith("", "r:a");
+  expect(within(section).getByRole("button", { name: /Alpha/ })).toBeTruthy();
+  expect(within(section).queryByRole("button", { name: "Show more" })).toBeNull();
 });
 
 test("each server shows its status; an admin checks it now and reads what failed", async () => {

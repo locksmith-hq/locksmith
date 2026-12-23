@@ -6,7 +6,7 @@
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useState } from "react";
 import { CardPage } from "./EmailCode";
@@ -43,7 +43,10 @@ export function FirstWorkspacePage({
     >
       <form className="flex w-full flex-col gap-3 text-left" onSubmit={submit}>
         <Label className="flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-          Workspace name
+          <span>
+            Workspace name
+            <RequiredMark />
+          </span>
           <Input
             required
             autoFocus

@@ -1379,7 +1379,9 @@ export function GiveAccess({
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
           <Field>
             <div className="flex items-center justify-between gap-3">
-              <FieldLabel id="give-who">Who{chosen.length > 0 && ` (${chosen.length})`}</FieldLabel>
+              <FieldLabel required id="give-who">
+                Who{chosen.length > 0 && ` (${chosen.length})`}
+              </FieldLabel>
               <ToggleGroup
                 type="single"
                 value={show}
@@ -1446,7 +1448,9 @@ export function GiveAccess({
           </Field>
 
           <Field>
-            <FieldLabel id="give-what">Access to{targets.length > 0 && ` (${targets.length})`}</FieldLabel>
+            <FieldLabel required id="give-what">
+              Access to{targets.length > 0 && ` (${targets.length})`}
+            </FieldLabel>
             {targets.length > 0 && (
               <div className="grid gap-1.5" aria-label="Chosen keys, environments and projects" role="list">
                 {targets.map((t) => (
@@ -1558,7 +1562,7 @@ export function GiveAccess({
                 id="give-reason"
                 value={reason}
                 maxLength={256}
-                placeholder="Optional, kept with each grant"
+                placeholder="Kept with each grant"
                 onChange={(e) => setReason(e.target.value)}
               />
             </Field>

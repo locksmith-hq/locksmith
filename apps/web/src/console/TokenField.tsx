@@ -33,8 +33,8 @@ export function TokenField({ f, project, error }: { f: AuthField; project: strin
   if (fromSecret && own.length > 0) {
     return (
       <Field>
-        <FieldLabel>{f.label}</FieldLabel>
-        <Dropdown name={`auth.${f.name}`} aria-label={f.label}>
+        <FieldLabel required={f.required}>{f.label}</FieldLabel>
+        <Dropdown aria-required={f.required} name={`auth.${f.name}`} aria-label={f.label}>
           {own.map((s) => (
             <Option key={s.id} value={s.id}>
               {s.env} / {s.name}
@@ -207,7 +207,7 @@ export function OAuthSignIn({
 
   return (
     <Field>
-      <FieldLabel>{f.label}</FieldLabel>
+      <FieldLabel required={f.required}>{f.label}</FieldLabel>
       {state.at === "done" ? (
         <div className="flex items-center gap-3">
           <Badge variant="secondary">{install ? `Installed on ${name}` : `Signed in to ${name}`}</Badge>

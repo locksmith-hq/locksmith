@@ -56,7 +56,7 @@ function Form({ url }: { url: string }) {
         else setError(MESSAGES[result]);
       }}
     >
-      <Label htmlFor={`${id}-email`} className="doc-waitlist-label">
+      <Label required htmlFor={`${id}-email`} className="doc-waitlist-label">
         Email address
       </Label>
       <div className="doc-waitlist-row">

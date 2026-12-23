@@ -496,6 +496,7 @@ function TextField({
   hint,
   placeholder,
   mono = true,
+  required,
 }: {
   id: string;
   label: string;
@@ -505,12 +506,17 @@ function TextField({
   hint?: ReactNode;
   placeholder?: string;
   mono?: boolean;
+  /** Must be filled in: a star follows the label. */
+  required?: boolean;
 }) {
   return (
     <Field data-invalid={!!error || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id} required={required}>
+        {label}
+      </FieldLabel>
       <Input
         id={id}
+        aria-required={required}
         className={mono ? "mono" : undefined}
         value={value}
         placeholder={placeholder}
@@ -562,7 +568,9 @@ function CredentialFields({
       {f.auth === "secret_header" ? (
         <>
           <Field data-invalid={!!errs.secret || undefined}>
-            <FieldLabel id="mcp-secret">Secret</FieldLabel>
+            <FieldLabel required id="mcp-secret">
+              Secret
+            </FieldLabel>
             <SecretPicker
               chosen={chosen}
               offered={offered}
@@ -581,6 +589,7 @@ function CredentialFields({
           <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
             <TextField
               id="mcp-header"
+              required
               label="Header"
               value={f.header}
               error={errs.header}
@@ -588,6 +597,7 @@ function CredentialFields({
             />
             <TextField
               id="mcp-template"
+              required
               label="Value"
               value={f.template}
               error={errs.template}
@@ -654,9 +664,12 @@ function UserInputFields({ f, set, error }: { f: ServerForm; set: (p: Partial<Se
       </Item>
       {(f.links || f.linkHosts.trim()) && (
         <Field data-invalid={!!error || undefined}>
-          <FieldLabel htmlFor="mcp-link-hosts">Link hosts</FieldLabel>
+          <FieldLabel required={f.links} htmlFor="mcp-link-hosts">
+            Link hosts
+          </FieldLabel>
           <Textarea
             id="mcp-link-hosts"
+            aria-required={f.links}
             className="mono"
             rows={3}
             placeholder={"auth.example.com\n*.example.com"}
@@ -815,7 +828,7 @@ function ConnectModal({
                 name={f.displayName.trim()}
                 src={f.icon}
                 shape="square"
-                hint="Optional. Your company's or the tool's logo, shown beside the server's name."
+                hint="Your company's or the tool's logo, shown beside the server's name."
                 onChange={(icon) => set({ icon })}
                 onRemove={() => set({ icon: null })}
               />
@@ -823,6 +836,7 @@ function ConnectModal({
           )}
           <TextField
             id="mcp-name"
+            required
             label="Name"
             mono={false}
             value={f.displayName}
@@ -856,6 +870,7 @@ function ConnectModal({
           ) : (
             <TextField
               id="mcp-url"
+              required
               label="Address"
               placeholder="https://mcp.example.com/mcp"
               value={f.url}
@@ -865,12 +880,15 @@ function ConnectModal({
             />
           )}
           <Field data-invalid={!!errs.slug || undefined}>
-            <FieldLabel htmlFor="mcp-slug">Address on the gateway</FieldLabel>
+            <FieldLabel required htmlFor="mcp-slug">
+              Address on the gateway
+            </FieldLabel>
             <InputGroup>
               <InputGroupAddon>
                 <InputGroupText>/mcp/upstream/</InputGroupText>
               </InputGroupAddon>
               <InputGroupInput
+                aria-required
                 id="mcp-slug"
                 className="mono"
                 value={f.slug}
@@ -1462,8 +1480,15 @@ function RuleModal({
         </ModalHeader>
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           <Field data-invalid={!!errs.subject || undefined}>
-            <FieldLabel htmlFor="rule-subject-kind">For</FieldLabel>
-            <Dropdown id="rule-subject-kind" value={f.subjectKind} onChange={(v) => pickKind(v as SubjectKind)}>
+            <FieldLabel required htmlFor="rule-subject-kind">
+              For
+            </FieldLabel>
+            <Dropdown
+              aria-required
+              id="rule-subject-kind"
+              value={f.subjectKind}
+              onChange={(v) => pickKind(v as SubjectKind)}
+            >
               {kinds.map((k) => (
                 <Option key={k.id} value={k.id}>
                   {k.label}
@@ -1649,7 +1674,7 @@ function RuleModal({
                 )}
               </FieldSet>
               <DatePicker
-                label="Expires (optional)"
+                label="Expires"
                 value={f.expires}
                 min={tomorrow}
                 presets={[7, 30, 90]}
@@ -1659,7 +1684,7 @@ function RuleModal({
               />
               <TextField
                 id="rule-reason"
-                label="Reason (optional)"
+                label="Reason"
                 mono={false}
                 value={f.reason}
                 placeholder="Why this rule exists"
@@ -2337,7 +2362,7 @@ function SettingsTab({
                 name={server.display_name}
                 src={server.icon}
                 shape="square"
-                hint="Optional. Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
+                hint="Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
                 busy={logoBusy}
                 error={logoFailed || undefined}
                 onChange={putLogo}
@@ -2347,6 +2372,7 @@ function SettingsTab({
           )}
           <TextField
             id="mcp-name"
+            required
             label="Name"
             mono={false}
             value={f.displayName}
@@ -2362,6 +2388,7 @@ function SettingsTab({
           ) : (
             <TextField
               id="mcp-url"
+              required
               label="Address"
               value={f.url}
               error={errs.url}

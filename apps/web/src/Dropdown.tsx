@@ -24,6 +24,8 @@ export interface DropdownProps {
   placeholder?: string;
   /** The form cannot be sent until a choice is made. */
   required?: boolean;
+  /** For a choice that always has a value, under a label with a star: tells screen readers, checks nothing. */
+  "aria-required"?: boolean;
   autoFocus?: boolean;
   id?: string;
   className?: string;

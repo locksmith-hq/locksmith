@@ -563,7 +563,9 @@ function Keys({ say, sub }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Field>
-                <FieldLabel htmlFor="kms-key-name">Name</FieldLabel>
+                <FieldLabel required htmlFor="kms-key-name">
+                  Name
+                </FieldLabel>
                 <Input
                   id="kms-key-name"
                   name="name"
@@ -575,8 +577,8 @@ function Keys({ say, sub }: PageProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel>Key type</FieldLabel>
-                <Dropdown aria-label="Key type" value={spec} onChange={(x) => setSpec(x as Spec)}>
+                <FieldLabel required>Key type</FieldLabel>
+                <Dropdown aria-required aria-label="Key type" value={spec} onChange={(x) => setSpec(x as Spec)}>
                   {SPECS.map((x) => (
                     <Option key={x.spec} value={x.spec}>
                       {x.name} · {USAGE_LABEL[x.usage]}
@@ -1078,7 +1080,9 @@ function Clients({ say, sub }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Field>
-                <FieldLabel htmlFor="kms-client-name">Name</FieldLabel>
+                <FieldLabel required htmlFor="kms-client-name">
+                  Name
+                </FieldLabel>
                 <Input
                   id="kms-client-name"
                   name="name"
@@ -1090,8 +1094,8 @@ function Clients({ say, sub }: PageProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel>Kind</FieldLabel>
-                <Dropdown name="kind" aria-label="Kind">
+                <FieldLabel required>Kind</FieldLabel>
+                <Dropdown aria-required name="kind" aria-label="Kind">
                   <Option>Service</Option>
                   <Option>CI job</Option>
                   <Option>AI agent</Option>

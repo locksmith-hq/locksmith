@@ -142,12 +142,11 @@ function PlainField({ f, prefix }: { f: ProviderField; prefix: string }) {
   const name = `${prefix}.${f.name}`;
   return (
     <Field>
-      <FieldLabel htmlFor={name}>
+      <FieldLabel htmlFor={name} required={f.required}>
         {f.label}
-        {!f.required && <span className="text-muted-foreground"> (optional)</span>}
       </FieldLabel>
       {f.choices ? (
-        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-label={f.label}>
+        <Dropdown name={name} defaultValue={f.default ?? f.choices[0]} aria-required={f.required} aria-label={f.label}>
           {f.choices.map((c) => (
             <Option key={c}>{c}</Option>
           ))}
@@ -198,7 +197,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
   if (listed && !typed && choices && choices.length > 0)
     return (
       <Field>
-        <FieldLabel>{f.label}</FieldLabel>
+        <FieldLabel required>{f.label}</FieldLabel>
         {/* Nothing is chosen for the person: secrets go only where they pick. */}
         <Dropdown name={name} placeholder={`Choose a ${f.label.toLowerCase()}`} required aria-label={f.label}>
           {choices.map((c) => (
@@ -395,8 +394,8 @@ export function SyncModal({
         <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6">
           {onProject && projects.length > 1 && (
             <Field>
-              <FieldLabel>Project</FieldLabel>
-              <Dropdown value={project} onChange={onProject} aria-label="Project">
+              <FieldLabel required>Project</FieldLabel>
+              <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
                 {projects.map((x) => (
                   <Option key={x}>{x}</Option>
                 ))}
@@ -404,16 +403,16 @@ export function SyncModal({
             </Field>
           )}
           <Field>
-            <FieldLabel>Environment</FieldLabel>
-            <Dropdown key={project} name="env" aria-label="Environment">
+            <FieldLabel required>Environment</FieldLabel>
+            <Dropdown aria-required key={project} name="env" aria-label="Environment">
               {envs.map((e) => (
                 <Option key={e}>{e}</Option>
               ))}
             </Dropdown>
           </Field>
           <Field>
-            <FieldLabel>Connection</FieldLabel>
-            <Dropdown value={connId} onChange={setConnId} aria-label="Connection">
+            <FieldLabel required>Connection</FieldLabel>
+            <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
               {connections.map((c) => (
                 <Option key={c.id} value={c.id}>
                   {c.name}
@@ -438,7 +437,9 @@ export function SyncModal({
             />
           ))}
           <Field>
-            <FieldLabel htmlFor="sync-name">Name</FieldLabel>
+            <FieldLabel required htmlFor="sync-name">
+              Name
+            </FieldLabel>
             <Input
               id="sync-name"
               name="name"
@@ -450,9 +451,7 @@ export function SyncModal({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="sync-prefix">
-              Name prefix <span className="text-muted-foreground">(optional)</span>
-            </FieldLabel>
+            <FieldLabel htmlFor="sync-prefix">Name prefix</FieldLabel>
             <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
             <FieldDescription>
               Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.

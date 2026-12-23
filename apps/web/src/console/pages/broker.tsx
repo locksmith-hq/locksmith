@@ -1,7 +1,7 @@
 // Access Broker: databases and servers reached through brokered, recorded sessions. Sample data only.
 // All five pages and their detail views read one shared store, so a change on one page shows on the others.
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Card } from "@locksmith-hq/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { Button } from "@locksmith-hq/ui/button";
@@ -732,24 +732,38 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
         <ModalBody className="grid content-start gap-3">
           <div className="br-start !mt-0">
             <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-              Who
-              <Dropdown value={who} onChange={(e) => setWho(e)}>
+              <span>
+                Who
+                <RequiredMark />
+              </span>
+              <Dropdown aria-required value={who} onChange={(e) => setWho(e)}>
                 {whoOptions.map((p) => (
                   <Option key={p}>{p}</Option>
                 ))}
               </Dropdown>
             </Label>
             <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-              Resource
-              <Dropdown value={res} onChange={(e) => setRes(e)}>
+              <span>
+                Resource
+                <RequiredMark />
+              </span>
+              <Dropdown aria-required value={res} onChange={(e) => setRes(e)}>
                 {w.res.map((x) => (
                   <Option key={x.name}>{x.name}</Option>
                 ))}
               </Dropdown>
             </Label>
             <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-              Account
-              <Dropdown value={chosen?.id ?? ""} disabled={options.length === 0} onChange={(e) => setPick(e)}>
+              <span>
+                Account
+                <RequiredMark />
+              </span>
+              <Dropdown
+                aria-required
+                value={chosen?.id ?? ""}
+                disabled={options.length === 0}
+                onChange={(e) => setPick(e)}
+              >
                 {options.map((a) => (
                   <Option key={a.id} value={a.id}>
                     {a.name} ({LEVEL[a.level].toLowerCase()})
@@ -758,7 +772,10 @@ function StartPanel({ onClose, say }: { onClose: () => void; say: PageProps["say
               </Dropdown>
             </Label>
             <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full br-reason">
-              Reason
+              <span>
+                Reason
+                <RequiredMark />
+              </span>
               <Input
                 value={reason}
                 required
@@ -853,7 +870,10 @@ function Resources({ say }: PageProps) {
             </ModalHeader>
             <ModalBody className="grid content-start gap-4">
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Name
+                <span>
+                  Name
+                  <RequiredMark />
+                </span>
                 <Input
                   name="name"
                   required
@@ -871,15 +891,21 @@ function Resources({ say }: PageProps) {
                 </p>
               )}
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Kind
-                <Dropdown name="kind">
+                <span>
+                  Kind
+                  <RequiredMark />
+                </span>
+                <Dropdown aria-required name="kind">
                   {kinds.map((k) => (
                     <Option key={k}>{k}</Option>
                   ))}
                 </Dropdown>
               </Label>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                Where it is
+                <span>
+                  Where it is
+                  <RequiredMark />
+                </span>
                 <Input name="where" required placeholder="Production · eu-west-1" autoComplete="off" />
               </Label>
               <p className="hint !mt-0">
@@ -1047,15 +1073,21 @@ function Accounts({ say }: PageProps) {
             <ModalBody className="grid content-start gap-4">
               <div className="br-start !mt-0">
                 <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Resource
-                  <Dropdown name="res">
+                  <span>
+                    Resource
+                    <RequiredMark />
+                  </span>
+                  <Dropdown aria-required name="res">
                     {w.res.map((r) => (
                       <Option key={r.name}>{r.name}</Option>
                     ))}
                   </Dropdown>
                 </Label>
                 <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  Name
+                  <span>
+                    Name
+                    <RequiredMark />
+                  </span>
                   <Input
                     name="name"
                     required
@@ -1068,8 +1100,11 @@ function Accounts({ say }: PageProps) {
                   />
                 </Label>
                 <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                  What it can do
-                  <Dropdown name="level" defaultValue="read">
+                  <span>
+                    What it can do
+                    <RequiredMark />
+                  </span>
+                  <Dropdown aria-required name="level" defaultValue="read">
                     {(Object.keys(LEVEL) as Level[]).map((l) => (
                       <Option key={l} value={l}>
                         {LEVEL[l]}

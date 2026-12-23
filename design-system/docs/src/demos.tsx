@@ -895,11 +895,13 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </ButtonGroup>,
   ],
   field: [
-    "A label, a control, and a hint or an error. Wrap every form control in one.",
+    'A label, a control, and a hint or an error. Wrap every form control in one. `required` puts a star after the name of a field that must be filled in; the others may stay empty, so never write "optional".',
     <FieldGroup className="max-w-xl flex-row flex-wrap gap-4">
       <Field className="w-64">
-        <FieldLabel htmlFor="f-name">Agent name</FieldLabel>
-        <Input id="f-name" defaultValue="deploy-bot" />
+        <FieldLabel htmlFor="f-name" required>
+          Agent name
+        </FieldLabel>
+        <Input id="f-name" required defaultValue="deploy-bot" />
         <FieldDescription>Shown in the audit log.</FieldDescription>
       </Field>
       <Field className="w-64" data-invalid>

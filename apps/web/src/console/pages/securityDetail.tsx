@@ -3,7 +3,7 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Card } from "@locksmith-hq/ui/card";
 import { Button } from "@locksmith-hq/ui/button";
 import { Input } from "@locksmith-hq/ui/input";
-import { Label } from "@locksmith-hq/ui/label";
+import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Fragment, useState } from "react";
 import { Crumbs, Empty, Head, Icon, ago } from "../kit";
@@ -205,7 +205,10 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
             </ModalHeader>
             <ModalBody>
               <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground">
-                Reason
+                <span>
+                  Reason
+                  <RequiredMark />
+                </span>
                 <Input
                   name="reason"
                   placeholder="A test fixture, not a real key"

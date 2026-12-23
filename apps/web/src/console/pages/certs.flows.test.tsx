@@ -99,7 +99,7 @@ test("a certificate is issued from a request, under the authority and for the us
   await pick("Authority", "Service mesh");
   await user.click(screen.getByLabelText(/^Certificate request/));
   await user.paste(CSR);
-  await user.type(screen.getByRole("textbox", { name: /Names \(optional\)/ }), "api.mesh.acme.internal{Enter}");
+  await user.type(screen.getByRole("textbox", { name: /^Names/ }), "api.mesh.acme.internal{Enter}");
   const days = screen.getByLabelText(/^Valid for \(days\)/);
   await user.clear(days);
   await user.type(days, "0");

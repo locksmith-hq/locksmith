@@ -6,10 +6,10 @@
 -- This build reads the setting, holds the changes and turns the setting off. Turning it on, and the pages and routes
 -- that decide, belong to a build whose plan has `approvals`.
 --
--- A sealed value is bound to its version number, so a secret has at most one open change; when the secret got another
--- version meanwhile the change is `outdated` and has to be saved again. The sealed value lives only while the change is
--- open: the trigger drops it the moment the change is decided, whoever writes that, and the copy of a deleted row is
--- kept without it.
+-- A sealed value is bound to its version number, so a secret has at most one open change; when the secret moved on
+-- meanwhile (another version, or another name for a rename or a delete) the change is `outdated` and has to be asked
+-- for again. The sealed value lives only while the change is open: the trigger drops it the moment the change is
+-- decided, whoever writes that, and the copy of a deleted row is kept without it.
 --
 -- `secret_id` has no foreign key: an approved delete removes the secret, and who asked and who approved it stays.
 SET LOCAL ROLE locksmith_owner;
@@ -26,6 +26,8 @@ CREATE TABLE secret_changes (
     -- The secret's name when the change was asked for, so a decided change still says what it was about.
     secret_name     text        NOT NULL,
     kind            text        NOT NULL CHECK (kind IN ('value', 'restore', 'rename', 'delete')),
+    -- The version the secret would get next when the change was asked for: another one now means it moved on.
+    next_version    integer     NOT NULL CHECK (next_version >= 1),
     -- The version the change becomes (a value or a restore).
     version         integer     CHECK (version >= 1),
     from_version    integer     CHECK (from_version >= 1),

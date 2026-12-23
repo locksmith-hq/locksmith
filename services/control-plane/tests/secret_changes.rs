@@ -17,11 +17,12 @@ use ls_control_plane::auth::{OrgBinding, OrgRole};
 use ls_control_plane::authz::roles::Held;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::notify::fanout;
+use ls_control_plane::problem::ApiError;
 use ls_control_plane::project_access::{
     AccessFuture, Caller, ProjectAccessSource, ProjectRole, ProjectScope,
 };
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
-use ls_control_plane::secret_changes::{self, ChangeKind, ChangeState, SecretChange};
+use ls_control_plane::secret_changes::{self, Closing};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -134,22 +135,28 @@ impl Setup {
         self.w.as_(who).org(self.org)
     }
 
-    async fn decide(
-        &self,
-        who: Person,
-        change: Uuid,
-        approve: bool,
-    ) -> Result<SecretChange, StatusCode> {
-        secret_changes::decide(&self.state, self.as_org(who), change, approve, " fine ")
-            .await
-            .map_err(|e| e.into_response().status())
+    /// What a private build does once it has checked that `who` may decide.
+    async fn decide(&self, who: Person, change: Uuid, approve: bool) -> Result<(), StatusCode> {
+        let org = self.as_org(who);
+        let done = if approve {
+            secret_changes::approve(&self.state, org, change, "fine").await
+        } else {
+            self.close(org, change, Closing::Denied { note: "no" })
+                .await
+        };
+        done.map_err(|e| e.into_response().status())
     }
 
-    async fn list(&self, who: Person) -> Vec<SecretChange> {
-        secret_changes::list(&self.state, self.as_org(who), None)
-            .await
-            .unwrap()
-            .items
+    async fn close(
+        &self,
+        org: OrgBinding,
+        change: Uuid,
+        closing: Closing<'static>,
+    ) -> Result<(), ApiError> {
+        let work = self.state.db().with_org(org, move |c| {
+            Box::pin(async move { secret_changes::close_open(c, &org, change, closing).await })
+        });
+        work.await
     }
 
     async fn setting(&self, on: bool) {
@@ -291,35 +298,7 @@ async fn a_new_value_waits_until_another_user_approves_it() {
     assert_eq!(s.versions(secret).await, 0, "nothing is live yet");
     assert_eq!(s.stored(change).await, ("open".to_owned(), true));
 
-    // Who may decide sees that they may; the one who asked sees their own change and may not.
-    for (who, can) in [
-        (s.alice, true),
-        (s.bob, true),
-        (s.dave, true),
-        (s.carol, false),
-    ] {
-        let l = s.list(who).await;
-        assert_eq!(l.len(), 1);
-        assert_eq!((l[0].id, l[0].can_decide), (change, can));
-        assert_eq!((l[0].kind, l[0].version), (ChangeKind::Value, Some(1)));
-        let text = serde_json::to_string(&l[0]).unwrap();
-        assert!(
-            !text.contains("ciphertext") && !text.contains("wrapped"),
-            "{text}"
-        );
-    }
-    assert_eq!(
-        s.decide(s.carol, change, true).await.unwrap_err(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(s.versions(secret).await, 0);
-
-    let done = s.decide(s.dave, change, true).await.unwrap();
-    assert_eq!(done.state, ChangeState::Approved);
-    assert_eq!(
-        (done.decided_by, done.decision_note.as_str()),
-        (Some(s.dave.id), "fine")
-    );
+    s.decide(s.dave, change, true).await.unwrap();
     assert_eq!(s.versions(secret).await, 1);
     assert_eq!(s.stored(change).await, ("approved".to_owned(), false));
     assert_eq!(
@@ -338,28 +317,13 @@ async fn a_new_value_waits_until_another_user_approves_it() {
 }
 
 #[tokio::test]
-async fn nobody_approves_their_own_change_owners_included() {
+async fn a_change_taken_back_changes_nothing() {
     let s = setup().await;
     let secret = s.secret("API_KEY").await;
     let change = s.held(s.save("alice", secret, 1).await).await;
-    assert_eq!(
-        s.decide(s.alice, change, true).await.unwrap_err(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        s.decide(s.alice, change, false).await.unwrap_err(),
-        StatusCode::FORBIDDEN
-    );
-    // They take it back instead; nobody else can.
-    let as_bob = secret_changes::withdraw(&s.state, s.as_org(s.bob), change).await;
-    assert_eq!(
-        as_bob.unwrap_err().into_response().status(),
-        StatusCode::NOT_FOUND
-    );
-    let done = secret_changes::withdraw(&s.state, s.as_org(s.alice), change)
+    s.close(s.as_org(s.alice), change, Closing::Withdrawn)
         .await
         .unwrap();
-    assert_eq!(done.state, ChangeState::Withdrawn);
     assert_eq!(s.stored(change).await, ("withdrawn".to_owned(), false));
     assert_eq!(s.versions(secret).await, 0);
 }
@@ -369,8 +333,7 @@ async fn a_denied_change_changes_nothing() {
     let s = setup().await;
     let secret = s.secret("API_KEY").await;
     let change = s.held(s.save("carol", secret, 1).await).await;
-    let done = s.decide(s.bob, change, false).await.unwrap();
-    assert_eq!(done.state, ChangeState::Denied);
+    s.decide(s.bob, change, false).await.unwrap();
     assert_eq!(s.stored(change).await, ("denied".to_owned(), false));
     assert_eq!(s.versions(secret).await, 0);
 }
@@ -412,11 +375,8 @@ async fn a_rename_and_a_delete_wait_and_a_description_does_not() {
 
     let delete = s.held(s.call("dave").delete(&path).await).await;
     assert_eq!(s.w.count("secrets", s.org, "true").await, 1);
-    let done = s.decide(s.bob, delete, true).await.unwrap();
-    assert_eq!(
-        (done.state, done.secret_name.as_str()),
-        (ChangeState::Approved, "NEW")
-    );
+    s.decide(s.bob, delete, true).await.unwrap();
+    assert_eq!(s.stored(delete).await.0, "approved");
     assert_eq!(s.w.count("secrets", s.org, "true").await, 0);
     assert!(s.kinds().await.contains(&"secret.deleted".to_owned()));
 
@@ -463,7 +423,6 @@ async fn an_overtaken_or_late_change_is_not_applied() {
         s.decide(s.bob, late, true).await.unwrap_err(),
         StatusCode::CONFLICT
     );
-    assert_eq!(s.list(s.bob).await[0].state, ChangeState::Expired);
     let db = s.w.pg.app_db(Default::default());
     fanout::run_org(&db, s.org, true).await;
     assert_eq!(s.stored(late).await, ("expired".to_owned(), false));
@@ -485,32 +444,44 @@ async fn a_change_of_a_user_who_lost_access_is_not_applied() {
     );
     assert_eq!(s.versions(secret).await, 0);
     // It still waits, and can be denied.
-    assert_eq!(
-        s.decide(s.bob, change, false).await.unwrap().state,
-        ChangeState::Denied
-    );
+    s.decide(s.bob, change, false).await.unwrap();
+    assert_eq!(s.stored(change).await.0, "denied");
 }
 
+/// Approval may be turned off while a change waits, and then the secret changes directly.
 #[tokio::test]
-async fn a_user_outside_the_project_sees_and_decides_nothing() {
+async fn an_old_delete_or_rename_does_not_undo_what_came_after() {
     let s = setup().await;
-    let secret = s.secret("API_KEY").await;
-    let change = s.held(s.save("dave", secret, 1).await).await;
-    // A developer of the project does not decide.
-    assert_eq!(
-        s.decide(s.carol, change, true).await.unwrap_err(),
-        StatusCode::FORBIDDEN
-    );
-    assert!(s.list(s.carol).await.is_empty());
-    s.w.exec(
-        "DELETE FROM project_members WHERE org_id = $1 AND user_id = $2",
-        &[s.org, s.carol.id],
-    )
-    .await;
-    assert_eq!(
-        s.decide(s.carol, change, true).await.unwrap_err(),
-        StatusCode::NOT_FOUND
-    );
+    let secret = s.valued_secret("OLD").await;
+    let path = s.path(secret);
+    let outdated = async |change: Uuid| {
+        assert_eq!(
+            s.decide(s.bob, change, true).await.unwrap_err(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(s.stored(change).await.0, "outdated");
+    };
+
+    // Another version came: the delete was asked for without it.
+    let delete = s.held(s.call("dave").delete(&path).await).await;
+    s.setting(false).await;
+    s.save("carol", secret, 2).await.expect(StatusCode::CREATED);
+    outdated(delete).await;
+    assert_eq!(s.versions(secret).await, 2);
+
+    // Another name came. A rename that waits outlives a new version.
+    s.setting(true).await;
+    let rename = async |to: &str| s.call("dave").patch(&path, json!({ "name": to })).await;
+    let kept = s.held(rename("KEPT").await).await;
+    s.setting(false).await;
+    s.save("carol", secret, 3).await.expect(StatusCode::CREATED);
+    s.decide(s.bob, kept, true).await.unwrap();
+    s.setting(true).await;
+    let late = s.held(rename("LATE").await).await;
+    s.setting(false).await;
+    rename("DIRECT").await.expect(StatusCode::OK);
+    outdated(late).await;
+    assert_eq!(s.w.count("secrets", s.org, "name = 'DIRECT'").await, 1);
 }
 
 #[tokio::test]

@@ -19,7 +19,7 @@ use ls_control_plane::auth::{OrgBinding, OrgRole, ServiceToken};
 use ls_control_plane::authz::roles::Held;
 use ls_control_plane::db::sql;
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
-use ls_control_plane::secret_changes::{self, ChangeState};
+use ls_control_plane::secret_changes;
 use ls_control_plane::version_restore::{ResealError, ResealFuture, VersionReseal};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -531,19 +531,22 @@ async fn a_restore_in_a_protected_environment_is_stored_with_its_approval() {
     // The gateway fails: nothing is stored, and the change still waits.
     s.gw.mode.store(WRONG_KEY, Ordering::SeqCst);
     assert!(
-        secret_changes::decide(&state, ben, change, true, "")
+        secret_changes::approve(&state, ben, change, "")
             .await
             .is_err()
     );
     assert_eq!(s.versions().await.len(), 3);
     s.gw.mode.store(WORKS, Ordering::SeqCst);
-    let done = secret_changes::decide(&state, ben, change, true, "ok")
+    secret_changes::approve(&state, ben, change, "ok")
         .await
         .unwrap();
-    assert_eq!(done.state, ChangeState::Approved);
-    assert_eq!(
-        (done.decided_by, done.decision_note.as_str()),
-        (ben.user, "ok")
-    );
+    let mut c = w.pg.admin().await;
+    let done: (String, Option<Uuid>, String) =
+        sql::query_as("SELECT state, decided_by, decision_note FROM secret_changes WHERE id = $1")
+            .bind(change)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(done, ("approved".to_owned(), ben.user, "ok".to_owned()));
     assert_eq!(s.versions().await.len(), 4);
 }

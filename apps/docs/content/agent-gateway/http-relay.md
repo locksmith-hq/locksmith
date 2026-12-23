@@ -64,7 +64,9 @@ header or the body, it has to ask again. These headers only describe the client,
 `Accept`, `Accept-Language`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `User-Agent` and `X-Request-Id`.
 
 An agent with limits cannot send `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`. Some services run the
-method these headers name instead of the one the limits checked. The gateway answers `limit_denied`.
+method these headers name instead of the one the limits checked. The gateway answers `limit_denied`. Some services
+also read the method from a `_method` field in the query or a form body. Limits don't check that field, so ask for
+approval before `POST` calls to such a service.
 
 ## Explicit-proxy mode
 

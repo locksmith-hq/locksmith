@@ -3253,12 +3253,16 @@ mod tests {
             "X-HTTP-Method-Override",
             "x-http-method",
             "X-Method-Override",
+            "X_HTTP_Method_Override",
         ] {
             let (status, raw) = h.call(Some(h.token.as_str()), call(&h, name)).await;
             let body = String::from_utf8_lossy(&raw);
             assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
             assert!(body.contains("\"limit_denied\""), "{body}");
-            assert!(body.contains(&name.to_lowercase()), "{body}");
+            assert!(
+                body.contains(&name.to_lowercase().replace('_', "-")),
+                "{body}"
+            );
         }
         assert_eq!(Harness::hits(&h.upstream).await, 0, "nothing was sent");
     }

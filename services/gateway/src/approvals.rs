@@ -63,8 +63,9 @@ const METHOD_OVERRIDE_HEADERS: [&str; 3] = [
     "x-http-method-override",
     "x-method-override",
 ];
-/// Parts of a header's name that say its value is a credential, beside the names the redactor knows.
-const CREDENTIAL_HEADER_PARTS: [&str; 5] = ["auth", "credential", "jwt", "session", "signature"];
+/// Parts of a header's or query parameter's name that say its value is a credential, beside the names the redactor
+/// knows.
+const CREDENTIAL_NAME_PARTS: [&str; 5] = ["auth", "credential", "jwt", "session", "signature"];
 /// The part of a longer body that is read for its preview.
 const MAX_BODY_READ: usize = 256 * 1024;
 
@@ -206,11 +207,25 @@ impl<'a> Preview<'a> {
     }
 }
 
-/// The first header of a call that asks the service to run another method than the call's own.
+/// The first header of a call that asks the service to run another method than the call's own. An underscore counts as
+/// a hyphen: many servers read both as the same header.
 pub fn method_override(headers: &HeaderMap) -> Option<&'static str> {
-    METHOD_OVERRIDE_HEADERS
-        .into_iter()
-        .find(|name| headers.contains_key(*name))
+    METHOD_OVERRIDE_HEADERS.into_iter().find(|name| {
+        headers
+            .keys()
+            .any(|n| n.as_str().replace('_', "-") == *name)
+    })
+}
+
+/// Whether the name of a header or query parameter says that its value is a credential. `author` is not `auth`.
+fn names_credential(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    CREDENTIAL_NAME_PARTS.iter().any(|part| {
+        name.match_indices(part).any(|(at, _)| {
+            let from = &name[at..];
+            !from.starts_with("author") || from.starts_with("authori")
+        })
+    })
 }
 
 /// The headers an approval covers: every one the gateway forwards but [`UNCOVERED_HEADERS`], by name; those of one
@@ -234,9 +249,7 @@ fn headers_preview(headers: &HeaderMap) -> (Vec<HeaderPreview>, bool) {
             return (shown, true);
         }
         left -= name.len();
-        let value = if REDACT.is_denied_name(name)
-            || CREDENTIAL_HEADER_PARTS.iter().any(|p| name.contains(p))
-        {
+        let value = if REDACT.is_denied_name(name) || names_credential(name) {
             REDACTED.to_owned()
         } else {
             visible(&REDACT.scrub(&String::from_utf8_lossy(value)))
@@ -256,7 +269,9 @@ fn query_preview(query: &str) -> Option<QueryPreview> {
     if query.is_empty() {
         return None;
     }
-    let shown = visible(&pairs_text(query, |name| REDACT.is_denied_query_name(name)));
+    let shown = visible(&pairs_text(query, |name| {
+        REDACT.is_denied_query_name(name) || names_credential(name)
+    }));
     let text = cut(&shown, MAX_QUERY_TEXT);
     Some(QueryPreview {
         truncated: text.len() < shown.len(),
@@ -731,6 +746,24 @@ mod tests {
     }
 
     const JSON: Option<&str> = Some("application/json; charset=utf-8");
+
+    #[test]
+    fn a_query_parameter_named_for_a_credential_loses_its_value() {
+        let shown = |query: &str| query_preview(query).unwrap().text;
+        for name in [
+            "X-Goog-Signature",
+            "oauth_signature",
+            "session_id",
+            "client_credential",
+            "authorization",
+        ] {
+            assert_eq!(
+                shown(&format!("{name}=plain")),
+                format!("{name}={REDACTED}")
+            );
+        }
+        assert_eq!(shown("author=dana&page=2"), "author=dana\npage=2");
+    }
 
     #[test]
     fn a_json_body_is_shown_without_its_credentials() {

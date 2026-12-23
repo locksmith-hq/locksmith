@@ -32,6 +32,7 @@ const corp = connection("c1", "Corp GitLab", { instance_url: "https://git.corp.e
 const fake = {
   listIntegrationProviders: vi.fn(async () => [gitlab]),
   listConnections: vi.fn(async () => [corp, connection("c2", "Hosted", {})]),
+  listClusters: vi.fn(async () => []),
   listSyncs: vi.fn(async () => []),
   updateConnection: vi.fn(async (_id: string, _body: unknown) => corp),
 };

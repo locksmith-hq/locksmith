@@ -2169,6 +2169,23 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
             "a token id reached the API"
         );
     }
+    // A session that names no row has no events.
+    let gone = format!("{}0", &http_p[..http_p.len() - 1]);
+    let gone = if gone == http_p {
+        format!("{}1", &http_p[..http_p.len() - 1])
+    } else {
+        gone
+    };
+    let r = dev(
+        &f.app,
+        "GET",
+        &format!("/v1/audit/events?session={gone}"),
+        a,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["items"], json!([]));
     let r = dev(
         &f.app,
         "GET",

@@ -21,6 +21,7 @@ const fakes = {
   proxy: "lsk_" + body(32, "p"),
   shortLived: "lsst_" + body(32, "t"),
   authCode: "lsac_" + body(40, "c"),
+  cluster: "lskc_" + body(43, "k"),
 };
 
 describe("scrubText", () => {

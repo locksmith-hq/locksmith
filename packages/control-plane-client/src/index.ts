@@ -141,6 +141,8 @@ export type AgentScopeGrant = components["schemas"]["AgentScopeGrant"];
 export type AccessGrantPatch = components["schemas"]["AccessGrantPatch"];
 /** A share link as listed: never the link, its key or the value. */
 export type Share = components["schemas"]["Share"];
+export type KubernetesCluster = components["schemas"]["KubernetesCluster"];
+export type NewKubernetesCluster = components["schemas"]["NewKubernetesCluster"];
 export type NewShare = components["schemas"]["NewShare"];
 /** What the link's page opens with the link key: ciphertext and a sealed data key. */
 export type OpenedShare = components["schemas"]["OpenedShare"];
@@ -535,6 +537,11 @@ export interface Client {
   checkShare(lookup: string): Promise<void>;
   /** The link's page: counts a view (no sign-in needed). */
   openShare(lookup: string): Promise<OpenedShare>;
+  /** The Kubernetes clusters that pull one of a project's environments (those who manage the project). */
+  listKubernetesClusters(projectId: string): Promise<KubernetesCluster[]>;
+  /** The body carries the token's lookup hash and public key, never the token. */
+  createKubernetesCluster(body: NewKubernetesCluster): Promise<KubernetesCluster>;
+  removeKubernetesCluster(clusterId: string): Promise<void>;
   /** The systems Locksmith can connect to. */
   listIntegrationProviders(): Promise<IntegrationProvider[]>;
   /** A project's connections (those who manage the project). */
@@ -1166,6 +1173,12 @@ export function createClient(
       await run(c.POST("/v1/shares/check", { body: { lookup } }));
     },
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
+    listKubernetesClusters: async (project_id) =>
+      (await run(c.GET("/v1/kubernetes-clusters", { params: { query: { project_id } } }))).items,
+    createKubernetesCluster: (body) => run(c.POST("/v1/kubernetes-clusters", { body })),
+    removeKubernetesCluster: async (cluster_id) => {
+      await run(c.DELETE("/v1/kubernetes-clusters/{cluster_id}", { params: { path: { cluster_id } } }));
+    },
     listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,
     listConnections: async (project_id) =>
       (

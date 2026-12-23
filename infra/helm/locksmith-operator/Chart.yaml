@@ -1,0 +1,12 @@
+apiVersion: v2
+name: locksmith-operator
+description: Keeps a Kubernetes Secret equal to one Locksmith environment. Runs in your cluster; Locksmith never reaches in.
+type: application
+# Published with each Locksmith release (oci://ghcr.io/locksmith-hq/charts/locksmith-operator), version and appVersion
+# both set to the release. These values are for a chart installed from a checkout.
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/locksmith-hq/locksmith
+sources:
+  - https://github.com/locksmith-hq/locksmith/tree/main/infra/helm/locksmith-operator
+keywords: [secrets, credentials, operator]

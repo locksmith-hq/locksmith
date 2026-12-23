@@ -1237,13 +1237,13 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     <ConnectionTestDemo />,
   ],
   "role-compare": [
-    "Roles side by side, with what each may do. Under the table: exactly what this person gains or loses.",
+    "Roles side by side, with what each may do. Under the table: exactly what this user gains or loses.",
     <RoleCompareDemo />,
   ],
   "recovery-codes": [
     "Two-factor recovery codes, shown once. Done stays off until you say they are stored.",
     <RecoveryCodes
-      codes={["demo-0001", "demo-0002", "demo-0003", "demo-0004", "demo-0005", "demo-0006", "demo-0007", "demo-0008"]}
+      codes={Array.from({ length: 10 }, (_, i) => `DEMO-CODE-ONLY-${String(i + 1).padStart(4, "0")}`)}
       onDone={() => {}}
     />,
   ],

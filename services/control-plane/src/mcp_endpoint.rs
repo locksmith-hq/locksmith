@@ -17,6 +17,7 @@
 //! `RequestContext.extensions` as `http::request::Parts`). Tools live in `mcp_tools` (task 2.2);
 //! the per-org switches and the client upsert on `initialize` are task 2.3; audit (2.5) is `mcp.call` per tool call. No token text is logged or echoed.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::Json;
@@ -77,8 +78,9 @@ impl std::error::Error for McpConfigError {}
 #[derive(Debug, Clone)]
 pub enum McpPrincipal {
     /// A person's own token from the identity provider: the hub acts as them, with the workspace's tool switches.
-    /// Accepted only where Locksmith's own authorization server is not set up.
-    Person(HumanIdentity),
+    /// Accepted only where Locksmith's own authorization server is not set up. With the address the request came from:
+    /// the workspace is known only once a tool looks it up, so [`mcp_tools::caller`] checks it there.
+    Person(HumanIdentity, Option<IpAddr>),
     /// An app the person authorized on the Authorize page (change m2-hub-authorize): the hub acts as them, only in
     /// the connection's places and areas.
     Connection(Arc<HubConnection>),
@@ -89,7 +91,7 @@ impl McpPrincipal {
     pub fn connection(&self) -> Option<&HubConnection> {
         match self {
             Self::Connection(c) => Some(c),
-            Self::Person(_) => None,
+            Self::Person(..) => None,
         }
     }
 }
@@ -262,9 +264,14 @@ impl ServerHandler for HubMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let principal = Self::principal(&context)?;
-        let overrides = mcp_tools::tool_overrides(&self.state, &principal)
-            .await
-            .map_err(internal)?;
+        let overrides = match mcp_tools::tool_overrides(&self.state, &principal).await {
+            Ok(o) => o,
+            Err(e) if e.kind == crate::problem::Kind::NetworkNotAllowed => {
+                let why = e.detail.unwrap_or_else(|| "not authorized".to_owned());
+                return Err(McpError::invalid_request(why, None));
+            }
+            Err(e) => return Err(internal(e)),
+        };
         // An app the person authorized sees the tools the person's role could grant it, so it can ask for more
         // (step-up) when it needs a tool it has not been given yet. A tool no role of theirs reaches is not shown.
         let role = match principal.connection() {
@@ -580,27 +587,13 @@ async fn require_token(
     let mut request = request;
     match endpoint.auth.verify(token).await {
         Ok(identity) => {
-            let principal = McpPrincipal::Person(identity);
+            let ip = crate::caller::address(&state, request.extensions(), request.headers());
+            let principal = McpPrincipal::Person(identity, ip);
             // A revoked client is refused like a bad token, on every request (task 4.2). If the
             // check cannot run, fail closed.
             match mcp_tools::client_revoked(&state, &principal).await {
                 Ok(false) => {}
                 Ok(true) | Err(_) => return unauthorized(Some(&endpoint), true),
-            }
-            // A user refused before a workspace is found is left to the tools, which refuse them with the reason. When
-            // the lookup itself fails the address was not checked, so the request stops here.
-            match mcp_tools::caller(&state, &principal).await {
-                Ok((user, org)) => {
-                    let ip =
-                        crate::caller::address(&state, request.extensions(), request.headers());
-                    if let Err(e) =
-                        crate::auth::network_gate(&state, org.org_id, user.user_id, ip).await
-                    {
-                        return e.into_response();
-                    }
-                }
-                Err(e) if e.kind.status().is_client_error() => {}
-                Err(e) => return e.into_response(),
             }
             request.extensions_mut().insert(principal);
             next.run(request).await

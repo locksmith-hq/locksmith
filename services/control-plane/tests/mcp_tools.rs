@@ -1624,14 +1624,16 @@ async fn mcp_a_server_connects_with_the_secrets_latest_version() {
 async fn a_users_own_token_is_refused_from_a_network_their_workspace_is_closed_to() {
     let closed = Arc::new(common::mcp::Closed::default());
     let f = start_closable(false, closed.clone()).await;
-    let mut p = Person::connect(&f, "ada").await;
-    assert!(!p.list_tools().await.is_empty());
-    let list = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {}});
+    let mut p = Person::connect_as(&f, "ada", Some("laptop")).await;
+    let (refused, body) = p.call("list_projects", json!({})).await;
+    assert!(!refused, "{body}");
+
+    // The same session, once the workspace closes. The app is told why, not to sign in again.
     closed.0.store(true, Ordering::SeqCst);
-    let (status, body, _) = p.send(list).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(
-        body.contains("urn:locksmith:problem:network-not-allowed"),
-        "{body}"
-    );
+    let (refused, body) = p.call("list_projects", json!({})).await;
+    assert!(refused, "{body}");
+    assert!(body.to_string().contains("network"), "{body}");
+    let list = p.rpc("tools/list", json!({})).await;
+    let why = list["error"]["message"].as_str().unwrap_or_default();
+    assert!(why.contains("network"), "{list}");
 }

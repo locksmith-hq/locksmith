@@ -377,8 +377,8 @@ pub async fn caller(
     state: &AppState,
     principal: &McpPrincipal,
 ) -> Result<(ResolvedUser, OrgBinding), ApiError> {
-    let identity = match principal {
-        McpPrincipal::Person(identity) => identity,
+    let (identity, ip) = match principal {
+        McpPrincipal::Person(identity, ip) => (identity, *ip),
         McpPrincipal::Connection(conn) => return connection_caller(state, conn).await,
     };
     let user = crate::sign_in_policy::resolve(state, identity, state.admission()).await?;
@@ -391,6 +391,7 @@ pub async fn caller(
                 e
             }
         })?;
+    crate::auth::network_gate(state, org.org_id, user.user_id, ip).await?;
     Ok((user, org))
 }
 
@@ -1294,7 +1295,7 @@ pub async fn record_client(
     client_name: &str,
 ) -> Result<(), ApiError> {
     let (client_id, who) = match principal {
-        McpPrincipal::Person(identity) => {
+        McpPrincipal::Person(identity, _) => {
             let Some(client_id) = identity.client_id.clone() else {
                 return Ok(());
             };
@@ -1326,7 +1327,7 @@ pub async fn record_client(
 /// not revoked. A person who cannot be resolved is left to the tool handlers to refuse.
 pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Result<bool, ApiError> {
     let identity = match principal {
-        McpPrincipal::Person(identity) => identity,
+        McpPrincipal::Person(identity, _) => identity,
         // A connection disconnected on the Clients page is ended there (`api::mcp::revoke_client`): its token no
         // longer finds it.
         McpPrincipal::Connection(_) => return Ok(false),
@@ -1339,6 +1340,8 @@ pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Resul
     // has no client row either.
     match caller(state, principal).await {
         Ok(_) => {}
+        // A workspace closed to this network still has the user: the revoke is looked up, and the tools refuse them.
+        Err(e) if e.kind == Kind::NetworkNotAllowed => {}
         Err(e) if e.kind == Kind::EmailVerificationRequired || e.kind == Kind::NoWorkspace => {
             return Ok(false);
         }

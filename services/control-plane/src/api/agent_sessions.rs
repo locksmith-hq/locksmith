@@ -322,6 +322,7 @@ pub(super) async fn open_for_token(
         .fetch_optional(&mut *c)
         .await?;
         if continued.is_some() {
+            live::note(org_id, Topic::Sessions);
             return Ok(continued);
         }
     }

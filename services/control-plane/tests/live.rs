@@ -8,16 +8,18 @@ use axum::body::{Body, BodyDataStream};
 use axum::http::{Request, StatusCode};
 use common::people::{ORG, World};
 use futures_util::StreamExt as _;
+use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::live::{LiveBus, notify_on_change};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 async fn world() -> (World, LiveBus) {
     let bus = LiveBus::default();
     let given = bus.clone();
     let w = World::start_on(
-        |s| s,
+        |s| s.with_agent_signer(AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()),
         move |pg| pg.app_db(Default::default()).with_live(given),
     )
     .await;
@@ -108,6 +110,30 @@ async fn a_removed_user_hears_nothing_more_and_the_others_stay() {
         hers.next().await,
         Some(json!({ "v": 1, "topics": ["sessions", "access"] }))
     );
+}
+
+#[tokio::test]
+async fn a_session_that_opens_or_gets_a_new_token_is_heard() {
+    let (w, _) = world().await;
+    let alice = w.person("alice").await;
+    let made = w
+        .as_("alice")
+        .org(alice.org)
+        .post("/v1/agents", json!({ "name": "bot" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let proof = json!({ "enrollment_secret": made.body["enrollment_secret"] });
+    let mut hers = Ear::open(&w, "alice", alice.org).await;
+    for _ in ["opened", "renewed"] {
+        w.anonymous()
+            .post("/v1/agent-tokens", proof.clone())
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(
+            hers.next().await,
+            Some(json!({ "v": 1, "topics": ["sessions"] }))
+        );
+    }
 }
 
 #[tokio::test]

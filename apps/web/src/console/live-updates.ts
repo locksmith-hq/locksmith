@@ -104,6 +104,11 @@ export function onLive(topic: Topic, read: () => void): () => void {
   };
 }
 
+/** Reads `topic` again as if the server had said it changed, for what changes by time alone. */
+export function changed(topic: Topic): void {
+  readers.get(topic)?.forEach(due);
+}
+
 /** {@link onLive} for as long as the component shows (and `on`). */
 export function useLive(topic: Topic, read: () => void, on = true): void {
   const latest = useRef(read);
@@ -197,7 +202,7 @@ function connect(open: OpenStream): Link {
             up();
           }
           const { topics } = JSON.parse(data) as { topics: Topic[] };
-          for (const t of topics) readers.get(t)?.forEach(due);
+          topics.forEach(changed);
         },
       });
       const text = new TextDecoder();

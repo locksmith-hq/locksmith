@@ -108,7 +108,7 @@ import {
   write,
   waitsForApproval,
 } from "./live";
-import { onLive, useLive } from "./live-updates";
+import { changed, onLive, useLive } from "./live-updates";
 import { LiveNotice } from "./LiveNotice";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
@@ -1145,6 +1145,15 @@ export function Console() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readSessions only sets state
   }, [onSessions]);
+  // A session that ends because its token ran out changes nothing on the server, so no message says so: read again once
+  // the next one is due to end. The browser's clock may be ahead, so not sooner than in 15 seconds.
+  const nextEnd = onSessions ? Math.min(...sessions.filter(seed.isOpen).map((s) => s.expires)) : Infinity;
+  useEffect(() => {
+    if (nextEnd === Infinity) return;
+    const wait = Math.max(nextEnd * 1000 - Date.now() + 2_000, 15_000);
+    const t = setTimeout(() => changed("sessions"), Math.min(wait, 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [nextEnd, sessions]);
   // Connected, the holds are read again when the viewer opens another page or comes back to the tab (at most every 10
   // seconds), and when the server says they changed, so a hold placed while the console was open (billing, a quarantine,
   // another admin) shows its notice, and a lifted one stops showing, without a reload.

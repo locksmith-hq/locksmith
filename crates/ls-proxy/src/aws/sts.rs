@@ -394,6 +394,14 @@ mod tests {
     }
 
     #[test]
+    fn an_answers_element_is_read_unescaped() {
+        let xml = "<Key><Id>AKIA1</Id><Note>a &amp;lt; b</Note><Id>AKIA2</Id></Key>";
+        assert_eq!(element(xml, "Id").unwrap().as_str(), "AKIA1");
+        assert_eq!(element(xml, "Note").unwrap().as_str(), "a &lt; b");
+        assert!(element(xml, "Secret").is_none() && element("<Id>cut", "Id").is_none());
+    }
+
+    #[test]
     fn role_arns() {
         for ok in [
             "arn:aws:iam::123456789012:role/dev",

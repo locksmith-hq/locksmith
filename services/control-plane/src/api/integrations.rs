@@ -2989,6 +2989,8 @@ pub async fn store_imported(
             wrapped,
         ));
     }
+    // The order of locks `sealed_versions::store` takes, so the two never wait for each other.
+    values.sort_by_key(|v| v.1);
     let org_id = org.org_id;
     let stored = state
         .db()

@@ -31,7 +31,8 @@ pub struct SealedVersion {
 
 /// Stores each as its secret's next version, in `actor`'s name, in the caller's transaction. Every secret must be a
 /// stored one of `environment_id` whose next version is the one sealed for, and the key the environment's active one:
-/// `409` otherwise, and the caller must then roll back, so either all of them are saved or none.
+/// `409` otherwise, and a validation error for a blob of the wrong shape. After an error the caller must roll back, so
+/// either all of them are saved or none.
 ///
 /// It asks nobody for approval ([`crate::secret_changes`]): the caller has checked that this write may happen.
 pub async fn store(

@@ -699,7 +699,7 @@ pub fn describe(p: &Payload) -> Described {
         Kind::RotationFailed => {
             let secret = p.secret_name.as_deref().unwrap_or("a secret");
             let why = match p.reason.as_deref() {
-                Some("auth") => "The provider refused the sign-in Locksmith uses to make new values. Check that the role still trusts Locksmith.",
+                Some("auth") => "The provider refused the sign-in Locksmith uses to make new values. Check that the role still trusts Locksmith, or that the password is still right.",
                 Some("not_configured") => "This server is not set up to sign in to that provider.",
                 Some("not_allowed") => "The sign-in may not make or remove this credential. Check its permissions.",
                 Some("not_found") => "The user or account it belongs to is gone at the provider.",
@@ -709,6 +709,10 @@ pub fn describe(p: &Payload) -> Described {
                 Some("test_failed") => "The new value did not work when it was tested, so it was removed.",
                 Some("secret_deleted") => "A secret it writes was deleted.",
                 Some("unreachable") => "The provider did not answer after several tries.",
+                Some("address") => "The gateway may not connect to that address.",
+                Some("in_use") => "Something is signed in with the login that waits for its turn. Stop it, then rotate again.",
+                Some("different_rights") => "The two logins do not act as the same role, so your apps would lose access.",
+                Some("any_password") => "The server lets the login in with any password, so a new one protects nothing.",
                 _ => "The project's Rotation page shows the last run.",
             };
             words(
@@ -721,10 +725,10 @@ pub fn describe(p: &Payload) -> Described {
         Kind::RotationOldValueKept => {
             let secret = p.secret_name.as_deref().unwrap_or("a secret");
             let why = match p.reason.as_deref() {
-                Some("in_use") => "Something still uses it. Move it to the new value: the old one ends 7 days after it was due.",
+                Some("in_use") => "Something still uses it. Move it to the new value: later the old one ends even if it is still used.",
                 Some("sync_failing") => "A sync has not delivered the new value yet. Fix the sync, or end the old value yourself.",
                 Some("changed") => "The secret was given another value meanwhile, so Locksmith did not end anything. End the old value at the provider if nobody uses it.",
-                _ => "The provider did not end it. Locksmith tries again every day.",
+                _ => "The provider did not end it. Locksmith tries again.",
             };
             words(
                 format!("The old value of {secret} still works"),

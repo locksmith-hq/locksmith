@@ -400,7 +400,8 @@ async fn scoped_audience(
             }
         }
         Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
-            let admins: Vec<Uuid> = match id_attr(ev.try_get("attrs")?, "project_id") {
+            // The `admin` role and no other: a custom project role of a private build is not told.
+            let admins: Vec<Uuid> = match rotation_project(c, org_id, ev).await? {
                 Some(project) => {
                     sql::query_scalar("SELECT project_admins($1)")
                         .bind(project)
@@ -457,6 +458,34 @@ fn secret_target(target: &Option<(String, String)>) -> Option<Uuid> {
     match target {
         Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
         _ => None,
+    }
+}
+
+/// The project a stored secret is in.
+async fn project_of_secret(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    secret: Uuid,
+) -> Result<Option<Uuid>, sql::Error> {
+    sql::query_scalar("SELECT project_id FROM secrets WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(secret)
+        .fetch_optional(c)
+        .await
+}
+
+/// The project a rotation event is about: the one it names, which outlives the secret, or else its secret's.
+async fn rotation_project(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<Option<Uuid>, sql::Error> {
+    if let Some(project) = id_attr(ev.try_get("attrs")?, "project_id") {
+        return Ok(Some(project));
+    }
+    match secret_target(&parse_ref(ev.try_get("target")?)) {
+        Some(secret) => project_of_secret(c, org_id, secret).await,
+        None => Ok(None),
     }
 }
 
@@ -889,23 +918,15 @@ async fn payload(
         },
         // The project's Rotation page, where the schedule and its last runs are.
         Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
-            match id_attr(ev.try_get("attrs")?, "project_id") {
+            match rotation_project(c, org_id, ev).await? {
                 Some(project) => format!("{}/{project}/rotation", kind.link()),
                 None => kind.link().to_owned(),
             }
         }
         // The project's Dynamic secrets page, where the login and the next try are.
         Kind::LeaseCleanupFailed => {
-            let project: Option<Uuid> = match secret_target(&target) {
-                Some(id) => {
-                    sql::query_scalar(
-                        "SELECT project_id FROM secrets WHERE org_id = $1 AND id = $2",
-                    )
-                    .bind(org_id)
-                    .bind(id)
-                    .fetch_optional(&mut *c)
-                    .await?
-                }
+            let project = match secret_target(&target) {
+                Some(id) => project_of_secret(c, org_id, id).await?,
                 None => None,
             };
             match project {

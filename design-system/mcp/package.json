@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test *.test.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include=*.mjs --test-coverage-exclude=*.test.mjs --test-coverage-lines=85 *.test.mjs",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },

@@ -81,12 +81,12 @@ CI fails when the tests run less than 85% of the lines of any one Rust crate or 
 | Part | Where it is enforced | See it locally |
 |---|---|---|
 | Rust | the `rust-coverage` job of `ci.yml`, part of the required `rust` check: it adds up what the three test runners covered (`scripts/coverage.py`, settings in `scripts/coverage.toml`) | `just coverage <crate>`: the lines no test runs, and the share |
-| Web | `npm test` of each package (`scripts/web-coverage.ts`), part of the required `web` check | `npm test -w <package>` |
+| Web | `npm test` of each package (`scripts/web-coverage.ts`; Node's own `--test-coverage-lines` in `design-system/mcp`), part of the required `web` check | `npm test -w <package>` |
 
 - Write a test for what a user or a caller can see: an answer, a refusal, a record in the audit log. A test that only makes a line run is worse than none, because it hides that nothing checks that line.
 - Start with the refusals and the failures. They are the lines most often missed, and in this product they matter most.
 - A file may be left out only when no test here can run it or a tool generates it, with the reason beside it in `scripts/coverage.toml`. Never lower the number.
-- A pull request measures only the crates it can affect, and main measures all of them.
+- A pull request measures only the crates it can affect, and main measures all of them. Two crates whose tests run each other's program (`smith-cli` starts `locksmithd`) are always measured together (`TOGETHER` in `scripts/affected-crates.py`).
 
 ## Dev environment
 

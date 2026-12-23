@@ -937,7 +937,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const admin = managesServers();
   const [catalog, setCatalog] = useState<McpCatalogEntry[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
-  const [toolCount, setToolCount] = useState<Record<string, { all: number; review: number }>>({});
+  const [toolCount, setToolCount] = useState<Record<string, { all: number; review: number; at: Tab }>>({});
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
   const [connecting, setConnecting] = useState<McpCatalogEntry | null | undefined>(undefined);
@@ -959,7 +959,12 @@ function ServerList({ say }: { say: (note: string) => void }) {
         // Tool counts are a nicety: one read per server, and a failed one shows a dash.
         for (const x of s)
           call((r) => r.listMcpServerTools(x.id)).then(
-            (t) => setToolCount((m) => ({ ...m, [x.id]: { all: t.length, review: toolsToReview(t) } })),
+            (t) => {
+              const plain = t.filter((y) => !isSkill(y));
+              // The count links to the tab that holds what waits: the Skills tab when only skills do.
+              const at: Tab = toolsToReview(plain) > 0 ? "tools" : "skills";
+              setToolCount((m) => ({ ...m, [x.id]: { all: plain.length, review: toolsToReview(t), at } }));
+            },
             () => undefined,
           );
       },
@@ -1129,7 +1134,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
                   <TableCell className="num whitespace-nowrap">
                     <span className="mono">{toolCount[s.id]?.all ?? "—"}</span>
                     {setsRules() && !!toolCount[s.id]?.review && (
-                      <a href={`${BASE}/${s.id}/tools`} className="ml-2">
+                      <a href={`${BASE}/${s.id}/${toolCount[s.id]!.at}`} className="ml-2">
                         <Pill tone="warning">{toolCount[s.id]!.review} to review</Pill>
                       </a>
                     )}

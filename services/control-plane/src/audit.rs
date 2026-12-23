@@ -693,7 +693,7 @@ pub fn mcp_server_needs_attention(
 }
 
 /// Writes `mcp.server_needs_attention` (reason `skill_withheld`) for the server at `slug` when one of its skill files
-/// held its stored credential and was withheld, at most once a day per server (`skill_alerted_at`, migration 0099).
+/// held its stored credential and was withheld, at most once a day per server (`skill_alerted_at`, migration 0147).
 pub async fn mcp_server_skill_withheld(
     c: &mut PgConnection,
     actor: Actor,

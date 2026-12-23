@@ -987,7 +987,7 @@ export const remote = {
     try {
       await writeSealed(pid, eid, s.id, s.seal_ref, 1, value);
     } catch (e) {
-      // The value was kept and waits for another user: the name stays, with no value until it is approved.
+      // The value was kept and waits for approval: the name stays, with no value until it is approved.
       if (waitsForApproval(e)) {
         list(0);
         throw e;
@@ -1875,7 +1875,7 @@ export function write<T>(
 }
 
 /**
- * Whether a refused change was kept and waits for another user's approval (the environment asks for one): nothing
+ * Whether a refused change was kept and waits for approval (the environment asks for one): nothing
  * failed, and nothing changed yet.
  */
 export const waitsForApproval = (e: unknown) =>

@@ -34,7 +34,7 @@ pub enum Kind {
     PlanLimit,
     /// A workspace policy refuses it (GP-1): the detail names the policy and who can allow it.
     PolicyDenied,
-    /// The environment asks that another user approves changes to its secrets: the change was kept and waits, and
+    /// The environment asks for approval of changes to its secrets: the change was kept and waits, and
     /// nothing changed yet ([`crate::secret_changes`]).
     ApprovalRequired,
     /// The workspace is on hold ([`crate::holds`]): the detail is the hold's reason.
@@ -378,7 +378,7 @@ impl ApiError {
             change_id: Some(id.into_boxed_str()),
             ..Self::new(
                 Kind::ApprovalRequired,
-                "Changes to secrets in this environment need another user's approval. Your change is saved and waits; \
+                "Changes to secrets in this environment need approval. Your change is saved and waits; \
                  nothing changes until it is approved.",
             )
         }

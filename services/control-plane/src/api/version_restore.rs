@@ -63,7 +63,7 @@ const MAX_CIPHERTEXT_CHARS: usize = 100_000;
     responses(
         (status = 201, description = "Created; the new version's metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
         VersionWriteErrors,
-        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`)", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`)", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`version` is already the newest one, or the secret changed meanwhile", body = Problem, content_type = "application/problem+json"),
     ),
     security(("bearer" = []), ("dev_org" = []))

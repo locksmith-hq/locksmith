@@ -5644,7 +5644,7 @@ export interface components {
             /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
             production: boolean;
             project_id: string;
-            /** @description Changes to its secrets wait for another user's approval. */
+            /** @description Changes to its secrets wait for approval. */
             require_approval: boolean;
             /**
              * @description Restricted: only the workspace's owners and admins, the project's admins and those
@@ -8067,7 +8067,7 @@ export interface components {
                 /** @description Tagged production: guarded in the console. Not tied to the environment's name or place. */
                 production: boolean;
                 project_id: string;
-                /** @description Changes to its secrets wait for another user's approval. */
+                /** @description Changes to its secrets wait for approval. */
                 require_approval: boolean;
                 /**
                  * @description Restricted: only the workspace's owners and admins, the project's admins and those
@@ -28227,7 +28227,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28321,7 +28321,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28511,7 +28511,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28751,7 +28751,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28863,7 +28863,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need another user's approval, so this one was saved and waits (`change_id`) */
+            /** @description Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`) */
             403: {
                 headers: {
                     [name: string]: unknown;

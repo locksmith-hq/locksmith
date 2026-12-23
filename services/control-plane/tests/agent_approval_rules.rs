@@ -84,6 +84,10 @@ async fn approves(w: &World, who: &str, org: Uuid, approval: &str, body: Value) 
 }
 
 async fn told(w: &World, who: &str, org: Uuid) -> usize {
+    told_of(w, who, org, "agent.approval_requested").await
+}
+
+async fn told_of(w: &World, who: &str, org: Uuid, kind: &str) -> usize {
     let page = as_in(w, who, org)
         .get("/v1/notifications")
         .await
@@ -92,7 +96,7 @@ async fn told(w: &World, who: &str, org: Uuid) -> usize {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|i| i["kind"] == "agent.approval_requested")
+        .filter(|i| i["kind"] == kind)
         .count()
 }
 
@@ -113,6 +117,38 @@ async fn a_user_approves_what_their_own_limit_holds() {
     let ok = approves(&w, "carol", x.id, &held, json!({})).await;
     assert_eq!(ok, StatusCode::OK);
     assert_eq!(hold(&w, x.id, bot, x.secrets[0], '1').await.0, "pass");
+}
+
+/// The gateway's own record that it refused a call to wait for an approval.
+async fn refused(w: &World, org: Uuid, agent: Uuid, secret: Uuid) {
+    gateway(w, org)
+        .post(
+            "/internal/v1/audit/events",
+            json!({
+                "kind": "relay.denied", "outcome": "denied", "refused_by": "approval_required",
+                "agent_id": agent, "secret_id": secret,
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn a_held_call_is_told_once() {
+    let (w, x, bot, grant) = start().await;
+    put(&w, "olga", x.id, &grant, asks()).await;
+    // Nobody could be asked: the refusal itself is the only word of it.
+    refused(&w, x.id, bot, x.secrets[0]).await;
+    assert_eq!(told_of(&w, "olga", x.id, "relay.denied").await, 1);
+    // An approval was opened: it says so, and the refusal (and the agent's retry) adds nothing.
+    hold(&w, x.id, bot, x.secrets[0], '1').await;
+    refused(&w, x.id, bot, x.secrets[0]).await;
+    refused(&w, x.id, bot, x.secrets[0]).await;
+    assert_eq!(told(&w, "olga", x.id).await, 1);
+    assert_eq!(told_of(&w, "olga", x.id, "relay.denied").await, 1);
+    // Another key's refusal is not that call.
+    refused(&w, x.id, bot, x.secrets[1]).await;
+    assert_eq!(told_of(&w, "olga", x.id, "relay.denied").await, 2);
 }
 
 #[tokio::test]

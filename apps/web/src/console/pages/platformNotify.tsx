@@ -60,6 +60,8 @@ const FALLBACK: NoticeMeta = {
   sent: [{ channel: "inapp", to: "Everyone signed in", ok: true, note: "Delivered" }],
 };
 const needsAction = (n: Notice) => n.level !== "info";
+/** What makes two notices repeats of one: how urgent they are, what happened and why. */
+const sameNotice = (n: Notice) => [n.level, n.title, n.body].join("\n");
 const dayOf = (at: number) => {
   const d = Math.floor((NOW - at) / 86400);
   return d < 1 ? "Today" : d < 2 ? "Yesterday" : d < 7 ? "Earlier this week" : "Older";
@@ -147,11 +149,12 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     );
 
   // Repeats of one notice on one day (the same agent blocked again and again) show as one row with a count, which
-  // opens to every one of them.
+  // opens to every one of them. Only notices that say the same thing: one that needs action never folds under a row
+  // that does not, and one reason never stands for another.
   const [open, setOpen] = useState<Set<string>>(new Set());
   const groups = (list: Notice[]) => {
     const by = new Map<string, Notice[]>();
-    for (const x of list) by.set(x.title, [...(by.get(x.title) ?? []), x]);
+    for (const x of list) by.set(sameNotice(x), [...(by.get(sameNotice(x)) ?? []), x]);
     return [...by.values()];
   };
   const markAll = (xs: Notice[]) =>
@@ -162,7 +165,7 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
   const group = (xs: Notice[]) => {
     const [first, ...rest] = xs as [Notice, ...Notice[]];
     if (rest.length === 0) return row(first);
-    const key = `${dayOf(first.at)}|${first.title}`;
+    const key = `${dayOf(first.at)}|${sameNotice(first)}`;
     const shownAll = open.has(key);
     const toggle = () =>
       setOpen((o) => {

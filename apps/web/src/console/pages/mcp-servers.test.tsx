@@ -232,10 +232,22 @@ test("the list shows connected servers; an admin turns a server off", async () =
   expect(say).toHaveBeenCalledWith("GitHub is off: agents lose its tools at once");
 });
 
+test("the list says how many of a server's tools wait for a review", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("get_issue", "read", { reviewed_at: "2026-12-01T00:00:00Z" }),
+    tool("new_tool", "unreviewed"),
+    tool("changed", "read", { reviewed_at: "2026-12-01T00:00:00Z", changed_at: "2026-12-02T00:00:00Z" }),
+  ]);
+  render(<McpServers say={vi.fn()} />);
+  expect((await screen.findByRole("link", { name: "2 to review" })).getAttribute("href")).toMatch(/\/s1\/tools$/);
+});
+
 test("a member sees the servers but no way to connect or switch them", async () => {
   members[0]!.role = "Member";
   render(<McpServers say={vi.fn()} />);
   expect(await screen.findByText("GitHub")).toBeTruthy();
+  await waitFor(() => expect(fake.listMcpServerTools).toHaveBeenCalledWith("s1"));
+  expect(screen.queryByText(/to review/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
 });

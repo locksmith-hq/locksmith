@@ -136,6 +136,10 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         if kind == Kind::HoneyTriggered && crate::security::decoy::is_repeat(ev.try_get("attrs")?) {
             continue;
         }
+        // A call held for a person's yes is told once, as the approval that asks for it.
+        if kind == Kind::RelayDenied && is_told_as_approval(&mut *c, org_id, ev).await? {
+            continue;
+        }
         // Kinds about one request or one agent reach only the people it concerns; a rule naming
         // someone else reaches nobody, so a rule can never read another person's request.
         let scoped = scoped_audience(&mut *c, org_id, kind, ev, &owners_and_admins).await?;
@@ -228,6 +232,40 @@ async fn process_org(c: &mut PgConnection, org_id: Uuid, email: bool) -> Result<
         .execute(&mut *c)
         .await?;
     Ok(written)
+}
+
+/// Whether a refused relay call waited for a person's approval that was open at that moment: `agent.approval_requested`
+/// tells it to whoever decides. A call refused because nobody could be asked has no approval, so it is still told here.
+async fn is_told_as_approval(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<bool, sql::Error> {
+    let attrs: &str = ev.try_get("attrs")?;
+    if code_attr(attrs, "reason").as_deref() != Some("approval_required") {
+        return Ok(false);
+    }
+    let agent = parse_ref(ev.try_get("actor")?)
+        .filter(|(k, _)| k == "agent")
+        .and_then(|(_, id)| Uuid::try_parse(&id).ok());
+    let secret = id_attr(attrs, "secret_id")
+        .or_else(|| secret_target(&parse_ref(ev.try_get("target").ok()?)));
+    let (Some(agent), Some(secret)) = (agent, secret) else {
+        return Ok(false);
+    };
+    // The refusal reaches the ledger a moment after the approval opens, and someone may decide in between.
+    sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agent_approvals p \
+           JOIN audit_events e ON e.org_id = p.org_id AND e.seq = $4 \
+         WHERE p.org_id = $1 AND p.agent_id = $2 AND p.secret_id = $3 AND p.created_at <= e.at \
+           AND coalesce(p.decided_at, p.expires_at) >= e.at - interval '1 minute')",
+    )
+    .bind(org_id)
+    .bind(agent)
+    .bind(secret)
+    .bind(ev.try_get::<i64, _>("seq")?)
+    .fetch_one(c)
+    .await
 }
 
 /// Who an event about one request or one agent concerns, or `None` for kinds told by the rules

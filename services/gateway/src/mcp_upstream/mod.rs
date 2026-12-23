@@ -408,6 +408,9 @@ fn unknown_tool() -> McpError {
     McpError::invalid_params("unknown_tool", None)
 }
 
+/// The catalogue each account of a server sees.
+type ByAccount = HashMap<Uuid, Arc<TtlCell<Arc<Catalogue>>>>;
+
 /// The MCP server an agent talks to at `/mcp/upstream/{name}`. Only the tools capability is
 /// advertised, so prompts, resources, completions, logging and tasks are method-not-found.
 #[derive(Clone)]
@@ -419,7 +422,7 @@ struct UpstreamMcp {
     /// The upstream's catalogue, shared by every session and agent of this upstream.
     catalogue: Arc<TtlCell<Arc<Catalogue>>>,
     /// The same for a server users sign in to: one for each account, since a vendor may offer them different tools.
-    by_account: Arc<Mutex<HashMap<Uuid, Arc<TtlCell<Arc<Catalogue>>>>>>,
+    by_account: Arc<Mutex<ByAccount>>,
     /// Seals the state of a call between rounds and makes the gateway's own links ([`elicit`]).
     elicit: Arc<elicit::Elicitation>,
 }

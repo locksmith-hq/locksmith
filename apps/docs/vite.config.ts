@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+import { coverage } from "../../scripts/web-coverage";
 import { pageMeta, readPages } from "./lib/pages.mjs";
 
 // The docs site. `npm run build` (build.mjs) runs this config twice, for the browser and for prerendering, then
@@ -71,5 +72,5 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), docsPages(), docsDev()],
   ssr: { noExternal: ["@locksmith-hq/ui"] },
   server: { port: 4321, strictPort: true },
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], coverage },
 });

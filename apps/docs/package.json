@@ -8,7 +8,7 @@
     "build": "node build.mjs",
     "dev": "vite",
     "preview": "node serve.mjs",
-    "test": "node --test && vitest run",
+    "test": "node --test && vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "gen": "node build.mjs --write-settings",
     "settings-check": "node settings-check.mjs",

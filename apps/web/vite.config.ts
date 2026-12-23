@@ -2,6 +2,8 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+import { coverage } from "../../scripts/web-coverage";
+
 // A remote (TLS, virtual-hosted) API needs the Host header of its own address; a local one keeps the browser's.
 const proxyTo = (target: string) => ({
   target,
@@ -33,12 +35,6 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/setup.ts"],
     globals: true,
-    coverage: {
-      provider: "v8",
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/**/*.test.{ts,tsx}", "src/setup.ts", "src/console/test-*.{ts,tsx}"],
-      // A pull request that takes the console under 85% of its lines tested fails `npm test` (docs/testing.md).
-      thresholds: { lines: 85 },
-    },
+    coverage,
   },
 });

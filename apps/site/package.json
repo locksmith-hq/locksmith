@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build && vite build --ssr src/entry-server.tsx --outDir .ssr && node prerender.mjs",
     "preview": "vite preview",
     "lint": "oxlint -c ../../.oxlintrc.json .",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json ."
   },
@@ -26,6 +26,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.1.0",
+    "@testing-library/user-event": "^14.6.15",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.0.0",

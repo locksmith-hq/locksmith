@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 
 /** One request the console made. */
-export interface Asked {
+interface Asked {
   method: string;
   path: string;
   query: URLSearchParams;

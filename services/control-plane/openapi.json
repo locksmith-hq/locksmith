@@ -6908,6 +6908,14 @@
         ],
         "type": "object"
       },
+      "McpPublisherProof": {
+        "description": "What the publisher proved to the registry before it could publish under its name.",
+        "enum": [
+          "domain",
+          "github"
+        ],
+        "type": "string"
+      },
       "McpRegistryList": {
         "properties": {
           "items": {
@@ -6942,6 +6950,17 @@
       "McpRegistryServer": {
         "description": "One server from the MCP Registry. Its text is the registry's, shown as text.",
         "properties": {
+          "deprecated": {
+            "description": "Its publisher marked it deprecated.",
+            "type": "boolean"
+          },
+          "deprecation_note": {
+            "description": "What the publisher says about that, such as the server that replaces it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": "string"
           },
@@ -6982,6 +7001,9 @@
             "description": "Who published it: the GitHub account of an `io.github.*` name, else its domain.",
             "type": "string"
           },
+          "publisher_proof": {
+            "$ref": "#/components/schemas/McpPublisherProof"
+          },
           "repository_url": {
             "type": [
               "string",
@@ -6990,6 +7012,14 @@
           },
           "title": {
             "type": "string"
+          },
+          "updated_at": {
+            "description": "When its entry in the registry last changed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "url": {
             "description": "Its streamable HTTP endpoint.",
@@ -7010,6 +7040,7 @@
           "name",
           "title",
           "publisher",
+          "publisher_proof",
           "description",
           "version",
           "url",
@@ -7018,7 +7049,10 @@
           "header",
           "header_is_credential",
           "header_hint",
-          "icon"
+          "icon",
+          "updated_at",
+          "deprecated",
+          "deprecation_note"
         ],
         "type": "object"
       },

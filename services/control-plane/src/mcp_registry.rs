@@ -56,6 +56,10 @@ pub struct Entry {
     pub header_hint: Option<String>,
     pub icon_src: Option<String>,
     pub updated_at: Option<OffsetDateTime>,
+    /// Its publisher marked it deprecated: read live only, never mirrored.
+    pub deprecated: bool,
+    /// What the publisher says about that, such as the server that replaces it.
+    pub deprecation_note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -190,12 +194,16 @@ fn official(meta: Option<&serde_json::Value>) -> Option<&serde_json::Value> {
 /// The server, as the directory keeps it, or `None` when it has nothing the gateway can reach.
 fn entry(item: Item) -> Option<Entry> {
     let official = official(item.meta.as_ref());
-    if let Some(o) = official
-        && (o
-            .get("status")
-            .and_then(|s| s.as_str())
-            .is_some_and(|s| s != "active")
-            || o.get("isLatest").and_then(|l| l.as_bool()) == Some(false))
+    let said = |field: &str| official.and_then(|o| o.get(field)).and_then(|v| v.as_str());
+    let deprecated = match said("status") {
+        None | Some("active") => false,
+        Some("deprecated") => true,
+        Some(_) => return None,
+    };
+    if official
+        .and_then(|o| o.get("isLatest"))
+        .and_then(|l| l.as_bool())
+        == Some(false)
     {
         return None;
     }
@@ -233,12 +241,13 @@ fn entry(item: Item) -> Option<Entry> {
         None => 1,
         _ => 2,
     });
-    let updated_at = official
-        .and_then(|o| o.get("updatedAt"))
-        .and_then(|u| u.as_str())
-        .and_then(|u| {
-            OffsetDateTime::parse(u, &time::format_description::well_known::Rfc3339).ok()
-        });
+    let updated_at = said("updatedAt").and_then(|u| {
+        OffsetDateTime::parse(u, &time::format_description::well_known::Rfc3339).ok()
+    });
+    let deprecation_note = said("statusMessage")
+        .filter(|_| deprecated)
+        .map(|m| text(m, 300))
+        .filter(|m| !m.is_empty());
     Some(Entry {
         key: key_of(&s.name),
         title,
@@ -267,6 +276,8 @@ fn entry(item: Item) -> Option<Entry> {
             .and_then(|i| https(&i.src))
             .filter(|u| public_host(u)),
         updated_at,
+        deprecated,
+        deprecation_note,
         name: s.name,
     })
 }
@@ -292,6 +303,7 @@ fn any_uuid(e: &Entry) -> bool {
         e.website_url.as_ref(),
         e.repository_url.as_ref(),
         e.header_hint.as_ref(),
+        e.deprecation_note.as_ref(),
     ]
     .into_iter()
     .flatten()
@@ -337,6 +349,12 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
 
 /// The registry's publisher of `name`: the GitHub account of `io.github.<account>/…`, else the reversed domain
 /// (`com.example/x` is `example.com`).
+/// Whether the publisher is a GitHub account; any other name is a domain. The registry lets nobody publish under a
+/// name before they prove they own its account or domain.
+pub fn on_github(name: &str) -> bool {
+    name.starts_with("io.github.")
+}
+
 pub fn publisher(name: &str) -> String {
     let ns = name.split('/').next().unwrap_or(name);
     if let Some(account) = ns
@@ -490,7 +508,7 @@ impl Mirror {
                 .await
                 .map_err(|_| "body failed")?;
             let (found, next) = parse_page(&body).map_err(|_| "page did not parse")?;
-            entries.extend(found);
+            entries.extend(found.into_iter().filter(|e| !e.deprecated));
             match next {
                 Some(n) if Some(&n) != cursor.as_ref() => cursor = Some(n),
                 _ => {
@@ -642,9 +660,9 @@ mod tests {
                   "_meta": meta("active", true) },
                 { "server": { "name": "io.github.someone/tool", "version": "0.1.0",
                     "remotes": [{ "type": "streamable-http", "url": "https://tool.dev/mcp" }] } },
-                // Not kept: deprecated, an old version, only a local package, a URL template, plain http, a bad name.
+                // Not kept: deleted, an old version, only a local package, a URL template, plain http, a bad name.
                 { "server": { "name": "com.example/old", "remotes": [{ "type": "streamable-http", "url": "https://a.dev/mcp" }] },
-                  "_meta": meta("deprecated", true) },
+                  "_meta": meta("deleted", true) },
                 { "server": { "name": "com.example/v1", "remotes": [{ "type": "streamable-http", "url": "https://a.dev/mcp" }] },
                   "_meta": meta("active", false) },
                 { "server": { "name": "com.example/local", "packages": [{ "registryType": "npm" }] } },
@@ -679,6 +697,31 @@ mod tests {
         assert_eq!(tool.title, "tool");
         assert_eq!(tool.header, None);
         assert_eq!(tool.icon_src, None);
+    }
+
+    #[test]
+    fn a_deprecated_server_keeps_what_its_publisher_says() {
+        let server = |name: &str, status: &str| {
+            serde_json::json!({
+                "server": { "name": name, "remotes": [{ "type": "streamable-http", "url": "https://a.dev/mcp" }] },
+                "_meta": { "io.modelcontextprotocol.registry/official": {
+                    "status": status, "statusMessage": " Renamed to com.example/new ", "isLatest": true } } })
+        };
+        let body = page(
+            serde_json::json!([
+                server("com.example/old", "deprecated"),
+                server("com.example/new", "active")
+            ]),
+            None,
+        );
+        let (kept, _) = parse_page(&body).unwrap();
+        assert!(kept[0].deprecated);
+        assert_eq!(
+            kept[0].deprecation_note.as_deref(),
+            Some("Renamed to com.example/new")
+        );
+        assert!(!kept[1].deprecated);
+        assert_eq!(kept[1].deprecation_note, None);
     }
 
     #[test]

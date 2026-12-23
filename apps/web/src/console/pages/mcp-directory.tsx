@@ -4,6 +4,7 @@
 // servers, a page at a time, searched on the API and marked "From the MCP Registry": Locksmith has not
 // reviewed them, and connecting one checks it like any custom server.
 import { DocsLink } from "../docs";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -19,7 +20,7 @@ import type {
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "../kit";
+import { Icon, ago } from "../kit";
 import { ServerLogo } from "./mcp-logo";
 
 type Category = McpCatalogEntry["category"];
@@ -137,15 +138,19 @@ export function McpDirectory({
   }, [search, tooShort, readRegistry]);
   // A registry entry rarely says how its server signs in, so its address is tried first. One that can't be tried opens
   // its form all the same: connecting it says what is wrong.
-  const connectRegistry = (e: McpRegistryServer) => {
+  const connectRegistry = (e: McpRegistryServer, found?: McpProbe) => {
     if (!probe || !onConnectProbed) return onConnectRegistry?.(e);
+    const connect = (p: McpProbe) => {
+      const known = p.catalog_key ? catalog.find((c) => c.catalog_key === p.catalog_key) : undefined;
+      if (known) onConnect(known);
+      else onConnectProbed({ ...p, registry: p.registry ?? e, display_name: e.title });
+    };
+    if (found) return connect(found);
     setTrying(true);
     probe(e.url).then(
       (p) => {
         setTrying(false);
-        const known = p.catalog_key ? catalog.find((c) => c.catalog_key === p.catalog_key) : undefined;
-        if (known) onConnect(known);
-        else onConnectProbed({ ...p, registry: p.registry ?? e, display_name: e.title });
+        connect(p);
       },
       () => {
         setTrying(false);
@@ -318,6 +323,7 @@ export function McpDirectory({
                             {e.description || e.publisher}
                           </span>
                         </span>
+                        {e.deprecated && <Badge variant="outline">Deprecated</Badge>}
                         {servers.some((s) => s.url === e.url) && <Badge variant="secondary">Connected</Badge>}
                       </Button>
                     </li>
@@ -352,7 +358,8 @@ export function McpDirectory({
           connected={servers.filter((s) => s.url === pickedRegistry.url).length}
           onBack={() => setPickedRegistry(null)}
           busy={trying}
-          onConnect={() => connectRegistry(pickedRegistry)}
+          probe={probe}
+          onConnect={(found) => connectRegistry(pickedRegistry, found)}
         />
       )}
       {picked && (
@@ -389,11 +396,19 @@ function external(href: string, text: string) {
   );
 }
 
+/** How a server that was asked signs its users in. */
+const SIGN_INS: Record<McpProbe["sign_in"], string> = {
+  none: "None: it answers without one.",
+  key: "A key in a header, kept as a secret in Locksmith.",
+  oauth: "OAuth: each user signs in with their own account.",
+};
+
 /** A server from the MCP Registry: what it says it does, its sign-in, its links, and Connect. */
 function RegistryDetail({
   entry: e,
   connected,
   busy,
+  probe,
   onBack,
   onConnect,
 }: {
@@ -401,9 +416,22 @@ function RegistryDetail({
   connected: number;
   /** Its address is being tried. */
   busy: boolean;
+  /** Ask the server for its sign-in and tools; leave out when it can't be asked from here. */
+  probe?: (url: string) => Promise<McpProbe>;
   onBack: () => void;
-  onConnect: () => void;
+  /** With what the server said, when it was already asked. */
+  onConnect: (found?: McpProbe) => void;
 }) {
+  const [found, setFound] = useState<McpProbe | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState("");
+  const ask = () => {
+    setAsking(true);
+    setProblem("");
+    probe?.(e.url)
+      .then(setFound, (x: Error) => setProblem(x.message))
+      .finally(() => setAsking(false));
+  };
   return (
     <Modal wide onClose={onBack}>
       <ModalHeader icon={<ServerLogo icon={e.icon} name={e.title} size={18} className="text-foreground" />}>
@@ -414,9 +442,22 @@ function RegistryDetail({
         </Badge>
       </ModalHeader>
       <ModalBody>
+        {e.deprecated && (
+          <Alert className="mb-5">
+            <AlertDescription>
+              Its publisher marked this server as deprecated.
+              {e.deprecation_note ? ` They say: ${e.deprecation_note}` : " Look for its replacement first."}
+            </AlertDescription>
+          </Alert>
+        )}
         <dl className="m-0 grid gap-5">
           <Fact label="Publisher">
-            {e.publisher} <span className="mono text-muted-foreground">({e.name})</span>
+            <span className="flex flex-wrap items-center gap-2">
+              {e.publisher} <span className="mono text-muted-foreground">({e.name})</span>
+              <Badge variant="secondary">
+                {e.publisher_proof === "github" ? "GitHub account verified" : "Domain verified"}
+              </Badge>
+            </span>
           </Fact>
           <Fact label="Sign-in">
             {e.header ? (
@@ -424,19 +465,54 @@ function RegistryDetail({
                 A key in the <span className="mono">{e.header}</span> header, kept as a secret in Locksmith, so agents
                 never hold it.{e.header_hint ? ` The registry says: ${e.header_hint}` : ""}
               </>
+            ) : found ? (
+              SIGN_INS[found.sign_in]
             ) : (
               "None listed. Connect finds out."
             )}
           </Fact>
           <Fact label="Tools">
-            {connected > 0
-              ? "Connected. Its Tools tab lists them."
-              : "Listed when you connect it. Nobody can call one until you add an access rule."}
+            {connected > 0 ? (
+              "Connected. Its Tools tab lists them."
+            ) : found?.tools.length ? (
+              <ul aria-label="Tools" className="m-0 grid max-h-60 list-none gap-2 overflow-y-auto p-0">
+                {found.tools.map((x) => (
+                  <li key={x.name} className="grid gap-0.5">
+                    <span className="mono">{x.name}</span>
+                    {x.description && (
+                      <span className="line-clamp-2 text-[12px] text-muted-foreground">{x.description}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : found ? (
+              found.sign_in === "none" ? (
+                "It lists none."
+              ) : (
+                "It lists them only after a sign-in. You see them when you connect it."
+              )
+            ) : (
+              <span className="grid justify-items-start gap-2">
+                Listed when you connect it. Nobody can call one until you add an access rule.
+                {probe && (
+                  <Button type="button" variant="outline" size="sm" disabled={asking || busy} onClick={ask}>
+                    {asking && <Spinner />}
+                    {asking ? "Asking the server…" : "Show tools"}
+                  </Button>
+                )}
+                {problem && (
+                  <span role="alert" className="text-destructive">
+                    {problem}
+                  </span>
+                )}
+              </span>
+            )}
           </Fact>
           <Fact label="Address">
             <span className="mono break-all">{e.url}</span>
           </Fact>
           {e.version && <Fact label="Version">{e.version}</Fact>}
+          {e.updated_at && <Fact label="Last updated">{ago(Math.floor(Date.parse(e.updated_at) / 1000))}</Fact>}
           {(e.website_url || e.repository_url) && (
             <Fact label="Links">
               <span className="flex flex-wrap gap-x-4 gap-y-1">
@@ -454,7 +530,7 @@ function RegistryDetail({
         <Button type="button" variant="outline" onClick={onBack}>
           Back
         </Button>
-        <Button type="button" disabled={busy} onClick={onConnect}>
+        <Button type="button" disabled={busy || asking} onClick={() => onConnect(found ?? undefined)}>
           {busy && <Spinner />}
           {busy ? "Trying the address…" : "Connect"}
         </Button>

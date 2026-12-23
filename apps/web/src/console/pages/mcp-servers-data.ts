@@ -642,6 +642,10 @@ export const SAMPLE_REGISTRY: McpRegistryServer[] = [
   header_is_credential: !!e.header,
   header_hint: null,
   icon: null,
+  publisher_proof: e.name.startsWith("io.github.") ? ("github" as const) : ("domain" as const),
+  updated_at: T0,
+  deprecated: false,
+  deprecation_note: null,
 }));
 
 /** The catalog as the control plane serves it (`mcp_catalog.rs`). */

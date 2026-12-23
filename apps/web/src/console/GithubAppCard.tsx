@@ -10,11 +10,12 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Label } from "@locksmith-hq/ui/label";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { send } from "./live";
+import { liveOffered } from "./live-updates";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 /** How long the console keeps waiting for GitHub (GitHub gives the flow an hour). */
 const WAIT_MS = 60 * 60 * 1000;
-/** How often it reads the app while the popup is open. */
+/** How often it looks at the popup, and without live updates reads the app too. */
 const POLL_MS = 3000;
 
 /** The gateway's last page names why a setup did not finish. */
@@ -87,8 +88,18 @@ export function GithubAppCard({ say }: { say: (note: string) => void }) {
         // the user closed it.
         closedReads = popup.closed ? closedReads + 1 : 0;
         if (closedReads >= 2) return finish({ at: "failed", why: "The window was closed before GitHub made the app." });
-        timer = setTimeout(read, POLL_MS);
+        later();
       });
+    };
+    // The popup's last page says when it is over, and closing the popup ends it: with live updates nothing reads until
+    // then. The gateway holds the app, so the API has no change to tell.
+    const look = () => {
+      if (Date.now() > until) return read();
+      if (liveOffered() && !popup.closed) later();
+      else read();
+    };
+    const later = () => {
+      timer = setTimeout(look, POLL_MS);
     };
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== origin || e.source !== popup) return;
@@ -112,7 +123,7 @@ export function GithubAppCard({ say }: { say: (note: string) => void }) {
       if (!popup.closed) popup.close();
     };
     popup.location.href = startUrl;
-    timer = setTimeout(read, POLL_MS);
+    later();
   };
 
   const create = () => {

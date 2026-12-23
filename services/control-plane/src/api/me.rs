@@ -109,6 +109,14 @@ pub struct AcceptTerms {
     pub version: String,
 }
 
+/// A way to hear about changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveUpdates {
+    /// Server-sent events from `GET /v1/live/stream`.
+    Stream,
+}
+
 /// The signed-in user's profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Me {
@@ -148,6 +156,10 @@ pub struct Me {
     /// The most workspaces the user may create (`LOCKSMITH_MAX_OWNED_WORKSPACES`); null when nothing limits it.
     #[schema(required = true)]
     pub max_created_workspaces: Option<u32>,
+    /// How this server tells an open console that something changed; null when it does not, and a console then reads
+    /// again by itself.
+    #[schema(required = true)]
+    pub live_updates: Option<LiveUpdates>,
     /// The issuer that vouched for the user (its URL).
     pub issuer: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -424,6 +436,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
             accepted_version: accepted.as_ref().map(|(v, _)| v.clone()),
             accepted_at: accepted.as_ref().map(|(_, at)| *at),
         }),
+        live_updates: state.db().live().map(|_| LiveUpdates::Stream),
         issuer,
         created_at,
     }))

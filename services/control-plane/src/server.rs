@@ -35,6 +35,7 @@ use crate::checkpoint::{self, CheckpointJob, Schedule};
 use crate::config::{self, Config};
 use crate::db::{self, Database, DbReadiness, PROBE_INTERVAL, PoolSettings};
 use crate::kms;
+use crate::live::{self, LiveBus};
 use crate::migrate;
 use crate::notify::mailer::Mailer;
 use crate::seal_keys::SealKeySource;
@@ -155,7 +156,13 @@ where
     // /readyz stays 503 until then and whenever Postgres stops answering.
     // With LOCKSMITH_MIGRATE_ON_START=0 nothing here migrates or takes the migration lock: the
     // deployment ran `locksmith-migrate` before starting this version.
-    let database = Database::connect_lazy(app_options, PoolSettings::default());
+    let mut database = Database::connect_lazy(app_options, PoolSettings::default());
+    // Live updates over a stream need a process that stays: one that sleeps between requests (a serverless one, with an
+    // on-demand database) cannot hold a stream open, and its consoles read by themselves.
+    let live = (!config.db_on_demand).then(LiveBus::default);
+    if let Some(bus) = &live {
+        database = database.with_live(bus.clone());
+    }
     let readiness = Arc::new(DbReadiness::new());
     // An on-demand database (LOCKSMITH_DB_ON_DEMAND=1, a serverless database that pauses when idle) is reached only
     // because of a request: the probe and the background jobs below wait for one.
@@ -613,6 +620,14 @@ where
             )))
         }
     };
+    let told_at_once = live.clone().map(|bus| {
+        tokio::spawn(live::notify_on_change(
+            database.for_background(),
+            bus,
+            mailer.clone(),
+            state.console_url().map(str::to_owned),
+        ))
+    });
     let notifications = {
         let (db, console) = (
             database.for_background(),
@@ -691,6 +706,10 @@ where
                 () = newer_schema => {}
                 () = companion_or_signal(companion, ended) => {}
             }
+            // An open stream is an unfinished request: end them, or the server waits for every open tab.
+            if let Some(bus) = live {
+                bus.close();
+            }
         }
     };
     let served = axum::serve(
@@ -707,6 +726,9 @@ where
     }
     probe.abort();
     notifications.abort();
+    if let Some(task) = told_at_once {
+        task.abort();
+    }
     if let Some(job) = auto_syncs {
         job.abort();
     }

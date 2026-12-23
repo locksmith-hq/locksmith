@@ -83,6 +83,7 @@ pub async fn append(
     };
     // u64 seq as i64 for OTel (exported as an int); seqs stay far below i64::MAX.
     span.record("audit.seq", i64::try_from(appended.seq).unwrap_or(i64::MAX));
+    crate::live::note_event(org_id, event.kind);
     Ok(appended)
 }
 

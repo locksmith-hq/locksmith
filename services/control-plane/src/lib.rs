@@ -32,6 +32,7 @@ pub mod integration_check;
 pub mod invite_token;
 pub mod issuer_admin;
 pub mod kms;
+pub mod live;
 pub mod mcp_access;
 pub mod mcp_catalog;
 pub mod mcp_check;

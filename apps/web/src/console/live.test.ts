@@ -14,12 +14,12 @@ import {
   load,
   onLearned,
   pollingAllowed,
-  POLL_IDLE_MS,
   rememberOrg,
   send,
   startWorkspace,
   write,
 } from "./live";
+import { IDLE_MS } from "./live-updates";
 
 // The WebAssembly sealer is exercised in packages/seal; here it is a stand-in that shows what it was given.
 vi.mock("@locksmith/seal", () => ({
@@ -1224,7 +1224,7 @@ test("timers read only while the page is visible and someone used it lately, so 
   pollingAllowed(); // starts watching
   document.dispatchEvent(new Event("keydown"));
   expect(pollingAllowed(start + 1_000)).toBe(true);
-  expect(pollingAllowed(Date.now() + POLL_IDLE_MS + 1)).toBe(false);
+  expect(pollingAllowed(Date.now() + IDLE_MS + 1)).toBe(false);
   visibility.mockReturnValue("hidden");
   expect(pollingAllowed(start + 1_000)).toBe(false);
   visibility.mockRestore();

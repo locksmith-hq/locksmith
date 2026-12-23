@@ -106,6 +106,8 @@ import {
   warmSeal,
   write,
 } from "./live";
+import { onLive, useLive } from "./live-updates";
+import { LiveNotice } from "./LiveNotice";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
 import { can, opensPaid, type PermissionKey } from "./permissions";
@@ -1119,43 +1121,47 @@ export function Console() {
         warn(message);
       },
     );
-  // Connected, the Sessions page reads the live sessions again every 15 seconds while it is open, visible and in use
-  // (pollingAllowed), so a tab left open does not keep the database awake.
-  const onSessions = product === "access" && tab === "sessions";
-  useEffect(() => {
-    if (!seed.live.on || !onSessions) return;
-    const t = setInterval(
-      () =>
-        pollingAllowed() &&
-        write(
-          (r) => r.sessions(),
-          (now) =>
-            now &&
-            setSessions((ss) => {
-              const fresh = new Set(now.map((s) => s.id));
-              return [...now, ...ss.filter((s) => !seed.isOpen(s) && !fresh.has(s.id))];
-            }),
-          () => {}, // a missed refresh keeps what is shown; the next one tries again
-        ),
-      15_000,
+  // Connected, the Sessions page reads the live sessions again when the server says they changed. Where the server has no
+  // live updates it reads every 15 seconds while it is open, visible and in use (pollingAllowed), so a tab left open does
+  // not keep the database awake.
+  const onSessions = seed.live.on && product === "access" && tab === "sessions";
+  const readSessions = () =>
+    write(
+      (r) => r.sessions(),
+      (now) =>
+        now &&
+        setSessions((ss) => {
+          const fresh = new Set(now.map((s) => s.id));
+          return [...now, ...ss.filter((s) => !seed.isOpen(s) && !fresh.has(s.id))];
+        }),
+      () => {}, // a missed refresh keeps what is shown; the next one tries again
     );
+  useLive("sessions", readSessions, onSessions);
+  useEffect(() => {
+    if (!onSessions) return;
+    const t = setInterval(() => pollingAllowed() && readSessions(), 15_000);
     return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- readSessions only sets state
   }, [onSessions]);
   // Connected, the holds are read again when the viewer opens another page or comes back to the tab (at most every 10
-  // seconds), so a hold placed while the console was open (billing, a quarantine, another admin) shows its notice, and
-  // a lifted one stops showing, without a reload.
+  // seconds), and when the server says they changed, so a hold placed while the console was open (billing, a quarantine,
+  // another admin) shows its notice, and a lifted one stops showing, without a reload.
   const holdsReadAt = useRef(Date.now());
+  const readHolds = () => {
+    holdsReadAt.current = Date.now();
+    write(
+      (r) => r.holds(),
+      // Only an answer from the API replaces the holds: without one, a paused workspace stays shown as paused.
+      (now) => now && changeHolds(now),
+      () => {}, // a failed read keeps what is shown; the next page or focus tries again
+    );
+  };
+  useLive("holds", readHolds, seed.live.on);
   useEffect(() => {
     if (!seed.live.on) return;
     const reread = () => {
       if (document.visibilityState === "hidden" || Date.now() - holdsReadAt.current < 10_000) return;
-      holdsReadAt.current = Date.now();
-      write(
-        (r) => r.holds(),
-        // Only an answer from the API replaces the holds: without one, a paused workspace stays shown as paused.
-        (now) => now && changeHolds(now),
-        () => {}, // a failed read keeps what is shown; the next page or focus tries again
-      );
+      readHolds();
     };
     reread();
     window.addEventListener("focus", reread);
@@ -1163,8 +1169,8 @@ export function Console() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
   }, [address]);
   // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
-  // back to the tab, at most every 5 seconds. A look that comes too soon waits for its turn instead of being dropped.
-  // No timer reads it again: a page left open does not poll.
+  // back to the tab, at most every 5 seconds, and when the server says something changed. A look that comes too soon
+  // waits for its turn instead of being dropped. No timer reads it again: a page left open does not poll.
   const learnedAt = useRef(0);
   useEffect(
     () =>
@@ -1189,8 +1195,10 @@ export function Console() {
       learnNew().catch(() => {}); // a failed read keeps what is shown; the next look tries again
     };
     learn();
+    const unhear = onLive("access", learn);
     window.addEventListener("focus", learn);
     return () => {
+      unhear();
       clearTimeout(later);
       window.removeEventListener("focus", learn);
     };
@@ -1472,6 +1480,7 @@ export function Console() {
                     canDelete: !selfHosted() && acl.can("workspace.delete"),
                   })}
                 />
+                <LiveNotice />
                 <AnnouncementMenu />
                 <NoticeMenu />
                 <Workspace at={at} limit={wsLimit} current={menuOf(route) === "workspace"} />

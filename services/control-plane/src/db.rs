@@ -22,6 +22,7 @@ use tokio::sync::Semaphore;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::live::{self, LiveBus};
 use crate::readiness::Readiness;
 
 /// The query API request code uses inside a transaction (from `sqlx-core` and `sqlx-postgres`;
@@ -96,6 +97,8 @@ pub struct Database {
     background: bool,
     /// The slots of [`BACKGROUND_TRANSACTIONS`], shared by every clone.
     background_slots: Arc<Semaphore>,
+    /// Told what each committed transaction changed; `None` where the server offers no live updates.
+    live: Option<LiveBus>,
 }
 
 /// When request code last opened a transaction, as milliseconds since the pool was built (0: never).
@@ -154,6 +157,7 @@ impl Database {
             used: Arc::new(LastUse::new()),
             background: false,
             background_slots: Arc::new(Semaphore::new(BACKGROUND_TRANSACTIONS)),
+            live: None,
         }
     }
 
@@ -275,6 +279,18 @@ impl Database {
             .await
     }
 
+    /// Tell `bus` what each transaction changed, once it has committed ([`crate::live`]). Set it before the handle is
+    /// cloned: a clone keeps what it was made with.
+    pub fn with_live(mut self, bus: LiveBus) -> Self {
+        self.live = Some(bus);
+        self
+    }
+
+    /// The live updates this server offers, if any.
+    pub fn live(&self) -> Option<&LiveBus> {
+        self.live.as_ref()
+    }
+
     async fn transaction<T, E, F>(&self, scope: Option<Scope>, f: F) -> Result<T, E>
     where
         E: From<sql::Error>,
@@ -361,9 +377,17 @@ impl Database {
                 .await
                 .inspect_err(|_| mark_error())?;
         }
-        match f(&mut tx).await {
+        let (done, noted) = match &self.live {
+            Some(_) => live::noting(f(&mut tx)).await,
+            None => (f(&mut tx).await, live::Noted::default()),
+        };
+        match done {
             Ok(value) => {
                 tx.commit().await.inspect_err(|_| mark_error())?;
+                // Only now: whoever is told reads what was just committed.
+                if let Some(bus) = &self.live {
+                    bus.publish(noted);
+                }
                 Ok(value)
             }
             Err(e) => {

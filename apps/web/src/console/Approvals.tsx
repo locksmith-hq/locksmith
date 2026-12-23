@@ -27,6 +27,7 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Dropdown, Option } from "../Dropdown";
 import { Head, ago } from "./kit";
 import { agentApprovals, send } from "./live";
+import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { usePaging } from "./pages/kms-parts";
 import { localDateTime } from "./time";
@@ -91,6 +92,10 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
       live = false;
     };
   }, [state, load]);
+  // Another approval came in, or someone else decided one: the rows change in place, with no loading state.
+  useLive("approvals", () => {
+    load(state === "all" ? undefined : state).then(setRows, () => {});
+  });
   const shown = useMemo(() => matching(rows ?? [], q), [rows, q]);
   const { view, pager } = usePaging(shown, `${state}|${q}`, "approval");
   const chosen = rows?.find((a) => a.id === open);

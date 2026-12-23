@@ -37,6 +37,7 @@ use crate::agent_profile;
 use crate::app::AppState;
 use crate::auth::ServiceOrgBinding;
 use crate::db::sql;
+use crate::live::{self, Topic};
 use crate::problem::ApiError;
 
 /// Most sessions one report may carry. The gateway sends at most 100 per report, each with a
@@ -254,7 +255,7 @@ async fn touch(
         return Ok(found);
     }
     // A concurrent heartbeat may open it first: then this one lands on that row.
-    sql::query_scalar(
+    let opened = sql::query_scalar(
         "INSERT INTO agent_sessions \
            (org_id, agent_id, token_jti, calls, ip, user_agent, used, expires_at, acting_user_id) \
          SELECT $1, a.id, $3, $4, $5, $6, coalesce(array_remove(ARRAY[$7::text], NULL), '{}'), \
@@ -273,7 +274,9 @@ async fn touch(
     .bind(&t.user_agent)
     .bind(&t.used)
     .fetch_optional(c)
-    .await
+    .await?;
+    live::note(org_id, Topic::Sessions);
+    Ok(opened)
 }
 
 /// Record the token the mint just issued on its session. With `credential` and `chain`, the
@@ -322,7 +325,7 @@ pub(super) async fn open_for_token(
             return Ok(continued);
         }
     }
-    sql::query_scalar(
+    let opened = sql::query_scalar(
         "INSERT INTO agent_sessions \
            (org_id, agent_id, token_jti, credential_id, expires_at, acting_user_id) \
          SELECT $1, a.id, $3, $4, $5, a.owner_user_id FROM agents a WHERE a.id = $2 \
@@ -334,7 +337,9 @@ pub(super) async fn open_for_token(
     .bind(credential)
     .bind(expires_at)
     .fetch_optional(c)
-    .await
+    .await?;
+    live::note(org_id, Topic::Sessions);
+    Ok(opened)
 }
 
 /// Tag `event` with the id of the session of the agent's token `token_jti`, noting `used` on it and

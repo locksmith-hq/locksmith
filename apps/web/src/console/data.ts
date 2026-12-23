@@ -139,6 +139,8 @@ export interface Secret {
   restricted?: boolean;
   /** A decoy a paid build planted to catch whoever reaches for it: never counted as one of the workspace's secrets. */
   decoy?: boolean;
+  /** A role of a cloud account the gateway signs in to with its own identity: it never has a value or a version. */
+  cloudRole?: boolean;
 }
 /** The secrets that count as the workspace's own: decoys are left out of every count and health list. */
 export const counted = <S extends { decoy?: boolean }>(ss: S[]) => ss.filter((s) => !s.decoy);

@@ -1042,6 +1042,29 @@ export const remote = {
     list(1);
     return s.id;
   },
+  /** A cloud role: a secret with no value. Returns its id, which is also the external ID its role requires. */
+  async addCloudRole(project: string, env: string, name: string) {
+    const s = await api!.createSecret(id("project", project), id("env", `${project}/${env}`), {
+      name,
+      cloud_role: true,
+    });
+    seed.secrets.unshift({
+      id: s.id,
+      project,
+      env,
+      name,
+      version: 0,
+      updated: Math.floor(Date.now() / 1000),
+      lastUsed: null,
+      cloudRole: true,
+      grants: [],
+    });
+    return s.id;
+  },
+  /** What the AWS role behind a cloud role must trust. */
+  secretAwsRole(project: string, env: string, secretId: string): Promise<AwsRoleSetup> {
+    return api!.getSecretAwsRole(id("project", project), id("env", `${project}/${env}`), secretId);
+  },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
   async newVersion(project: string, env: string, secretId: string, current: number, value: string) {
     const pid = id("project", project);
@@ -2019,6 +2042,7 @@ const toSecret = (
   restricted: s.restricted || e.restricted,
   // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
   decoy: s.decoy === true || undefined,
+  cloudRole: s.cloud_role || undefined,
   grants: grants.map((g) => ({
     agent: agentName.get(g.agent_id) ?? g.agent_id,
     expires: g.expires_at ? secs(g.expires_at) : null,

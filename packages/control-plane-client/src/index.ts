@@ -643,6 +643,8 @@ export interface Client {
   /** The secrets (names and metadata) of every environment the caller may open, in a few large pages. */
   listAllSecrets(): Promise<Secret[]>;
   getSecret(projectId: string, envId: string, secretId: string): Promise<Secret>;
+  /** What the AWS role behind a cloud role must trust, and the template that makes it. */
+  getSecretAwsRole(projectId: string, envId: string, secretId: string): Promise<AwsRoleSetup>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
   restoreSecretVersion(projectId: string, envId: string, secretId: string, version: number): Promise<SecretVersion>;
@@ -1411,6 +1413,12 @@ export function createClient(
     getSecret: (project_id, environment_id, secret_id) =>
       run(
         c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}", {
+          params: { path: { project_id, environment_id, secret_id } },
+        }),
+      ),
+    getSecretAwsRole: (project_id, environment_id, secret_id) =>
+      run(
+        c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role", {
           params: { path: { project_id, environment_id, secret_id } },
         }),
       ),

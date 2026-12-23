@@ -85,6 +85,8 @@ export interface Fields {
   host: string;
   repoPrefix: string;
   push: boolean;
+  /** The secret is a cloud role: the gateway signs in with its own identity, not with a key. */
+  cloudRole: boolean;
   roleArn: string;
   region: string;
   vend: boolean;
@@ -115,6 +117,7 @@ export const blankFields = (secretId = ""): Fields => ({
   host: "github.com",
   repoPrefix: "",
   push: false,
+  cloudRole: false,
   roleArn: "",
   region: "us-east-1",
   vend: false,
@@ -188,7 +191,8 @@ export function fieldsOf(b: Binding): Fields {
     const services = Array.isArray(s["services"]) ? s["services"] : [];
     return { ...f, host: str(s["host"]), repoPrefix: str(s["repo_prefix"]), push: services.includes("push") };
   }
-  return { ...f, roleArn: str(s["role_arn"]), region: str(s["region"]), vend: s["vend"] === true };
+  const cloudRole = s["sign_in"] === "role";
+  return { ...f, cloudRole, roleArn: str(s["role_arn"]), region: str(s["region"]), vend: s["vend"] === true };
 }
 
 /** The spec the API takes for these fields. `keep` carries the fields the form does not edit from the old spec. */
@@ -239,7 +243,9 @@ export function specOf(f: Fields, keep: Record<string, unknown> = {}): Record<st
       };
     case "aws":
       return {
-        ...carry("external_id", "unrestricted", "max_duration_secs", "version"),
+        ...carry("unrestricted", "max_duration_secs"),
+        // A cloud role has no version, and its external id is its own: Locksmith fills it in.
+        ...(f.cloudRole ? { sign_in: "role" } : carry("external_id", "version")),
         secret_id,
         role_arn: t(f.roleArn),
         region: t(f.region),
@@ -313,6 +319,7 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
     if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/.test(f.repoPrefix.trim().replace(/^\/+|\/+$/g, "")))
       p.repos = "An owner (all of its repositories) or owner/repo.";
   }
+  if (f.cloudRole && f.kind !== "aws") p.secret = "An AWS role has no value to send, so it only signs in to AWS.";
   if (f.kind === "aws") {
     if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/.test(f.roleArn.trim()))
       p.role = "An IAM role ARN, like arn:aws:iam::123456789012:role/deploy.";

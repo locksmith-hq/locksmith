@@ -63,6 +63,7 @@ import { memberTrackOf, Onboarding, ownWork, useMemberSteps, useOnboardingSteps 
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
+import { AddCloudRole, CloudRoleSetup, useCloudRoles } from "./CloudRole";
 import { Dashboard } from "./Dashboard";
 import {
   current,
@@ -2983,7 +2984,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                       {s.env}
                     </TableCell>
                     <TableCell>
-                      <Version n={s.version} />
+                      {s.cloudRole ? <Badge variant="outline">AWS role</Badge> : <Version n={s.version} />}
                     </TableCell>
                     <TableCell>
                       <When at={s.updated} />
@@ -2996,7 +2997,9 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                             label: "Open",
                             run: () => (location.hash = `#/secrets/${part(s.project)}/secrets/${part(s.env)}`),
                           },
-                          ...(canShare(s) ? [{ label: "Share by link", run: () => setSharing(s) }] : []),
+                          ...(canShare(s) && !s.cloudRole
+                            ? [{ label: "Share by link", run: () => setSharing(s) }]
+                            : []),
                         ]}
                       />
                     </TableCell>
@@ -3654,12 +3657,15 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
     if (start.step) setStart((x) => ({ n: x.n }));
   }, [start.step]);
   const [importing, setImporting] = useState(false);
+  const [addingRole, setAddingRole] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Secret | null>(null);
   const [sharing, setSharing] = useState<Secret | null>(null);
   const role = acl.roleIn(id);
   const canEdit = role !== "Viewer";
+  // Adding a role of the company's cloud account is for those who manage the project, where the gateway can use one.
+  const cloudRoles = useCloudRoles(role === "Admin");
   // Production on a real workspace (protect_production): its managers and the users given production access write
   // there; anyone else is refused by the API, so the console says so before they type a value. Null while unknown.
   const [prodOk, setProdOk] = useState<boolean | null>(null);
@@ -3703,7 +3709,11 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
   if (tab === "sharing")
     return (
-      <Sharing key={id} project={id} secrets={role === "Admin" ? db.secrets.filter((s) => s.project === id) : []} />
+      <Sharing
+        key={id}
+        project={id}
+        secrets={role === "Admin" ? db.secrets.filter((s) => s.project === id && !s.cloudRole) : []}
+      />
     );
   if (tab === "access") return <ProjectAccess db={db} id={id} />;
   if (tab === "activity")
@@ -3864,6 +3874,17 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           <Icon name="upload" />
           Import
         </Button>
+        {cloudRoles && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setAddingRole(true)}
+            disabled={addingRole || prodLocked}
+          >
+            <Icon name="aws" />
+            Add AWS role
+          </Button>
+        )}
         <Button
           type="button"
           onClick={() => {
@@ -3941,6 +3962,23 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           })
         }
       />
+      {addingRole && (
+        <AddCloudRole
+          project={id}
+          env={env}
+          taken={names}
+          onClose={() => setAddingRole(false)}
+          onAdded={(name, newId) => {
+            const sid = newId ?? `sec_new_${db.secrets.length}`;
+            const made = { id: sid, project: id, env, name, version: 0, updated: NOW, lastUsed: null, cloudRole: true };
+            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
+            setAddingRole(false);
+            setQ("");
+            setOpen(sid);
+            toast.success(`Added ${name}`, { description: "Now make the role in AWS that trusts Locksmith." });
+          }}
+        />
+      )}
       {adding && (
         <Modal onClose={() => !saving && setAdding(false)}>
           <form className="contents" onSubmit={add} aria-label="Add secret" aria-busy={saving}>
@@ -4027,7 +4065,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                       )}
                     </TableCell>
                     <TableCell>
-                      <Version n={s.version} />
+                      {s.cloudRole ? <Badge variant="outline">AWS role</Badge> : <Version n={s.version} />}
                     </TableCell>
                     <TableCell>
                       <When at={s.updated} />
@@ -4040,12 +4078,14 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                         name={s.name}
                         actions={[
                           { label: open === s.id ? "Hide details" : "Details", run: () => show(s.id) },
-                          ...(canEdit ? [{ label: "New version", run: () => show(s.id, "rotate") }] : []),
+                          ...(canEdit && !s.cloudRole
+                            ? [{ label: "New version", run: () => show(s.id, "rotate") }]
+                            : []),
                           ...(canRestrict
                             ? [
                                 { label: s.restricted ? "Open to the project" : "Restrict", run: () => restrict(s) },
                                 { label: "Give access", run: () => (location.hash = "#/access/grants/~users") },
-                                { label: "Share by link", run: () => setSharing(s) },
+                                ...(s.cloudRole ? [] : [{ label: "Share by link", run: () => setSharing(s) }]),
                               ]
                             : []),
                           ...(canEdit ? [{ label: "Delete", run: () => setDeleting(s), danger: true }] : []),
@@ -4056,16 +4096,22 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                   {open === s.id && (
                     <TableRow className="detail hover:bg-transparent">
                       <TableCell colSpan={5} className="p-0 whitespace-normal">
-                        <SecretDetail
-                          key={start.n}
-                          s={s}
-                          db={db}
-                          canEdit={canEdit}
-                          start={start.step}
-                          patch={(f) => patch(s.id, f)}
-                          onDelete={() => setDeleting(s)}
-                          onShare={canRestrict ? () => setSharing(s) : undefined}
-                        />
+                        {s.cloudRole ? (
+                          <div className="bg-muted/40 px-6 py-5">
+                            <CloudRoleSetup s={s} />
+                          </div>
+                        ) : (
+                          <SecretDetail
+                            key={start.n}
+                            s={s}
+                            db={db}
+                            canEdit={canEdit}
+                            start={start.step}
+                            patch={(f) => patch(s.id, f)}
+                            onDelete={() => setDeleting(s)}
+                            onShare={canRestrict ? () => setSharing(s) : undefined}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   )}

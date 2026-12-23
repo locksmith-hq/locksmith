@@ -57,6 +57,12 @@ describe("binding form", () => {
     });
   });
 
+  it("keeps an AWS role's sign-in when it is edited, without the external id Locksmith fills in", () => {
+    const spec = { secret_id: S, sign_in: "role", role_arn: "arn:aws:iam::1:role/x", region: "us-east-1", vend: true };
+    const binding: Binding = { id: "b", kind: "aws", name: "aws", spec: { ...spec, external_id: "sec_1" } };
+    expect(specOf(fieldsOf(binding), binding.spec)).toEqual(spec);
+  });
+
   it("keeps the fields the form does not edit when a binding is saved again", () => {
     const b: Binding = {
       id: "b",
@@ -94,6 +100,7 @@ describe("binding form", () => {
     expect(problem({ ...ok, template: "Bearer" })).toMatch(/\{secret\}/);
     expect(problem({ ...ok, kind: "git", repoPrefix: "a/b/c" })).toMatch(/^Repositories/);
     expect(problem({ ...ok, kind: "aws", roleArn: "nope" })).toMatch(/^Role/);
+    expect(problem({ ...ok, cloudRole: true })).toMatch(/only signs in to AWS/);
   });
 
   it("says where a binding sends the secret and how, without any value", () => {

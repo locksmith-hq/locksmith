@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { pages } from "./bindings";
 import { useBindings } from "./bindings-data";
+import { useSecrets } from "./gateway-data";
 
 const Page = Object.values(pages)[0]!;
 type User = ReturnType<typeof userEvent.setup>;
@@ -123,6 +124,24 @@ test("an AWS binding hands out credentials only when that is turned on", async (
   expect(form.textContent).toContain("No AWS credential reaches the agent.");
   await user.click(within(form).getByRole("switch", { name: /Hand credentials/ }));
   expect(form.textContent).toContain("Agents get credentials that expire within the hour.");
+});
+
+test("an AWS role signs in to AWS only, and the gateway needs no key for it", async () => {
+  const before = useSecrets.get();
+  useSecrets.set((ss) => [{ ...ss[0]!, id: "sec_role", name: "AWS_DEPLOY", version: 0, cloudRole: true }, ...ss]);
+  const { user } = open();
+  const form = await addFor(user, "AWS_DEPLOY");
+  await user.click(within(form).getByRole("button", { name: "Next" }));
+  expect(within(form).queryByRole("radio", { name: /^Git/ })).toBeNull();
+  expect(form.textContent).toContain("The secret is an AWS role, so it signs in to AWS.");
+  await replace(user, within(form).getByLabelText(/Role/), "arn:aws:iam::123456789012:role/agents");
+  await toEnd(user, form);
+  expect(form.textContent).toContain("with its own identity. No access key is stored.");
+  await user.click(within(form).getByRole("button", { name: "Add binding" }));
+  await waitFor(() =>
+    expect(store().find((b) => b.spec["secret_id"] === "sec_role")?.spec).toMatchObject({ sign_in: "role" }),
+  );
+  useSecrets.set(() => before);
 });
 
 test("a domain's panel edits a binding and removes it after asking", async () => {

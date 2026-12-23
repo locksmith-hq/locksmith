@@ -167,6 +167,12 @@ const CASES: Record<string, Case[]> = {
     [(c) => c.getOAuthFlow("flw_1"), "GET /v1/integrations/oauth-flows/flw_1", undefined, { state: "done" }],
     [(c) => c.listOAuthApps(), "GET /v1/integrations/oauth-apps", undefined, { providers: ["vercel"] }, ["vercel"]],
     [(c) => c.getAwsRole(), "GET /v1/integrations/aws-role", undefined, { external_id: "x" }],
+    [
+      (c) => c.getSecretAwsRole("prj_1", "env_1", "se_1"),
+      "GET /v1/projects/prj_1/environments/env_1/secrets/se_1/aws-role",
+      undefined,
+      { external_id: "se_1" },
+    ],
     [(c) => c.getGcpServiceAccount(), "GET /v1/integrations/gcp-service-account", undefined, { email: "e" }],
     [(c) => c.getGithubApp(), "GET /v1/integrations/github-app", undefined, { state: "none" }],
     [

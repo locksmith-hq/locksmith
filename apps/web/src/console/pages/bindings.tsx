@@ -92,8 +92,8 @@ const KIND_ABOUT: Record<BindingKind, string> = {
   aws: "Short-lived credentials from a role.",
 };
 
-/** A binding's kind as one row, for editing, where the kind cannot change. */
-function KindRow({ kind, where }: { kind: BindingKind; where?: string }) {
+/** A binding's kind as one row, where the kind cannot change: when editing, and for an AWS role (`note`). */
+function KindRow({ kind, where, note }: { kind: BindingKind; where?: string; note?: string }) {
   const I = KIND_ICON[kind];
   return (
     <Item variant="outline" className="flex-nowrap gap-3 px-3 py-2.5">
@@ -105,7 +105,7 @@ function KindRow({ kind, where }: { kind: BindingKind; where?: string }) {
         <span className="truncate text-xs text-muted-foreground">
           {where
             ? `${kindLabel(kind)}. The address is the domain's.`
-            : `${KIND_ABOUT[kind]} Set when the binding was made.`}
+            : (note ?? `${KIND_ABOUT[kind]} Set when the binding was made.`)}
         </span>
       </span>
     </Item>
@@ -337,8 +337,11 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     lines.push(`The gateway sends ${secret} as the password over https. The agent never sees it.`);
     if (!f.push) lines.push("Pushing is refused.");
   } else {
+    const role = `${f.roleArn.trim() || "the role"} in ${f.region || "the region"}`;
     lines.push(
-      `The gateway uses ${secret} to assume ${f.roleArn.trim() || "the role"} in ${f.region || "the region"}.`,
+      f.cloudRole
+        ? `The gateway assumes ${role} with its own identity. No access key is stored.`
+        : `The gateway uses ${secret} to assume ${role}.`,
     );
     lines.push(
       f.vend
@@ -408,14 +411,18 @@ function BindingPanel({
   const errs = problems(f);
   const err = (k: FieldName) => (tried.includes(k) ? errs[k] : undefined);
   const title = editing ? `Edit ${start.name}` : at ? `Add a secret to ${at.label}` : "Add a binding";
-  const offered = secs.filter((s) => !bound.includes(s.id));
+  // On another kind of domain a cloud role has nothing to send.
+  const offered = secs.filter((s) => !bound.includes(s.id) && !(at && at.fields.kind !== "aws" && s.cloudRole));
+  const valued = secs.filter((s) => s.id !== f.secretId && !s.cloudRole);
 
   const nameOf = (id: string) => secs.find((x) => x.id === id)?.name ?? "a secret";
   const pick = (s: Secret) => {
-    let g = guessFor(s.name, hosts);
+    let g: Guess | null = s.cloudRole
+      ? { from: "AWS", kind: "aws", name: "aws", patch: { kind: "aws" } }
+      : guessFor(s.name, hosts);
     // A sibling saved apart (JIRA_TOKEN with JIRA_USER, X_CLIENT_SECRET with X_CLIENT_ID) means Basic or OAuth.
     const catalog = g?.patch.header !== undefined;
-    const pair = catalog ? null : pairFor(s, secs);
+    const pair = catalog || s.cloudRole ? null : pairFor(s, secs);
     if (pair && !editing)
       g = {
         from: pair.other.name,
@@ -432,7 +439,13 @@ function BindingPanel({
     setGuess(g);
     setF((x) => {
       // On a domain, its kind and address win over a guess.
-      const next = { ...x, secretId: s.id, ...(g && !editing ? g.patch : {}), ...at?.fields };
+      const next = {
+        ...x,
+        secretId: s.id,
+        cloudRole: !!s.cloudRole,
+        ...(g && !editing ? g.patch : {}),
+        ...at?.fields,
+      };
       if (!named) next.name = uniqueName(at ? `${g?.name ?? next.name}-${s.env}` : (g?.name ?? next.name), taken);
       return next;
     });
@@ -512,10 +525,14 @@ function BindingPanel({
             check: passes("origin", "host", "repos", "role", "region"),
             body: (
               <>
-                {editing || at ? (
+                {editing || at || f.cloudRole ? (
                   <Field>
                     <FieldLabel>Connects to</FieldLabel>
-                    <KindRow kind={f.kind} where={at?.label} />
+                    <KindRow
+                      kind={f.kind}
+                      where={at?.label}
+                      note={!editing && f.cloudRole ? "The secret is an AWS role, so it signs in to AWS." : undefined}
+                    />
                   </Field>
                 ) : (
                   <FieldSet>
@@ -744,7 +761,7 @@ function BindingPanel({
                           placeholder="bot@acme.com"
                           secretId={f.userSecretId}
                           onSecret={(userSecretId) => set({ userSecretId })}
-                          secrets={secs.filter((x) => x.id !== f.secretId)}
+                          secrets={valued}
                           error={err("username")}
                           hint={
                             f.userFrom === "split"
@@ -803,7 +820,7 @@ function BindingPanel({
                             placeholder="abc123"
                             secretId={f.clientSecretId}
                             onSecret={(clientSecretId) => set({ clientSecretId })}
-                            secrets={secs.filter((x) => x.id !== f.secretId)}
+                            secrets={valued}
                             error={err("client")}
                             hint={f.clientFrom === "secret" ? "Agents need a grant on this secret too." : undefined}
                           />

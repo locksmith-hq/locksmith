@@ -42,7 +42,7 @@ use super::integrations::{
 use super::responses::{
     CreateErrors, InternalReadErrors, InternalWriteErrors, ListErrors, ReadErrors,
 };
-use super::{created, utc};
+use super::{created, mcp_oauth, utc};
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
@@ -139,14 +139,14 @@ pub struct OAuthFlowStarted {
 }
 
 /// 32 random bytes, base64url.
-fn random() -> Result<String, ApiError> {
+pub(super) fn random() -> Result<String, ApiError> {
     let r = ls_crypto::SecretKey32::random()
         .map_err(|_| ApiError::new(Kind::Internal, "no randomness available"))?;
     Ok(B64URL.encode(r.expose()))
 }
 
 /// The org a state was made for: its first 16 bytes. The gateway reads it to know which org to ask.
-fn state_for(org_id: Uuid) -> Result<String, ApiError> {
+pub(super) fn state_for(org_id: Uuid) -> Result<String, ApiError> {
     let r = ls_crypto::SecretKey32::random()
         .map_err(|_| ApiError::new(Kind::Internal, "no randomness available"))?;
     let mut bytes = Vec::with_capacity(48);
@@ -155,7 +155,7 @@ fn state_for(org_id: Uuid) -> Result<String, ApiError> {
     Ok(B64URL.encode(bytes))
 }
 
-fn state_hash(state: &str) -> Vec<u8> {
+pub(super) fn state_hash(state: &str) -> Vec<u8> {
     Sha256::digest(state.as_bytes()).to_vec()
 }
 
@@ -310,6 +310,9 @@ pub struct OAuthFlow {
     /// Once done: the token set, for the connection's sign-in field (`{"credential_ref": ...}`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential_ref: Option<String>,
+    /// Once done, for a sign-in to a saved MCP server (provider `mcp`): the caller's account there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -337,7 +340,7 @@ pub async fn get_flow(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT project_id, provider, status, reason, credential_id, \
+                    "SELECT project_id, provider, status, reason, credential_id, mcp_account_id, \
                          created_at < now() - make_interval(secs => $3) AS past \
                      FROM integration_oauth_flows WHERE id = $1 AND created_by IS NOT DISTINCT FROM $2",
                 )
@@ -347,7 +350,11 @@ pub async fn get_flow(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-                require_home_manager(c, &access, org, row.try_get("project_id")?).await?;
+                // A user's own account at an MCP server needs no right but theirs over the flow, checked above.
+                let mcp = row.try_get::<String, _>("provider")? == mcp_oauth::PROVIDER;
+                if !mcp {
+                    require_home_manager(c, &access, org, row.try_get("project_id")?).await?;
+                }
                 let status: String = row.try_get("status")?;
                 let past: bool = row.try_get("past")?;
                 let (status, reason) = match status.as_str() {
@@ -361,7 +368,11 @@ pub async fn get_flow(
                     provider: row.try_get("provider")?,
                     status: status.to_owned(),
                     reason,
-                    credential_ref: (status == "done")
+                    account_id: (status == "done")
+                        .then(|| row.try_get::<Option<Uuid>, _>("mcp_account_id"))
+                        .transpose()?
+                        .flatten(),
+                    credential_ref: (status == "done" && !mcp)
                         .then(|| row.try_get::<Option<Uuid>, _>("credential_id"))
                         .transpose()?
                         .flatten()
@@ -400,6 +411,9 @@ pub struct FlowStart {
     pub provider: String,
     /// PKCE `S256` challenge of the flow's verifier.
     pub code_challenge: String,
+    /// For the provider `mcp`: the server, and the client to use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<mcp_oauth::McpFlow>,
 }
 
 fn checked_state(s: &FlowState) -> Result<Vec<u8>, ApiError> {
@@ -451,8 +465,10 @@ pub async fn internal_start(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 let verifier: String = row.try_get("code_verifier")?;
+                let flow_id = row.try_get("id")?;
                 Ok::<_, ApiError>(FlowStart {
-                    flow_id: row.try_get("id")?,
+                    flow_id,
+                    mcp: mcp_oauth::flow_view(c, flow_id).await?,
                     provider: row.try_get("provider")?,
                     code_challenge: B64URL.encode(Sha256::digest(verifier.as_bytes())),
                 })
@@ -472,6 +488,9 @@ pub struct FlowExchange {
     pub environment_id: Uuid,
     /// PKCE verifier (RFC 7636), for the token request only.
     pub code_verifier: String,
+    /// For the provider `mcp`: the server, and the client the browser was sent on with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<mcp_oauth::McpFlow>,
 }
 
 #[utoipa::path(
@@ -510,8 +529,10 @@ pub async fn internal_exchange(
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
+                let flow_id = row.try_get("id")?;
                 Ok::<_, ApiError>(FlowExchange {
-                    flow_id: row.try_get("id")?,
+                    flow_id,
+                    mcp: mcp_oauth::flow_view(c, flow_id).await?,
                     provider: row.try_get("provider")?,
                     environment_id: row.try_get("environment_id")?,
                     code_verifier: row.try_get("code_verifier")?,
@@ -550,7 +571,7 @@ pub struct FlowResult {
 
 /// Stores a sealed token set as `integration_credentials` row of `project_id`, for `provider`, after checking it is
 /// sealed to the environment's active key and the id is fresh. With neither, it is the workspace's, sealed to its key.
-async fn store_token_set(
+pub(super) async fn store_token_set(
     c: &mut PgConnection,
     org_id: Uuid,
     project_id: Option<Uuid>,
@@ -644,14 +665,18 @@ pub async fn internal_finish(
             Box::pin(async move {
                 let row = sql::query(
                     "SELECT project_id, environment_id, provider, created_by FROM integration_oauth_flows \
-                     WHERE id = $1 AND status = 'exchanging' \
+                     WHERE id = $1 AND (status = 'exchanging' OR ($3 AND status = 'started' AND provider = $4)) \
                        AND created_at > now() - make_interval(secs => $2) FOR UPDATE",
                 )
                 .bind(flow_id)
                 .bind(FLOW_WINDOW_SECS)
+                // An MCP sign-in can fail before the browser leaves: no authorization server, no registration.
+                .bind(outcome == "failed")
+                .bind(mcp_oauth::PROVIDER)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
+                let mcp = row.try_get::<String, _>("provider")? == mcp_oauth::PROVIDER;
                 let credential = match input.token_set {
                     Some(t) => Some(
                         store_token_set(
@@ -673,10 +698,19 @@ pub async fn internal_finish(
                 )
                 .bind(flow_id)
                 .bind(outcome)
-                .bind(input.reason)
+                .bind(&input.reason)
                 .bind(credential)
                 .execute(&mut *c)
                 .await?;
+                if mcp {
+                    match credential {
+                        Some(id) => mcp_oauth::signed_in(c, org_id, flow_id, id).await?,
+                        None if input.reason.as_deref() == Some("client_refused") => {
+                            mcp_oauth::forget_client(c, flow_id).await?;
+                        }
+                        None => {}
+                    }
+                }
                 if let Some(user) = row.try_get("created_by")? {
                     live::note_user(org_id, user, Topic::Connect);
                 }

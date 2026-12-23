@@ -145,6 +145,8 @@ mcp.servers (Reserved)
   route delete_mcp_server
   route probe_mcp_server
   route set_mcp_server_icon
+  route start_mcp_server_oauth_flow
+  check api/mcp_oauth.rs 1
   check api/mcp_probe.rs 1
   check api/mcp_servers.rs 6
   check hub_connections.rs 1

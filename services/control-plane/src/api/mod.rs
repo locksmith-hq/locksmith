@@ -43,6 +43,7 @@ pub(crate) mod kms;
 pub mod kubernetes;
 mod live;
 mod mcp;
+pub mod mcp_oauth;
 pub mod mcp_probe;
 pub mod mcp_registry;
 pub mod mcp_servers;
@@ -191,6 +192,19 @@ fn router_part_1() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::set_icon))
         .routes(routes!(mcp_servers::check_connection))
         .routes(routes!(mcp_probe::probe))
+        .routes(routes!(mcp_oauth::start_server_flow))
+        .routes(routes!(mcp_oauth::start_account_flow))
+        .routes(routes!(mcp_oauth::list_accounts))
+        .routes(routes!(
+            mcp_oauth::update_account,
+            mcp_oauth::delete_account
+        ))
+        .routes(routes!(mcp_oauth::choose_account))
+        .routes(routes!(mcp_oauth::store_client))
+        .routes(routes!(mcp_oauth::agent_account))
+        .routes(routes!(mcp_oauth::refresh_lease))
+        .routes(routes!(mcp_oauth::store_refreshed))
+        .routes(routes!(mcp_oauth::sign_in_ended))
         .routes(routes!(mcp_servers::tools))
         .routes(routes!(mcp_servers::review))
         .routes(routes!(mcp_servers::rules, mcp_servers::create_rule))

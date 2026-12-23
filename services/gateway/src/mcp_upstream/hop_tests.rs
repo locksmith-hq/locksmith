@@ -219,6 +219,7 @@ async fn upstream() -> Upstream {
 fn binding(url: &str, header: &str, template: &str, allow_private: bool) -> McpUpstream {
     McpUpstream {
         user_input: Default::default(),
+        oauth: false,
         name: "github".to_owned(),
         url: url.to_owned(),
         server_id: None,
@@ -288,6 +289,7 @@ impl Kit {
             resolver: &self.resolver,
             internal_hosts: &NO_INTERNAL,
             connect_timeout: Duration::from_secs(5),
+            sign_in: None,
         }
     }
 
@@ -494,7 +496,7 @@ async fn hop_tells_a_failing_or_unreachable_server_from_one_that_answered() {
         (503, HopError::Unavailable),
         (429, HopError::Upstream),
         (404, HopError::Upstream),
-        (403, HopError::Unauthorized),
+        (403, HopError::Forbidden),
     ] {
         let failing = MockServer::start().await;
         Mock::given(any())
@@ -812,6 +814,7 @@ async fn hop_refuses_a_credential_too_short_to_scan_for() {
         resolver: &resolver,
         internal_hosts: &NO_INTERNAL,
         connect_timeout: Duration::from_secs(5),
+        sign_in: None,
     };
     let b = binding(&up.url, "Authorization", "Bearer {secret}", true);
     let e = list_tools(&deps, &b, ME, None).await.unwrap_err();
@@ -2164,3 +2167,7 @@ mod input {
         let _ = client.cancel().await;
     }
 }
+
+/// Servers whose users sign in with OAuth: each agent calls with its own user's account.
+#[path = "account_tests.rs"]
+mod accounts;

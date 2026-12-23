@@ -248,7 +248,19 @@ pub async fn prepare_with(
         );
     }
     let jwks: Arc<dyn crate::auth::JwksSource> = Arc::new(jwks);
+    let oauth_http = match crate::sync_run::client(
+        false,
+        Arc::new(crate::internal_hosts::InternalHosts::default()),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ) {
+        Ok(c) => c,
+        Err(_) => {
+            tracing::error!("oauth token client could not be built");
+            return Err(StartFailed);
+        }
+    };
     let shared = Shared {
+        oauth_http: oauth_http.clone(),
         control_plane: control_plane.clone(),
         jwks: jwks.clone(),
         unwrapper,
@@ -324,17 +336,6 @@ pub async fn prepare_with(
     if !oauth_apps.is_empty() {
         tracing::info!(providers = %oauth_apps.ids().join(","), "oauth apps for connections are set");
     }
-    let oauth_http = match crate::sync_run::client(
-        false,
-        Arc::new(crate::internal_hosts::InternalHosts::default()),
-        Arc::new(std::sync::atomic::AtomicBool::new(false)),
-    ) {
-        Ok(c) => c,
-        Err(_) => {
-            tracing::error!("oauth token client could not be built");
-            return Err(StartFailed);
-        }
-    };
     let oauth = crate::oauth_broker::router(crate::oauth_broker::BrokerState {
         control_plane: control_plane.clone(),
         unwrapper: shared.unwrapper.clone(),
@@ -344,6 +345,7 @@ pub async fn prepare_with(
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
         manifests: Arc::new(ls_providers::registry::find),
         http: oauth_http.clone(),
+        local_test_provider: false,
     });
     // Making a self-hosted install's own GitHub App (the manifest flow).
     let github_app_setup = crate::github_app_setup::router(crate::github_app_setup::SetupState {
@@ -379,6 +381,7 @@ pub async fn prepare_with(
     });
     // Connect means verified: the control plane asks this gateway to reach an MCP server before it saves it.
     let mcp_checks = crate::mcp_check::router(crate::mcp_check::CheckState {
+        oauth_http,
         control_plane: control_plane.clone(),
         unwrapper: shared.unwrapper.clone(),
         resolver: Arc::new(crate::egress::SystemResolver),

@@ -249,6 +249,8 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::MCP_LIMITS_CHANGED,
             k::MCP_SERVER_CHANGED,
             k::MCP_SERVER_REMOVED,
+            k::MCP_ACCOUNT_CONNECTED,
+            k::MCP_ACCOUNT_REMOVED,
             k::MCP_SERVER_CHECKED,
             k::MCP_SERVER_NEEDS_ATTENTION,
             k::MCP_SERVER_RECONNECTED,

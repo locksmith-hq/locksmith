@@ -40,11 +40,15 @@
 //! deciding rule's id goes on every `mcp.upstream_call` event. A server with no credential is
 //! called with no credential header.
 //!
+//! A server its users sign in to with OAuth ([`McpUpstream::oauth`]) is called with the account of the agent's user
+//! ([`crate::mcp_accounts`]), and its catalogue is kept per account. Without a working account the agent sees one tool
+//! of the gateway's own, [`CONNECT_TOOL`], which answers with the page where the user connects one.
+//!
 //! Spike 2.1: the rmcp client transport runs over the gateway's own pinned HTTP client
 //! (`http_client.rs`: no redirects, no env proxy, pinned addresses); see the spike test.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -57,10 +61,10 @@ use ls_mcp_server::upstream::{
     Decisions, HeldAnswer, HeldQuery, ToolDecision, ToolPolicy, ToolQuery, args_preview,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, GetSkillRequestParams, GetSkillResult,
-    InitializeRequestParams, InitializeResult, ListResourcesResult, ListSkillsResult,
-    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ServerCapabilities,
-    ServerConfig, Skill,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetSkillRequestParams,
+    GetSkillResult, InitializeRequestParams, InitializeResult, ListResourcesResult,
+    ListSkillsResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+    ServerCapabilities, ServerConfig, Skill,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -82,6 +86,7 @@ use crate::app::AppState;
 use crate::auth::AgentIdentity;
 use crate::config::{McpGate, McpUpstream};
 use crate::grants::allows_unlimited_relay;
+use crate::mcp_accounts::{Gap, SignIn};
 use crate::mcp_endpoint::{admit, blocked, unauthorized};
 use crate::relay::{Relay, error};
 use crate::ttl::{MAX_CACHE_TTL, TtlCell};
@@ -173,6 +178,7 @@ impl Upstreams {
                     upstream: Arc::new(b.clone()),
                     policy: policy.clone(),
                     catalogue: Arc::new(TtlCell::new(catalogue_ttl)),
+                    by_account: Arc::default(),
                     elicit: elicit.clone(),
                 };
                 let service = StreamableHttpService::new(
@@ -412,25 +418,103 @@ struct UpstreamMcp {
     policy: Arc<dyn ToolPolicy>,
     /// The upstream's catalogue, shared by every session and agent of this upstream.
     catalogue: Arc<TtlCell<Arc<Catalogue>>>,
+    /// The same for a server users sign in to: one for each account, since a vendor may offer them different tools.
+    by_account: Arc<Mutex<HashMap<Uuid, Arc<TtlCell<Arc<Catalogue>>>>>>,
     /// Seals the state of a call between rounds and makes the gateway's own links ([`elicit`]).
     elicit: Arc<elicit::Elicitation>,
 }
 
 impl UpstreamMcp {
-    fn deps(&self) -> hop::HopDeps<'_> {
+    fn deps<'a>(&'a self, sign_in: Option<&'a SignIn<'a>>) -> hop::HopDeps<'a> {
         hop::HopDeps {
             decryptor: self.relay.decryptor(),
             resolver: self.relay.resolver(),
             internal_hosts: self.relay.internal_hosts(),
             connect_timeout: self.relay.options().connect_timeout,
+            sign_in,
         }
+    }
+
+    /// The account the agent uses at a server its users sign in to; `None` for every other server.
+    async fn sign_in(&self, agent: AgentIdentity) -> Result<Option<SignIn<'_>>, Gap> {
+        if !self.upstream.oauth {
+            return Ok(None);
+        }
+        match (self.relay.mcp_accounts(), self.upstream.server_id) {
+            (Some(accounts), Some(server)) => {
+                accounts.sign_in(server, agent.agent_id).await.map(Some)
+            }
+            _ => Err(Gap::Unavailable),
+        }
+    }
+
+    /// Where the agent's user connects an account to this server.
+    fn accounts_link(&self) -> Option<String> {
+        let server = self.upstream.server_id?;
+        self.elicit
+            .console_link(&format!("access/mcp-servers/{server}/accounts"))
+    }
+
+    /// Why the agent has no account here, in words it can pass on.
+    fn gap_detail(&self, gap: Gap) -> String {
+        let link = self.accounts_link();
+        let at = match &link {
+            Some(l) => format!("open {l}"),
+            None => "open this server in Locksmith, under Smith MCP".to_owned(),
+        };
+        match gap {
+            Gap::NotConnected => format!(
+                "Your user has not connected an account to this MCP server. Ask them to {at} and sign in, then list \
+                 the tools again."
+            ),
+            Gap::NeedsSignIn => format!(
+                "Your user's sign-in to this MCP server ended. Ask them to {at} and sign in again, then list the \
+                 tools again."
+            ),
+            Gap::NoUser => "Users sign in to this MCP server with their own accounts, and this agent belongs to no \
+                            user, so it cannot use it."
+                .to_owned(),
+            Gap::Unavailable => {
+                "Locksmith could not use your user's sign-in to this MCP server right now. Try again in a minute."
+                    .to_owned()
+            }
+        }
+    }
+
+    fn gap_error(&self, gap: Gap) -> McpError {
+        let slug = match gap {
+            Gap::NotConnected => "account_not_connected",
+            Gap::NeedsSignIn => hop::HopError::SignInNeeded.slug(),
+            Gap::NoUser => "agent_has_no_user",
+            Gap::Unavailable => hop::HopError::SignInUnavailable.slug(),
+        };
+        McpError::invalid_request(
+            slug,
+            Some(serde_json::json!({
+                "reason": slug,
+                "detail": self.gap_detail(gap),
+                "link": self.accounts_link(),
+            })),
+        )
     }
 
     /// A hop failure as the agent sees it: a fixed slug, nothing from the upstream. A refused credential says whose
     /// sign-in it is, so the agent does not ask its person to sign it in again for nothing.
-    fn hop_error(e: hop::HopError) -> McpError {
+    fn hop_error(&self, e: hop::HopError) -> McpError {
         match e {
-            hop::HopError::Unauthorized | hop::HopError::OauthRequired => McpError::internal_error(
+            hop::HopError::SignInNeeded => self.gap_error(Gap::NeedsSignIn),
+            hop::HopError::SignInUnavailable => self.gap_error(Gap::Unavailable),
+            hop::HopError::Forbidden if self.upstream.oauth => McpError::internal_error(
+                e.slug(),
+                Some(serde_json::json!({
+                    "reason": e.slug(),
+                    "detail": "The MCP server does not let your user's account in. Your user may need another \
+                               account there, or more access from its administrator.",
+                })),
+            ),
+            hop::HopError::Unauthorized
+            | hop::HopError::Forbidden
+            | hop::HopError::OauthRequired => McpError::internal_error(
                 e.slug(),
                 Some(serde_json::json!({
                     "reason": e.slug(),
@@ -456,11 +540,15 @@ impl UpstreamMcp {
 
     /// The current catalogue: cached for at most `MAX_CACHE_TTL`; an error is never cached. A server that cannot be
     /// reached is told to the policy ([`Self::link`]).
-    async fn catalogue(&self, agent: AgentIdentity) -> Result<Arc<Catalogue>, McpError> {
+    async fn catalogue(
+        &self,
+        agent: AgentIdentity,
+        sign_in: Option<&SignIn<'_>>,
+    ) -> Result<Arc<Catalogue>, hop::HopError> {
         let fetched = self
-            .catalogue
+            .catalogue_cell(sign_in.and_then(SignIn::account_id))
             .get_or_fetch(|| async {
-                catalogue::fetch(&self.deps(), &self.upstream, agent)
+                catalogue::fetch(&self.deps(sign_in), &self.upstream, agent)
                     .await
                     .map(Arc::new)
             })
@@ -468,11 +556,41 @@ impl UpstreamMcp {
         match fetched {
             Ok(c) => Ok(c),
             Err(e) => {
-                if let Some(reason) = link_failure(e) {
-                    self.link(agent, Some(reason)).await;
-                }
-                Err(Self::hop_error(e))
+                self.link_failed(agent, e).await;
+                Err(e)
             }
+        }
+    }
+
+    fn catalogue_cell(&self, account: Option<Uuid>) -> Arc<TtlCell<Arc<Catalogue>>> {
+        let Some(account) = account else {
+            return self.catalogue.clone();
+        };
+        let mut cells = self.by_account.lock().unwrap_or_else(|e| e.into_inner());
+        if cells.len() >= MAX_ACCOUNT_CATALOGUES {
+            cells.retain(|_, c| c.get().is_some());
+        }
+        if cells.len() >= MAX_ACCOUNT_CATALOGUES && !cells.contains_key(&account) {
+            return Arc::new(TtlCell::new(Duration::ZERO));
+        }
+        cells
+            .entry(account)
+            .or_insert_with(|| Arc::new(TtlCell::new(self.catalogue.ttl())))
+            .clone()
+    }
+
+    /// [`Self::link`] for a failure that says something about the server. One account the vendor turns down does not:
+    /// the others still work.
+    async fn link_failed(&self, agent: AgentIdentity, e: hop::HopError) {
+        let one_account = self.upstream.oauth
+            && matches!(
+                e,
+                hop::HopError::Unauthorized
+                    | hop::HopError::Forbidden
+                    | hop::HopError::OauthRequired
+            );
+        if let Some(reason) = link_failure(e).filter(|_| !one_account) {
+            self.link(agent, Some(reason)).await;
         }
     }
 
@@ -523,14 +641,13 @@ impl UpstreamMcp {
     async fn allowed_skills(
         &self,
         agent: AgentIdentity,
+        sign_in: Option<&SignIn<'_>>,
     ) -> Result<(Vec<Skill>, Decisions), McpError> {
-        let listed = match hop::list_skills(&self.deps(), &self.upstream, agent).await {
+        let listed = match hop::list_skills(&self.deps(sign_in), &self.upstream, agent).await {
             Ok(l) => l,
             Err(e) => {
-                if let Some(reason) = link_failure(e) {
-                    self.link(agent, Some(reason)).await;
-                }
-                return Err(Self::hop_error(e));
+                self.link_failed(agent, e).await;
+                return Err(self.hop_error(e));
             }
         };
         let screened = skills::screen(listed, self.upstream.user_input.dynamic_skills);
@@ -574,6 +691,28 @@ impl UpstreamMcp {
             Some(_) => McpUpstreamReason::Hide,
             None => McpUpstreamReason::UnknownTool,
         }
+    }
+}
+
+/// The gateway's own tool at a server the agent's user has no working account at.
+pub const CONNECT_TOOL: &str = "connect_account";
+/// Most accounts one server's catalogues are remembered for; more are read each time.
+const MAX_ACCOUNT_CATALOGUES: usize = 256;
+
+/// What an agent sees at a server its user has to sign in to first.
+fn connect_tools() -> ListToolsResult {
+    let mut schema = serde_json::Map::new();
+    schema.insert("type".to_owned(), "object".into());
+    schema.insert("properties".to_owned(), serde_json::json!({}));
+    let tool = rmcp::model::Tool::new(
+        CONNECT_TOOL,
+        "This MCP server's tools need the user's account, and none is connected or its sign-in ended. Call this to \
+         get the page where the user signs in, and give them the link. List the tools again once they have.",
+        Arc::new(schema),
+    );
+    ListToolsResult {
+        tools: vec![tool],
+        ..ListToolsResult::default()
     }
 }
 
@@ -621,7 +760,18 @@ impl ServerHandler for UpstreamMcp {
         if blocked(&context).is_some() {
             return Ok(ListToolsResult::default());
         }
-        let catalogue = self.catalogue(agent).await?;
+        let sign_in = match self.sign_in(agent).await {
+            Ok(s) => s,
+            Err(Gap::NotConnected | Gap::NeedsSignIn) => return Ok(connect_tools()),
+            // Nothing its user could do about it.
+            Err(Gap::NoUser) => return Ok(ListToolsResult::default()),
+            Err(gap) => return Err(self.gap_error(gap)),
+        };
+        let catalogue = match self.catalogue(agent, sign_in.as_ref()).await {
+            Ok(c) => c,
+            Err(hop::HopError::SignInNeeded) => return Ok(connect_tools()),
+            Err(e) => return Err(self.hop_error(e)),
+        };
         // The upstream's own paging is folded into the catalogue; the agent gets one page.
         let Some(decisions) = self.decisions(agent, &catalogue).await else {
             return Ok(ListToolsResult::default());
@@ -652,7 +802,13 @@ impl ServerHandler for UpstreamMcp {
         if blocked(&context).is_some() {
             return Ok(ListSkillsResult::default());
         }
-        let (skills, _) = self.allowed_skills(agent).await?;
+        let sign_in = match self.sign_in(agent).await {
+            Ok(s) => s,
+            // The one tool listed says what to do.
+            Err(Gap::Unavailable) => return Err(self.gap_error(Gap::Unavailable)),
+            Err(_) => return Ok(ListSkillsResult::default()),
+        };
+        let (skills, _) = self.allowed_skills(agent, sign_in.as_ref()).await?;
         Ok(ListSkillsResult {
             skills,
             ..ListSkillsResult::default()
@@ -669,7 +825,8 @@ impl ServerHandler for UpstreamMcp {
             return Err(unknown_skill());
         }
         let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
-        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let sign_in = self.sign_in(agent).await.map_err(|g| self.gap_error(g))?;
+        let (allowed, decisions) = self.allowed_skills(agent, sign_in.as_ref()).await?;
         let name = rmcp::model::skill_name_from_uri(&request.uri)
             .map(|n| format!("{}{n}", skills::PREFIX))
             .unwrap_or_else(|| "unknown".to_owned());
@@ -707,7 +864,8 @@ impl ServerHandler for UpstreamMcp {
             return Err(unknown_skill());
         }
         let audit = CallAudit::new(&self.relay, agent, &self.upstream.name);
-        let (allowed, decisions) = self.allowed_skills(agent).await?;
+        let sign_in = self.sign_in(agent).await.map_err(|g| self.gap_error(g))?;
+        let (allowed, decisions) = self.allowed_skills(agent, sign_in.as_ref()).await?;
         let name = rmcp::model::skill_name_from_uri(&request.uri)
             .map(|n| format!("{}{n}", skills::PREFIX))
             .unwrap_or_else(|| "unknown".to_owned());
@@ -725,23 +883,27 @@ impl ServerHandler for UpstreamMcp {
         };
         // A file is in its skill's own folder, so the skill that serves it names it in the audit log.
         let name = skills::entry_name(skill);
-        let answer =
-            match hop::read_skill_file(&self.deps(), &self.upstream, agent, &request.uri).await {
-                Ok(a) => a,
-                Err(e) => {
-                    audit
-                        .skill(
-                            McpUpstreamPhase::SkillFileRead,
-                            &name,
-                            Some(McpUpstreamReason::Hop(e)),
-                        )
-                        .await;
-                    if let Some(reason) = link_failure(e) {
-                        self.link(agent, Some(reason)).await;
-                    }
-                    return Err(Self::hop_error(e));
-                }
-            };
+        let answer = match hop::read_skill_file(
+            &self.deps(sign_in.as_ref()),
+            &self.upstream,
+            agent,
+            &request.uri,
+        )
+        .await
+        {
+            Ok(a) => a,
+            Err(e) => {
+                audit
+                    .skill(
+                        McpUpstreamPhase::SkillFileRead,
+                        &name,
+                        Some(McpUpstreamReason::Hop(e)),
+                    )
+                    .await;
+                self.link_failed(agent, e).await;
+                return Err(self.hop_error(e));
+            }
+        };
         if let Err(e) = skills::check(&answer, &request.uri, expected) {
             audit
                 .skill(
@@ -810,8 +972,38 @@ impl ServerHandler for UpstreamMcp {
             }
         };
         let answers = request.input_responses.take();
-        let catalogue = match self.catalogue(agent).await {
+        let sign_in = match self.sign_in(agent).await {
+            Ok(s) => s,
+            Err(gap) => {
+                return self
+                    .no_account(
+                        agent,
+                        &audit,
+                        &request.name,
+                        &args,
+                        client,
+                        state.as_ref(),
+                        gap,
+                    )
+                    .await;
+            }
+        };
+        let catalogue = match self.catalogue(agent, sign_in.as_ref()).await {
             Ok(c) => c,
+            Err(hop::HopError::SignInNeeded) => {
+                let gap = Gap::NeedsSignIn;
+                return self
+                    .no_account(
+                        agent,
+                        &audit,
+                        &request.name,
+                        &args,
+                        client,
+                        state.as_ref(),
+                        gap,
+                    )
+                    .await;
+            }
             Err(e) => {
                 audit
                     .refused(
@@ -820,7 +1012,7 @@ impl ServerHandler for UpstreamMcp {
                         McpUpstreamReason::CatalogueUnavailable,
                     )
                     .await;
-                return Err(e);
+                return Err(self.hop_error(e));
             }
         };
         if !catalogue.contains(&request.name) {
@@ -970,17 +1162,20 @@ impl ServerHandler for UpstreamMcp {
         };
         // The pending event first: without it nothing is forwarded.
         let attempt = audit.begin(&tool).await?;
-        let result = hop::call_tool(&self.deps(), &self.upstream, agent, request, modes).await;
+        let result = hop::call_tool(
+            &self.deps(sign_in.as_ref()),
+            &self.upstream,
+            agent,
+            request,
+            modes,
+        )
+        .await;
         audit
             .finish(&tool, attempt, result.as_ref().map(|_| ()).map_err(|e| *e))
             .await;
         match &result {
             Ok(_) => self.link(agent, None).await,
-            Err(e) => {
-                if let Some(reason) = link_failure(*e) {
-                    self.link(agent, Some(reason)).await;
-                }
-            }
+            Err(e) => self.link_failed(agent, *e).await,
         }
         let outcome = match result {
             Ok(o) => o,
@@ -993,9 +1188,9 @@ impl ServerHandler for UpstreamMcp {
                 {
                     return Ok(CallToolResponse::InputRequired(link));
                 }
-                return Err(Self::hop_error(hop::HopError::SecretUnavailable));
+                return Err(self.hop_error(hop::HopError::SecretUnavailable));
             }
-            Err(e) => return Err(Self::hop_error(e)),
+            Err(e) => return Err(self.hop_error(e)),
         };
         let questions = match outcome {
             hop::CallOutcome::Complete(r) => return Ok(CallToolResponse::Complete(r)),
@@ -1095,6 +1290,54 @@ impl UpstreamMcp {
         )
     }
 
+    /// The answer to a call of an agent whose user has no working account at the server: [`CONNECT_TOOL`] gives the
+    /// page to sign in on; any other tool is refused, with a link the client can open when it opens links.
+    #[expect(clippy::too_many_arguments, reason = "one call's own parts")]
+    async fn no_account(
+        &self,
+        agent: AgentIdentity,
+        audit: &CallAudit<'_>,
+        tool: &str,
+        args: &str,
+        client: elicit::Modes,
+        state: Option<&elicit::State>,
+        gap: Gap,
+    ) -> Result<CallToolResponse, McpError> {
+        let may_connect = matches!(gap, Gap::NotConnected | Gap::NeedsSignIn);
+        // A tool of the gateway's own: nothing was asked of the server, so nothing goes in the audit log.
+        if tool == CONNECT_TOOL && may_connect {
+            return Ok(CallToolResponse::Complete(CallToolResult::success(vec![
+                ContentBlock::text(self.gap_detail(gap)),
+            ])));
+        }
+        audit
+            .refused(
+                UNKNOWN_TOOL,
+                ToolDecision::Hide,
+                McpUpstreamReason::Hop(match gap {
+                    Gap::Unavailable => hop::HopError::SignInUnavailable,
+                    _ => hop::HopError::SignInNeeded,
+                }),
+            )
+            .await;
+        let asked_already = state.is_some_and(|s| matches!(s.own, Some(elicit::OwnAsk::Account)));
+        if may_connect
+            && client.url
+            && !asked_already
+            && ls_mcp_server::upstream::valid_tool_name(tool)
+            && let Some(link) = self.accounts_link()
+            && let Some(state) = self.own_state(agent, tool, args, elicit::OwnAsk::Account)
+            && let Some(ask) = elicit::own_link(
+                "This MCP server needs your own account. Sign in on its page in Locksmith, then call the tool again.",
+                &link,
+                state,
+            )
+        {
+            return Ok(CallToolResponse::InputRequired(ask));
+        }
+        Err(self.gap_error(gap))
+    }
+
     /// The gateway's own question for a server whose credential is missing: a link to the server's settings, where
     /// an admin adds it. The key goes from the browser to Locksmith, never through the agent.
     fn credential_link(
@@ -1177,8 +1420,11 @@ pub(crate) fn link_failure(e: hop::HopError) -> Option<&'static str> {
         HopError::Unreachable | HopError::Timeout | HopError::Unavailable => Some(e.slug()),
         // The server refused the credential Locksmith holds for it: its own sign-in ended at its vendor. Counted the
         // same way, so owners and admins are told when it keeps happening.
-        HopError::Unauthorized | HopError::OauthRequired => Some(e.slug()),
+        HopError::Unauthorized | HopError::Forbidden | HopError::OauthRequired => Some(e.slug()),
         HopError::Denied
+        // One user's sign-in: the server works for the others.
+        | HopError::SignInNeeded
+        | HopError::SignInUnavailable
         | HopError::DeniedAddress
         | HopError::SecretUnavailable
         | HopError::SecretUnusable

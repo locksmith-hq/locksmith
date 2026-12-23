@@ -1,31 +1,32 @@
 import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { expect, test } from "vitest";
 import {
-  isSkill,
-  skillName,
-  skillNotices,
   blankRule,
+  changedSinceReview,
+  endOfLocalDay,
   formFromCatalog,
   formFromServer,
   formProblems,
+  isSkill,
+  localDay,
   newRuleBody,
   newServerBody,
   ruleLabel,
   ruleProblems,
   rulesBySubject,
+  SAMPLE_CATALOG,
   sampleCheck,
   sampleState,
   serverPatch,
+  signInChoices,
+  skillName,
+  skillNotices,
   slugify,
   subjectLabel,
-  toolsInReviewOrder,
-  toolNotices,
-  changedSinceReview,
-  toolsLabel,
-  SAMPLE_CATALOG,
   SUGGESTED_DEFAULTS,
-  endOfLocalDay,
-  localDay,
+  toolNotices,
+  toolsInReviewOrder,
+  toolsLabel,
 } from "./mcp-servers-data";
 
 const rule = (p: Partial<McpRule>): McpRule => ({
@@ -115,12 +116,20 @@ test("a catalog server sends its key and no URL; a custom one needs an https URL
     default_access: SUGGESTED_DEFAULTS,
   });
   const custom = { ...formFromCatalog(null), displayName: "Docs", slug: "docs", url: "http://x.example/mcp" };
-  expect(formProblems(custom)).toMatchObject({ url: expect.any(String), secret: expect.any(String) });
+  expect(custom.auth).toBe("oauth");
+  expect(formProblems(custom)).toMatchObject({ url: expect.any(String), signIn: expect.any(String) });
+  expect(formProblems({ ...custom, auth: "secret_header" })).toMatchObject({ secret: expect.any(String) });
   expect(formProblems({ ...custom, url: "https://x.example/mcp?k=1", auth: "none" })).toEqual({
     url: "Leave out the part after ? or #.",
   });
   expect(
-    formProblems({ ...custom, url: "https://x.example/mcp", secretId: "s", template: "{secret}{secret}" }),
+    formProblems({
+      ...custom,
+      auth: "secret_header",
+      url: "https://x.example/mcp",
+      secretId: "s",
+      template: "{secret}{secret}",
+    }),
   ).toEqual({ template: "Use {secret} only once." });
 });
 
@@ -265,4 +274,32 @@ test("skills are the catalogue entries named skill.<name>, and a new version hid
   expect(skillNotices([changed], true)).toEqual([
     "1 skill has a new version since its review, so agents do not get it until you review it again.",
   ]);
+});
+
+test("OAuth comes first where a server has it, and last where it needs a client ID", () => {
+  const of = (key: string) => signInChoices(SAMPLE_CATALOG.find((e) => e.catalog_key === key)!);
+  expect(of("notion")).toEqual(["oauth"]);
+  expect(of("linear")).toEqual(["oauth", "secret_header"]);
+  expect(of("context7")).toEqual(["oauth", "secret_header", "none"]);
+  expect(of("github")).toEqual(["secret_header", "oauth"]);
+  expect(of("drawio")).toEqual(["none"]);
+});
+
+test("an OAuth sign-in counts for the address it was made at, and is sent by its id", () => {
+  const url = "https://mcp.example.com/mcp";
+  const f = { ...formFromCatalog(null), displayName: "Docs", slug: "docs", url };
+  expect(formProblems(f)).toEqual({ signIn: "Sign in first." });
+  const done = { ...f, flowId: "oaf_1", signedInUrl: url };
+  expect(formProblems(done)).toEqual({});
+  expect(newServerBody(done).credential).toEqual({ auth: "oauth", flow_id: "oaf_1" });
+  expect(formProblems({ ...done, url: "https://other.example.com/mcp" })).toEqual({ signIn: "Sign in first." });
+
+  // A saved server keeps its sign-in until someone signs in anew or moves it.
+  const saved = sampleState().servers.find((s) => s.auth === "oauth")!;
+  const same = formFromServer(saved);
+  expect(formProblems(same, true)).toEqual({});
+  expect(serverPatch(saved, same)).toEqual({});
+  expect(serverPatch(saved, { ...same, flowId: "oaf_2" })).toEqual({
+    credential: { auth: "oauth", flow_id: "oaf_2" },
+  });
 });

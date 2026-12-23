@@ -16,20 +16,19 @@ Choose **Add server**. The panel opens on the popular servers, then lists the di
 productivity, AI and automation), with a search box.
 
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
-  its links, then choose **Connect**. Its address and sign-in are filled in; you pick the secret that holds its key.
-  A server that also works without a key, such as Context7 or Hugging Face, starts on **No sign-in**; choose **A
-  secret in a header** to use your own account. You can switch later on its Settings tab.
-  A server marked **Soon** signs in only with OAuth, which the gateway does not do yet.
+  its links, then choose **Connect**. Its address is filled in, and a server that offers [OAuth](#sign-in-with-oauth)
+  starts on it. Choose **A secret in a header** for one key everyone shares, or **No sign-in** where the server
+  works without one, such as Context7 or Hugging Face. You can switch later on its Settings tab.
 - **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, a page at a
   time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
   from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the
   panel shows the servers the API copied on its last daily read. Locksmith has not reviewed these: each is marked
-  **From the MCP Registry**, with its publisher and a link to its source. Connect fills in a custom server with its
-  address, header and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn all of this off; an install without internet shows
+  **From the MCP Registry**, with its publisher and a link to its source. Connect tries the address and fills in
+  a custom server with its address, sign-in and logo. Set `LOCKSMITH_MCP_REGISTRY=0` to turn all of this off; an install without internet shows
   the curated list only.
 - **Paste an address.** Paste a server's `https` address in the search box and choose **Try this address**. The
   gateway connects with no credential and reports how the server signs in: no sign-in (with the tools it offers), a
-  key, or OAuth (not supported yet). A directory server opens its own page; anything else opens the form with its
+  key, or OAuth. A directory server opens its own page; anything else opens the form with its
   name, slug, sign-in, and the header and logo the MCP Registry lists for that address. The try is in the audit log.
 - **Custom server.** Give it a name, a slug (lowercase letters, digits and dashes, unique in the workspace) and its
   `https` address.
@@ -37,7 +36,7 @@ productivity, AI and automation), with a search box.
 **Connect** tests the server before it is saved: the gateway signs in with the credential, runs MCP `initialize`
 and lists the server's tools. The server is saved only if that works, and its tools then wait on the Tools tab for
 review. If it fails, nothing is saved and the panel says why: the address can't be reached, the server refused the
-credential, wants an OAuth sign-in or answered with an error, the address does not answer as an MCP server, or the address is private and
+credential, wants an OAuth sign-in and got another one, or answered with an error, the address does not answer as an MCP server, or the address is private and
 this gateway may not reach it. A new address or credential on a saved server is tested the same way before it is
 saved. Every test is in the audit log (`mcp.server_checked`), failed or not, since the gateway sent the credential.
 Connecting needs the gateway (`LOCKSMITH_GATEWAY_URL` on the API).
@@ -46,11 +45,39 @@ Each server shows a logo beside its name. A directory server shows its company's
 can upload a PNG, JPEG or WebP image when connecting it or later on its Settings tab; without one, the console shows
 its initials.
 
-A server that needs a credential takes one secret from your vault, sent in a header the gateway fills from a
+A server that takes a key uses one secret from your vault, sent in a header the gateway fills from a
 template such as `Bearer {secret}`. The gateway opens that secret and adds the header to each request it forwards;
 the agent never receives the value, and nothing in the agent's MCP file holds it. A secret is the credential of at
 most one server. The server uses the secret's newest version, so a new value reaches it within seconds. If the secret
 is deleted, the server serves nothing until you pick another.
+
+## Sign in with OAuth
+
+Most MCP servers let each user sign in with their own account at the vendor. With **OAuth**, nobody pastes a key:
+
+1. An owner or admin chooses **Sign in with** the server's name on the form's **Sign-in** step, and approves Locksmith
+   in the vendor's window. That is the admin's own first account, and the server is then tested with it.
+2. Everyone else opens the server and signs in once on its **Accounts** tab.
+3. A user's agents use that user's account, and nobody else's. An agent whose user has not signed in is told to ask
+   them to.
+
+Signing in gives an agent no tools by itself: the access rules still decide which ones it may call. The gateway keeps
+the tokens sealed, renews them and adds them to each request it forwards. Agents never receive them.
+
+**Several accounts.** Choose **Add account** to connect another one, such as Work and Personal, and give each a name.
+Agents use the account marked **Default**. Under **Your agents** you can pick another account for one agent. An
+account can be renamed, made the default or disconnected. You see and change only your own accounts. When a vendor ends
+a sign-in, the account shows **Sign-in needed**: choose **Sign in again**.
+
+**A client ID of your own.** Locksmith registers itself with the vendor when the vendor allows it. Some vendors, such
+as GitHub, don't. The form then asks for the client ID and client secret of an OAuth app you create there, and shows
+the redirect URI to give it. The browser seals the client secret before it is sent.
+
+An agent identity belongs to no user, so it has no account to use: connect its server with a secret in a header.
+OAuth works for servers on the public internet, not for private addresses. The gateway needs its public address
+(`LOCKSMITH_GATEWAY_PUBLIC_URL`) for the vendor to send users back to.
+
+## Turn a server off
 
 Turning a server off hides all its tools from every agent at once, whatever the rules say. The rules stay.
 
@@ -61,7 +88,7 @@ Each server shows a status in the list and on its page:
 | Status | Meaning |
 |---|---|
 | Connected | The last check reached the server, signed in and listed its tools. |
-| Reconnect required | The server refused the credential or wants an OAuth sign-in, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
+| Reconnect required | The server refused the credential, or an account's sign-in ended, or the credential's secret was deleted or cannot be opened: set another on the Settings tab. |
 | Needs attention | The last check could not reach the server, sign in or list its tools. Its page says why. |
 | Disabled | The server is off, so agents get none of its tools. |
 | Not checked | Added before checks were kept, and not checked since. |

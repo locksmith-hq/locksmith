@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ls_envelope::SecretBytes;
 use ls_redact::{MIN_ENCODED_LEN, Redactor, Secret};
 use reqwest::header::HeaderName;
 use rmcp::model::{
@@ -66,6 +67,7 @@ use crate::auth::AgentIdentity;
 use crate::config::{Binding, McpUpstream};
 use crate::decrypt::Decryptor;
 use crate::egress::{self, EgressError, Resolver};
+use crate::mcp_accounts::{Fault, SignIn};
 
 /// Whole exchange with the upstream: connect, handshake, request and answer (design decision 11).
 pub const TIMEOUT: Duration = Duration::from_secs(60);
@@ -80,10 +82,13 @@ pub struct HopDeps<'a> {
     /// The install's internal hosts ([`crate::internal_hosts`]).
     pub internal_hosts: &'a crate::internal_hosts::InternalHosts,
     pub connect_timeout: Duration,
+    /// The agent's account at a server its users sign in to with OAuth ([`McpUpstream::oauth`]).
+    pub sign_in: Option<&'a SignIn<'a>>,
 }
 
 /// The only requests forwarded to an upstream (design decision 2). Every exchange opens with
 /// `initialize`; nothing else can be expressed.
+#[derive(Clone)]
 pub enum Forward {
     Ping,
     ListTools(Option<PaginatedRequestParams>),
@@ -137,8 +142,14 @@ pub enum HopError {
     /// The upstream answered with HTTP 499 or above: the server, or the proxy in front of it, is failing. A tool's
     /// own error comes back with a working status and is [`HopError::Upstream`].
     Unavailable,
-    /// The upstream refused the credential, or wants one and none was sent (HTTP 401 or 403).
+    /// The upstream refused the credential, or wants one and none was sent (HTTP 401).
     Unauthorized,
+    /// The upstream knows the credential but does not let it in (HTTP 403).
+    Forbidden,
+    /// The account's sign-in ended: its user has to sign in to the server again.
+    SignInNeeded,
+    /// The account's access token could not be read or renewed this time.
+    SignInUnavailable,
     /// The upstream wants an OAuth sign-in: its 401 names protected-resource metadata (the MCP authorization spec,
     /// RFC 9728), which the gateway does not drive.
     OauthRequired,
@@ -170,7 +181,9 @@ impl HopError {
             Self::SecretTooShort => "secret_too_short",
             Self::Upstream => "upstream_error",
             Self::Unavailable => "upstream_unavailable",
-            Self::Unauthorized => "upstream_unauthorized",
+            Self::Unauthorized | Self::Forbidden => "upstream_unauthorized",
+            Self::SignInNeeded => "sign_in_needed",
+            Self::SignInUnavailable => "sign_in_unavailable",
             Self::OauthRequired => "upstream_oauth_required",
             Self::Unsupported => "upstream_unsupported",
             Self::SecretInAnswer => "input_answer_holds_secret",
@@ -265,14 +278,44 @@ pub async fn forward(
         upstream = %upstream.name,
         agent_id = %agent.agent_id,
     );
-    run(deps, upstream, request).instrument(span).await
+    async {
+        let Some(sign_in) = deps.sign_in.filter(|_| upstream.oauth) else {
+            return run(deps, upstream, request, None).await;
+        };
+        // A 401 means the access token ended before its time, and the request was not carried out: renew it and try
+        // once more.
+        let refused = |e: &HopError| matches!(e, HopError::Unauthorized | HopError::OauthRequired);
+        let token = sign_in.token().await;
+        match run(deps, upstream, request.clone(), Some(&token)).await {
+            Err(e) if refused(&e) => {}
+            answer => return answer,
+        }
+        let token = sign_in.renew(&token).await.map_err(|f| match f {
+            Fault::Ended => HopError::SignInNeeded,
+            Fault::Gone | Fault::Passing => HopError::SignInUnavailable,
+        })?;
+        match run(deps, upstream, request, Some(&token)).await {
+            Err(e) if refused(&e) => {
+                sign_in.end().await;
+                Err(HopError::SignInNeeded)
+            }
+            answer => answer,
+        }
+    }
+    .instrument(span)
+    .await
 }
 
 async fn run(
     deps: &HopDeps<'_>,
     upstream: &McpUpstream,
     request: Forward,
+    token: Option<&str>,
 ) -> Result<Answer, HopError> {
+    // Never called without the account's sign-in: some servers answer anyone, with another view.
+    if upstream.oauth && token.is_none() {
+        return Err(HopError::SignInUnavailable);
+    }
     // 1-2. Egress before the material: exact origin, address guard, pinned client.
     let url = Url::parse(&upstream.url).map_err(|_| HopError::Denied)?;
     let credential = upstream.credential();
@@ -303,10 +346,9 @@ async fn run(
         .map_err(|_| HopError::Internal)?;
 
     // 3. Decrypt, render, drop (zeroize) the plaintext. A server with no credential (`auth:
-    // none`) gets no header and has nothing to redact.
-    let (headers, redactor) = match credential {
-        None => (HashMap::new(), None),
-        Some(c) => {
+    // none`) gets no header and has nothing to redact. An account's access token goes the same way.
+    let sent = match (credential, token) {
+        (Some(c), _) => {
             let header_name = HeaderName::from_bytes(c.header.as_bytes())
                 .map_err(|_| HopError::SecretUnusable)?;
             let value = deps
@@ -314,8 +356,20 @@ async fn run(
                 .decrypt(c.secret_id, c.version)
                 .await
                 .map_err(|_| HopError::SecretUnavailable)?;
+            Some((header_name, c.template, value))
+        }
+        (None, Some(token)) => Some((
+            reqwest::header::AUTHORIZATION,
+            "Bearer {secret}",
+            SecretBytes::new(token.as_bytes().to_vec()),
+        )),
+        (None, None) => None,
+    };
+    let (headers, redactor) = match sent {
+        None => (HashMap::new(), None),
+        Some((header_name, template, value)) => {
             let header_value =
-                crate::relay::render(c.template, value.expose()).ok_or(HopError::SecretUnusable)?;
+                crate::relay::render(template, value.expose()).ok_or(HopError::SecretUnusable)?;
             // Encoded forms of values shorter than this are not matched by ls-redact, so an echo
             // could not be caught: refuse rather than forward unscannable (fail closed, as the
             // relay).
@@ -518,11 +572,12 @@ fn refused(e: &rmcp::service::ClientInitializeError) -> HopError {
                 HopError::Unauthorized
             }
         }
-        StreamableHttpError::InsufficientScope(_) => HopError::Unauthorized,
-        StreamableHttpError::UnexpectedServerResponse(text)
-            if text.starts_with("HTTP 401") || text.starts_with("HTTP 403") =>
-        {
+        StreamableHttpError::InsufficientScope(_) => HopError::Forbidden,
+        StreamableHttpError::UnexpectedServerResponse(text) if text.starts_with("HTTP 401") => {
             HopError::Unauthorized
+        }
+        StreamableHttpError::UnexpectedServerResponse(text) if text.starts_with("HTTP 403") => {
+            HopError::Forbidden
         }
         other => transport(other).unwrap_or(HopError::Upstream),
     }

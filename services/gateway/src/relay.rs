@@ -153,6 +153,8 @@ pub struct Relay {
     tokens: crate::http_auth::TokenCache,
     /// The install's internal hosts: reachable through a binding, never through a first-use pin.
     internal_hosts: Arc<InternalHosts>,
+    /// Users' accounts at MCP servers they sign in to; `None`: those servers' tools are not served.
+    mcp_accounts: Option<Arc<crate::mcp_accounts::McpAccounts>>,
     /// Locksmith KMS keys (`/v1/kms/keys/...`); `None`: those routes answer `503`.
     kms: Option<Arc<dyn crate::kms::KmsSource>>,
     /// Where calls a limits rule holds for a person's yes are asked (the control plane in production); `None`
@@ -190,6 +192,7 @@ impl Relay {
             pinned: Default::default(),
             tokens: Default::default(),
             internal_hosts: Default::default(),
+            mcp_accounts: None,
         }
     }
 
@@ -197,6 +200,16 @@ impl Relay {
     pub fn with_internal_hosts(mut self, hosts: Arc<InternalHosts>) -> Self {
         self.internal_hosts = hosts;
         self
+    }
+
+    /// Serve MCP servers whose users sign in with OAuth.
+    pub fn with_mcp_accounts(mut self, accounts: Arc<crate::mcp_accounts::McpAccounts>) -> Self {
+        self.mcp_accounts = Some(accounts);
+        self
+    }
+
+    pub(crate) fn mcp_accounts(&self) -> Option<&crate::mcp_accounts::McpAccounts> {
+        self.mcp_accounts.as_deref()
     }
 
     pub(crate) fn internal_hosts(&self) -> &InternalHosts {

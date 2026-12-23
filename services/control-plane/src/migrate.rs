@@ -782,6 +782,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "rotation_alerts",
         include_str!("../migrations/0156_rotation_alerts.sql"),
     ),
+    (
+        157,
+        "mcp_oauth",
+        include_str!("../migrations/0157_mcp_oauth.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

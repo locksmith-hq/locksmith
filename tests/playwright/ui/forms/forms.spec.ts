@@ -120,6 +120,7 @@ const FORMS: Form[] = [
       await form.getByLabel("Name").fill("Team notes");
       await form.getByLabel("Address", { exact: true }).fill("https://mcp.example.com/mcp");
       await next(form);
+      await measure();
       await form.getByRole("radio", { name: "Secret in a header" }).click();
       await measure();
       void page;
@@ -130,6 +131,12 @@ const FORMS: Form[] = [
     name: "Connect a server from the directory",
     at: "#/access/mcp-servers",
     open: ["Add server", /^Stripe/, "Connect"],
+  },
+  {
+    file: "pages/McpAccounts.tsx",
+    name: "Rename account",
+    at: "#/access/mcp-servers/srv-notion/accounts",
+    open: ["Actions for Work", "Rename"],
   },
   {
     file: "pages/mcp-servers.tsx",

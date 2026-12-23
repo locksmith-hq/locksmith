@@ -3,6 +3,7 @@
 // shows without a control plane, so the shapes are tested without a page.
 import { localDateTime } from "../time";
 import type {
+  McpAccountList,
   McpProbe,
   McpRegistryServer,
   McpAccessCheck,
@@ -355,6 +356,10 @@ export interface ServerForm {
   slug: string;
   url: string;
   auth: McpServer["auth"];
+  /** The finished OAuth sign-in to save the server with; "" while there is none, or the saved one stays. */
+  flowId: string;
+  /** The address the OAuth sign-in is for: signing in at one address says nothing about another. */
+  signedInUrl: string;
   secretId: string;
   secretVersion: number | null;
   header: string;
@@ -374,13 +379,29 @@ export interface ServerForm {
   dynamicSkills: boolean;
 }
 
+export type SignInChoice = McpServer["auth"];
+
+/**
+ * The ways to sign in to a catalog server, the one to start with first: each user's own account where the server has
+ * OAuth. One that takes a key registers no client by itself, so OAuth comes last there: it needs a client ID.
+ */
+export function signInChoices(
+  e: Pick<McpCatalogEntry, "auth" | "oauth" | "oauth_only" | "credential_optional">,
+): SignInChoice[] {
+  if (e.oauth_only) return ["oauth"];
+  if (e.auth === "none") return ["none"];
+  const own: SignInChoice[] = ["secret_header", ...(e.credential_optional ? (["none"] as const) : [])];
+  return e.oauth ? ["oauth", ...own] : [...own, "oauth"];
+}
+
 export const formFromCatalog = (e: McpCatalogEntry | null, taken: readonly string[] = []): ServerForm => ({
   catalogKey: e?.catalog_key ?? null,
   displayName: e?.display_name ?? "",
   slug: e ? slugify(e.catalog_key, taken) : "",
   url: e?.url ?? "",
-  // A server that also works without a key starts with none: nothing to create before trying it.
-  auth: e?.credential_optional ? "none" : (e?.auth ?? "secret_header"),
+  auth: e ? signInChoices(e)[0]! : "oauth",
+  flowId: "",
+  signedInUrl: "",
   secretId: "",
   secretVersion: null,
   header: e?.header ?? "Authorization",
@@ -400,7 +421,7 @@ export const formFromRegistry = (e: McpRegistryServer, taken: readonly string[] 
   displayName: e.title,
   slug: slugify(e.title, taken),
   url: e.url,
-  auth: e.header ? "secret_header" : "none",
+  auth: e.header ? "secret_header" : "oauth",
   header: e.header ?? "Authorization",
   template: !e.header || e.header.toLowerCase() === "authorization" ? "Bearer {secret}" : "{secret}",
   icon: e.icon,
@@ -414,7 +435,7 @@ export const formFromProbe = (p: McpProbe, taken: readonly string[] = []): Serve
     displayName: p.display_name,
     slug: taken.includes(p.slug) ? slugify(p.display_name, taken) : p.slug,
     url: p.url,
-    auth: p.sign_in === "none" ? "none" : "secret_header",
+    auth: p.sign_in === "none" ? "none" : p.sign_in === "oauth" ? "oauth" : "secret_header",
   };
 };
 
@@ -424,6 +445,8 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   slug: s.slug,
   url: s.url,
   auth: s.auth,
+  flowId: "",
+  signedInUrl: s.auth === "oauth" ? s.url : "",
   secretId: s.secret_id ?? "",
   secretVersion: s.secret_version,
   header: s.header ?? "Authorization",
@@ -437,7 +460,10 @@ export const formFromServer = (s: McpServer): ServerForm => ({
   dynamicSkills: s.user_input.dynamic_skills,
 });
 
-export type FormField = "displayName" | "slug" | "url" | "secret" | "header" | "template" | "linkHosts";
+/** The form's address has a finished OAuth sign-in. */
+export const signedIn = (f: ServerForm) => f.signedInUrl !== "" && f.signedInUrl === f.url.trim();
+
+export type FormField = "displayName" | "slug" | "url" | "signIn" | "secret" | "header" | "template" | "linkHosts";
 
 /** The hosts as typed: trimmed, lower-cased, without blanks or repeats, in order. */
 const hostsOf = (text: string): string[] => [
@@ -467,6 +493,7 @@ export function formProblems(f: ServerForm, editing = false): Partial<Record<For
     const p = urlProblem(f.url);
     if (p) out.url = p;
   }
+  if (f.auth === "oauth" && !signedIn(f)) out.signIn = "Sign in first.";
   if (f.auth === "secret_header") {
     if (!f.secretId) out.secret = "Pick the secret the gateway signs in with.";
     if (!f.header.trim()) out.header = "Name the header.";
@@ -484,13 +511,15 @@ export function formProblems(f: ServerForm, editing = false): Partial<Record<For
 const credentialOf = (f: ServerForm): NewMcpServer["credential"] =>
   f.auth === "none"
     ? { auth: "none" }
-    : {
-        auth: "secret_header",
-        secret_id: f.secretId,
-        ...(f.secretVersion ? { secret_version: f.secretVersion } : {}),
-        header: f.header.trim(),
-        template: f.template,
-      };
+    : f.auth === "oauth"
+      ? { auth: "oauth", flow_id: f.flowId }
+      : {
+          auth: "secret_header",
+          secret_id: f.secretId,
+          ...(f.secretVersion ? { secret_version: f.secretVersion } : {}),
+          header: f.header.trim(),
+          template: f.template,
+        };
 
 /** The create body. A catalog server sends its key and no URL. */
 export const newServerBody = (f: ServerForm): NewMcpServer => ({
@@ -512,6 +541,7 @@ export function serverPatch(old: McpServer, f: ServerForm): McpServerPatch {
   const was = formFromServer(old);
   const credChanged =
     f.auth !== old.auth ||
+    (f.auth === "oauth" && f.flowId !== "") ||
     (f.auth === "secret_header" &&
       (f.secretId !== was.secretId ||
         f.secretVersion !== was.secretVersion ||
@@ -629,9 +659,10 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Search and read Microsoft's official documentation and code samples.",
     category: "developer_tools",
     website_url: "https://github.com/microsoftdocs/mcp",
+    oauth: false,
     oauth_only: false,
     credential_optional: false,
-    popular_rank: 7,
+    popular_rank: 9,
   },
   {
     catalog_key: "drawio",
@@ -646,6 +677,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Turn Mermaid, XML or CSV into editable diagrams.",
     category: "productivity",
     website_url: "https://www.drawio.com",
+    oauth: false,
     oauth_only: false,
     credential_optional: false,
     popular_rank: 4,
@@ -663,6 +695,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Current documentation and code examples for libraries.",
     category: "developer_tools",
     website_url: "https://context7.com",
+    oauth: true,
     oauth_only: false,
     credential_optional: true,
     popular_rank: 1,
@@ -681,6 +714,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Repositories, issues, pull requests and Actions runs.",
     category: "developer_tools",
     website_url: "https://github.com/github/github-mcp-server",
+    oauth: false,
     oauth_only: false,
     credential_optional: false,
     popular_rank: 2,
@@ -689,7 +723,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     catalog_key: "gitlab",
     display_name: "GitLab",
     url: "https://gitlab.com/api/v4/mcp",
-    auth: "none",
+    auth: "oauth",
     header: null,
     template: null,
     docs_url: "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/",
@@ -698,6 +732,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Projects, issues, merge requests and pipelines.",
     category: "developer_tools",
     website_url: "https://about.gitlab.com",
+    oauth: true,
     oauth_only: true,
     credential_optional: false,
     popular_rank: null,
@@ -715,6 +750,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Services, deploys, logs, metrics and Postgres on Render.",
     category: "developer_tools",
     website_url: "https://render.com",
+    oauth: false,
     oauth_only: false,
     credential_optional: false,
     popular_rank: null,
@@ -732,9 +768,10 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Postgres projects, branches, SQL and schema migrations.",
     category: "data_and_analytics",
     website_url: "https://neon.com",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
-    popular_rank: 8,
+    popular_rank: 12,
   },
   {
     catalog_key: "posthog",
@@ -749,6 +786,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Analytics queries, feature flags, experiments and errors.",
     category: "data_and_analytics",
     website_url: "https://posthog.com",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
     popular_rank: null,
@@ -766,9 +804,10 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Projects, tables, SQL, migrations, logs and Edge Functions.",
     category: "data_and_analytics",
     website_url: "https://supabase.com/mcp",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
-    popular_rank: 5,
+    popular_rank: 6,
   },
   {
     catalog_key: "stripe",
@@ -783,15 +822,16 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Customers, products, payments, invoices and refunds.",
     category: "payments",
     website_url: "https://docs.stripe.com/mcp",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
-    popular_rank: 6,
+    popular_rank: 8,
   },
   {
     catalog_key: "atlassian",
     display_name: "Atlassian",
     url: "https://mcp.atlassian.com/v2/mcp",
-    auth: "none",
+    auth: "oauth",
     header: null,
     template: null,
     docs_url:
@@ -801,15 +841,16 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Jira issues and Confluence pages.",
     category: "productivity",
     website_url: "https://www.atlassian.com",
+    oauth: true,
     oauth_only: true,
     credential_optional: false,
-    popular_rank: null,
+    popular_rank: 10,
   },
   {
     catalog_key: "figma",
     display_name: "Figma",
     url: "https://mcp.figma.com/mcp",
-    auth: "none",
+    auth: "oauth",
     header: null,
     template: null,
     docs_url: "https://github.com/figma/mcp-server-guide",
@@ -818,9 +859,10 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Design context from Figma files: frames, components and variables.",
     category: "productivity",
     website_url: "https://www.figma.com",
+    oauth: true,
     oauth_only: true,
     credential_optional: false,
-    popular_rank: null,
+    popular_rank: 7,
   },
   {
     catalog_key: "linear",
@@ -835,6 +877,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Find, create and update issues, projects and documents.",
     category: "productivity",
     website_url: "https://linear.app",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
     popular_rank: null,
@@ -843,7 +886,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     catalog_key: "notion",
     display_name: "Notion",
     url: "https://mcp.notion.com/mcp",
-    auth: "none",
+    auth: "oauth",
     header: null,
     template: null,
     docs_url: "https://developers.notion.com/docs/mcp",
@@ -852,9 +895,10 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Search, read and update pages and databases.",
     category: "productivity",
     website_url: "https://www.notion.com",
+    oauth: true,
     oauth_only: true,
     credential_optional: false,
-    popular_rank: null,
+    popular_rank: 5,
   },
   {
     catalog_key: "apify",
@@ -869,6 +913,7 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Run scrapers and crawlers from Apify Store and read their results.",
     category: "ai_and_automation",
     website_url: "https://mcp.apify.com",
+    oauth: true,
     oauth_only: false,
     credential_optional: false,
     popular_rank: 3,
@@ -886,8 +931,99 @@ export const SAMPLE_CATALOG: McpCatalogEntry[] = [
     summary: "Search models, datasets and papers, and run Spaces.",
     category: "ai_and_automation",
     website_url: "https://github.com/huggingface/hf-mcp-server",
+    oauth: true,
     oauth_only: false,
     credential_optional: true,
+    popular_rank: null,
+  },
+  {
+    catalog_key: "sentry",
+    display_name: "Sentry",
+    url: "https://mcp.sentry.dev/mcp",
+    auth: "oauth",
+    header: null,
+    template: null,
+    docs_url: "https://mcp.sentry.dev/",
+    credential_hint: "Signs in with OAuth",
+    publisher: "Sentry",
+    summary: "Issues, errors, traces and releases.",
+    category: "developer_tools",
+    website_url: "https://sentry.io",
+    oauth: true,
+    oauth_only: true,
+    credential_optional: false,
+    popular_rank: 11,
+  },
+  {
+    catalog_key: "cloudflare",
+    display_name: "Cloudflare",
+    url: "https://mcp.cloudflare.com/mcp",
+    auth: "oauth",
+    header: null,
+    template: null,
+    docs_url: "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
+    credential_hint: "Signs in with OAuth",
+    publisher: "Cloudflare",
+    summary: "Workers, DNS, storage and the rest of the Cloudflare API.",
+    category: "developer_tools",
+    website_url: "https://www.cloudflare.com",
+    oauth: true,
+    oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
+  },
+  {
+    catalog_key: "miro",
+    display_name: "Miro",
+    url: "https://mcp.miro.com/",
+    auth: "oauth",
+    header: null,
+    template: null,
+    docs_url: "https://developers.miro.com/docs/miro-mcp",
+    credential_hint: "Signs in with OAuth",
+    publisher: "Miro",
+    summary: "Read boards and add diagrams, documents and notes to them.",
+    category: "productivity",
+    website_url: "https://miro.com",
+    oauth: true,
+    oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
+  },
+  {
+    catalog_key: "canva",
+    display_name: "Canva",
+    url: "https://mcp.canva.com/mcp",
+    auth: "oauth",
+    header: null,
+    template: null,
+    docs_url: "https://www.canva.dev/docs/apps/mcp/",
+    credential_hint: "Signs in with OAuth",
+    publisher: "Canva",
+    summary: "Find, create and export designs.",
+    category: "productivity",
+    website_url: "https://www.canva.com",
+    oauth: true,
+    oauth_only: true,
+    credential_optional: false,
+    popular_rank: null,
+  },
+  {
+    catalog_key: "intercom",
+    display_name: "Intercom",
+    url: "https://mcp.intercom.com/mcp",
+    auth: "oauth",
+    header: null,
+    template: null,
+    docs_url: "https://developers.intercom.com/docs/guides/mcp",
+    credential_hint: "Signs in with OAuth",
+    publisher: "Intercom",
+    summary: "Conversations, tickets, contacts and help articles.",
+    category: "productivity",
+    website_url: "https://www.intercom.com",
+    oauth: true,
+    oauth_only: true,
+    credential_optional: false,
     popular_rank: null,
   },
 ];
@@ -912,6 +1048,8 @@ interface SampleState {
   servers: McpServer[];
   tools: Record<string, McpServerTool[]>;
   rules: Record<string, McpRule[]>;
+  /** The viewer's own accounts at each server that signs users in with OAuth, and their agents. */
+  accounts: Record<string, McpAccountList>;
 }
 
 export function sampleState(secretId: string | null = null): SampleState {
@@ -937,14 +1075,32 @@ export function sampleState(secretId: string | null = null): SampleState {
     check_problem: null,
     disconnected_at: null,
     credential_hidden: false,
+    my_sign_in: null,
     user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,
   };
+  const notion: McpServer = {
+    ...github,
+    id: "srv-notion",
+    slug: "notion",
+    display_name: "Notion",
+    catalog_key: "notion",
+    url: "https://mcp.notion.com/mcp",
+    auth: "oauth",
+    secret_id: null,
+    header: null,
+    template: null,
+    my_sign_in: "connected",
+  };
   return {
-    servers: [github],
+    servers: [github, notion],
     tools: {
+      [notion.id]: [
+        tool("search", "read", { description: "Search pages and databases." }),
+        tool("create_page", "write", { description: "Create a page." }),
+      ],
       [github.id]: [
         tool("get_issue", "read", { description: "Get the details of one issue in a repository." }),
         tool("list_pull_requests", "read", { description: "List the pull requests of a repository." }),
@@ -964,7 +1120,20 @@ export function sampleState(secretId: string | null = null): SampleState {
         }),
       ],
     },
+    accounts: {
+      [notion.id]: {
+        items: [
+          { id: "acc-work", name: "Work", is_default: true, status: "connected", signed_in_at: T0 },
+          { id: "acc-personal", name: "Personal", is_default: false, status: "needs_sign_in", signed_in_at: T0 },
+        ],
+        agents: [
+          { agent_id: "claude-laptop", name: "claude-laptop", account_id: null },
+          { agent_id: "cursor", name: "cursor", account_id: "acc-personal" },
+        ],
+      },
+    },
     rules: {
+      [notion.id]: [],
       [github.id]: [
         {
           id: "rule-1",

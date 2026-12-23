@@ -732,6 +732,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret_changes",
         include_str!("../migrations/0146_secret_changes.sql"),
     ),
+    (
+        147,
+        "secret_change_deciders",
+        include_str!("../migrations/0147_secret_change_deciders.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

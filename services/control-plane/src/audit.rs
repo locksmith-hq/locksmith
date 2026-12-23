@@ -259,6 +259,24 @@ pub fn environment_approval_set(
     )
 }
 
+/// `environment.changed`: who approves the changes to its secrets was chosen anew. Never who: the setting says it.
+pub fn environment_approvers_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+) -> Event {
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id)
+            .code(attr::CHANGE, Code::new("approvers")),
+    )
+}
+
 /// `secret.change_requested`: a change to a secret waits for another user (`change`: `value`, `restore`, `rename` or
 /// `delete`). Never a name or anything of the value.
 pub fn secret_change_requested(

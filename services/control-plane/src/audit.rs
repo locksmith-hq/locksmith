@@ -692,32 +692,25 @@ pub fn mcp_server_needs_attention(
     }
 }
 
-/// Writes `mcp.server_needs_attention` (reason `skill_withheld`) for the server at `slug` when one of its skill files
-/// held its stored credential and was withheld, at most once a day per server (`skill_alerted_at`, migration 0147).
-pub async fn mcp_server_skill_withheld(
+/// The server at `slug` whose owners and admins are due to be told that one of its skill files held its stored
+/// credential and was withheld: at most once a day per server (`skill_alerted_at`, migration 0147). The caller then
+/// appends [`mcp_server_needs_attention`] (reason `skill_withheld`) for it.
+///
+/// Call it before any [`append`] in the transaction: every path locks `mcp_servers` first and the org's audit head
+/// second, so two of them never wait on each other.
+pub async fn claim_skill_alert(
     c: &mut PgConnection,
-    actor: Actor,
     org_id: Uuid,
     slug: &str,
-) -> Result<(), sql::Error> {
-    let server: Option<Uuid> = sql::query_scalar(
+) -> Result<Option<Uuid>, sql::Error> {
+    sql::query_scalar(
         "UPDATE mcp_servers SET skill_alerted_at = now() WHERE org_id = $1 AND slug = $2 \
          AND (skill_alerted_at IS NULL OR skill_alerted_at < now() - interval '1 day') RETURNING id",
     )
     .bind(org_id)
     .bind(slug)
     .fetch_optional(&mut *c)
-    .await?;
-    let Some(server_id) = server else {
-        return Ok(());
-    };
-    append(
-        c,
-        org_id,
-        &mcp_server_needs_attention(actor, org_id, server_id, "skill_withheld"),
-    )
-    .await?;
-    Ok(())
+    .await
 }
 
 /// `mcp.server_reconnected`: a disconnected server works again.

@@ -782,6 +782,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "rotation_alerts",
         include_str!("../migrations/0156_rotation_alerts.sql"),
     ),
+    (
+        157,
+        "agent_approval_target",
+        include_str!("../migrations/0157_agent_approval_target.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

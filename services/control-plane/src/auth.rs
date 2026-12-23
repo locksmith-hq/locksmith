@@ -529,6 +529,23 @@ impl FromRequestParts<AppState> for HumanSession {
     }
 }
 
+/// `None` for a request with no `Authorization` header (the development caller).
+impl axum::extract::OptionalFromRequestParts<AppState> for HumanSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Option<Self>, Self::Rejection> {
+        if !parts.headers.contains_key(header::AUTHORIZATION) {
+            return Ok(None);
+        }
+        <Self as FromRequestParts<AppState>>::from_request_parts(parts, state)
+            .await
+            .map(Some)
+    }
+}
+
 /// The gateway service token (S3 design decision 2). No `Debug`, `Display` or `Clone`; the
 /// value is only ever compared, in constant time, and never logged or returned.
 pub struct ServiceToken(SecretString);

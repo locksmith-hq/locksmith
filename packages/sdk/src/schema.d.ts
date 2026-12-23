@@ -345,7 +345,7 @@ export interface paths {
         put?: never;
         /**
          * Ask what to do with a relay call that waits for a person (gateway only)
-         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.
+         * @description A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or, for a while, calls to its method, host and path that the same rule holds, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.
          */
         post: operations["hold_relay_call"];
         delete?: never;
@@ -915,7 +915,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -4573,6 +4573,11 @@ export interface components {
              *     asks first; they may still refuse.
              */
             can_approve: boolean;
+            /**
+             * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
+             *     whose gateway did not say what it acts on.
+             */
+            can_approve_for_a_while: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5935,6 +5940,11 @@ export interface components {
             rule_sha256: string;
             /** Format: uuid */
             secret_id: string;
+            /**
+             * @description SHA-256 of the call's method, origin and path, lowercase hex: what an approval for a while covers. Without it the
+             *     call can be approved once only.
+             */
+            target_sha256?: string | null;
             /**
              * Format: uuid
              * @description The verified token's `jti`, to name the session; absent for a short-lived credential.
@@ -8082,6 +8092,11 @@ export interface components {
                  *     asks first; they may still refuse.
                  */
                 can_approve: boolean;
+                /**
+                 * @description Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
+                 *     whose gateway did not say what it acts on.
+                 */
+                can_approve_for_a_while: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */

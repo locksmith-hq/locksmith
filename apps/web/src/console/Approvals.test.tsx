@@ -19,6 +19,7 @@ const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   decided_at: null,
   decision_note: "",
   can_approve: true,
+  can_approve_for_a_while: true,
   pass_until: null,
   spent_at: null,
   expires_at: "2026-12-20T10:00:00Z",
@@ -113,6 +114,14 @@ test("whoever decides sees the query and headers, and is told what is not shown 
   fireEvent.click(screen.getByText("POST api.stripe.com/v1/refunds"));
   await screen.findByLabelText("Request query");
   shown();
+});
+
+test("a delete can be approved once, not for a while", async () => {
+  const preview = { ...row().preview, method: "DELETE" };
+  render(<Approvals say={vi.fn()} load={async () => [row({ preview, can_approve_for_a_while: false })]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getByText(/Deletes are approved one at a time/)).toBeTruthy();
 });
 
 test("an answer for a filter the user has left is dropped", async () => {

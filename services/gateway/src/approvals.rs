@@ -2,11 +2,11 @@
 //!
 //! When a grant's limits answer `approve`, the relay asks the control plane what to do
 //! (`POST /internal/v1/gateway/relay-approvals`, the service token and the org header): `pass` lets the call
-//! through (a person approved this exact call, set aside there, or the rule), `waiting` and `denied` name the approval
+//! through (a person approved this exact call, set aside there, or calls like it for a while), `waiting` and `denied` name the approval
 //! (`apv_...`) so the agent can tell its person where to look, `busy` says the agent has too many open.
 //!
-//! Hashes and a preview leave the gateway: the SHA-256 of the whole call ([`payload_sha256`]), the SHA-256 of the
-//! holding rule, the method, host and path, and what the query, the agent's headers and the body say, so the person
+//! Hashes and a preview leave the gateway: the SHA-256 of the whole call ([`payload_sha256`]), of what it acts on
+//! ([`target_sha256`]) and of the holding rule, the method, host and path, and what the query, the agent's headers and the body say, so the person
 //! deciding sees what they let through. None of it has the relayed key in it (the gateway puts that in later), and
 //! anything named or shaped like a credential is cut out here, before it leaves. A part too long to send says that it
 //! was cut. Fail closed: no answer refuses the call as `approval_required`.
@@ -495,6 +495,7 @@ struct Request<'a> {
     secret_id: Uuid,
     rule_sha256: &'a str,
     payload_sha256: String,
+    target_sha256: String,
     preview: Preview<'a>,
 }
 
@@ -514,13 +515,33 @@ struct Reply {
 /// Starts what is hashed, so a hash of these parts is never one of another version's.
 const PAYLOAD_VERSION: &[u8] = b"locksmith.relay-call.v2";
 
+/// Starts a target's hash.
+const TARGET_VERSION: &[u8] = b"locksmith.relay-target.v1";
+
+/// Hashes `bytes` with its length in front, so the parts of two hashes never run together alike.
+fn part(h: &mut Sha256, bytes: &[u8]) {
+    h.update((bytes.len() as u64).to_be_bytes());
+    h.update(bytes);
+}
+
+fn hex(h: Sha256) -> String {
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// SHA-256 of what a call acts on: its method, origin and path as sent. An approval for a while covers the calls with
+/// this hash, whatever their query, headers and body.
+pub fn target_sha256(method: &str, url: &url::Url) -> String {
+    let mut h = Sha256::new();
+    part(&mut h, TARGET_VERSION);
+    part(&mut h, method.as_bytes());
+    part(&mut h, url.origin().ascii_serialization().as_bytes());
+    part(&mut h, url.path().as_bytes());
+    hex(h)
+}
+
 /// SHA-256 of the call: method, URL, the headers an approval covers ([`covered_headers`]) and body, each
 /// length-prefixed and the headers counted, so no two calls share a hash.
 pub fn payload_sha256(method: &str, url: &url::Url, headers: &HeaderMap, body: &[u8]) -> String {
-    fn part(h: &mut Sha256, bytes: &[u8]) {
-        h.update((bytes.len() as u64).to_be_bytes());
-        h.update(bytes);
-    }
     let mut h = Sha256::new();
     part(&mut h, PAYLOAD_VERSION);
     part(&mut h, method.as_bytes());
@@ -532,7 +553,7 @@ pub fn payload_sha256(method: &str, url: &url::Url, headers: &HeaderMap, body: &
         part(&mut h, value);
     }
     part(&mut h, body);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex(h)
 }
 
 /// An approval id as the control plane writes it (`apv_` and 14 letters or digits), else nothing: only that goes
@@ -559,6 +580,7 @@ impl ApprovalSource for ControlPlane {
                 secret_id: call.secret_id,
                 rule_sha256: call.rule_sha256,
                 payload_sha256: payload_sha256(call.method, call.url, call.headers, call.body),
+                target_sha256: target_sha256(call.method, call.url),
                 preview: Preview::of(&call),
             })
             .ok()?;
@@ -676,6 +698,21 @@ mod tests {
             payload_sha256("GET", &u, &ab, b""),
             payload_sha256("GET", &u, &ba, b"")
         );
+    }
+
+    #[test]
+    fn a_target_is_the_method_origin_and_path() {
+        let of = |method: &str, url: &str| target_sha256(method, &url::Url::parse(url).unwrap());
+        let a = of("POST", "https://api.example.com/v1/x?a=1");
+        assert_eq!(a, of("POST", "https://api.example.com/v1/x?a=2"));
+        for (method, url) in [
+            ("PUT", "https://api.example.com/v1/x"),
+            ("POST", "https://api.example.com/v1/x/y"),
+            ("POST", "https://api.example.com:8443/v1/x"),
+            ("POST", "https://other.example.com/v1/x"),
+        ] {
+            assert_ne!(a, of(method, url), "{method} {url}");
+        }
     }
 
     #[test]

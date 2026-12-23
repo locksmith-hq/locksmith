@@ -4,8 +4,8 @@
 //! person answers, so the gateway refuses the call at once and asks here what to do
 //! (`POST /internal/v1/gateway/relay-approvals`):
 //!
-//! * `pass`: a person approved this exact call (once: the pass is used up here) or the rule that holds it (for a
-//!   while). The gateway lets the call through.
+//! * `pass`: a person approved this exact call (once: the pass is used up here), or calls to its method, host and path
+//!   that the same rule holds (for a while; never a `DELETE`). The gateway lets the call through.
 //! * `waiting`: an approval is open for a person to decide. The first held call opens it, and the same call again
 //!   while it is open names it.
 //! * `denied`: a person denied this call in the last hour.
@@ -14,7 +14,8 @@
 //! The people who may decide are the people who may change the agent's limits: workspace owners and admins, and the
 //! agent's own people (whoever can take a limit off can let one call through). Where an owner or admin set a limit
 //! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
-//! somebody else put on them. A user's agent asks its person, and owners and admins too when the limit is theirs; an
+//! somebody else put on them. Approving a `DELETE` in production takes a fresh two-factor code from a user who has
+//! two-factor authentication on ([`fresh_code`]). A user's agent asks its person, and owners and admins too when the limit is theirs; an
 //! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
 //! method, host and path and what its query, headers and body say, with anything named or shaped like a credential
 //! already cut out by the gateway. Query, headers and body are kept only while the approval is open ([`Kept`]): once it
@@ -35,10 +36,11 @@ use super::{Page, PageParams, Paged};
 use crate::agent_rights::{self, AgentPeople};
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, ServiceOrgBinding};
+use crate::auth::{HumanSession, OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
+use crate::{authenticator, second_step};
 
 /// Most approvals one agent may have open at once.
 pub const MAX_OPEN_PER_AGENT: i64 = 20;
@@ -279,6 +281,10 @@ pub struct HeldRelay {
     pub rule_sha256: String,
     /// SHA-256 of the call: method, URL, the headers an approval covers and body. Lowercase hex.
     pub payload_sha256: String,
+    /// SHA-256 of the call's method, origin and path, lowercase hex: what an approval for a while covers. Without it the
+    /// call can be approved once only.
+    #[serde(default)]
+    pub target_sha256: Option<String>,
     /// The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
     /// with another key is another approval.
     #[serde(default)]
@@ -326,7 +332,7 @@ fn operation_ok(s: &str) -> bool {
     operation_id = "hold_relay_call",
     tag = "internal",
     summary = "Ask what to do with a relay call that waits for a person (gateway only)",
-    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.",
+    description = "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or, for a while, calls to its method, host and path that the same rule holds, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
     ),
@@ -342,9 +348,12 @@ pub async fn held_relay(
     org: ServiceOrgBinding,
     ApiJson(input): ApiJson<HeldRelay>,
 ) -> Result<Json<HeldRelayAnswer>, ApiError> {
-    if !sha_ok(&input.rule_sha256) || !sha_ok(&input.payload_sha256) {
+    if !sha_ok(&input.rule_sha256)
+        || !sha_ok(&input.payload_sha256)
+        || !input.target_sha256.as_deref().is_none_or(sha_ok)
+    {
         return Err(ApiError::validation(
-            "`rule_sha256` and `payload_sha256` must be lowercase hex SHA-256",
+            "`rule_sha256`, `payload_sha256` and `target_sha256` must be lowercase hex SHA-256",
         ));
     }
     input.preview.check()?;
@@ -371,12 +380,12 @@ pub async fn held_relay(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let agent = input.agent_id;
-                // A pass a person gave: for this exact call first (it is used up), else for the rule.
+                // A pass a person gave: for this exact call first (it is used up), else for calls like it.
                 let pass: Option<(Uuid, String, String)> = sql::query_as(
                     "SELECT id, approve_scope, public_id FROM agent_approvals \
                      WHERE state = 'approved' AND agent_id = $1 AND secret_id = $2 AND pass_until > now() \
                        AND ((approve_scope = 'call' AND payload_sha256 = $3 AND spent_at IS NULL) \
-                            OR (approve_scope = 'rule' AND rule_sha256 = $4)) \
+                            OR (approve_scope = 'rule' AND rule_sha256 = $4 AND target_sha256 = $5)) \
                      ORDER BY approve_scope = 'call' DESC, pass_until DESC LIMIT 1 \
                      FOR UPDATE",
                 )
@@ -384,6 +393,7 @@ pub async fn held_relay(
                 .bind(input.secret_id)
                 .bind(&input.payload_sha256)
                 .bind(&input.rule_sha256)
+                .bind(&input.target_sha256)
                 .fetch_optional(&mut *c)
                 .await?;
                 if let Some((id, scope, public_id)) = pass {
@@ -438,11 +448,12 @@ pub async fn held_relay(
                 // key of another org (or none) inserts nothing.
                 let created: Option<(Uuid, String)> = sql::query_as(
                     "INSERT INTO agent_approvals (org_id, agent_id, session_id, requested_by, secret_id, \
-                       operation_id, payload_sha256, rule_sha256, preview, expires_at, request_body) \
+                       operation_id, payload_sha256, rule_sha256, preview, expires_at, request_body, \
+                       target_sha256) \
                      SELECT $1, a.id, \
                        (SELECT s.id FROM agent_sessions s WHERE s.agent_id = a.id \
                           AND (s.token_jti = $3 OR s.earlier_jtis @> ARRAY[$3]) LIMIT 1), \
-                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb \
+                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb, $11 \
                      FROM agents a JOIN secrets k ON k.org_id = a.org_id AND k.id = $4 \
                      WHERE a.id = $2 \
                      ON CONFLICT (org_id, agent_id, operation_id) WHERE state = 'open' DO NOTHING \
@@ -458,6 +469,7 @@ pub async fn held_relay(
                 .bind(&preview)
                 .bind(OPEN_HOURS)
                 .bind(&kept)
+                .bind(&input.target_sha256)
                 .fetch_optional(&mut *c)
                 .await?;
                 let id = match created {
@@ -603,7 +615,7 @@ impl ApprovalState {
 pub enum ApproveScope {
     /// That exact call, once, within an hour.
     Call,
-    /// Any call the same rule holds, until `pass_until`.
+    /// Any call to the same method, host and path that the same rule holds, until `pass_until`.
     Rule,
 }
 
@@ -631,6 +643,9 @@ pub struct AgentApproval {
     /// Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
     /// asks first; they may still refuse.
     pub can_approve: bool,
+    /// Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so is a call
+    /// whose gateway did not say what it acts on.
+    pub can_approve_for_a_while: bool,
     /// An approval lets calls through until then; one call is used once (`spent_at`).
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -728,7 +743,7 @@ pub(crate) async fn end_own_passes(
 macro_rules! cols {
     () => {
         concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
-     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.target_sha256 IS NOT NULL AS has_target, p.state, p.approve_scope, p.decided_by, p.decided_at, \
      p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
      FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
      LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
@@ -759,6 +774,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         preview.body = kept.body;
     }
     let scope: Option<String> = r.try_get("approve_scope")?;
+    let for_a_while = r.try_get("has_target")? && !deletes(&preview.method);
     let people = AgentPeople {
         person: r.try_get("owner_user_id")?,
         registered_by: r.try_get("created_by")?,
@@ -786,6 +802,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
             .map(utc),
         decision_note: r.try_get("decision_note")?,
         can_approve: may_approve(org, &people, r.try_get("asked_by_admin")?),
+        can_approve_for_a_while: for_a_while,
         pass_until: r
             .try_get::<Option<OffsetDateTime>, _>("pass_until")?
             .map(utc),
@@ -877,7 +894,7 @@ pub async fn list(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApproveInput {
-    /// `call` (default): this exact call, once, within an hour. `rule`: any call the same rule holds, for `hours`.
+    /// `call` (default): this exact call, once, within an hour. `rule`: any call to the same method, host and path that the same rule holds, for `hours`; not for a `DELETE`.
     #[serde(default)]
     pub scope: Option<ApproveScope>,
     /// For `rule`: 1 to 24 hours (default 1).
@@ -897,6 +914,24 @@ pub struct DenyInput {
     pub note: Option<String>,
 }
 
+/// Whether a call of this method removes something: approved one call at a time.
+fn deletes(method: &str) -> bool {
+    method == "DELETE"
+}
+
+/// For a user with two-factor authentication on (their own setting, an authenticator app, or a code this sign-in
+/// already took): `Err` unless they entered a code in the last few minutes. Anyone else is not asked.
+async fn fresh_code(state: &AppState, session: &HumanSession) -> Result<(), ApiError> {
+    let on = session.email_code_on
+        || second_step::is_proven(state.db(), session.user_id, session.sign_in).await?
+        || authenticator::is_on(state, session.user_id).await?;
+    if on {
+        second_step::require_step_up(state, session).await
+    } else {
+        Ok(())
+    }
+}
+
 fn note_of(note: Option<String>) -> Result<String, ApiError> {
     let note = note.unwrap_or_default();
     if note.chars().count() > 500 || note.chars().any(|c| c.is_control() && c != '\n') {
@@ -905,12 +940,14 @@ fn note_of(note: Option<String>) -> Result<String, ApiError> {
     Ok(note)
 }
 
-/// Decides one open approval: `None` scope denies.
+/// Decides one open approval: `None` scope denies. `code` is what [`fresh_code`] said, for an approval that asks for
+/// one.
 async fn decide(
     state: AppState,
     org: OrgBinding,
     approval_id: Uuid,
     scope: Option<(ApproveScope, i32)>,
+    code: Result<(), ApiError>,
     note: String,
 ) -> Result<Json<AgentApproval>, ApiError> {
     let approval = state
@@ -918,13 +955,18 @@ async fn decide(
         .with_org(org, move |c| {
             Box::pin(async move {
                 expire_due(&mut *c, org.org_id).await?;
-                let found: Option<(Uuid, String)> = sql::query_as(
-                    "SELECT agent_id, state FROM agent_approvals WHERE id = $1 FOR UPDATE",
+                let found: Option<(Uuid, String, String, bool, bool)> = sql::query_as(
+                    "SELECT p.agent_id, p.state, coalesce(p.preview ->> 'method', ''), p.target_sha256 IS NOT NULL, \
+                       EXISTS (SELECT 1 FROM secrets k JOIN environments e \
+                                 ON e.org_id = k.org_id AND e.id = k.environment_id \
+                               WHERE k.org_id = p.org_id AND k.id = p.secret_id AND e.production) \
+                     FROM agent_approvals p WHERE p.id = $1 FOR UPDATE OF p",
                 )
                 .bind(approval_id)
                 .fetch_optional(&mut *c)
                 .await?;
-                let (agent_id, current) = found.ok_or_else(ApiError::not_found)?;
+                let (agent_id, current, method, has_target, production) =
+                    found.ok_or_else(ApiError::not_found)?;
                 let people =
                     agent_rights::require_own_agent(c, &org, agent_id, Permission::AgentsApprove)
                         .await?;
@@ -947,6 +989,15 @@ async fn decide(
                         crate::problem::Kind::Conflict,
                         "this approval is no longer open",
                     ));
+                }
+                if matches!(scope, Some((ApproveScope::Rule, _))) && (deletes(&method) || !has_target)
+                {
+                    return Err(ApiError::validation(
+                        "this call can be approved once, not for a while",
+                    ));
+                }
+                if scope.is_some() && production && deletes(&method) {
+                    code?;
                 }
                 let (state_to, scope_text, hours, decision) = match scope {
                     Some((ApproveScope::Call, _)) => {
@@ -990,7 +1041,7 @@ async fn decide(
     operation_id = "approve_agent_approval",
     tag = "agents",
     summary = "Let an agent's held call through",
-    description = "`call` lets that exact call through once, within an hour; `rule` lets any call the same rule holds through for `hours` (1 to 24). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
+    description = "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
     params(("approval_id" = Uuid, Path, description = "Approval id")),
     request_body = ApproveInput,
     responses(
@@ -1002,6 +1053,7 @@ async fn decide(
 pub async fn approve(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: Option<HumanSession>,
     ApiPath(approval_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<ApproveInput>,
 ) -> Result<Json<AgentApproval>, ApiError> {
@@ -1014,11 +1066,18 @@ pub async fn approve(
         return Err(ApiError::validation("`hours` is for `rule` only"));
     }
     let note = note_of(input.note)?;
+    // Read before the transaction, and answered only for an approval that asks for it.
+    let code = match &session {
+        Some(s) => fresh_code(&state, s).await,
+        None if org.dev => Ok(()),
+        None => Err(ApiError::forbidden()),
+    };
     decide(
         state,
         org,
         approval_id,
         Some((scope, i32::from(hours))),
+        code,
         note,
     )
     .await
@@ -1046,7 +1105,7 @@ pub async fn deny(
     ApiJson(input): ApiJson<DenyInput>,
 ) -> Result<Json<AgentApproval>, ApiError> {
     let note = note_of(input.note)?;
-    decide(state, org, approval_id, None, note).await
+    decide(state, org, approval_id, None, Ok(()), note).await
 }
 
 #[cfg(test)]

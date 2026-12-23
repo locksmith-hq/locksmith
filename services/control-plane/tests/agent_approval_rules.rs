@@ -6,7 +6,9 @@ mod common;
 use axum::http::StatusCode;
 use common::mcp::*;
 use common::people::World;
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
+use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -26,13 +28,27 @@ fn asks() -> Value {
 
 /// The gateway holds a call; returns `(outcome, approval)`.
 async fn hold(w: &World, org: Uuid, agent: Uuid, secret: Uuid, call: char) -> (String, String) {
+    hold_to(w, org, agent, secret, call, "POST", Some('b')).await
+}
+
+/// [`hold`] for a call of `method` whose method, origin and path have the hash `target`.
+async fn hold_to(
+    w: &World,
+    org: Uuid,
+    agent: Uuid,
+    secret: Uuid,
+    call: char,
+    method: &str,
+    target: Option<char>,
+) -> (String, String) {
     let r = gateway(w, org)
         .post(
             "/internal/v1/gateway/relay-approvals",
             json!({
                 "agent_id": agent, "secret_id": secret, "rule_sha256": "a".repeat(64),
                 "payload_sha256": call.to_string().repeat(64),
-                "preview": { "method": "POST", "host": "api.stripe.com", "path": "/v1/refunds" },
+                "target_sha256": target.map(|t| t.to_string().repeat(64)),
+                "preview": { "method": method, "host": "api.stripe.com", "path": "/v1/refunds" },
             }),
         )
         .await
@@ -117,6 +133,157 @@ async fn a_user_approves_what_their_own_limit_holds() {
     let ok = approves(&w, "carol", x.id, &held, json!({})).await;
     assert_eq!(ok, StatusCode::OK);
     assert_eq!(hold(&w, x.id, bot, x.secrets[0], '1').await.0, "pass");
+}
+
+#[tokio::test]
+async fn an_approval_for_a_while_covers_one_method_host_and_path() {
+    let (w, x, bot, _) = start().await;
+    let agents = format!("/v1/agents/{bot}/limits");
+    put(&w, "carol", x.id, &agents, asks()).await;
+    let key = x.secrets[0];
+    let (_, held) = hold(&w, x.id, bot, key, '1').await;
+    let rule = json!({ "scope": "rule", "hours": 1 });
+    let ok = approves(&w, "carol", x.id, &held, rule.clone()).await;
+    assert_eq!(ok, StatusCode::OK);
+    // Another body goes through; another address asks, though the same rule holds it.
+    assert_eq!(hold(&w, x.id, bot, key, '2').await.0, "pass");
+    let (outcome, other) = hold_to(&w, x.id, bot, key, '3', "POST", Some('c')).await;
+    assert_eq!(outcome, "waiting");
+    as_in(&w, "carol", x.id)
+        .post(&format!("{APPROVALS}/{other}/deny"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+
+    // A delete, and a call whose gateway does not say what it acts on, are approved one at a time.
+    for (call, method, target) in [('4', "DELETE", Some('e')), ('5', "POST", None)] {
+        let (_, held) = hold_to(&w, x.id, bot, key, call, method, target).await;
+        let list = as_in(&w, "carol", x.id)
+            .get(&format!("{APPROVALS}?state=open"))
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(list.body["items"][0]["can_approve_for_a_while"], false);
+        let approve = format!("{APPROVALS}/{held}/approve");
+        as_in(&w, "carol", x.id)
+            .post(&approve, rule.clone())
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+        as_in(&w, "carol", x.id)
+            .post(&approve, json!({}))
+            .await
+            .expect(StatusCode::OK);
+        let (outcome, _) = hold_to(&w, x.id, bot, key, call, method, target).await;
+        assert_eq!(outcome, "pass");
+        let (outcome, _) = hold_to(&w, x.id, bot, key, call, method, target).await;
+        assert_eq!(outcome, "waiting");
+        as_in(&w, "carol", x.id)
+            .post(
+                &format!("{APPROVALS}/{}/deny", open(&w, x.id).await),
+                json!({}),
+            )
+            .await
+            .expect(StatusCode::OK);
+    }
+}
+
+/// The one open approval.
+async fn open(w: &World, org: Uuid) -> String {
+    let list = as_in(w, "olga", org)
+        .get(&format!("{APPROVALS}?state=open"))
+        .await
+        .expect(StatusCode::OK);
+    let items = list.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", list.body);
+    items[0]["id"].as_str().unwrap().to_owned()
+}
+
+/// A mailer that keeps the last text it was given.
+#[derive(Default)]
+struct Mailbox(std::sync::Mutex<String>);
+
+impl Mailer for Mailbox {
+    fn kind(&self) -> &'static str {
+        "test"
+    }
+
+    fn send<'a>(&'a self, mail: &'a OutboundMail) -> MailFuture<'a> {
+        Box::pin(async move {
+            *self.0.lock().unwrap() = mail.text.clone();
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn approving_a_production_delete_takes_a_fresh_code_from_a_user_with_two_factor() {
+    let mail = std::sync::Arc::new(Mailbox::default());
+    let mailer: std::sync::Arc<dyn Mailer> = mail.clone();
+    let w = World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(TOKEN.into()))
+            .with_mailer(mailer)
+    })
+    .await;
+    let x = workspace(&w, "asks").await;
+    let carol = member(&w, x.id, "carol", "member").await;
+    let bot = agent(&w, x.id, "bot", Some(carol)).await;
+    let key = x.secrets[0];
+    let production = async |on: bool| {
+        sql::query(
+            "UPDATE environments e SET production = $2 FROM secrets k \
+             WHERE k.id = $1 AND e.id = k.environment_id",
+        )
+        .bind(key)
+        .bind(on)
+        .execute(&mut w.pg.admin().await)
+        .await
+        .unwrap();
+    };
+    production(true).await;
+    let approve = async |call: char, method: &str| {
+        let (_, held) = hold_to(&w, x.id, bot, key, call, method, Some('b')).await;
+        as_in(&w, "carol", x.id)
+            .post(&format!("{APPROVALS}/{held}/approve"), json!({}))
+            .await
+    };
+    // Without two-factor authentication nothing is asked.
+    approve('1', "DELETE").await.expect(StatusCode::OK);
+
+    // Carol turns it on and signs in with a code: that code is fresh, so it counts.
+    w.exec(
+        "UPDATE users SET email_code_on = true WHERE id = $1",
+        &[carol],
+    )
+    .await;
+    let me = || w.as_("carol");
+    me().post("/v1/me/sign-in-code", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let text = mail.0.lock().unwrap().clone();
+    let at = text.find("Enter ").unwrap() + "Enter ".len();
+    me().post(
+        "/v1/me/sign-in-code/verify",
+        json!({ "code": &text[at..at + 6] }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    approve('2', "DELETE").await.expect(StatusCode::OK);
+
+    // An hour later it is asked for again, for a delete in production and nothing else.
+    w.exec(
+        "UPDATE proven_sign_ins SET proven_at = now() - interval '1 hour' WHERE user_id = $1",
+        &[carol],
+    )
+    .await;
+    let r = approve('3', "DELETE").await;
+    problem(&r, StatusCode::FORBIDDEN, "step-up-required");
+    assert_eq!(
+        hold_to(&w, x.id, bot, key, '3', "DELETE", Some('b'))
+            .await
+            .0,
+        "waiting"
+    );
+    approve('4', "POST").await.expect(StatusCode::OK);
+    production(false).await;
+    approve('5', "DELETE").await.expect(StatusCode::OK);
 }
 
 /// The gateway's own record that it refused a call to wait for an approval.

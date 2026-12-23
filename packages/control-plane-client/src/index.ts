@@ -722,7 +722,7 @@ export interface Client {
   setAgentLimits(agentId: string, limits: Limits | null): Promise<Agent>;
   /** Agents' calls that wait, or waited, for a person's yes, newest first, every page (at most `max`). */
   listAgentApprovals(filter?: { state?: AgentApproval["state"]; max?: number }): Promise<AgentApproval[]>;
-  /** Lets a held call through: once (`call`), or every call its rule holds for `hours` (`rule`). */
+  /** Lets a held call through: once (`call`), or calls to its method, host and path for `hours` (`rule`). */
   approveAgentApproval(
     approvalId: string,
     choice: { scope: "call" } | { scope: "rule"; hours: number },

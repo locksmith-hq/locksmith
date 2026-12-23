@@ -1474,7 +1474,7 @@ export const remote = {
   async setAgentLimits(name: string, limits: Limits | null) {
     return (await api!.setAgentLimits(id("agent", name), limits)).limits;
   },
-  /** Lets an agent's held call through, once or for every call its rule holds for some hours. */
+  /** Lets an agent's held call through, once, or calls to its method, host and path for some hours. */
   async approveAgentApproval(id: string, choice: { scope: "call" } | { scope: "rule"; hours: number }, note?: string) {
     return api!.approveAgentApproval(id, choice, note);
   },

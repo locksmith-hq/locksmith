@@ -927,7 +927,7 @@ async fn a_held_relay_call_waits_for_a_persons_yes() {
         post(
             "/internal/v1/gateway/relay-approvals",
             json!({"agent_id": agent, "secret_id": secret, "rule_sha256": rule,
-                   "payload_sha256": payload,
+                   "payload_sha256": payload, "target_sha256": "d".repeat(64),
                    "preview": {"method": "POST", "host": "api.stripe.com", "path": "/v1/refunds",
                                "query": {"text": "expand=all\nsig=[REDACTED]", "truncated": false,
                                          "redacted": true},

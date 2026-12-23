@@ -11,7 +11,7 @@ export const keyName = (text: string) =>
   text
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+/, "")
+    .replace(/^_+|_+$/g, "")
     .toUpperCase();
 
 export interface KeyNameFieldProps extends Omit<ComponentProps<"div">, "children"> {
@@ -36,15 +36,18 @@ export function KeyNameField({
   ...props
 }: KeyNameFieldProps) {
   const id = useId();
-  const name = keyName(text).replace(/_+$/, "");
+  const name = keyName(text);
   const used = taken.includes(name);
   const digit = /^\d/.test(name);
   return (
     <div data-slot="key-name-field" {...props}>
       <Field>
-        <FieldLabel htmlFor={id}>Name</FieldLabel>
+        <FieldLabel htmlFor={id} required>
+          Name
+        </FieldLabel>
         <Input
           id={id}
+          required
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => setText(name)}

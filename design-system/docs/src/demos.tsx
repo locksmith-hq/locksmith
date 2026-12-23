@@ -2560,9 +2560,10 @@ function LiveStripDemo() {
 
 function SyncTargetsDemo() {
   const [targets, setTargets] = useState<SyncTarget[]>([
-    { name: "GitHub Actions", detail: "acme/api", version: 5 },
-    { name: "Kubernetes", detail: "staging / api", version: 3 },
+    { id: "ci", name: "GitHub Actions", detail: "acme/api", version: 5 },
+    { id: "cluster", name: "Kubernetes", detail: "staging / api", version: 3 },
     {
+      id: "aws",
       name: "AWS Secrets Manager",
       detail: "us-east-1",
       version: 4,
@@ -2574,9 +2575,9 @@ function SyncTargetsDemo() {
       secret="DATABASE_URL"
       version={5}
       targets={targets}
-      onSync={async (name) => {
+      onSync={async (id) => {
         await wait(900);
-        setTargets((all) => all.map((t) => (t.name === name ? { ...t, version: 5, error: undefined } : t)));
+        setTargets((all) => all.map((t) => (t.id === id ? { ...t, version: 5, error: undefined } : t)));
       }}
     />
   );

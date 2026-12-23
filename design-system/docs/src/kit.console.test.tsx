@@ -71,15 +71,22 @@ test("the live strip asks to pause, and says so only once the parent has", async
 
 test("a sync that fails ends its wait and leaves the reason to the parent", async () => {
   const targets = [
-    { name: "CI", detail: "acme/api", version: 2 },
-    { name: "Cluster", detail: "staging", version: 1 },
+    { id: "1", name: "CI", detail: "acme/api", version: 2 },
+    { id: "2", name: "CI", detail: "acme/web", version: 1 },
+    { id: "3", name: "CI", detail: "acme/docs", version: 1 },
   ];
-  const onSync = vi.fn(() => Promise.reject(new Error("no")));
+  const onSync = vi.fn((_: string): Promise<void> => Promise.resolve());
   render(<SyncTargets secret="S" version={2} targets={targets} onSync={onSync} />);
-  expect(status()).toBe("1 of 2 up to date");
-  await press("Sync now: Cluster");
-  expect(onSync).toHaveBeenCalledWith("Cluster");
-  expect(button("Sync now: Cluster").disabled).toBe(false);
+  expect(status()).toBe("1 of 3 up to date");
+  let fail = (_: Error) => {};
+  onSync.mockImplementationOnce(() => new Promise<never>((_, no) => void (fail = no)));
+  await press("Sync now: CI, acme/web");
+  expect(onSync).toHaveBeenCalledWith("2");
+  // Only the one that was pressed waits, though both have the same name.
+  expect(button("Sync now: CI, acme/web").disabled).toBe(true);
+  expect(button("Sync now: CI, acme/docs").disabled).toBe(false);
+  await act(async () => fail(new Error("no")));
+  expect(button("Sync now: CI, acme/web").disabled).toBe(false);
 });
 
 test("a connection test stops at the step that fails, and none is not a pass", async () => {
@@ -127,6 +134,8 @@ test("recovery codes: Done waits for the box", async () => {
 test("a key name is converted, and a taken one offers a new version", async () => {
   expect(keyName("Stripe secret-key")).toBe("STRIPE_SECRET_KEY");
   expect(keyName("openaiApiKey")).toBe("OPENAI_API_KEY");
+  // The name to save is the name that was checked, before the field is left too.
+  expect(keyName("api key ")).toBe("API_KEY");
   const onNewVersion = vi.fn();
   const onValueChange = vi.fn();
   render(
@@ -155,6 +164,14 @@ test("a reference is picked with the keyboard, and an unknown one is an error", 
   fireEvent.keyDown(box, { key: "ArrowDown" });
   fireEvent.keyDown(box, { key: "Enter" });
   expect(box.value).toBe("x{{DB_USER}}");
+  // Inside a finished reference: a click leaves the list closed, and picking replaces the whole name.
+  box.setSelectionRange(6, 6);
+  fireEvent.click(box);
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.change(box, { target: { value: "x{{DBUSER}}", selectionStart: 5, selectionEnd: 5 } });
+  expect(box.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(box.value).toBe("x{{DB_HOST}}");
   fireEvent.change(box, { target: { value: "{{NOPE}}" } });
   expect(screen.getByText("No secret here is called NOPE.")).toBeTruthy();
 });
@@ -185,6 +202,14 @@ test("an inline edit keeps the text when saving is refused, and Escape puts it b
   await press("Save");
   expect(screen.getByRole("alert").textContent).toBe("Taken.");
   expect(box.value).toBe("b");
+  // While a save runs, Escape does not pretend to call it back.
+  let fail = (_: Error) => {};
+  onSave.mockImplementationOnce(() => new Promise<never>((_, no) => void (fail = no)));
+  await press("Save");
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(box.isConnected).toBe(true);
+  await act(async () => fail(new Error("Taken.")));
+  expect(screen.getByRole("alert").textContent).toBe("Taken.");
   fireEvent.keyDown(box, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(button("a. Edit name")));
 });
@@ -194,6 +219,11 @@ test("a failed save says so until the changes are discarded", async () => {
   const { rerender } = render(<SaveBar changed={["Retention"]} {...props} />);
   await press("Save changes");
   expect(status()).toContain("Not saved");
+  // Put back by hand, then changed again: nobody tried to save this one.
+  rerender(<SaveBar changed={[]} {...props} />);
+  rerender(<SaveBar changed={["Name"]} {...props} />);
+  expect(status()).toBe("1 unsaved change: Name");
+  await press("Save changes");
   await press("Discard");
   expect(props.onDiscard).toHaveBeenCalled();
   rerender(<SaveBar changed={[]} {...props} />);
@@ -220,14 +250,26 @@ test("a paused tail holds still and counts what came in", async () => {
   const event = (id: number) => ({ id, when: "14:00", who: "a", what: `call ${id}` });
   const { rerender } = render(<LiveTail events={[event(1)]} />);
   await press("Pause");
-  rerender(<LiveTail events={[event(1), event(2)]} />);
+  // The parent keeps one event only: the paused list still has the one being read.
+  rerender(<LiveTail events={[event(2)]} />);
+  expect(screen.getByText("call 1")).toBeTruthy();
   expect(screen.queryByText("call 2")).toBeNull();
   await press("1 new");
   expect(screen.getByText("call 2")).toBeTruthy();
+  // A capped list stays as long, and is still followed.
+  const box = screen.getByRole("log");
+  Object.defineProperty(box, "scrollHeight", { value: 500 });
+  rerender(<LiveTail events={[event(3)]} />);
+  expect(box.scrollTop).toBe(500);
 });
 
 test("a time stamp ages by itself", () => {
-  expect([ago(0, 30_000), ago(0, 180_000), ago(7_200_000, 0)]).toEqual(["just now", "3m ago", "in 2h"]);
+  expect([ago(0, 30_000), ago(0, 180_000), ago(0, 3_599_000), ago(7_200_000, 0)]).toEqual([
+    "just now",
+    "3m ago",
+    "59m ago",
+    "in 2h",
+  ]);
   vi.useFakeTimers();
   render(<TimeStamp at={Date.now()} />);
   act(() => void vi.advanceTimersByTime(120_000));

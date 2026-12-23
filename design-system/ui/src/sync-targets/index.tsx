@@ -7,6 +7,9 @@ import { mono, plate, plural, small } from "../classes/classes.js";
 import { Spinner } from "../spinner";
 
 export interface SyncTarget {
+  /** Tells it from the others: two targets may share a name. */
+  id: string;
+  /** The kind of place: "GitHub Actions". */
   name: string;
   /** Which one of its kind: a repository, a cluster, a region. */
   detail: string;
@@ -23,21 +26,21 @@ export interface SyncTargetsProps extends Omit<ComponentProps<"section">, "child
   version: number;
   /** Where it is synced to. */
   targets: SyncTarget[];
-  /** Syncs one target. Put the result, or the reason it failed, in `targets` before it settles. Without it there are no buttons. */
-  onSync?: (target: string) => Promise<void>;
+  /** Syncs one target, by its `id`. Put the result, or the reason it failed, in `targets` before it settles. Without it there are no buttons. */
+  onSync?: (id: string) => Promise<void>;
 }
 
 export function SyncTargets({ secret, version, targets, onSync, className, ...props }: SyncTargetsProps) {
   const [busy, setBusy] = useState<string[]>([]);
   const good = targets.filter((t) => t.version === version && !t.error).length;
-  const sync = async (name: string) => {
-    setBusy((b) => [...b, name]);
+  const sync = async (id: string) => {
+    setBusy((b) => [...b, id]);
     try {
-      await onSync?.(name);
+      await onSync?.(id);
     } catch {
       // The caller says why in the target's `error`; here only the wait ends.
     } finally {
-      setBusy((b) => b.filter((x) => x !== name));
+      setBusy((b) => b.filter((x) => x !== id));
     }
   };
   return (
@@ -59,11 +62,11 @@ export function SyncTargets({ secret, version, targets, onSync, className, ...pr
       </header>
       <ul className="divide-y">
         {targets.map((t) => {
-          const working = busy.includes(t.name);
+          const working = busy.includes(t.id);
           const ok = t.version === version && !t.error;
           const Icon = ok ? CircleCheck : t.error ? CircleAlert : CircleDashed;
           return (
-            <li key={t.name} className={cn("flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2", small)}>
+            <li key={t.id} className={cn("flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2", small)}>
               {working ? (
                 <Spinner className="size-4" />
               ) : (
@@ -95,8 +98,8 @@ export function SyncTargets({ secret, version, targets, onSync, className, ...pr
                   size="sm"
                   variant="outline"
                   disabled={working}
-                  onClick={() => void sync(t.name)}
-                  aria-label={`${t.error ? "Try again" : "Sync now"}: ${t.name}`}
+                  onClick={() => void sync(t.id)}
+                  aria-label={`${t.error ? "Try again" : "Sync now"}: ${t.name}, ${t.detail}`}
                 >
                   <RotateCw aria-hidden /> {t.error ? "Try again" : "Sync now"}
                 </Button>

@@ -16,20 +16,22 @@ interface TailEvent {
 }
 
 export interface LiveTailProps extends Omit<ComponentProps<"section">, "children"> {
-  /** Every event so far, oldest first. The list grows as they arrive. */
+  /** The events, oldest first. The list grows as they arrive; old ones may be dropped from its start. */
   events: TailEvent[];
 }
 
 export function LiveTail({ events, className, ...props }: LiveTailProps) {
-  // While paused the list stops at this event; the ones after it wait and are counted.
-  const [held, setHeld] = useState<number | null>(null);
+  // The list as it was when paused: the parent may drop old events meanwhile. Newer ones wait and are counted.
+  const [held, setHeld] = useState<TailEvent[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const shown = held === null ? events : events.filter((e) => e.id <= held);
-  const waiting = events.length - shown.length;
+  const shown = held ?? events;
+  const last = events.at(-1)?.id;
+  const seen = held?.at(-1)?.id ?? -Infinity;
+  const waiting = held ? events.filter((e) => e.id > seen).length : 0;
   useEffect(() => {
     if (held === null && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [held, events.length]);
-  const hold = () => setHeld(events[events.length - 1]?.id ?? 0);
+  }, [held, last]);
+  const hold = () => setHeld(events);
   return (
     <section
       data-slot="live-tail"
@@ -57,7 +59,7 @@ export function LiveTail({ events, className, ...props }: LiveTailProps) {
           const el = e.currentTarget;
           if (held === null && el.scrollHeight - el.scrollTop - el.clientHeight > 40) hold();
         }}
-        className={cn("h-52 overflow-y-auto py-1.5", mono, ringIn)}
+        className={cn("h-52 [overflow-anchor:none] overflow-y-auto py-1.5", mono, ringIn)}
       >
         {shown.map((e) => (
           <p

@@ -2,6 +2,7 @@ import { Check, Minus } from "lucide-react";
 import { cn } from "cn";
 import { useId } from "react";
 import type { ComponentProps } from "react";
+import { RadioGroup, RadioGroupItem } from "../radio-group";
 import { plate, plural, quiet, small } from "../classes/classes.js";
 
 export interface RoleCompareProps extends Omit<ComponentProps<"fieldset">, "children"> {
@@ -34,33 +35,31 @@ export function RoleCompare({
   return (
     <fieldset data-slot="role-compare" className={cn(plate, "min-w-0 overflow-hidden", className)} {...props}>
       <legend className="sr-only">Role</legend>
-      <div className="relative overflow-x-auto">
+      <RadioGroup
+        value={pick}
+        onValueChange={onValueChange}
+        aria-label="Role"
+        className="relative block overflow-x-auto"
+      >
         <table className={cn("w-full min-w-[480px] border-collapse", small)}>
           <thead>
             <tr className="border-b border-input">
               <td className="w-2/5" />
-              {roles.map((r) => (
+              {roles.map((r, i) => (
                 <th
                   key={r.name}
                   scope="col"
                   className={cn("p-0 text-left align-top font-normal", pick === r.name && "bg-(--brand-weak)")}
                 >
-                  <label className="flex cursor-pointer items-start gap-2 px-3 py-2.5 has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-brand">
-                    <input
-                      type="radio"
-                      name={name}
-                      value={r.name}
-                      checked={pick === r.name}
-                      onChange={() => onValueChange(r.name)}
-                      className="mt-0.5 size-4 accent-brand outline-none"
-                    />
-                    <span>
+                  <div className="flex items-start gap-2 px-3 py-2.5">
+                    <RadioGroupItem id={`${name}${i}`} value={r.name} />
+                    <label htmlFor={`${name}${i}`} className="flex-1 cursor-pointer">
                       <b className="block font-semibold">{r.name}</b>
                       <span className={cn(quiet, pick === r.name && "text-foreground")}>
                         {r.name === current ? "Now" : plural(r.people, "person", "people")}
                       </span>
-                    </span>
-                  </label>
+                    </label>
+                  </div>
                 </th>
               ))}
             </tr>
@@ -85,7 +84,7 @@ export function RoleCompare({
             ))}
           </tbody>
         </table>
-      </div>
+      </RadioGroup>
       <p role="status" className={cn("min-h-10 border-t bg-secondary px-4 py-2.5", small)}>
         {pick === current
           ? `Stays ${current}. Nothing changes.`

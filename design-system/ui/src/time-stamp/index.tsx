@@ -11,7 +11,7 @@ export function ago(at: number, now: number): string {
   if (s < 45) return "just now";
   const t =
     s < 3600
-      ? `${Math.max(1, Math.round(s / 60))}m`
+      ? `${Math.max(1, Math.floor(s / 60))}m`
       : s < 86_400
         ? `${Math.floor(s / 3600)}h`
         : `${Math.floor(s / 86_400)}d`;

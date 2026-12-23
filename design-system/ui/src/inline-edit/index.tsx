@@ -91,7 +91,8 @@ export function InlineEdit({ label, value, onSave, className, ...props }: Inline
           onKeyDown={(e) => {
             if (e.key !== "Escape") return;
             e.stopPropagation();
-            close();
+            // A save that is running cannot be called back.
+            if (!busy) close();
           }}
           className="h-8 min-w-0 flex-1"
         />

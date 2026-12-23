@@ -15,11 +15,22 @@ export interface ReferenceFieldProps extends Omit<ComponentProps<"div">, "childr
   onValueChange: (value: string) => void;
   /** The names that can be referred to. */
   names: string[];
+  /** The form cannot be saved without it: a star follows the label. */
+  required?: boolean;
 }
 
 const PART = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+// After a caret that is inside a finished reference: the rest of its name and its close.
+const REST = /^[A-Za-z0-9_]*\s*\}\}/;
 
-export function ReferenceField({ label, value: text, onValueChange: setText, names, ...props }: ReferenceFieldProps) {
+export function ReferenceField({
+  label,
+  value: text,
+  onValueChange: setText,
+  names,
+  required,
+  ...props
+}: ReferenceFieldProps) {
   const [caret, setCaret] = useState(-1);
   const [at, setAt] = useState(0);
   const box = useRef<HTMLInputElement>(null);
@@ -31,7 +42,7 @@ export function ReferenceField({ label, value: text, onValueChange: setText, nam
   const bad = [...text.matchAll(PART)].map((m) => m[1]).filter((n) => !names.includes(n));
   const insert = (n: string) => {
     const head = text.slice(0, open!.index) + `{{${n}}}`;
-    setText(head + text.slice(caret).replace(/^\}\}/, ""));
+    setText(head + text.slice(caret).replace(REST, ""));
     setCaret(-1);
     requestAnimationFrame(() => {
       box.current?.focus();
@@ -49,11 +60,14 @@ export function ReferenceField({ label, value: text, onValueChange: setText, nam
   return (
     <div data-slot="reference-field" {...props}>
       <Field className="relative">
-        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <FieldLabel htmlFor={id} required={required}>
+          {label}
+        </FieldLabel>
         <Input
           ref={box}
           id={id}
           role="combobox"
+          required={required}
           aria-expanded={hits.length > 0}
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
@@ -66,7 +80,12 @@ export function ReferenceField({ label, value: text, onValueChange: setText, nam
             setAt(0);
             track(e.target);
           }}
-          onClick={(e) => track(e.currentTarget)}
+          onClick={(e) => {
+            // A click inside a finished reference only moves the caret; typing there opens the list.
+            const el = e.currentTarget;
+            if (REST.test(text.slice(el.selectionStart ?? 0))) setCaret(-1);
+            else track(el);
+          }}
           onBlur={() => setCaret(-1)}
           onKeyDown={(e) => {
             if (!hits.length) return;

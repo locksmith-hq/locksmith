@@ -16,10 +16,10 @@ export interface SaveBarProps extends Omit<ComponentProps<"div">, "children"> {
 
 export function SaveBar({ changed, onSave, onDiscard, className, ...props }: SaveBarProps) {
   const [busy, setBusy] = useState(false);
-  const [failed, setError] = useState(false);
+  const [error, setError] = useState(false);
   const none = !changed.length;
   // Putting every setting back by hand ends the failure too.
-  const error = failed && !none;
+  if (error && none) setError(false);
   return (
     <div
       data-slot="save-bar"

@@ -49,6 +49,23 @@ A secret with no binding is handled by its environment:
 - An internal host (see [Internal services](../self-hosting/internal-services.md)) is never bound on first use, in any
   environment.
 
+## Ask before a call
+
+An agent's limits say which methods, hosts and paths it may call. A rule can allow a call, deny it, or ask for approval
+first. A call that needs approval is refused with `approval_required` and waits in the console under **Approvals**. The
+agent sends the same call again once someone approves it.
+
+Whoever decides sees the method, host, path, query, headers and body. Anything named or shaped like a credential is cut
+out and marked `[REDACTED]`, and a part that is too long to show in full says so. Locksmith deletes the query, headers
+and body as soon as the call is decided.
+
+An approval of one call is used once, within an hour, and covers the call exactly. If the agent changes the query, a
+header or the body, it has to ask again. These headers only describe the client, so they may differ and are not listed:
+`Accept`, `Accept-Language`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `User-Agent` and `X-Request-Id`.
+
+An agent with limits cannot send `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`. Some services run the
+method these headers name instead of the one the limits checked. The gateway answers `limit_denied`.
+
 ## Explicit-proxy mode
 
 Some tools cannot be pointed at a relay address. For them, `smith http ca install` makes a local certificate authority

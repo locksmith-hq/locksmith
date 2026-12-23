@@ -1136,6 +1136,25 @@ async fn run(
     if !used.contains(&req.secret_id) {
         used.push(req.secret_id);
     }
+    // Some services run the method such a header names, which the limits below would never see.
+    if let Some(header) = crate::approvals::method_override(&req.headers)
+        && used
+            .iter()
+            .any(|id| crate::grants::limited(&grants, *id, crate::grants::MODE_RELAY, now))
+    {
+        tracing::info!(
+            reason = "method_override",
+            "relay refused: a header names another method than the call's"
+        );
+        return Err(
+            Failure::new(Outcome::Denied, StatusCode::FORBIDDEN, "limit_denied").with_message(
+                format!(
+                    "This agent has limits, so a call can't name another method in the {header} header. Send the \
+                     call with the method itself, without that header."
+                ),
+            ),
+        );
+    }
     if let Some(refused) = crate::grants::limit_refusal(
         crate::grants::limit_counter(),
         agent_id,
@@ -1160,10 +1179,7 @@ async fn run(
                             rule_sha256,
                             method: req.method.as_str(),
                             url: &req.url,
-                            content_type: req
-                                .headers
-                                .get(reqwest::header::CONTENT_TYPE)
-                                .and_then(|v| v.to_str().ok()),
+                            headers: &req.headers,
                             body: &req.body,
                         })
                         .await
@@ -3209,6 +3225,42 @@ mod tests {
                 Some("rate_limited"),
             ]
         );
+    }
+
+    /// A header that has the service run another method is refused where limits check the method, and passed on where
+    /// there are none.
+    #[tokio::test]
+    async fn a_method_override_header_does_not_get_around_the_limits() {
+        let call = |h: &Harness, name: &str| {
+            serde_json::json!({"secret_id": SECRET, "version": 1, "method": "POST",
+                               "url": format!("{}/ok", h.origin()), "headers": {name: "DELETE"}})
+        };
+        let h = harness(Setup::default()).await;
+        let (status, _) = h
+            .call(Some(h.token.as_str()), call(&h, "X-HTTP-Method-Override"))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(Harness::hits(&h.upstream).await, 1);
+
+        let h = harness(Setup::default()).await;
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [{"methods": ["POST"], "effect": "allow"}]},
+        ]))
+        .unwrap();
+        h.grants.set(AGENT, vec![g]);
+        for name in [
+            "X-HTTP-Method-Override",
+            "x-http-method",
+            "X-Method-Override",
+        ] {
+            let (status, raw) = h.call(Some(h.token.as_str()), call(&h, name)).await;
+            let body = String::from_utf8_lossy(&raw);
+            assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {body}");
+            assert!(body.contains("\"limit_denied\""), "{body}");
+            assert!(body.contains(&name.to_lowercase()), "{body}");
+        }
+        assert_eq!(Harness::hits(&h.upstream).await, 0, "nothing was sent");
     }
 
     /// A source that answers every held call the same way, and remembers what it was asked.

@@ -2508,6 +2508,29 @@
         ],
         "type": "object"
       },
+      "CallHeader": {
+        "additionalProperties": false,
+        "description": "One header an agent sends with a held relay call.",
+        "properties": {
+          "name": {
+            "description": "Lower case.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The value, or `[REDACTED]` where it is named or shaped like a credential.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "The value is only its start.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ],
+        "type": "object"
+      },
       "CallPreview": {
         "additionalProperties": false,
         "description": "What the person deciding sees of a held relay call.",
@@ -2523,6 +2546,18 @@
               }
             ]
           },
+          "headers": {
+            "description": "The headers the agent sends, by name; an approval of the call covers them. Those that only say who is calling\nor how to answer (`User-Agent`, `Accept`, `Accept-Language`, `Idempotency-Key`, `X-Request-Id`, `Traceparent`,\n`Tracestate`) are not covered and not listed. Empty once the approval is no longer open.",
+            "items": {
+              "$ref": "#/components/schemas/CallHeader"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "headers_truncated": {
+            "description": "The call has more headers than are listed.",
+            "type": "boolean"
+          },
           "host": {
             "maxLength": 512,
             "type": "string"
@@ -2533,15 +2568,55 @@
             "type": "string"
           },
           "path": {
-            "description": "The path only: no query.",
+            "description": "The path only, with anything shaped like a credential cut out.",
             "maxLength": 512,
             "type": "string"
+          },
+          "query": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CallQuery",
+                "description": "What the query says; absent when the call has none and once the approval is no longer open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truncated": {
+            "description": "The host or path is only its start.",
+            "type": "boolean"
           }
         },
         "required": [
           "method",
           "host",
           "path"
+        ],
+        "type": "object"
+      },
+      "CallQuery": {
+        "additionalProperties": false,
+        "description": "What the query of a held relay call says, as the gateway shows it.",
+        "properties": {
+          "redacted": {
+            "description": "Something was cut out of the text.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "A `name=value` line for each parameter, decoded, with anything named or shaped like a credential cut out\n(`[REDACTED]`).",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "truncated": {
+            "description": "The text is only the start of the query.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "truncated",
+          "redacted"
         ],
         "type": "object"
       },
@@ -4210,7 +4285,7 @@
             ]
           },
           "payload_sha256": {
-            "description": "SHA-256 of the call: method, URL and body. Lowercase hex.",
+            "description": "SHA-256 of the call: method, URL, the headers an approval covers and body. Lowercase hex.",
             "type": "string"
           },
           "preview": {
@@ -15954,7 +16029,7 @@
     },
     "/internal/v1/gateway/relay-approvals": {
       "post": {
-        "description": "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the body's text comes with its credentials cut out, and is kept until the approval is decided.",
+        "description": "A limits rule with `approve` matched the call. `pass` when a person approved this exact call (the pass is set aside, and given back with `release` if the call fails before it is sent) or the rule, `waiting` with the approval to decide (the first held call opens it; the people who decide are told), `denied` when a person denied this call in the last hour, `busy` when the agent has 20 approvals open. Hashes and a preview only: the query, headers and body come with their credentials cut out, and are kept until the approval is decided.",
         "operationId": "hold_relay_call",
         "parameters": [
           {

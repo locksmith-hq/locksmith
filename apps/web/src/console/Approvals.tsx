@@ -214,6 +214,28 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
                 <dd className="wrap-anywhere">{chosen.preview.host}</dd>
                 <dt>Path</dt>
                 <dd className="wrap-anywhere">{chosen.preview.path}</dd>
+                {chosen.preview.truncated && (
+                  <>
+                    <dt>Address</dt>
+                    <dd>{CUT_ADDRESS}</dd>
+                  </>
+                )}
+                {chosen.preview.query && (
+                  <>
+                    <dt>Query</dt>
+                    <dd className="min-w-0">
+                      <CallQuery query={chosen.preview.query} />
+                    </dd>
+                  </>
+                )}
+                {hasHeaders(chosen) && (
+                  <>
+                    <dt>Headers</dt>
+                    <dd className="min-w-0">
+                      <CallHeaders preview={chosen.preview} />
+                    </dd>
+                  </>
+                )}
                 {chosen.preview.body && (
                   <>
                     <dt>Body</dt>
@@ -252,8 +274,8 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
               </dl>
               <p className="m-0 px-4 text-[13px] text-muted-foreground">
                 {chosen.state === "open"
-                  ? "Locksmith cuts credentials out of the body and never shows headers. The body is deleted once the call is decided. An approval of this call matches its exact body."
-                  : "The body was deleted when this was decided. Headers are never shown."}
+                  ? "Locksmith cuts credentials out of what it shows, and deletes the query, headers and body once the call is decided. An approval of this call matches them exactly. Headers that only describe the agent's client, such as User-Agent and Accept, are not listed."
+                  : "The query, headers and body were deleted when this was decided."}
               </p>
             </>
           )}
@@ -281,28 +303,93 @@ const agentMark = (a: AgentApproval) => (
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
 
-/** What a held call would send, as the gateway shows it: text with its credentials cut out, or only its size. */
-function CallBody({ body }: { body: NonNullable<AgentApproval["preview"]["body"]> }) {
-  const notes = [
-    size(body.bytes),
-    body.text == null && "not shown: it is not plain text, or holds files or XML",
-    body.truncated && body.text != null && "only the start is shown",
-    body.redacted && "credentials cut out",
-  ].filter(Boolean);
+const CUT_ADDRESS = "Too long to show in full: only its start is shown";
+
+const hasHeaders = (a: AgentApproval) => (a.preview.headers?.length ?? 0) > 0 || a.preview.headers_truncated === true;
+
+/** Text a held call sends. A long one scrolls inside its box, by keyboard too. */
+function Sent({ label, children, notes }: { label: string; children?: string; notes: (string | false)[] }) {
+  const said = notes.filter(Boolean).join(", ");
   return (
     <div className="grid gap-1.5">
-      {body.text != null && (
+      {children !== undefined && (
         <pre
-          // A long body scrolls inside its box, by keyboard too.
           tabIndex={0}
-          aria-label="Request body"
+          aria-label={label}
           className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-[12.5px] whitespace-pre-wrap wrap-anywhere"
         >
-          {body.text}
+          {children}
         </pre>
       )}
-      <p className="m-0 text-[12.5px] text-muted-foreground">{notes.join(", ")}</p>
+      {said && <p className="m-0 text-[12.5px] text-muted-foreground first-letter:uppercase">{said}</p>}
     </div>
+  );
+}
+
+/** What a held call would send, as the gateway shows it: text with its credentials cut out, or only its size. */
+function CallBody({ body }: { body: NonNullable<AgentApproval["preview"]["body"]> }) {
+  return (
+    <Sent
+      label="Request body"
+      notes={[
+        size(body.bytes),
+        body.text == null && "not shown: it is not plain text, or holds files or XML",
+        body.truncated && body.text != null && "only the start is shown",
+        body.redacted && "credentials cut out",
+      ]}
+    >
+      {body.text ?? undefined}
+    </Sent>
+  );
+}
+
+function CallQuery({ query }: { query: NonNullable<AgentApproval["preview"]["query"]> }) {
+  return (
+    <Sent
+      label="Request query"
+      notes={[query.truncated && "only the start is shown", query.redacted && "credentials cut out"]}
+    >
+      {query.text}
+    </Sent>
+  );
+}
+
+function CallHeaders({ preview }: { preview: AgentApproval["preview"] }) {
+  const headers = preview.headers ?? [];
+  return (
+    <Sent
+      label="Request headers"
+      notes={[
+        preview.headers_truncated === true && "there are more headers than are shown",
+        headers.some((h) => h.truncated) && "a value ending in … is cut short",
+      ]}
+    >
+      {headers.length > 0 ? headers.map((h) => `${h.name}: ${h.text}${h.truncated ? "…" : ""}`).join("\n") : undefined}
+    </Sent>
+  );
+}
+
+/** Everything a held call sends beside its method, host and path, for the window that approves it. */
+function WhatItSends({ a }: { a: AgentApproval }) {
+  const { query, body, truncated } = a.preview;
+  const parts = [
+    query && (["Query", <CallQuery key="query" query={query} />] as const),
+    hasHeaders(a) && (["Headers", <CallHeaders key="headers" preview={a.preview} />] as const),
+    body && (["Body", <CallBody key="body" body={body} />] as const),
+  ];
+  return (
+    <>
+      {truncated && <p className="m-0 text-[13px]">Address: {CUT_ADDRESS.toLowerCase()}.</p>}
+      {parts.map(
+        (part) =>
+          part && (
+            <div key={part[0]} className="grid gap-1.5">
+              <p className="m-0 text-[13px] font-medium">{part[0]}</p>
+              {part[1]}
+            </div>
+          ),
+      )}
+    </>
   );
 }
 
@@ -345,12 +432,7 @@ function Decide({
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>
       <ModalBody className="grid gap-4">
-        {approve && a.preview.body && (
-          <div className="grid gap-1.5">
-            <p className="m-0 text-[13px] font-medium">What it sends</p>
-            <CallBody body={a.preview.body} />
-          </div>
-        )}
+        {approve && <WhatItSends a={a} />}
         {approve ? (
           <FieldSet>
             <FieldLegend variant="label">What to let through</FieldLegend>
@@ -364,7 +446,7 @@ function Decide({
                   [
                     "call",
                     "This call, once",
-                    "The same method, address and body, within an hour. If the call fails before it reaches the service, it can try again.",
+                    "The same method, address, headers and body, within an hour. If the call fails before it reaches the service, it can try again.",
                   ],
                   [
                     "rule",

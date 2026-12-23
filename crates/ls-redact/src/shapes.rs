@@ -325,6 +325,13 @@ impl Redactor {
             || self.extra_names.iter().any(|d| lower.contains(d.as_str()))
     }
 
+    /// Whether a URL query parameter with this name carries a credential: a denied name, or one that does so only in
+    /// a query (`sig`, `code`).
+    pub fn is_denied_query_name(&self, name: &str) -> bool {
+        self.is_denied_name(name)
+            || SENSITIVE_QUERY_NAMES.contains(&name.to_ascii_lowercase().as_str())
+    }
+
     /// `value` as it may leave the process when it is the value of the field `name`.
     pub fn redact_field<'a>(&self, name: &str, value: &'a str) -> Cow<'a, str> {
         if self.is_denied_name(name) {
@@ -341,10 +348,10 @@ impl Redactor {
             replace(&mut out, re, keep_then_marker);
         }
         replace(&mut out, &QUERY_PARAM, |c: &Captures<'_>| {
-            let name = c["name"].to_ascii_lowercase();
-            let sensitive =
-                self.is_denied_name(&name) || SENSITIVE_QUERY_NAMES.contains(&name.as_str());
-            if sensitive && !c["value"].is_empty() && !already_redacted(&c["value"]) {
+            if self.is_denied_query_name(&c["name"])
+                && !c["value"].is_empty()
+                && !already_redacted(&c["value"])
+            {
                 format!("{}{REDACTED}", &c["keep"])
             } else {
                 c[0].to_owned()

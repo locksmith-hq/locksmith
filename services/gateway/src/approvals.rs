@@ -5,10 +5,11 @@
 //! through (a person approved this exact call, set aside there, or the rule), `waiting` and `denied` name the approval
 //! (`apv_...`) so the agent can tell its person where to look, `busy` says the agent has too many open.
 //!
-//! Hashes and a preview leave the gateway: the SHA-256 of the method, URL and body, the SHA-256 of the holding rule, the
-//! method, host and path (no query), and what the body says ([`body_preview`]), so the person deciding sees what they
-//! let through. The body never has the relayed key in it (the gateway puts that in later), and anything in it that is
-//! named or shaped like a credential is cut out here, before it leaves. Headers never leave. Fail closed: no answer refuses the call as `approval_required`.
+//! Hashes and a preview leave the gateway: the SHA-256 of the whole call ([`payload_sha256`]), the SHA-256 of the
+//! holding rule, the method, host and path, and what the query, the agent's headers and the body say, so the person
+//! deciding sees what they let through. None of it has the relayed key in it (the gateway puts that in later), and
+//! anything named or shaped like a credential is cut out here, before it leaves. A part too long to send says that it
+//! was cut. Fail closed: no answer refuses the call as `approval_required`.
 //!
 //! A pass for one exact call is set aside when the gateway asks. If the call then fails before it is sent upstream
 //! (the binding or origin refuses it, or the key can't be decrypted), the gateway gives the pass back
@@ -21,6 +22,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use ls_redact::shapes::{REDACTED, Redactor};
+use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -38,6 +40,31 @@ const RELEASE_PATH: &str = "internal/v1/gateway/relay-approvals/release";
 const MAX_PREVIEW_PART: usize = 512;
 /// Longest text of a body in a preview, in bytes (the control plane's limit).
 const MAX_BODY_TEXT: usize = 4096;
+/// Longest query text in a preview, in bytes (the control plane's limit).
+const MAX_QUERY_TEXT: usize = 2048;
+/// Longest header names and values in a preview together, in bytes (the control plane's limit).
+const MAX_HEADERS_TEXT: usize = 4096;
+/// Most headers in a preview (the control plane's limit).
+const MAX_HEADERS: usize = 64;
+/// Headers that say who is calling or how to answer, never what to do. A client may write them differently each time it
+/// sends the same call, so an approval doesn't cover them and the person deciding isn't shown them.
+const UNCOVERED_HEADERS: [&str; 7] = [
+    "accept",
+    "accept-language",
+    "idempotency-key",
+    "traceparent",
+    "tracestate",
+    "user-agent",
+    "x-request-id",
+];
+/// Headers that make some services run another method than the call's own, which the limits were checked against.
+const METHOD_OVERRIDE_HEADERS: [&str; 3] = [
+    "x-http-method",
+    "x-http-method-override",
+    "x-method-override",
+];
+/// Parts of a header's name that say its value is a credential, beside the names the redactor knows.
+const CREDENTIAL_HEADER_PARTS: [&str; 5] = ["auth", "credential", "jwt", "session", "signature"];
 /// The part of a longer body that is read for its preview.
 const MAX_BODY_READ: usize = 256 * 1024;
 
@@ -49,8 +76,8 @@ pub struct HeldCall<'a> {
     pub rule_sha256: &'a str,
     pub method: &'a str,
     pub url: &'a url::Url,
-    /// The call's `Content-Type`, which says how to read the body.
-    pub content_type: Option<&'a str>,
+    /// The agent's headers as they are forwarded; the key is not in them yet.
+    pub headers: &'a HeaderMap,
     pub body: &'a [u8],
 }
 
@@ -123,9 +150,135 @@ impl Drop for PassGuard {
 struct Preview<'a> {
     method: &'a str,
     host: &'a str,
-    path: &'a str,
+    path: String,
+    /// The host or path is only its start.
+    #[serde(skip_serializing_if = "is_false")]
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<QueryPreview>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    headers: Vec<HeaderPreview>,
+    /// There are more headers than these.
+    #[serde(skip_serializing_if = "is_false")]
+    headers_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<BodyPreview>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// What a person sees of a held call's query: a `name=value` line for each parameter.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct QueryPreview {
+    text: String,
+    truncated: bool,
+    redacted: bool,
+}
+
+/// One of the agent's headers as a person sees it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct HeaderPreview {
+    name: String,
+    text: String,
+    /// The value is only its start.
+    #[serde(skip_serializing_if = "is_false")]
+    truncated: bool,
+}
+
+impl<'a> Preview<'a> {
+    fn of(call: &HeldCall<'a>) -> Self {
+        let host = call.url.host_str().unwrap_or("");
+        let path = REDACT.scrub(call.url.path());
+        let (headers, headers_truncated) = headers_preview(call.headers);
+        let content_type = call.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
+        Self {
+            method: call.method,
+            host: cut(host, MAX_PREVIEW_PART),
+            path: cut(&path, MAX_PREVIEW_PART).to_owned(),
+            truncated: host.len() > MAX_PREVIEW_PART || path.len() > MAX_PREVIEW_PART,
+            query: call.url.query().and_then(query_preview),
+            headers,
+            headers_truncated,
+            body: body_preview(content_type, call.body),
+        }
+    }
+}
+
+/// The first header of a call that asks the service to run another method than the call's own.
+pub fn method_override(headers: &HeaderMap) -> Option<&'static str> {
+    METHOD_OVERRIDE_HEADERS
+        .into_iter()
+        .find(|name| headers.contains_key(*name))
+}
+
+/// The headers an approval covers: every one the gateway forwards but [`UNCOVERED_HEADERS`], by name; those of one
+/// name in the order they are sent.
+fn covered_headers(headers: &HeaderMap) -> Vec<(&str, &[u8])> {
+    let mut covered: Vec<(&str, &[u8])> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .filter(|(name, _)| !UNCOVERED_HEADERS.contains(name))
+        .collect();
+    covered.sort_by_key(|(name, _)| *name);
+    covered
+}
+
+/// The covered headers with their credentials cut out, and whether some were left out for their length.
+fn headers_preview(headers: &HeaderMap) -> (Vec<HeaderPreview>, bool) {
+    let mut left = MAX_HEADERS_TEXT;
+    let mut shown = Vec::new();
+    for (name, value) in covered_headers(headers) {
+        if shown.len() == MAX_HEADERS || name.len() >= left {
+            return (shown, true);
+        }
+        left -= name.len();
+        let value = if REDACT.is_denied_name(name)
+            || CREDENTIAL_HEADER_PARTS.iter().any(|p| name.contains(p))
+        {
+            REDACTED.to_owned()
+        } else {
+            visible(&REDACT.scrub(&String::from_utf8_lossy(value)))
+        };
+        let text = cut(&value, left);
+        left -= text.len();
+        shown.push(HeaderPreview {
+            name: name.to_owned(),
+            truncated: text.len() < value.len(),
+            text: text.to_owned(),
+        });
+    }
+    (shown, false)
+}
+
+fn query_preview(query: &str) -> Option<QueryPreview> {
+    if query.is_empty() {
+        return None;
+    }
+    let shown = visible(&pairs_text(query, |name| REDACT.is_denied_query_name(name)));
+    let text = cut(&shown, MAX_QUERY_TEXT);
+    Some(QueryPreview {
+        truncated: text.len() < shown.len(),
+        redacted: text.contains(REDACTED),
+        text: text.to_owned(),
+    })
+}
+
+/// Form-encoded pairs, one `name=value` a line and one given twice shown twice. A name `denied` picks loses its value.
+fn pairs_text(encoded: &str, denied: impl Fn(&str) -> bool) -> String {
+    let lines: Vec<String> = url::form_urlencoded::parse(encoded.as_bytes())
+        .map(|(name, value)| {
+            let shown = if denied(&name) {
+                REDACTED.into()
+            } else {
+                REDACT.scrub(&value)
+            };
+            // A value over several lines must not read as another pair.
+            format!("{}={}", REDACT.scrub(&name), shown).replace(['\r', '\n'], " ")
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// What a person sees of a held call's body.
@@ -208,14 +361,7 @@ fn readable(kind: &str, text: &str) -> String {
     {
         serde_json::to_string_pretty(&json).unwrap_or_default()
     } else if kind == "application/x-www-form-urlencoded" {
-        let lines: Vec<String> = url::form_urlencoded::parse(text.as_bytes())
-            .map(|(name, value)| {
-                let shown = REDACT.redact_field(&name, &value);
-                // A value over several lines must not read as another field.
-                format!("{}={}", REDACT.scrub(&name), shown).replace(['\r', '\n'], " ")
-            })
-            .collect();
-        lines.join("\n")
+        pairs_text(text, |name| REDACT.is_denied_name(name))
     } else {
         REDACT.scrub(text).into_owned()
     };
@@ -350,13 +496,27 @@ struct Reply {
     approval_id: Option<String>,
 }
 
-/// SHA-256 of the call: method, URL and body, each length-prefixed so no two calls share a hash.
-pub fn payload_sha256(method: &str, url: &url::Url, body: &[u8]) -> String {
-    let mut h = Sha256::new();
-    for part in [method.as_bytes(), url.as_str().as_bytes(), body] {
-        h.update((part.len() as u64).to_be_bytes());
-        h.update(part);
+/// Starts what is hashed, so a hash of these parts is never one of another version's.
+const PAYLOAD_VERSION: &[u8] = b"locksmith.relay-call.v2";
+
+/// SHA-256 of the call: method, URL, the headers an approval covers ([`covered_headers`]) and body, each
+/// length-prefixed and the headers counted, so no two calls share a hash.
+pub fn payload_sha256(method: &str, url: &url::Url, headers: &HeaderMap, body: &[u8]) -> String {
+    fn part(h: &mut Sha256, bytes: &[u8]) {
+        h.update((bytes.len() as u64).to_be_bytes());
+        h.update(bytes);
     }
+    let mut h = Sha256::new();
+    part(&mut h, PAYLOAD_VERSION);
+    part(&mut h, method.as_bytes());
+    part(&mut h, url.as_str().as_bytes());
+    let covered = covered_headers(headers);
+    h.update((covered.len() as u64).to_be_bytes());
+    for (name, value) in covered {
+        part(&mut h, name.as_bytes());
+        part(&mut h, value);
+    }
+    part(&mut h, body);
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -370,15 +530,9 @@ fn approval_ref(id: Option<String>) -> Option<String> {
     })
 }
 
-fn cut(s: &str) -> &str {
-    if s.len() <= MAX_PREVIEW_PART {
-        return s;
-    }
-    let mut end = MAX_PREVIEW_PART;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
+/// The start of `s`, at most `max` bytes, cut on a character.
+fn cut(s: &str, max: usize) -> &str {
+    &s[..s.floor_char_boundary(max)]
 }
 
 impl ApprovalSource for ControlPlane {
@@ -389,13 +543,8 @@ impl ApprovalSource for ControlPlane {
                 token_jti: call.token_jti,
                 secret_id: call.secret_id,
                 rule_sha256: call.rule_sha256,
-                payload_sha256: payload_sha256(call.method, call.url, call.body),
-                preview: Preview {
-                    method: call.method,
-                    host: cut(call.url.host_str().unwrap_or("")),
-                    path: cut(call.url.path()),
-                    body: body_preview(call.content_type, call.body),
-                },
+                payload_sha256: payload_sha256(call.method, call.url, call.headers, call.body),
+                preview: Preview::of(&call),
             })
             .ok()?;
             let asked = self.internal_post_json(PATH, body, MAX_RESPONSE);
@@ -456,16 +605,129 @@ impl ApprovalSource for ControlPlane {
 mod tests {
     use super::*;
 
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (name, value) in pairs {
+            h.append(*name, value.parse().unwrap());
+        }
+        h
+    }
+
+    fn preview(url: &str, h: &HeaderMap) -> serde_json::Value {
+        let url = url::Url::parse(url).unwrap();
+        serde_json::to_value(Preview::of(&HeldCall {
+            agent_id: Uuid::nil(),
+            token_jti: None,
+            secret_id: Uuid::nil(),
+            rule_sha256: "",
+            method: "DELETE",
+            url: &url,
+            headers: h,
+            body: b"",
+        }))
+        .unwrap()
+    }
+
     #[test]
-    fn a_call_is_known_by_its_method_url_and_body() {
+    fn a_call_is_known_by_its_method_url_headers_and_body() {
         let u = url::Url::parse("https://api.example.com/v1/x?a=1").unwrap();
-        let a = payload_sha256("POST", &u, b"{}");
+        let sent = [("content-type", "application/json"), ("x-account", "a1")];
+        let h = headers(&sent);
+        let a = payload_sha256("POST", &u, &h, b"{}");
         assert_eq!(a.len(), 64);
-        assert_eq!(a, payload_sha256("POST", &u, b"{}"));
-        assert_ne!(a, payload_sha256("PUT", &u, b"{}"));
-        assert_ne!(a, payload_sha256("POST", &u, b"{ }"));
+        assert_ne!(a, payload_sha256("PUT", &u, &h, b"{}"));
+        assert_ne!(a, payload_sha256("POST", &u, &h, b"{ }"));
         let other = url::Url::parse("https://api.example.com/v1/x?a=2").unwrap();
-        assert_ne!(a, payload_sha256("POST", &other, b"{}"));
+        assert_ne!(a, payload_sha256("POST", &other, &h, b"{}"));
+        // The same headers in another order are the same call; what only names the client may change.
+        let same = headers(&[
+            ("user-agent", "agent/2"),
+            ("x-account", "a1"),
+            ("idempotency-key", "7"),
+            ("content-type", "application/json"),
+        ]);
+        assert_eq!(a, payload_sha256("POST", &u, &same, b"{}"));
+        // One changed, added, repeated or left out is another call, and so are two values swapped.
+        for other in [
+            &[sent[0], ("x-account", "a2")][..],
+            &[sent[0], sent[1], ("x-dry-run", "false")],
+            &[sent[0], sent[1], sent[1]],
+            &[sent[0]],
+        ] {
+            assert_ne!(a, payload_sha256("POST", &u, &headers(other), b"{}"));
+        }
+        let [ab, ba] = [["a", "b"], ["b", "a"]].map(|v| headers(&[("x-t", v[0]), ("x-t", v[1])]));
+        assert_ne!(
+            payload_sha256("GET", &u, &ab, b""),
+            payload_sha256("GET", &u, &ba, b"")
+        );
+    }
+
+    #[test]
+    fn the_query_and_headers_are_shown_without_their_credentials() {
+        let key = format!("sk_live_{}", "a1".repeat(12));
+        let h = headers(&[
+            ("x-account", "acct_12"),
+            ("cookie", "sid=canary-cookie"),
+            ("x-api-key", "canary-key"),
+            ("x-auth", "canary-auth"),
+            ("x-note", &format!("use {key}")),
+            ("user-agent", "agent/2"),
+        ]);
+        let url = format!(
+            "https://api.example.com/hooks/{key}?all=true&all=false&sig=canary-sig&api_key=canary-q&to=a%E2%80%AEb&n=1%0Ax=2"
+        );
+        let p = preview(&url, &h);
+        assert_eq!(
+            p["query"]["text"],
+            "all=true\nall=false\nsig=[REDACTED]\napi_key=[REDACTED]\nto=a\\u{202e}b\nn=1 x=2"
+        );
+        assert_eq!(p["query"]["redacted"], true);
+        assert_eq!(p["path"], "/hooks/[REDACTED]");
+        assert_eq!(
+            p["headers"],
+            serde_json::json!([
+                {"name": "cookie", "text": "[REDACTED]"},
+                {"name": "x-account", "text": "acct_12"},
+                {"name": "x-api-key", "text": "[REDACTED]"},
+                {"name": "x-auth", "text": "[REDACTED]"},
+                {"name": "x-note", "text": "use [REDACTED]"},
+            ])
+        );
+        let all = p.to_string();
+        assert!(
+            !all.contains("canary") && !all.contains("sk_live_"),
+            "{all}"
+        );
+        // Nothing to say is not said.
+        let p = preview("https://api.example.com/x", &HeaderMap::new());
+        for absent in ["query", "headers", "truncated", "headers_truncated", "body"] {
+            assert!(p.get(absent).is_none(), "{absent}");
+        }
+    }
+
+    #[test]
+    fn what_is_too_long_to_show_says_that_it_was_cut() {
+        let long = "a".repeat(MAX_HEADERS_TEXT);
+        let url = format!("https://api.example.com/{long}?q={long}");
+        let p = preview(
+            &url,
+            &headers(&[("x-a", "1"), ("x-b", &long), ("x-c", "2")]),
+        );
+        assert_eq!(p["path"].as_str().unwrap().len(), MAX_PREVIEW_PART);
+        assert_eq!(p["truncated"], true);
+        assert_eq!(p["query"]["truncated"], true);
+        assert_eq!(p["query"]["text"].as_str().unwrap().len(), MAX_QUERY_TEXT);
+        assert_eq!(p["headers"][1]["truncated"], true);
+        assert_eq!(p["headers"].as_array().unwrap().len(), 2);
+        assert_eq!(p["headers_truncated"], true);
+        let mut many = HeaderMap::new();
+        for _ in 0..=MAX_HEADERS {
+            many.append("x-a", "1".parse().unwrap());
+        }
+        let p = preview("https://api.example.com/", &many);
+        assert_eq!(p["headers"].as_array().unwrap().len(), MAX_HEADERS);
+        assert_eq!(p["headers_truncated"], true);
     }
 
     const JSON: Option<&str> = Some("application/json; charset=utf-8");
@@ -598,7 +860,7 @@ mod tests {
     #[test]
     fn a_long_preview_part_is_cut_on_a_character() {
         let s = "é".repeat(400);
-        let c = cut(&s);
+        let c = cut(&s, MAX_PREVIEW_PART);
         assert!(c.len() <= MAX_PREVIEW_PART);
         assert!(s.starts_with(c));
     }

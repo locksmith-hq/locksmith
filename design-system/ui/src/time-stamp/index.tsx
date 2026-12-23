@@ -5,7 +5,14 @@ import { CopyButton } from "../copy-button";
 import { mono, quiet, ring, small } from "../classes/classes.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../popover";
 
-/** "just now", "6m ago", "in 2h", "3d ago". */
+/** Whole days: "12d" up to two months, then "3 months", then "2 years". */
+function days(d: number): string {
+  if (d < 60) return `${d}d`;
+  const months = Math.round(d / 30.44);
+  return months < 24 ? `${months} months` : `${Math.round(d / 365.25)} years`;
+}
+
+/** "just now", "6m ago", "in 2h", "3d ago", "8 months ago". */
 export function ago(at: number, now: number): string {
   const s = Math.round(Math.abs(now - at) / 1000);
   if (s < 45) return "just now";
@@ -14,7 +21,7 @@ export function ago(at: number, now: number): string {
       ? `${Math.max(1, Math.floor(s / 60))}m`
       : s < 86_400
         ? `${Math.floor(s / 3600)}h`
-        : `${Math.floor(s / 86_400)}d`;
+        : days(Math.floor(s / 86_400));
   return at > now ? `in ${t}` : `${t} ago`;
 }
 

@@ -6,12 +6,13 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "../field";
 import { Button } from "../button";
 import { Input } from "../input";
 
-/** "Stripe secret-key" as an environment variable's name: STRIPE_SECRET_KEY. */
+/** "Stripe secret-key" as an environment variable's name: STRIPE_SECRET_KEY. Underscores typed stay: Mail__Host. */
 export const keyName = (text: string) =>
   text
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+    // Only after a small letter: a name already in capitals (S3BUCKET, AUTH0TOKEN) stays as it is.
+    .replace(/([a-z][0-9]*)([A-Z])/g, "$1_$2")
+    .replace(/^[^A-Za-z0-9_]+|[^A-Za-z0-9_]+$/g, "")
+    .replace(/[^A-Za-z0-9_]+/g, "_")
     .toUpperCase();
 
 export interface KeyNameFieldProps extends Omit<ComponentProps<"div">, "children"> {

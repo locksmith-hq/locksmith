@@ -28,8 +28,6 @@
 .kms-log td { vertical-align: top; }
 
 /* The pager under each list. */
-.kms-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
-.kms-pager [data-slot="pagination"] { margin-left: auto; }
 
 /* A key or a client: tabs, then one column of panels, or two on the overview. */
 /* Every KMS page: one width, centred, so a very wide screen leaves even margins on both sides instead of stretching

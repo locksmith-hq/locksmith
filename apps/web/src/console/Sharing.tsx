@@ -31,7 +31,7 @@ import type { Client } from "@locksmith/control-plane-client";
 import { toast } from "sonner";
 import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
-import { Head, Icon, NOW, ago, inTime } from "./kit";
+import { Head, Icon, NOW, When, ago, inTime } from "./kit";
 import { SecretValueField, takeSecretValue } from "./SecretValueField";
 import { isLive, linkFor, openSharedLink, send, sharedLinkOpens } from "./live";
 import { DocsLink } from "./docs";
@@ -523,7 +523,9 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
                       </TableCell>
                     )}
                     <TableCell>{s.by}</TableCell>
-                    <TableCell>{ago(s.created)}</TableCell>
+                    <TableCell>
+                      <When at={s.created} />
+                    </TableCell>
                     <TableCell className={state === "active" ? undefined : "text-muted-foreground"}>
                       {s.expires === null
                         ? state === "used"

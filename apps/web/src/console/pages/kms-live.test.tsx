@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const key = {
@@ -91,6 +91,8 @@ beforeEach(() => {
   location.hash = "";
 });
 
+const pagerText = () => within(screen.getByRole("navigation", { name: /^Pages of/ })).getByRole("status").textContent;
+
 test("the keys list shows each key's real type", async () => {
   render(<LiveKeys say={vi.fn()} />);
   expect(await screen.findByText("orders")).toBeTruthy();
@@ -115,10 +117,10 @@ test("the keys list filters by search and pages ten keys at a time", async () =>
   render(<LiveKeys say={vi.fn()} />);
   expect(await screen.findByText("key-00")).toBeTruthy();
   expect(screen.queryByText("releases")).toBeNull();
-  expect(screen.getByText("1–10 of 13 keys")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+  expect(pagerText()).toBe("1 to 10 of 13 keys");
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("releases")).toBeTruthy();
-  expect(screen.getByText("11–13 of 13 keys")).toBeTruthy();
+  expect(pagerText()).toBe("11 to 13 of 13 keys");
   // A search starts again on the first page.
   fireEvent.change(screen.getByRole("searchbox", { name: "Search keys" }), { target: { value: "ed25519" } });
   expect(screen.getByText("releases")).toBeTruthy();
@@ -285,4 +287,17 @@ test("who does not manage the project reads its keys and is offered no change", 
   expect(screen.queryByRole("button", { name: /Rotate now|Schedule deletion/ })).toBeNull();
   setPermissions(null);
   setManagedProjects(null);
+});
+
+test("a key reads as unused only when the log read reaches back the whole two weeks", async () => {
+  render(<LiveKeys say={vi.fn()} />);
+  expect((await screen.findAllByText("Not used in 14 days")).length).toBeGreaterThan(0);
+  cleanup();
+  const page = await fake.kmsEvents();
+  const events = page.events.map((e) => ({ ...e, at: new Date().toISOString() }));
+  fake.kmsEvents.mockResolvedValueOnce({ events, next: "older" } as never);
+  render(<LiveKeys say={vi.fn()} />);
+  await screen.findByText("orders");
+  await waitFor(() => expect(screen.queryByText("Not used in 14 days")).toBeNull());
+  expect(document.body.textContent).not.toContain("Used never");
 });

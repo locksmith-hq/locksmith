@@ -5,6 +5,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@locksmith-hq/ui/input-otp";
+import { RecoveryCodes } from "@locksmith-hq/ui/recovery-codes";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Smartphone } from "lucide-react";
@@ -165,42 +166,16 @@ function SetUp({
   };
 
   if (codes) {
-    const text = codes.join("\n");
     return (
       <Modal onClose={() => close(true)} locked>
         <ModalHeader icon={<Smartphone />}>
           <ModalTitle>Save your recovery codes</ModalTitle>
-          <ModalDescription>
-            Each signs you in once when you do not have your phone. They are shown only now, so keep them somewhere
-            safe, away from your phone.
-          </ModalDescription>
+          <ModalDescription>Keep them away from your phone.</ModalDescription>
         </ModalHeader>
         <ModalBody>
           {/* Blocked in Session Replay: the codes are credentials. */}
-          <ul
-            data-sentry-block
-            className="m-0 grid list-none grid-cols-2 gap-x-4 gap-y-1.5 rounded-md border border-border p-3 font-mono text-[13px] max-[420px]:grid-cols-1"
-            aria-label="Recovery codes"
-          >
-            {codes.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
-          <div className="mt-3 flex items-center gap-2">
-            <CopyButton value={text} label="recovery codes" />
-            <Button variant="outline" size="sm" asChild>
-              <a
-                href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${text}\n`)}`}
-                download="locksmith-recovery-codes.txt"
-              >
-                Download
-              </a>
-            </Button>
-          </div>
+          <RecoveryCodes data-sentry-block className="max-w-none" codes={codes} onDone={() => close(true)} />
         </ModalBody>
-        <ModalFooter>
-          <Button onClick={() => close(true)}>I saved them</Button>
-        </ModalFooter>
       </Modal>
     );
   }

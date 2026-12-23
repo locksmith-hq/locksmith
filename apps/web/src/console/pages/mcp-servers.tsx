@@ -4,6 +4,7 @@
 // Addresses: #/access/mcp-servers, and #/access/mcp-servers/<id>/<tab> for one server.
 import { pickedDate } from "../time";
 import { DocsLink } from "../docs";
+import { ConnectionTest } from "@locksmith-hq/ui/connection-test";
 import { Alert, AlertDescription, AlertTitle } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -2575,6 +2576,33 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
           <RulesTab server={server} setServer={setServer} tools={tools} rules={rules} setRules={setRules} say={say} />
         )}
         {at === "check" && <CheckTab server={server} rules={rules} />}
+        {at === "settings" && (
+          <ConnectionTest
+            className="mb-4"
+            target={server.display_name}
+            steps={[
+              {
+                name: "Address and sign-in",
+                run: async () => {
+                  const s = await call((r) => r.checkMcpServerConnection(server.id));
+                  setServer(s);
+                  // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
+                  if (s.check_problem || !["active", "paused"].includes(s.status))
+                    throw new Error(s.check_problem ?? STATUS[s.status][0]);
+                  return "answered";
+                },
+              },
+              {
+                name: "Tools",
+                run: async () => {
+                  const listed = await call((r) => r.listMcpServerTools(server.id));
+                  setTools(listed);
+                  return `${listed.length} listed`;
+                },
+              },
+            ]}
+          />
+        )}
         {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
       </UnderTabs.Provider>
     </section>

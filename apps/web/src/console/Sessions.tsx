@@ -13,6 +13,7 @@ import { LeaseTimer } from "@locksmith-hq/ui/lease-timer";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
 import { AgentLogo, agentLabel, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
+import { LiveStrip } from "@locksmith-hq/ui/live-strip";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { blockOf } from "./AgentBlock";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
@@ -141,6 +142,12 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   const empty = rows.length === 0;
   const live = rows.filter((r) => r.open).sort((a, b) => a.s.expires - b.s.expires);
   const held = live.filter((r) => !r.live).length;
+  const working = [
+    ...new Map(
+      live.filter((r) => r.live).map((r) => [r.s.agent, { name: r.s.agent, logo: r.logo ?? undefined }]),
+    ).values(),
+  ];
+  const latest = live.filter((r) => r.live && r.s.lastSeen).sort((a, b) => b.s.lastSeen! - a.s.lastSeen!)[0];
   const ended = rows.filter((r) => !r.open).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
   const shownLive = live.filter((r) => matches(r, q, filters));
   const shownEnded = ended.filter((r) => matches(r, q, filters));
@@ -233,22 +240,6 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
             Revoke all
           </Button>
         )}
-        {empty ? null : db.paused ? (
-          <Button type="button" onClick={db.resume}>
-            <Icon name="unlock" />
-            Resume agents
-          </Button>
-        ) : (
-          <Button
-            variant="destructive"
-            type="button"
-            title="Refuses every agent, live sessions included, until you resume"
-            onClick={() => setAsking("pause")}
-          >
-            <Icon name="lock" />
-            Pause agents
-          </Button>
-        )}
       </Head>
       <ConfirmDialog
         danger
@@ -274,6 +265,15 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
       </ConfirmDialog>
 
       <ScopeNote what="sessions" />
+      {!empty && (
+        <LiveStrip
+          className="mb-5"
+          agents={working}
+          last={latest && `${latest.s.agent} made a call ${ago(latest.s.lastSeen ?? null)}`}
+          paused={db.paused}
+          onPausedChange={(paused) => (paused ? setAsking("pause") : db.resume())}
+        />
+      )}
       {empty ? (
         <EmptyState
           kind="first-use"

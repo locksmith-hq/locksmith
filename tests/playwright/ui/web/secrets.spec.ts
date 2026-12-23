@@ -61,7 +61,7 @@ test("a secret's value is sealed in the browser: add, new version, still there a
 
   await open(page, `#/secrets/${project}/secrets/prod`);
   await page.getByRole("button", { name: "Add secret" }).click();
-  await page.locator('input[name="name"]').fill(name);
+  await page.getByRole("dialog").getByRole("textbox", { name: /^Name/ }).fill(name);
   await page.getByLabel("Value", { exact: true }).fill(value);
   const stored = page.waitForResponse((r) => r.url().endsWith("/sealed-versions"));
   await page.getByRole("button", { name: "Save secret" }).click();
@@ -110,7 +110,7 @@ test("a key file keeps its line breaks, and a known key's binding shows without 
   await signIn(page);
   await newProject(page, project);
   // A new project opens where work starts, not on production.
-  await expect(page.getByRole("radio", { name: /^development/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: /^Environment: development/ })).toBeVisible();
 
   const add = async (name: string, value: string) => {
     await page.getByRole("button", { name: "Add secret" }).click();
@@ -126,7 +126,7 @@ test("a key file keeps its line breaks, and a known key's binding shows without 
 
   // A name already taken is said beside the name, and the value stays.
   const again = await add("KEY_FILE", "another");
-  await expect(again.getByText(/KEY_FILE already exists in development/)).toBeVisible();
+  await expect(again.getByText(/development already has KEY_FILE/)).toBeVisible();
   await expect(again.getByRole("button", { name: "Save secret" })).toBeDisabled();
   await again.getByRole("button", { name: "Cancel" }).click();
 

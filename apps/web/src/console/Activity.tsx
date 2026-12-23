@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { History, Search } from "lucide-react";
 import type { AuditCategory, AuditFilter } from "@locksmith/control-plane-client";
 import { Button } from "@locksmith-hq/ui/button";
+import { EventGroup } from "@locksmith-hq/ui/event-group";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar, type Filter, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
@@ -470,13 +471,32 @@ const dayName = (ts: number) => {
   return localDay(ts);
 };
 
+/** Runs of the same thing by the same actor on one day, three or more in a row; every other event is alone. */
+export function runsOf(events: Event[]): Event[][] {
+  const same = (a: Event, b: Event) =>
+    a.actor === b.actor &&
+    a.label === b.label &&
+    a.outcome === b.outcome &&
+    a.target === b.target &&
+    a.host === b.host &&
+    dayName(a.at) === dayName(b.at);
+  const runs: Event[][] = [];
+  for (const e of events) {
+    const run = runs.at(-1);
+    if (run && same(run[0]!, e)) run.push(e);
+    else runs.push([e]);
+  }
+  return runs.flatMap((r) => (r.length > 2 ? [r] : r.map((e) => [e])));
+}
+
 /**
  * The ledger rows, newest first, with the names the console knows in place of ids. `framed` sets them in a card with
  * a header row and a line for each day, the way the gateway's other lists look; without it they stay bare lines.
  */
 const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
   const pad = framed ? "px-4" : "px-2.5";
-  const rows = events.map((e, i) => {
+  const rows = (framed ? runsOf(events) : events.map((e) => [e])).map((run, i, runs) => {
+    const e = run[0]!;
     const label = eventLabel(e.label, e.outcome);
     const kind =
       e.outcome === "pending"
@@ -489,7 +509,7 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
     const k = LOG_KIND[kind];
     const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
     const day = dayName(e.at);
-    const prev = events[i - 1];
+    const prev = runs[i - 1]?.[0];
     const newDay = framed && (!prev || dayName(prev.at) !== day);
     return (
       <Fragment key={e.seq}>
@@ -501,31 +521,46 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
             {day}
           </li>
         )}
-        <li
-          data-kind={kind}
-          className={`${LOG_COLS} min-h-[34px] border-t border-border ${pad} text-[13px] hover:bg-accent max-[860px]:py-1.5 ${framed ? "min-h-[38px]" : "last:border-b"}`}
-        >
-          <time className="mono whitespace-nowrap text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
-            {framed ? localTime(e.at) : when(e.at)}
-          </time>
-          <span className={k.mk} aria-hidden="true" />
-          <span className={`truncate ${k.what}`} title={e.label}>
-            {label}
-          </span>
-          {/* On a phone the row has room only for the time and the label: what it is about goes on a line under them. */}
-          <span
-            className={`mono min-w-0 truncate max-[860px]:col-start-3 max-[860px]:text-xs ${target ? "" : "max-[860px]:hidden"} ${k.tgt}`}
-            title={target}
+        {run.length > 1 ? (
+          <li data-kind={kind} className="border-t border-border">
+            <EventGroup
+              icon={<span className={`${k.mk} mx-2.5`} aria-hidden="true" />}
+              title={`${refName(e.actor)}: ${label}${target ? `, ${target}` : ""}`}
+              span={`${localTime(run.at(-1)!.at)} to ${localTime(e.at)}`}
+              events={run.map((x) => ({
+                when: localTime(x.at),
+                what: `#${x.seq} ${label}`,
+                refused: REFUSALS.has(x.outcome),
+              }))}
+            />
+          </li>
+        ) : (
+          <li
+            data-kind={kind}
+            className={`${LOG_COLS} min-h-[34px] border-t border-border ${pad} text-[13px] hover:bg-accent max-[860px]:py-1.5 ${framed ? "min-h-[38px]" : "last:border-b"}`}
           >
-            {target}
-          </span>
-          <span
-            className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground max-[860px]:hidden"
-            title={e.actor}
-          >
-            {refName(e.actor)}
-          </span>
-        </li>
+            <time className="mono whitespace-nowrap text-muted-foreground" dateTime={isoUtc(e.at)} title={isoUtc(e.at)}>
+              {framed ? localTime(e.at) : when(e.at)}
+            </time>
+            <span className={k.mk} aria-hidden="true" />
+            <span className={`truncate ${k.what}`} title={e.label}>
+              {label}
+            </span>
+            {/* On a phone the row has room only for the time and the label: what it is about goes on a line under them. */}
+            <span
+              className={`mono min-w-0 truncate max-[860px]:col-start-3 max-[860px]:text-xs ${target ? "" : "max-[860px]:hidden"} ${k.tgt}`}
+              title={target}
+            >
+              {target}
+            </span>
+            <span
+              className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground max-[860px]:hidden"
+              title={e.actor}
+            >
+              {refName(e.actor)}
+            </span>
+          </li>
+        )}
       </Fragment>
     );
   });

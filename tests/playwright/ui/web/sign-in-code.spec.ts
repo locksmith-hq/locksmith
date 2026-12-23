@@ -122,10 +122,12 @@ test("an authenticator app: set it up, sign in with its code and with a recovery
   const setupKey = (await setUp.getByLabel("Setup key", { exact: true }).textContent()) ?? "";
   await setUp.getByLabel("Code from the app").fill(appCode(setupKey));
   const saved = page.getByRole("dialog", { name: "Save your recovery codes" });
-  const listed = saved.getByRole("list", { name: "Recovery codes" }).getByRole("listitem");
+  const listed = saved.getByRole("region", { name: "Recovery codes" }).getByRole("listitem");
   await expect(listed).toHaveCount(10);
-  const recovery = await listed.allTextContents();
-  await saved.getByRole("button", { name: "I saved them" }).click();
+  // Each line starts with its number, which is not part of the code.
+  const recovery = (await listed.allTextContents()).map((line, i) => line.slice(String(i + 1).length).trim());
+  await saved.getByLabel("I stored them somewhere safe").click();
+  await saved.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText("10 recovery codes left")).toBeVisible();
 
   // The next sign-in asks for the app's code. Each works once, so this is the one after the first.

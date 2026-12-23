@@ -216,6 +216,13 @@ export const settings = [
       "An `https://` S3 URL where you published the role template (the console's Download CloudFormation template). The console then links to the AWS console's quick-create page with the principal and external id filled in.",
   },
   {
+    name: "LOCKSMITH_GCP_TRUST_PRINCIPAL",
+    group: "server",
+    default: "unset: Google Cloud connections sign in with a service account key only",
+    meaning:
+      "The Google service account the gateway signs in to Google Cloud as (`name@project.iam.gserviceaccount.com`). Set it to offer service account impersonation for Google Cloud connections: the console shows it as the principal a customer's service account trusts, and the name that account must have. The gateway takes its own credentials from the file `GOOGLE_APPLICATION_CREDENTIALS` names, from `LOCKSMITH_GATEWAY_GCP_CREDENTIALS`, or from the metadata server on Google Cloud.",
+  },
+  {
     name: "LOCKSMITH_GATEWAY_INTERNAL_URL",
     group: "server",
     default: "*compose*: `http://gateway:8081`; *Helm*: `http://127.0.0.1:8081`; otherwise `LOCKSMITH_GATEWAY_URL`",
@@ -834,6 +841,21 @@ export const settings = [
     default: "unset",
     meaning:
       "That app's client secret. Only the gateway holds it: it exchanges the code and refreshes the tokens, and seals the tokens to the project's environment key, so the server and the browser never see them. Set both halves or neither.",
+  },
+  {
+    name: "GOOGLE_APPLICATION_CREDENTIALS",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "The path of a file with the gateway's own Google credentials, for service account impersonation. The file holds the same JSON as `LOCKSMITH_GATEWAY_GCP_CREDENTIALS` and wins over it.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_GCP_CREDENTIALS",
+    group: "gateway",
+    secret: true,
+    default: "unset",
+    meaning:
+      "The gateway's own Google credentials as JSON, for service account impersonation: a service account's key, or the configuration of an external account that federates the gateway's AWS identity (`gcloud iam workload-identity-pools create-cred-config --aws`). On Google Cloud leave it unset: the gateway uses the machine's own service account.",
   },
   {
     name: "LOCKSMITH_GITHUB_APP_ID",

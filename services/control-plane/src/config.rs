@@ -166,6 +166,9 @@ pub const ENV_AWS_TRUST_PRINCIPAL: &str = "LOCKSMITH_AWS_TRUST_PRINCIPAL";
 /// Where this install publishes the role template (an `https://` S3 object URL): the console then links to the AWS
 /// console's quick-create page for it. Optional: without it the template is downloaded and deployed by hand.
 pub const ENV_AWS_TEMPLATE_URL: &str = "LOCKSMITH_AWS_TEMPLATE_URL";
+/// The Google service account the gateway signs in to Google Cloud as (`name@project.iam.gserviceaccount.com`): what a
+/// customer's service account trusts for a `gcp-impersonation` connection. Unset: the console offers a key only.
+pub const ENV_GCP_TRUST_PRINCIPAL: &str = "LOCKSMITH_GCP_TRUST_PRINCIPAL";
 /// The current version of this install's terms of service (`2027-02-01`), which the console asks each user to
 /// accept ([`crate::terms`]). Set with [`ENV_TERMS_URL`]. Unset (a self-hosted install): nothing is asked.
 pub const ENV_TERMS_VERSION: &str = "LOCKSMITH_TERMS_VERSION";
@@ -289,6 +292,8 @@ pub struct Config {
     pub aws_trust_principal: Option<String>,
     /// [`ENV_AWS_TEMPLATE_URL`], validated.
     pub aws_template_url: Option<String>,
+    /// [`ENV_GCP_TRUST_PRINCIPAL`], validated.
+    pub gcp_trust_principal: Option<String>,
     /// The agent-token signing seed (S4 design decision 1), validated. `None` when unset: with
     /// dev auth an ephemeral key is generated at startup, otherwise token requests answer `503`.
     pub agent_signing_key: Option<SecretString>,
@@ -547,6 +552,12 @@ impl Config {
             Some(v) if crate::api::aws_role::valid_principal(&v) => Some(v),
             Some(_) => return Err(ConfigError::Invalid(ENV_AWS_TRUST_PRINCIPAL)),
         };
+        let gcp_trust_principal = match get(ENV_GCP_TRUST_PRINCIPAL).map(|v| v.trim().to_owned()) {
+            None => None,
+            Some(v) if v.is_empty() => None,
+            Some(v) if crate::api::gcp_service_account::valid_principal(&v) => Some(v),
+            Some(_) => return Err(ConfigError::Invalid(ENV_GCP_TRUST_PRINCIPAL)),
+        };
         let aws_template_url = match get(ENV_AWS_TEMPLATE_URL).map(|v| v.trim().to_owned()) {
             None => None,
             Some(v) if v.is_empty() => None,
@@ -690,6 +701,7 @@ impl Config {
             gateway_internal_url,
             aws_trust_principal,
             aws_template_url,
+            gcp_trust_principal,
             agent_signing_key,
             human_auth,
             workload_issuers,

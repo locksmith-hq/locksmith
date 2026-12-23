@@ -15,19 +15,29 @@ pub const METHOD: &str = "gcp-service-account-key";
 const FIELD: &str = "service_account_key";
 /// Google's token endpoint, also the audience a request is signed for.
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
+/// What the tokens may do: anything the account itself may.
+pub(crate) const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /// Where Google's sign-in calls go. Tests point it at a fake.
 #[derive(Clone)]
 pub struct GoogleEndpoints {
     pub token_url: String,
+    /// The Security Token Service: another cloud's identity for a Google one.
+    pub sts_url: String,
+    /// The IAM Credentials API's origin: tokens of another service account.
+    pub iam_credentials: String,
+    /// The metadata server's origin, by address: its name resolves to a private one, which the client refuses.
+    pub metadata: String,
 }
 
 impl Default for GoogleEndpoints {
     fn default() -> Self {
         Self {
             token_url: TOKEN_URL.to_owned(),
+            sts_url: "https://sts.googleapis.com/v1/token".to_owned(),
+            iam_credentials: "https://iamcredentials.googleapis.com".to_owned(),
+            metadata: "http://169.254.169.254".to_owned(),
         }
     }
 }
@@ -64,18 +74,29 @@ fn assertion(key_file: &str, now: i64) -> Result<Zeroizing<String>, &'static str
     ls_proxy::rs256::sign(&pem, &header.to_string(), &claims.to_string()).map_err(|_| "invalid")
 }
 
-/// Trades the connection's key file for a sign-in with one `token` field. A key Google refuses (deleted, or of a
-/// disabled service account) is `auth`; a text that is not a key file is `invalid`.
+/// Trades a key file for an access token. A key Google refuses (deleted, or of a disabled service account) is `auth`;
+/// a text that is not a key file is `invalid`.
+pub(crate) async fn token(
+    http: &reqwest::Client,
+    google: &GoogleEndpoints,
+    key_file: &str,
+    now: i64,
+) -> Result<Zeroizing<String>, &'static str> {
+    let assertion = assertion(key_file, now)?;
+    let form = [("grant_type", JWT_BEARER), ("assertion", &assertion)];
+    let set = token_request(http, &google.token_url, None, &form, None).await?;
+    Ok(set.into_access_token())
+}
+
+/// Trades the connection's key file for a sign-in with one `token` field.
 pub async fn sign_in(
     http: &reqwest::Client,
     google: &GoogleEndpoints,
     key: &AuthContext,
     now: i64,
 ) -> Result<AuthContext, &'static str> {
-    let assertion = assertion(key.get(FIELD).ok_or("auth")?, now)?;
-    let form = [("grant_type", JWT_BEARER), ("assertion", &assertion)];
-    let set = token_request(http, &google.token_url, None, &form, None).await?;
-    Ok(AuthContext::new(METHOD).with("token", set.into_access_token()))
+    let token = token(http, google, key.get(FIELD).ok_or("auth")?, now).await?;
+    Ok(AuthContext::new(METHOD).with("token", token))
 }
 
 #[cfg(test)]
@@ -117,6 +138,7 @@ mod tests {
     fn at(google: &MockServer) -> GoogleEndpoints {
         GoogleEndpoints {
             token_url: format!("{}/token", google.uri()),
+            ..GoogleEndpoints::default()
         }
     }
 

@@ -203,6 +203,7 @@ pub struct AppState {
     integration_check: Option<Arc<dyn IntegrationCheck>>,
     oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
     aws_trust: crate::api::aws_role::AwsTrustSetup,
+    gcp_trust_principal: Option<String>,
     ca_keys: Option<Arc<dyn crate::pki::CaKeySource>>,
     ca_signer: Option<Arc<dyn crate::pki::CaSigner>>,
     sync_runner: Option<Arc<dyn SyncRunner>>,
@@ -251,6 +252,7 @@ impl AppState {
             integration_check: None,
             oauth_apps: None,
             aws_trust: Default::default(),
+            gcp_trust_principal: None,
             ca_keys: None,
             ca_signer: None,
             sync_runner: None,
@@ -565,6 +567,17 @@ impl AppState {
     pub fn with_aws_trust(mut self, trust: crate::api::aws_role::AwsTrustSetup) -> Self {
         self.aws_trust = trust;
         self
+    }
+
+    /// The Google identity a customer's service account trusts for a `gcp-impersonation` connection. Default: none, so
+    /// that sign-in is not offered.
+    pub fn with_gcp_trust_principal(mut self, principal: Option<String>) -> Self {
+        self.gcp_trust_principal = principal;
+        self
+    }
+
+    pub fn gcp_trust_principal(&self) -> Option<&str> {
+        self.gcp_trust_principal.as_deref()
     }
 
     pub fn aws_trust(&self) -> &crate::api::aws_role::AwsTrustSetup {

@@ -359,6 +359,62 @@ export const sampleProviders: IntegrationProvider[] = [
     available: true,
   },
   {
+    id: "gcp-secret-manager",
+    name: "Google Cloud Secret Manager",
+    category: "cloud",
+    docs: "https://cloud.google.com/secret-manager/docs/overview",
+    capabilities: {
+      import: true,
+      sync_out: true,
+      delete: true,
+      write_only: false,
+      granularity: ["per-key", "json-blob"],
+    },
+    auth: [
+      {
+        method: "gcp-service-account-key",
+        label: "Service account key",
+        fields: [
+          {
+            name: "service_account_key",
+            label: "Service account key (JSON)",
+            sealed: true,
+            required: true,
+            help: "The whole key file of a service account with the Secret Manager Admin role on the project.",
+          },
+        ],
+      },
+      {
+        method: "gcp-impersonation",
+        label: "Service account impersonation",
+        fields: [
+          {
+            name: "service_account_email",
+            label: "Service account email",
+            sealed: false,
+            required: true,
+            example: "locksmith-1a2b3c4d5e@acme-production.iam.gserviceaccount.com",
+          },
+        ],
+      },
+    ],
+    config: [],
+    scope: [
+      { name: "project_id", label: "Project ID", sealed: false, required: true, example: "acme-production" },
+      {
+        name: "location",
+        label: "Region",
+        sealed: false,
+        required: false,
+        example: "europe-west3",
+        help: "Only for regional secrets. Leave it empty for global ones.",
+      },
+    ],
+    check_scope: ["project_id", "location"],
+    options: [],
+    available: true,
+  },
+  {
     id: "gitlab",
     name: "GitLab",
     category: "ci",

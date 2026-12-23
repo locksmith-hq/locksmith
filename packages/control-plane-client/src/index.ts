@@ -153,6 +153,7 @@ export type NewIntegrationCredential = components["schemas"]["NewIntegrationCred
 export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
 export type GithubAppStatus = components["schemas"]["GithubAppStatus"];
 export type AwsRoleSetup = components["schemas"]["AwsRoleSetup"];
+export type GcpServiceAccountSetup = components["schemas"]["GcpServiceAccountSetup"];
 export type GithubAppSetupStarted = components["schemas"]["GithubAppSetupStarted"];
 /** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
 export type OAuthFlow = components["schemas"]["OAuthFlow"];
@@ -570,6 +571,8 @@ export interface Client {
   getOAuthFlow(flowId: string): Promise<OAuthFlow>;
   /** What a role for an AWS connection must trust (the gateway's identity, this workspace as external id). */
   getAwsRole(): Promise<AwsRoleSetup>;
+  /** What a service account for a Google Cloud connection must be named, and whom it must trust. */
+  getGcpServiceAccount(): Promise<GcpServiceAccountSetup>;
   /** The install's GitHub App, and whether one can be made here (owners and admins). */
   getGithubApp(): Promise<GithubAppStatus>;
   /** Starts making the install's own GitHub App, in `organization` or the creator's own account. */
@@ -1221,6 +1224,7 @@ export function createClient(
         }),
       ),
     getAwsRole: () => run(c.GET("/v1/integrations/aws-role")),
+    getGcpServiceAccount: () => run(c.GET("/v1/integrations/gcp-service-account")),
     getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
     startGithubAppSetup: (organization) =>
       run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),

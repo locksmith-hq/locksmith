@@ -26,6 +26,7 @@ import {
   type OAuthFlow,
   type OAuthFlowStarted,
   type AwsRoleSetup,
+  type GcpServiceAccountSetup,
   type GithubAppStatus,
   type GithubAppSetupStarted,
   type ConnectionChoice,
@@ -1109,6 +1110,10 @@ export const remote = {
   /** What a role for an AWS connection must trust, and the template that makes it. */
   awsRole(): Promise<AwsRoleSetup> {
     return api!.getAwsRole();
+  },
+  /** What a service account for a Google Cloud connection must be named, and whom it must trust. */
+  gcpServiceAccount(): Promise<GcpServiceAccountSetup> {
+    return api!.getGcpServiceAccount();
   },
   /** The install's GitHub App (owners and admins). */
   githubApp(): Promise<GithubAppStatus> {

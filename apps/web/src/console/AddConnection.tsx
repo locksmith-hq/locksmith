@@ -13,13 +13,19 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/u
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import type { AwsRoleSetup, IntegrationProvider, NewConnection } from "@locksmith/control-plane-client";
+import type {
+  AwsRoleSetup,
+  GcpServiceAccountSetup,
+  IntegrationProvider,
+  NewConnection,
+} from "@locksmith/control-plane-client";
 import { SYNC_CATALOG, SYNC_CATEGORIES, SYNC_MOST_USED, providerIcon, type SyncTarget } from "@locksmith/integrations";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Dropdown, Option } from "../Dropdown";
 import { AwsRoleTrust } from "./AwsRoleTrust";
+import { GcpServiceAccountTrust } from "./GcpServiceAccountTrust";
 import { Icon } from "./kit";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { send } from "./live";
@@ -32,7 +38,7 @@ type ProviderField = IntegrationProvider["config"][number];
 const BROKERED = new Set(["oauth2", "github-app"]);
 const brokered = (method: string) => BROKERED.has(method);
 /** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
-const keyless = (method: string) => brokered(method) || method === "aws-role";
+const keyless = (method: string) => brokered(method) || method === "aws-role" || method === "gcp-impersonation";
 
 /** What the dialog sends: the project the connection belongs to (null: the workspace) and the API's body for it. */
 export type ConnectionDraft = {
@@ -333,6 +339,9 @@ function ConnectDialog({
   // A role sign-in (AWS) is offered only when the install's gateway has an AWS identity to be trusted.
   const offersRole = !!p?.auth.some((a) => a.method === "aws-role");
   const [awsRole, setAwsRole] = useState<AwsRoleSetup | null>(null);
+  // The same for Google Cloud: the gateway's own Google identity makes tokens for the customer's service account.
+  const offersImpersonation = !!p?.auth.some((a) => a.method === "gcp-impersonation");
+  const [gcpAccount, setGcpAccount] = useState<GcpServiceAccountSetup | null>(null);
   const [method, setMethodNow] = useState(p?.auth.find((a) => !keyless(a.method))?.method ?? "");
   // A method the user picked, or a form they started filling in, stays as it is when the OAuth apps answer late.
   const touched = useRef(false);
@@ -368,8 +377,23 @@ function ConnectDialog({
       live = false;
     };
   }, [offersRole]);
-  const methods =
-    p?.auth.filter((a) => (brokered(a.method) ? oauthApp : a.method === "aws-role" ? !!awsRole : true)) ?? [];
+  useEffect(() => {
+    if (!offersImpersonation) return;
+    let live = true;
+    send((r) => r.gcpServiceAccount())
+      .then((setup) => {
+        if (!live || !setup?.available) return;
+        setGcpAccount(setup);
+        if (!touched.current) setMethodNow("gcp-impersonation");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [offersImpersonation]);
+  const offered = (m: string) =>
+    brokered(m) ? oauthApp : m === "aws-role" ? !!awsRole : m === "gcp-impersonation" ? !!gcpAccount : true;
+  const methods = p?.auth.filter((a) => offered(a.method)) ?? [];
   const auth = methods.find((a) => a.method === method) ?? methods[0];
   const tokenMethod = methods.find((a) => !keyless(a.method));
   // Whose sign-in window opens: Microsoft for Azure Key Vault, otherwise the provider itself.
@@ -476,6 +500,7 @@ function ConnectDialog({
               </Field>
             )}
             {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
+            {auth.method === "gcp-impersonation" && gcpAccount && <GcpServiceAccountTrust setup={gcpAccount} id={id} />}
             {auth.fields.map((f) =>
               brokered(auth.method) && f.sealed ? (
                 <div key={`${home}.${method}.${f.name}`} className="grid gap-2">

@@ -317,4 +317,22 @@ mod tests {
         assert_eq!(uids.len(), crate::all().count());
         assert!(uids.iter().all(|u| u.len() <= 40));
     }
+
+    #[test]
+    fn a_job_that_stopped_succeeding_says_for_how_long() {
+        static NIGHTLY: CriticalFlow = CriticalFlow {
+            id: "backup.nightly",
+            name: "Back up",
+            priority: crate::Priority::P2,
+            trigger: Trigger::Absent {
+                window_secs: 26 * 3600,
+            },
+            runbook: "docs/runbooks/backup.nightly.md",
+        };
+        let out = render([&NIGHTLY], Datasources::LOCAL);
+        let title = "title: '[P2] backup.nightly has not succeeded in 26h'";
+        assert!(out.contains(title), "{out}");
+        assert!(out.contains("from: 93600"), "{out}");
+        assert!(out.contains("params: [0]"), "{out}");
+    }
 }

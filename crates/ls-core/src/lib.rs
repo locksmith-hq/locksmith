@@ -36,3 +36,50 @@ pub fn config_dir() -> PathBuf {
         home.join(".config/locksmith")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Prints the folder in a child process with its own environment (the workspace forbids `unsafe`, which `set_var`
+    /// needs). Ignored so it only runs through the test below.
+    #[test]
+    #[ignore = "child process of the_config_folder_follows_the_environment"]
+    fn print_config_dir() {
+        println!("\ndir={}", config_dir().display());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_config_folder_follows_the_environment() {
+        let dir = |env: &[(&str, &str)]| {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            c.args([
+                "--exact",
+                "tests::print_config_dir",
+                "--ignored",
+                "--nocapture",
+            ]);
+            for k in ["LOCKSMITH_HOME", "XDG_CONFIG_HOME", "HOME", "APPDATA"] {
+                c.env_remove(k);
+            }
+            let out = c.envs(env.iter().copied()).output().unwrap();
+            let out = String::from_utf8(out.stdout).unwrap();
+            out.lines()
+                .find_map(|l| l.strip_prefix("dir="))
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(dir(&[("HOME", "/home/a")]), "/home/a/.config/locksmith");
+        let xdg = [("HOME", "/home/a"), ("XDG_CONFIG_HOME", "/x")];
+        assert_eq!(dir(&xdg), "/x/locksmith");
+        // The override is the folder itself, whatever else is set.
+        let all = [("LOCKSMITH_HOME", "/lh"), xdg[0], xdg[1]];
+        assert_eq!(dir(&all), "/lh");
+        // `APPDATA` means something on Windows only.
+        assert_eq!(
+            dir(&[("HOME", "/home/a"), ("APPDATA", "/w")]),
+            "/home/a/.config/locksmith"
+        );
+    }
+}

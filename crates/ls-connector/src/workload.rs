@@ -156,3 +156,80 @@ pub fn login_workload(
     state.save()?;
     Ok((state, t.expires_in))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Server;
+
+    fn message<T>(r: Result<T>) -> String {
+        r.err().unwrap().message
+    }
+
+    #[test]
+    fn the_runner_is_asked_for_our_audience_and_its_answer_is_checked() {
+        let s = Server::json(vec![
+            (200, json!({"value": " external.jwt "})),
+            (200, json!({"value": " "})),
+            (200, json!({"token": "CANARY"})),
+            (403, json!({"message": "CANARY"})),
+        ]);
+        let url = format!("{}/token?api-version=2", s.url);
+        let fetch =
+            || fetch_github_token(&url, &SecretString::from("runner"), "https://ls.example");
+        assert!(fetch().unwrap().expose_secret() == "external.jwt");
+        assert_eq!(message(fetch()), "the runner returned no identity token");
+        assert!(message(fetch()).ends_with("response is unexpected"));
+        assert!(message(fetch()).ends_with("(403)"));
+        let asked = &s.requests()[0];
+        assert!(
+            asked.starts_with("GET /token?api-version=2&audience=https%3A%2F%2Fls.example "),
+            "{asked}"
+        );
+        assert!(asked.contains("authorization: Bearer runner"));
+    }
+
+    /// The runner's bearer token goes with the request, so only to an https address.
+    #[test]
+    fn the_runner_token_is_never_sent_in_plain_text_across_a_network() {
+        for url in [
+            "http://runner.example/token",
+            "https://u:p@runner.example/token",
+            "data:text/plain,x",
+            "nope",
+        ] {
+            let e = fetch_github_token(url, &SecretString::from("runner"), "a").err();
+            assert_eq!(e.unwrap().kind, ErrorKind::Usage, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_projected_token_file_must_hold_one_token() {
+        let path = std::env::temp_dir().join(format!("ls-workload-{}", std::process::id()));
+        let read = |body: &[u8]| {
+            std::fs::write(&path, body).unwrap();
+            read_token_file(&path)
+        };
+        assert!(read(b"external.jwt\n").unwrap().expose_secret() == "external.jwt");
+        assert!(message(read(b" \n")).ends_with("is empty"));
+        assert!(message(read(b"\xff\xfe")).ends_with("is not text"));
+        assert!(message(read(&vec![b'a'; MAX_TOKEN_BYTES as usize + 1])).ends_with("too large"));
+        std::fs::remove_file(&path).unwrap();
+        assert!(message(read_token_file(&path)).starts_with("cannot read"));
+    }
+
+    #[test]
+    fn a_refused_exchange_says_only_that_the_policy_did_not_accept_it() {
+        let s = Server::json(vec![
+            (401, json!({"detail": "CANARY"})),
+            (200, json!({"detail": "CANARY"})),
+        ]);
+        let login = |policy: &str| {
+            login_workload(&s.url, &s.url, policy, &SecretString::from("external.jwt"))
+        };
+        assert_eq!(login("not-a-handle").err().unwrap().kind, ErrorKind::Usage);
+        assert!(message(login("lsw_abc")).contains("401 (token not accepted by the policy)"));
+        assert!(message(login("lsw_abc")).ends_with("unexpected response from the control plane"));
+        assert_eq!(s.requests().len(), 2);
+    }
+}

@@ -171,4 +171,69 @@ mod tests {
         assert!(parse_answer(m, Some(&json!(8))).is_none());
         assert!(parse_answer("not json", Some(&id)).is_none());
     }
+
+    use crate::tests::Server;
+
+    #[test]
+    fn upstream_names_come_sorted_and_an_odd_one_is_refused() {
+        let s = Server::json(vec![
+            (200, json!({"upstreams": ["linear", "github"]})),
+            (200, json!({"upstreams": ["github", "../../v1/relay"]})),
+            (200, json!({"names": []})),
+            (403, json!({"error": "agents_paused"})),
+        ]);
+        let st = s.agent();
+        assert_eq!(upstreams(&st).unwrap(), ["github", "linear"]);
+        for says in [
+            "unexpected response",
+            "unexpected response",
+            "resume agents",
+        ] {
+            let m = upstreams(&st).err().unwrap().message;
+            assert!(m.contains(says), "{m}");
+        }
+    }
+
+    #[test]
+    fn the_bridge_keeps_its_session_until_the_gateway_forgets_it() {
+        let ok = || {
+            json!({"jsonrpc": "2.0", "id": 1, "result": {}})
+                .to_string()
+                .into_bytes()
+        };
+        let gone = br#"{"error":"session_not_found"}"#.to_vec();
+        let s = Server::new(vec![
+            (200, "mcp-session-id: sess-1\r\n", ok()),
+            (200, "", ok()),
+            (404, "", gone),
+            (200, "", ok()),
+        ]);
+        let st = s.agent();
+        let mut b = Bridge::new("github").unwrap();
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        assert!(b.forward(&st, &ping).unwrap().is_some());
+        assert!(b.forward(&st, &ping).unwrap().is_some());
+        assert!(b.forward(&st, &ping).is_err());
+        assert!(b.forward(&st, &ping).unwrap().is_some());
+        let had: Vec<bool> = s
+            .requests()
+            .iter()
+            .map(|r| r.contains("mcp-session-id: sess-1"))
+            .collect();
+        assert_eq!(had, [false, true, true, false]);
+    }
+
+    #[test]
+    fn the_bridge_sends_only_what_it_forwards() {
+        let s = Server::json(vec![]);
+        let st = s.agent();
+        let mut b = Bridge::new("github").unwrap();
+        let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        assert!(b.forward(&st, &note).unwrap().is_none());
+        let other = json!({"jsonrpc": "2.0", "id": 1, "method": "sampling/createMessage"});
+        let m = b.forward(&st, &other).err().unwrap().message;
+        assert!(m.contains("not supported"), "{m}");
+        assert!(Bridge::new("../relay").is_err());
+        assert!(s.requests().is_empty());
+    }
 }

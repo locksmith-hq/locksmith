@@ -243,4 +243,49 @@ mod tests {
         assert!(resp.content_length().is_none());
         assert_eq!(read_capped(resp, 10).await, Err(CapError::TooLarge));
     }
+
+    /// A server that reads the request, then answers `reply` and closes (or never answers).
+    async fn raw_server(reply: Option<&'static [u8]>) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = sock.read(&mut [0u8; 1024]).await;
+            match reply {
+                Some(r) => drop(sock.write_all(r).await),
+                None => std::future::pending().await,
+            }
+        });
+        format!("http://{addr}/hook?token=canary-in-url")
+    }
+
+    /// The log line of a failed request says what kind of failure it was and nothing of the URL.
+    #[tokio::test]
+    async fn a_failed_request_is_named_by_its_class() {
+        let client = builder()
+            .unwrap()
+            .timeout(std::time::Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let send = async |url: String| match client.get(url).send().await {
+            Ok(r) => error_type(&r.bytes().await.unwrap_err()),
+            Err(e) => error_type(&e),
+        };
+        assert_eq!(send(raw_server(None).await).await, "timeout");
+        assert_eq!(send("http://127.0.0.1:1/".into()).await, "connect");
+        assert_eq!(send("not a url".into()).await, "request_not_built");
+        assert_eq!(send(raw_server(Some(b"")).await).await, "transport");
+        let short = b"HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\nhalf";
+        assert_eq!(send(raw_server(Some(short)).await).await, "body");
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_off_is_a_failure_not_a_short_answer() {
+        let short = b"HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\nhalf";
+        let url = raw_server(Some(short)).await;
+        let client = builder().unwrap().build().unwrap();
+        let resp = client.get(url).send().await.unwrap();
+        assert_eq!(read_capped(resp, 100).await, Err(CapError::Transport));
+    }
 }

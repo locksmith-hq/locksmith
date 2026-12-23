@@ -467,4 +467,19 @@ mod tests {
         assert_eq!(by_id("secret.read").map(|f| f.name), Some("Read a secret"));
         assert!(by_id("no.such").is_none());
     }
+
+    #[test]
+    fn validate_reports_an_absence_with_no_window() {
+        static NEVER: CriticalFlow = CriticalFlow {
+            id: "x.y",
+            name: "X",
+            priority: Priority::P3,
+            trigger: Trigger::Absent { window_secs: 0 },
+            runbook: "docs/runbooks/x.y.md",
+        };
+        assert_eq!(
+            validate([&NEVER]),
+            Err(vec!["flow x.y: window is zero".into()])
+        );
+    }
 }

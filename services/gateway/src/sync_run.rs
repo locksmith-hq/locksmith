@@ -68,6 +68,8 @@ pub struct SyncState {
     pub oauth_apps: Arc<crate::oauth_broker::Apps>,
     /// Where an `aws-role` sign-in's STS calls go.
     pub aws_trust: crate::aws_role::AwsTrust,
+    /// Where a Google Cloud sign-in is traded for a token.
+    pub google: crate::gcp_key::GoogleEndpoints,
 }
 
 impl SyncState {
@@ -85,6 +87,7 @@ impl SyncState {
             internal_hosts: Arc::new(InternalHosts::default()),
             oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
             aws_trust: crate::aws_role::AwsTrust::default(),
+            google: crate::gcp_key::GoogleEndpoints::default(),
         }
     }
 
@@ -504,8 +507,8 @@ pub(crate) fn config_hosts_allowed(
 }
 
 /// The connection's sign-in fields, opened: an OAuth sign-in's field is its access token, refreshed first when it is
-/// about to expire; a GitHub App sign-in's is a token for its installation; a client credentials sign-in's is a token
-/// for the customer's app.
+/// about to expire; a GitHub App sign-in's is a token for its installation; a client credentials or service
+/// account key sign-in's is a token for the customer's app or service account.
 async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'static str> {
     let SignIn {
         cp,
@@ -584,13 +587,19 @@ async fn sign_in(state: &SyncState, sign: SignIn<'_>) -> Result<AuthContext, &'s
         };
         auth = auth.with(&c.field, value);
     }
-    // The customer's own app: the adapter gets a short-lived token, never the app's secret.
-    if auth_method == ls_providers::manifest::AuthMode::Oauth2ClientCredentials.as_str() {
+    // The customer's own app or service account: the adapter gets a short-lived token, never the app's secret or key.
+    let client_credentials =
+        auth_method == ls_providers::manifest::AuthMode::Oauth2ClientCredentials.as_str();
+    if client_credentials || auth_method == crate::gcp_key::METHOD {
         let http = client(
             state.local_test_provider,
             Arc::new(InternalHosts::default()),
             Arc::new(AtomicBool::new(false)),
         )?;
+        if !client_credentials {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            return crate::gcp_key::sign_in(&http, &state.google, &auth, now).await;
+        }
         return crate::client_credentials::sign_in(
             &http,
             manifest,
@@ -1333,6 +1342,105 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         assert_eq!(r["error"], serde_json::Value::Null, "{r}");
         assert_eq!(r["created"], 1, "{r}");
         assert_eq!(r["managed"], serde_json::json!(["API-KEY"]));
+    }
+
+    /// A Google Cloud check, from the sealed key file: Secret Manager sees only the token the key got.
+    #[tokio::test]
+    async fn a_service_account_key_signs_in_to_google_cloud_with_a_short_lived_token() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let pem = std::process::Command::new("openssl")
+            .args([
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+            ])
+            .output()
+            .unwrap();
+        let file = serde_json::json!({
+            "type": "service_account",
+            "private_key": String::from_utf8(pem.stdout).unwrap(),
+            "client_email": "sync@acme-production.iam.gserviceaccount.com",
+        })
+        .to_string();
+        let sealed = testkit::seal(ORG, SECRET, 1, file.as_bytes());
+        Mock::given(method("GET"))
+            .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "check_id": CHECK,
+                "provider": "gcp-secret-manager",
+                "auth_method": "gcp-service-account-key",
+                "credentials": [{ "field": "service_account_key", "secret_id": SECRET, "version": 1 }],
+                "scope": { "project_id": "acme-production" },
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/1/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sealed.json(SECRET, 1)))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/google/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "google-token", "expires_in": 3599
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/projects/acme-production/secrets"))
+            .and(header("authorization", "Bearer google-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let source = ls_providers::registry::BUILTIN
+            .iter()
+            .find(|(id, _)| *id == "gcp-secret-manager")
+            .unwrap()
+            .1
+            .replace("https://secretmanager.googleapis.com", &uri)
+            .replace("*.rep.googleapis.com", "127.0.0.1");
+        let manifest = Arc::new(Manifest::parse(&source).unwrap());
+        let cp = ControlPlane::new(
+            Url::parse(&uri).unwrap(),
+            Uuid::nil(),
+            SecretString::from(TOKEN),
+        )
+        .unwrap();
+        let mut state = SyncState::new(
+            Arc::new(cp),
+            Arc::new(testkit::FakeKms {
+                dek: Some(sealed.dek),
+                calls: Default::default(),
+            }),
+            None,
+        );
+        state.google.token_url = format!("{uri}/google/token");
+        state.manifests = Arc::new(move |_: &str| Some(manifest.clone()));
+        state.local_test_provider = true;
+        let resp = router(state)
+            .oneshot(
+                Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                    .header("x-locksmith-org", ORG.to_string())
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "check_id": CHECK })
+        );
     }
 
     /// The gateway's own AWS keys, for the `aws-role` tests.

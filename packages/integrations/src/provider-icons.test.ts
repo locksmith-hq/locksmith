@@ -12,6 +12,7 @@ const BUILTIN_PROVIDERS = [
   "circleci",
   "cloudflare-workers",
   "databricks",
+  "gcp-secret-manager",
   "github",
   "gitlab",
   "netlify",

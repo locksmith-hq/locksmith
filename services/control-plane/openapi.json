@@ -1587,6 +1587,16 @@
               "null"
             ]
           },
+          "minutes": {
+            "description": "For `rule`, instead of `hours`: 15 to 1440 minutes.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 15,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "note": {
             "maxLength": 500,
             "type": [
@@ -1598,7 +1608,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ApproveScope",
-                "description": "`call` (default): this exact call, once, within an hour. `rule`: any call to the same method, host and path that the same rule holds, for `hours`; not for a `DELETE`."
+                "description": "`call` (default): this exact call, once, within an hour. `rule`: any call to the same method, host and path that the same rule holds, for `hours` or `minutes`; not for a `DELETE`."
               },
               {
                 "type": "null"
@@ -4392,7 +4402,7 @@
       "HeldRelayAnswer": {
         "properties": {
           "approval_id": {
-            "description": "The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact\ncall whose pass was set aside, so the gateway can give it back if the call fails before it is sent.",
+            "description": "The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the one that lets the call\nthrough, for the audit log. A pass of this exact call was set aside: the gateway gives it back if the call\nfails before it is sent.",
             "type": [
               "string",
               "null"
@@ -9502,6 +9512,13 @@
             "format": "uuid",
             "type": "string"
           },
+          "approval_id": {
+            "description": "The approval that let the call through (`apv_...`, `relay.attempt` and `relay.outcome` only): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "attempt_id": {
             "description": "Links the `relay.outcome` event to its `relay.attempt` event (the `id` the attempt's\nappend returned). Required for `relay.outcome`, and its idempotency key: an outcome\nresent for the same attempt returns the stored event instead of appending another.",
             "format": "uuid",
@@ -12937,6 +12954,46 @@
           "grant_types",
           "response_types",
           "token_endpoint_auth_method"
+        ],
+        "type": "object"
+      },
+      "RelayApprovalQuestion": {
+        "additionalProperties": false,
+        "description": "An agent's question about its own approval.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "The approval `waiting` or `denied` named (`apv_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "approval_id"
+        ],
+        "type": "object"
+      },
+      "RelayApprovalState": {
+        "description": "How an approval stands for the agent that asked.",
+        "enum": [
+          "waiting",
+          "approved",
+          "denied",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "RelayApprovalStatus": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/RelayApprovalState"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -17088,6 +17145,125 @@
         ]
       }
     },
+    "/internal/v1/gateway/relay-approvals/status": {
+      "post": {
+        "description": "For the agent that asked: `404` for another agent's approval, as for one that does not exist. Says nothing of who decided or why.",
+        "operationId": "read_relay_approval",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayApprovalQuestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayApprovalStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "How an agent's approval stands (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/holds": {
       "get": {
         "description": "For a service that checks a stop name of its own, such as a feature that a hold stops by name. Never cache it longer than a few seconds.",
@@ -20684,7 +20860,7 @@
     },
     "/v1/agent-approvals/{approval_id}/approve": {
       "post": {
-        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
+        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
         "operationId": "approve_agent_approval",
         "parameters": [
           {

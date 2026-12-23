@@ -848,6 +848,26 @@ pub fn agent_tools() -> Vec<ToolDef> {
                        "body": {"type": "string"}, "body_base64": {"type": "string"}}),
             ),
         ),
+        schemas(
+            tool(
+                "check_approval",
+                "Whether a person has decided a call of yours that waits for approval. It can wait \
+                 for the answer.",
+                true,
+            ),
+            obj(
+                &["approval_id"],
+                json!({"approval_id": {"type": "string", "minLength": 1, "maxLength": 64,
+                                       "description": "The approval_id that approval_required gave (apv_...)."},
+                       "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50,
+                                        "description": "How long to wait for an answer. Omit to answer at once."}}),
+            ),
+            obj(
+                &["status", "next_step"],
+                json!({"status": {"type": "string", "enum": ["waiting", "approved", "denied", "expired"]},
+                       "next_step": {"type": "string"}}),
+            ),
+        ),
         explain_block_tool(),
         schemas(
             tool(
@@ -1136,7 +1156,15 @@ mod tests {
     #[test]
     fn defaults_agent_match_design_section_6_for_tools_built_here() {
         let (on, off) = on_off(Layer::Agent);
-        assert_eq!(on, ["explain_block", "list_my_keys", "relay_http_request"]);
+        assert_eq!(
+            on,
+            [
+                "check_approval",
+                "explain_block",
+                "list_my_keys",
+                "relay_http_request"
+            ]
+        );
         assert_eq!(off, [SHORT_LIVED_TOOL]);
     }
 

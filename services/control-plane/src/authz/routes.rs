@@ -107,6 +107,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "put_resealed_dek",
             "put_restored_version",
             "read_certificate_issuance",
+            "read_relay_approval",
             "release_relay_pass",
             "report_agent_sessions",
             "report_mcp_link",

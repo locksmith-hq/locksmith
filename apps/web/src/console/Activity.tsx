@@ -517,7 +517,8 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
             : "allowed"
           : "blocked";
     const k = LOG_KIND[kind];
-    const target = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+    const about = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+    const target = [about, e.approvedBy && `approved by ${refName(e.approvedBy)}`].filter(Boolean).join(", ");
     const day = dayName(e.at);
     const prev = runs[i - 1]?.[0];
     const newDay = framed && (!prev || dayName(prev.at) !== day);

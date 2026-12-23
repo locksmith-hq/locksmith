@@ -108,10 +108,10 @@ describe("console client", () => {
     expect((await c.listAgentApprovals({ state: "open" })).map((a) => a.id)).toEqual(["apv_1", "apv_2"]);
     expect(f.mock.calls[0]![0]).toBe("http://x/v1/agent-approvals?state=open&limit=100");
     expect(f.mock.calls[1]![0]).toBe("http://x/v1/agent-approvals?state=open&limit=100&cursor=c2");
-    await c.approveAgentApproval("apv_1", { scope: "rule", hours: 4 });
+    await c.approveAgentApproval("apv_1", { scope: "rule", minutes: 240 });
     await c.denyAgentApproval("apv_2", "not now");
     expect(f.mock.calls[2]![0]).toBe("http://x/v1/agent-approvals/apv_1/approve");
-    expect(JSON.parse(String((f.mock.calls[2]![1] as RequestInit).body))).toEqual({ scope: "rule", hours: 4 });
+    expect(JSON.parse(String((f.mock.calls[2]![1] as RequestInit).body))).toEqual({ scope: "rule", minutes: 240 });
     expect(JSON.parse(String((f.mock.calls[3]![1] as RequestInit).body))).toEqual({ note: "not now" });
   });
 

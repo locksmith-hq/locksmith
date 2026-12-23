@@ -181,6 +181,8 @@ export interface Event {
   digest: string;
   /** The upstream host a gateway event names, when it names one. */
   host?: string;
+  /** Who approved the call the event belongs to (`user:<id>`). */
+  approvedBy?: string;
 }
 
 /** A project that has just been created: a copy of the workspace's default environments. */

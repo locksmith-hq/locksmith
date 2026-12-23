@@ -426,6 +426,7 @@ fn git_event(
         issued: None,
         internal: false,
         refused_by: None,
+        approval_id: None,
     }
 }
 

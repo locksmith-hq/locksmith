@@ -402,6 +402,7 @@ export const useTools = createStore<Tool[]>([
   ),
   t("agent", "list_keys", "List the key names this agent may use.", "read"),
   t("agent", "explain_block", "Explain why a request was blocked and what would fix it.", "read"),
+  t("agent", "check_approval", "See whether a user has decided a call that waits for approval.", "read"),
   t("agent", "start_session", "Open a working session. Returns a session id, not a key.", "act"),
   t(
     "agent",

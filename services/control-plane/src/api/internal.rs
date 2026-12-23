@@ -857,6 +857,9 @@ pub struct NewRelayEvent {
     /// What refused the call (`relay.denied` with outcome `denied` only). Without it the URL's host is not the
     /// secret's.
     pub refused_by: Option<RelayRefusal>,
+    /// The approval that let the call through (`apv_...`, `relay.attempt` and `relay.outcome` only): the event then
+    /// names it (`request_id`) and who gave it (`approved_by`).
+    pub approval_id: Option<String>,
 }
 
 impl RelayEventKind {
@@ -911,6 +914,34 @@ impl NewRelayEvent {
             k => SessionUse::secret(k.session_kind(), self.secret_id),
         }
     }
+}
+
+/// Name the approval that let the call through, and who gave it. Only an approval of this agent that somebody gave is
+/// named; the call has been let through by then, so anything else is logged and the event recorded without it.
+async fn name_approval(
+    c: &mut sql::PgConnection,
+    agent_id: Uuid,
+    approval: &str,
+    event: &mut Event,
+) -> sql::Result<()> {
+    let given: Option<(Uuid, Option<Uuid>)> = sql::query_as(
+        "SELECT id, decided_by FROM agent_approvals \
+         WHERE public_id = $1 AND agent_id = $2 AND state = 'approved'",
+    )
+    .bind(approval)
+    .bind(agent_id)
+    .fetch_optional(c)
+    .await?;
+    let Some((id, by)) = given else {
+        tracing::warn!("a relayed call names an approval nobody gave");
+        return Ok(());
+    };
+    let mut attrs = std::mem::take(&mut event.attrs).id(attr::REQUEST_ID, id);
+    if let Some(by) = by {
+        attrs = attrs.id(attr::APPROVED_BY, by);
+    }
+    event.attrs = attrs;
+    Ok(())
 }
 
 /// An AWS region code: lowercase letters, digits and inner hyphens.
@@ -973,6 +1004,13 @@ impl NewRelayEvent {
         {
             return Err(ApiError::validation(
                 "`refused_by` is for `relay.denied` with outcome `denied` only",
+            ));
+        }
+        if self.approval_id.is_some()
+            && !matches!(self.kind, RelayEventKind::Attempt | RelayEventKind::Outcome)
+        {
+            return Err(ApiError::validation(
+                "`approval_id` is for `relay.attempt` and `relay.outcome` only",
             ));
         }
         // An issue names the credential and its expiry and nothing about an upstream call; no
@@ -1154,6 +1192,7 @@ pub async fn append_event(
     };
     let (agent_id, jti, used) = (input.agent_id, input.token_jti, input.session_use());
     let used_secret = input.kind.uses_secret().then_some(input.secret_id);
+    let approval = input.approval_id.clone();
     let mut event = input.into_event()?;
     let org_id = org.org_id;
     let appended = state
@@ -1161,6 +1200,9 @@ pub async fn append_event(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
+                if let Some(approval) = approval {
+                    name_approval(c, agent_id, &approval, &mut event).await?;
+                }
                 let appended = match attempt_id {
                     Some(a) => crate::audit::append_outcome_once(c, org_id, a, &event).await,
                     None => crate::audit::append(c, org_id, &event)

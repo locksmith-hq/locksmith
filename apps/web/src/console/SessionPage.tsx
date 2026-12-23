@@ -23,7 +23,7 @@ import type { AuditFilter } from "@locksmith/control-plane-client";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
-import { isLive, refName, remote } from "./live";
+import { approverOf, isLive, refName, remote } from "./live";
 import {
   ACTION_RESULTS,
   ACTION_TYPES,
@@ -95,7 +95,10 @@ function LedgerEntry({ a, session }: { a: Action; session: string }) {
 /** One timeline item for an action. */
 function item(a: Action, session: string) {
   const secret = a.secret ? refName(a.secret) : null;
-  const detail = [resultOf(a), secret, ...extraOf(a)].filter(Boolean).join(" · ");
+  const { approvedBy } = approverOf(a.attrs);
+  const detail = [resultOf(a), secret, approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)]
+    .filter(Boolean)
+    .join(" · ");
   return {
     title: titleOf(a),
     when: when(a.at),

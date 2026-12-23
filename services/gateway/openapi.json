@@ -63,6 +63,24 @@
       }
     },
     "schemas": {
+      "ApprovalStatus": {
+        "properties": {
+          "status": {
+            "description": "`expired` also when the approval was used",
+            "enum": [
+              "waiting",
+              "approved",
+              "denied",
+              "expired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "AwsCredentials": {
         "properties": {
           "AccessKeyId": {
@@ -122,8 +140,20 @@
       },
       "Error": {
         "properties": {
+          "approval_id": {
+            "description": "For `approval_required` and `approval_denied`: the approval a person decides",
+            "type": "string"
+          },
+          "approval_url": {
+            "description": "For `approval_required`: the console page where a person decides, when the gateway knows it",
+            "type": "string"
+          },
           "error": {
             "description": "A fixed slug, such as `no_grant` or `unauthenticated`",
+            "type": "string"
+          },
+          "message": {
+            "description": "What was refused and what to do next, in words",
             "type": "string"
           },
           "reason": {
@@ -465,6 +495,68 @@
         "summary": "Readiness",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/v1/approvals/{approval_id}": {
+      "get": {
+        "operationId": "approval_status",
+        "parameters": [
+          {
+            "description": "The `approval_id` of an `approval_required` refusal",
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Seconds to wait for a person's answer; more than 50 waits 50",
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Upstream"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "agent_token": []
+          }
+        ],
+        "summary": "Whether a person has decided a call of the calling agent that waits for approval; can wait for the answer",
+        "tags": [
+          "agent"
         ]
       }
     },

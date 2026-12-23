@@ -116,6 +116,22 @@ test("whoever decides sees the query and headers, and is told what is not shown 
   shown();
 });
 
+test("a link opens its approval: to decide while it waits, to read once it is decided", async () => {
+  const waiting = render(<Approvals say={vi.fn()} focus={row().id} load={async () => [row()]} />);
+  await screen.findByText("Let billing-bot's call through?");
+  waiting.unmount();
+  const done = row({ state: "denied", decided_at: "2026-12-19T11:00:00Z" });
+  const load = vi.fn(async () => [done]);
+  const decided = render(<Approvals say={vi.fn()} focus={done.id} load={load} />);
+  await screen.findByText(/were deleted when this was decided/);
+  expect(load).toHaveBeenCalledWith(undefined);
+  decided.unmount();
+  const say = vi.fn();
+  render(<Approvals say={say} focus="apv_gone" load={async () => [row()]} />);
+  await waitFor(() => expect(say).toHaveBeenCalledWith(expect.stringContaining("isn't yours to see")));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a delete can be approved once, not for a while", async () => {
   const preview = { ...row().preview, method: "DELETE" };
   render(<Approvals say={vi.fn()} load={async () => [row({ preview, can_approve_for_a_while: false })]} />);

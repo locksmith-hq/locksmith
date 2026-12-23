@@ -185,6 +185,159 @@ async fn an_approval_for_a_while_covers_one_method_host_and_path() {
     }
 }
 
+/// What the gateway is told of an approval when `agent` asks.
+async fn status_of(w: &World, org: Uuid, agent: Uuid, approval: &str) -> String {
+    let r = gateway(w, org)
+        .post(
+            "/internal/v1/gateway/relay-approvals/status",
+            json!({ "agent_id": agent, "approval_id": approval }),
+        )
+        .await;
+    if r.status == StatusCode::NOT_FOUND {
+        return "unknown".into();
+    }
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body["state"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_agent_reads_how_its_own_approval_stands_and_no_other_agents() {
+    let (w, x, bot, _) = start().await;
+    put(
+        &w,
+        "carol",
+        x.id,
+        &format!("/v1/agents/{bot}/limits"),
+        asks(),
+    )
+    .await;
+    let key = x.secrets[0];
+    let (_, first) = hold(&w, x.id, bot, key, '1').await;
+    assert_eq!(status_of(&w, x.id, bot, &first).await, "waiting");
+    // Its notification opens the approval itself.
+    let inbox = as_in(&w, "carol", x.id)
+        .get("/v1/notifications")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        inbox.body["items"][0]["payload"]["link"],
+        // The test client reads public ids back as uuids.
+        format!("/access/approvals/{}", w.pg.internal_id(&first).await)
+    );
+    let other = agent(&w, x.id, "other", None).await;
+    assert_eq!(status_of(&w, x.id, other, &first).await, "unknown");
+    assert_eq!(
+        status_of(&w, x.id, bot, "apv_00000000000000").await,
+        "unknown"
+    );
+    let ok = approves(&w, "carol", x.id, &first, json!({})).await;
+    assert_eq!(ok, StatusCode::OK);
+    assert_eq!(status_of(&w, x.id, bot, &first).await, "approved");
+    // Used: it lets nothing through any more.
+    assert_eq!(hold(&w, x.id, bot, key, '1').await.0, "pass");
+    assert_eq!(status_of(&w, x.id, bot, &first).await, "expired");
+    let (_, second) = hold(&w, x.id, bot, key, '2').await;
+    as_in(&w, "carol", x.id)
+        .post(&format!("{APPROVALS}/{second}/deny"), json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(status_of(&w, x.id, bot, &second).await, "denied");
+}
+
+#[tokio::test]
+async fn an_approval_for_a_while_lasts_from_15_minutes_to_a_day() {
+    let (w, x, bot, _) = start().await;
+    put(
+        &w,
+        "carol",
+        x.id,
+        &format!("/v1/agents/{bot}/limits"),
+        asks(),
+    )
+    .await;
+    let (_, held) = hold(&w, x.id, bot, x.secrets[0], '1').await;
+    for bad in [
+        json!({ "scope": "rule", "minutes": 14 }),
+        json!({ "scope": "rule", "minutes": 1441 }),
+        json!({ "scope": "rule", "minutes": 15, "hours": 1 }),
+        json!({ "scope": "rule", "hours": 0 }),
+        json!({ "scope": "call", "minutes": 15 }),
+    ] {
+        as_in(&w, "carol", x.id)
+            .post(&format!("{APPROVALS}/{held}/approve"), bad)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let quarter = json!({ "scope": "rule", "minutes": 15 });
+    let r = as_in(&w, "carol", x.id)
+        .post(&format!("{APPROVALS}/{held}/approve"), quarter)
+        .await
+        .expect(StatusCode::OK);
+    let at = |k: &str| {
+        time::OffsetDateTime::parse(
+            r.body[k].as_str().unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        at("pass_until") - at("decided_at"),
+        time::Duration::minutes(15)
+    );
+}
+
+#[tokio::test]
+async fn the_ledger_names_the_approval_of_a_call_and_who_gave_it() {
+    let (w, x, bot, _) = start().await;
+    put(
+        &w,
+        "carol",
+        x.id,
+        &format!("/v1/agents/{bot}/limits"),
+        asks(),
+    )
+    .await;
+    let key = x.secrets[0];
+    let (_, held) = hold(&w, x.id, bot, key, '1').await;
+    let append = async |approval: &str| {
+        gateway(&w, x.id)
+            .post(
+                "/internal/v1/audit/events",
+                json!({
+                    "kind": "relay.attempt", "outcome": "pending", "agent_id": bot, "secret_id": key,
+                    "approval_id": approval,
+                }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        let list = as_in(&w, "olga", x.id)
+            .get("/v1/audit/events?kind=relay.attempt&limit=1")
+            .await
+            .expect(StatusCode::OK);
+        list.body["items"][0]["attrs"].clone()
+    };
+    // Nobody gave it yet: the call is recorded, the approval is not.
+    assert!(append(&held).await["request_id"].is_null());
+    let ok = approves(&w, "carol", x.id, &held, json!({})).await;
+    assert_eq!(ok, StatusCode::OK);
+    let attrs = append(&held).await;
+    let approval = w.pg.internal_id(&held).await.to_string();
+    assert_eq!(attrs["request_id"]["id"], approval, "{attrs}");
+    let by = attrs["approved_by"]["id"].as_str().unwrap();
+    assert!(by.starts_with("usr_"), "{attrs}");
+    // A refusal names none.
+    gateway(&w, x.id)
+        .post(
+            "/internal/v1/audit/events",
+            json!({
+                "kind": "relay.denied", "outcome": "denied", "agent_id": bot, "secret_id": key,
+                "approval_id": held,
+            }),
+        )
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+}
+
 /// The one open approval.
 async fn open(w: &World, org: Uuid) -> String {
     let list = as_in(w, "olga", org)

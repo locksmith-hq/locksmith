@@ -870,72 +870,90 @@ async fn payload(
     } else {
         (None, None)
     };
-    let link = match kind {
-        // A missing secret opens the server's settings, where its secret is picked; anything else opens the
-        // server's page, which says what the last check found.
-        Kind::McpServerNeedsAttention | Kind::McpServerReconnected => {
-            match id_attr(ev.try_get("attrs")?, "server_id") {
-                Some(server)
-                    if matches!(
-                        reason.as_deref(),
-                        Some("secret_deleted" | "credential_refused")
-                    ) =>
-                {
-                    format!("{}/{server}/settings", kind.link())
+    let link =
+        match kind {
+            // A missing secret opens the server's settings, where its secret is picked; anything else opens the
+            // server's page, which says what the last check found.
+            Kind::McpServerNeedsAttention | Kind::McpServerReconnected => {
+                match id_attr(ev.try_get("attrs")?, "server_id") {
+                    Some(server)
+                        if matches!(
+                            reason.as_deref(),
+                            Some("secret_deleted" | "credential_refused")
+                        ) =>
+                    {
+                        format!("{}/{server}/settings", kind.link())
+                    }
+                    Some(server) => format!("{}/{server}", kind.link()),
+                    None => kind.link().to_owned(),
                 }
-                Some(server) => format!("{}/{server}", kind.link()),
-                None => kind.link().to_owned(),
             }
-        }
-        // The project's History, where the restore is listed (and can be undone).
-        Kind::ProjectRestored => match id_attr(ev.try_get("attrs")?, "project_id") {
-            Some(project) => format!("{}/{project}/history", kind.link()),
-            None => kind.link().to_owned(),
-        },
-        // The project's Approvals page, where the change is.
-        Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
-            let project: Option<Uuid> = match id_attr(ev.try_get("attrs")?, "request_id") {
-                Some(change) => {
-                    sql::query_scalar(
-                        "SELECT project_id FROM secret_changes WHERE org_id = $1 AND id = $2",
-                    )
-                    .bind(org_id)
-                    .bind(change)
-                    .fetch_optional(&mut *c)
-                    .await?
+            // The project's History, where the restore is listed (and can be undone).
+            Kind::ProjectRestored => match id_attr(ev.try_get("attrs")?, "project_id") {
+                Some(project) => format!("{}/{project}/history", kind.link()),
+                None => kind.link().to_owned(),
+            },
+            // The approval itself, by its public id: the link is a web address.
+            Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
+                let approval: Option<String> =
+                    match id_attr(ev.try_get("attrs")?, "request_id") {
+                        Some(id) => sql::query_scalar(
+                            "SELECT public_id FROM agent_approvals WHERE org_id = $1 AND id = $2",
+                        )
+                        .bind(org_id)
+                        .bind(id)
+                        .fetch_optional(&mut *c)
+                        .await?,
+                        None => None,
+                    };
+                match approval {
+                    Some(id) => format!("{}/{id}", kind.link()),
+                    None => kind.link().to_owned(),
                 }
-                None => None,
-            };
-            match project {
-                Some(project) => format!("{}/{project}/approvals", kind.link()),
-                None => kind.link().to_owned(),
             }
-        }
-        // The project's Syncs page, where the sync and its last run are.
-        Kind::SyncFailing => match id_attr(ev.try_get("attrs")?, "project_id") {
-            Some(project) => format!("{}/{project}/syncs", kind.link()),
-            None => kind.link().to_owned(),
-        },
-        // The project's Rotation page, where the schedule and its last runs are.
-        Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
-            match rotation_project(c, org_id, ev).await? {
-                Some(project) => format!("{}/{project}/rotation", kind.link()),
-                None => kind.link().to_owned(),
+            // The project's Approvals page, where the change is.
+            Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
+                let project: Option<Uuid> =
+                    match id_attr(ev.try_get("attrs")?, "request_id") {
+                        Some(change) => sql::query_scalar(
+                            "SELECT project_id FROM secret_changes WHERE org_id = $1 AND id = $2",
+                        )
+                        .bind(org_id)
+                        .bind(change)
+                        .fetch_optional(&mut *c)
+                        .await?,
+                        None => None,
+                    };
+                match project {
+                    Some(project) => format!("{}/{project}/approvals", kind.link()),
+                    None => kind.link().to_owned(),
+                }
             }
-        }
-        // The project's Dynamic secrets page, where the login and the next try are.
-        Kind::LeaseCleanupFailed => {
-            let project = match secret_target(&target) {
-                Some(id) => project_of_secret(c, org_id, id).await?,
-                None => None,
-            };
-            match project {
-                Some(project) => format!("{}/{project}/dynamic", kind.link()),
+            // The project's Syncs page, where the sync and its last run are.
+            Kind::SyncFailing => match id_attr(ev.try_get("attrs")?, "project_id") {
+                Some(project) => format!("{}/{project}/syncs", kind.link()),
                 None => kind.link().to_owned(),
+            },
+            // The project's Rotation page, where the schedule and its last runs are.
+            Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
+                match rotation_project(c, org_id, ev).await? {
+                    Some(project) => format!("{}/{project}/rotation", kind.link()),
+                    None => kind.link().to_owned(),
+                }
             }
-        }
-        _ => payload_link(kind, reason.as_deref()),
-    };
+            // The project's Dynamic secrets page, where the login and the next try are.
+            Kind::LeaseCleanupFailed => {
+                let project = match secret_target(&target) {
+                    Some(id) => project_of_secret(c, org_id, id).await?,
+                    None => None,
+                };
+                match project {
+                    Some(project) => format!("{}/{project}/dynamic", kind.link()),
+                    None => kind.link().to_owned(),
+                }
+            }
+            _ => payload_link(kind, reason.as_deref()),
+        };
     Ok(Payload {
         kind,
         actor,

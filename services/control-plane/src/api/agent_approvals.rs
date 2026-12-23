@@ -15,8 +15,9 @@
 //! agent's own people (whoever can take a limit off can let one call through). Where an owner or admin set a limit
 //! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
 //! somebody else put on them. Approving a `DELETE` in production takes a fresh two-factor code from a user who has
-//! two-factor authentication on ([`fresh_code`]). A user's agent asks its person, and owners and admins too when the limit is theirs; an
-//! agent identity's ask goes to owners and admins. The call itself is known by its hash; the person deciding sees its
+//! two-factor authentication on ([`fresh_code`]). A user's agent asks its person, and owners and admins too when the
+//! limit is theirs; an agent identity's ask goes to owners and admins. The agent may ask how its own approval stands
+//! ([`relay_approval_status`]). The call itself is known by its hash; the person deciding sees its
 //! method, host and path and what its query, headers and body say, with anything named or shaped like a credential
 //! already cut out by the gateway. Query, headers and body are kept only while the approval is open ([`Kept`]): once it
 //! is decided or expires the database drops them (migration 0141), and they never go to the audit log, a notification
@@ -49,9 +50,9 @@ pub const OPEN_HOURS: i32 = 24;
 /// How long a denial answers the same call again without a new approval.
 pub const DENIED_MINUTES: i32 = 60;
 /// How long an approval of one call can be used.
-pub const CALL_PASS_HOURS: i32 = 1;
-/// The longest an approval of a rule lasts.
-pub const MAX_RULE_PASS_HOURS: u8 = 24;
+pub const CALL_PASS_MINUTES: i32 = 60;
+/// How long an approval for a while lasts, at least and at most.
+pub const RULE_PASS_MINUTES: std::ops::RangeInclusive<i32> = 15..=24 * 60;
 /// Longest host or path kept in a preview.
 const MAX_PREVIEW_PART: usize = 512;
 /// Longest text of a body kept in a preview, in bytes.
@@ -305,8 +306,9 @@ pub enum HeldRelayOutcome {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HeldRelayAnswer {
     pub outcome: HeldRelayOutcome,
-    /// The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
-    /// call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+    /// The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the one that lets the call
+    /// through, for the audit log. A pass of this exact call was set aside: the gateway gives it back if the call
+    /// fails before it is sent.
     #[schema(required = true)]
     pub approval_id: Option<String>,
 }
@@ -402,9 +404,8 @@ pub async fn held_relay(
                             .bind(id)
                             .execute(&mut *c)
                             .await?;
-                        return Ok(answer(HeldRelayOutcome::Pass, Some(public_id)));
                     }
-                    return Ok(answer(HeldRelayOutcome::Pass, None));
+                    return Ok(answer(HeldRelayOutcome::Pass, Some(public_id)));
                 }
                 // An ask nobody answered in time ends, so the next call asks again.
                 expire_due(&mut *c, org_id).await?;
@@ -547,6 +548,83 @@ pub async fn release_relay_pass(
         })
         .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// An agent's question about its own approval.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelayApprovalQuestion {
+    pub agent_id: Uuid,
+    /// The approval `waiting` or `denied` named (`apv_...`).
+    pub approval_id: String,
+}
+
+/// How an approval stands for the agent that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayApprovalState {
+    /// Nobody has decided yet.
+    Waiting,
+    /// The same call goes through now.
+    Approved,
+    Denied,
+    /// It lets nothing through: nobody answered in time, or its pass was used or has ended.
+    Expired,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RelayApprovalStatus {
+    pub state: RelayApprovalState,
+}
+
+#[utoipa::path(
+    post,
+    path = "/internal/v1/gateway/relay-approvals/status",
+    operation_id = "read_relay_approval",
+    tag = "internal",
+    summary = "How an agent's approval stands (gateway only)",
+    description = "For the agent that asked: `404` for another agent's approval, as for one that does not exist. Says nothing of who decided or why.",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+    ),
+    request_body = RelayApprovalQuestion,
+    responses(
+        (status = 200, description = "OK", body = RelayApprovalStatus),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn relay_approval_status(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiJson(input): ApiJson<RelayApprovalQuestion>,
+) -> Result<Json<RelayApprovalStatus>, ApiError> {
+    let found: Option<(String, bool)> = state
+        .db()
+        .with_org(org.org_id, move |c| {
+            Box::pin(async move {
+                sql::query_as(
+                    "SELECT state, CASE WHEN state = 'open' THEN expires_at > now() \
+                       ELSE coalesce(pass_until > now(), false) \
+                         AND (approve_scope = 'rule' OR spent_at IS NULL) END \
+                     FROM agent_approvals WHERE public_id = $1 AND agent_id = $2",
+                )
+                .bind(&input.approval_id)
+                .bind(input.agent_id)
+                .fetch_optional(&mut *c)
+                .await
+                .map_err(ApiError::from)
+            })
+        })
+        .await?;
+    let (stored, live) = found.ok_or_else(ApiError::not_found)?;
+    let state = match (ApprovalState::parse(&stored)?, live) {
+        (ApprovalState::Open, true) => RelayApprovalState::Waiting,
+        (ApprovalState::Approved, true) => RelayApprovalState::Approved,
+        (ApprovalState::Denied, _) => RelayApprovalState::Denied,
+        _ => RelayApprovalState::Expired,
+    };
+    Ok(Json(RelayApprovalStatus { state }))
 }
 
 /// Ends the bound org's approvals nobody answered in time, each with `agent.approval_decided` (`expired`), so the
@@ -894,12 +972,16 @@ pub async fn list(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApproveInput {
-    /// `call` (default): this exact call, once, within an hour. `rule`: any call to the same method, host and path that the same rule holds, for `hours`; not for a `DELETE`.
+    /// `call` (default): this exact call, once, within an hour. `rule`: any call to the same method, host and path that the same rule holds, for `hours` or `minutes`; not for a `DELETE`.
     #[serde(default)]
     pub scope: Option<ApproveScope>,
     /// For `rule`: 1 to 24 hours (default 1).
     #[serde(default)]
     pub hours: Option<u8>,
+    /// For `rule`, instead of `hours`: 15 to 1440 minutes.
+    #[serde(default)]
+    #[schema(minimum = 15, maximum = 1440)]
+    pub minutes: Option<u16>,
     #[serde(default)]
     #[schema(max_length = 500)]
     pub note: Option<String>,
@@ -1003,17 +1085,15 @@ async fn decide(
                 if scope.is_some() && production && deletes(&method) {
                     code?;
                 }
-                let (state_to, scope_text, hours, decision) = match scope {
-                    Some((ApproveScope::Call, _)) => {
-                        ("approved", Some("call"), CALL_PASS_HOURS, "approved")
-                    }
-                    Some((ApproveScope::Rule, h)) => ("approved", Some("rule"), h, "approved"),
+                let (state_to, scope_text, minutes, decision) = match scope {
+                    Some((ApproveScope::Call, m)) => ("approved", Some("call"), m, "approved"),
+                    Some((ApproveScope::Rule, m)) => ("approved", Some("rule"), m, "approved"),
                     None => ("denied", None, 0, "denied"),
                 };
                 sql::query(
                     "UPDATE agent_approvals SET state = $2, approve_scope = $3, decided_by = $4, decided_at = now(), \
                        decision_note = $5, \
-                       pass_until = CASE WHEN $3::text IS NULL THEN NULL ELSE now() + make_interval(hours => $6) END \
+                       pass_until = CASE WHEN $3::text IS NULL THEN NULL ELSE now() + make_interval(mins => $6) END \
                      WHERE id = $1",
                 )
                 .bind(approval_id)
@@ -1021,7 +1101,7 @@ async fn decide(
                 .bind(scope_text)
                 .bind(org.user)
                 .bind(&note)
-                .bind(hours)
+                .bind(minutes)
                 .execute(&mut *c)
                 .await?;
                 let event =
@@ -1045,7 +1125,7 @@ async fn decide(
     operation_id = "approve_agent_approval",
     tag = "agents",
     summary = "Let an agent's held call through",
-    description = "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
+    description = "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.",
     params(("approval_id" = Uuid, Path, description = "Approval id")),
     request_body = ApproveInput,
     responses(
@@ -1062,12 +1142,23 @@ pub async fn approve(
     ApiJson(input): ApiJson<ApproveInput>,
 ) -> Result<Json<AgentApproval>, ApiError> {
     let scope = input.scope.unwrap_or(ApproveScope::Call);
-    let hours = input.hours.unwrap_or(1);
-    if scope == ApproveScope::Rule && !(1..=MAX_RULE_PASS_HOURS).contains(&hours) {
-        return Err(ApiError::validation("`hours` is 1 to 24"));
-    }
-    if scope == ApproveScope::Call && input.hours.is_some() {
-        return Err(ApiError::validation("`hours` is for `rule` only"));
+    let minutes = match (scope, input.hours, input.minutes) {
+        (ApproveScope::Call, None, None) => CALL_PASS_MINUTES,
+        (ApproveScope::Call, ..) => {
+            return Err(ApiError::validation(
+                "`hours` and `minutes` are for `rule` only",
+            ));
+        }
+        (ApproveScope::Rule, Some(_), Some(_)) => {
+            return Err(ApiError::validation("give `hours` or `minutes`, not both"));
+        }
+        (ApproveScope::Rule, None, Some(m)) => i32::from(m),
+        (ApproveScope::Rule, hours, None) => i32::from(hours.unwrap_or(1)) * 60,
+    };
+    if !RULE_PASS_MINUTES.contains(&minutes) {
+        return Err(ApiError::validation(
+            "`hours` is 1 to 24, or `minutes` 15 to 1440",
+        ));
     }
     let note = note_of(input.note)?;
     // Read before the transaction, and answered only for an approval that asks for it.
@@ -1076,15 +1167,7 @@ pub async fn approve(
         None if org.dev => Ok(()),
         None => Err(ApiError::forbidden()),
     };
-    decide(
-        state,
-        org,
-        approval_id,
-        Some((scope, i32::from(hours))),
-        code,
-        note,
-    )
-    .await
+    decide(state, org, approval_id, Some((scope, minutes)), code, note).await
 }
 
 #[utoipa::path(

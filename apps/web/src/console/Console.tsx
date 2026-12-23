@@ -1590,7 +1590,7 @@ export function Console() {
                       ) : tab === "platforms" ? (
                         <AgentPlatforms say={say} />
                       ) : tab === "approvals" ? (
-                        <Approvals say={say} />
+                        <Approvals key={route[2] ?? ""} say={say} focus={route[2]} />
                       ) : tab === "activity" ? (
                         <Activity
                           session={route[2] === "session" ? route[3] : undefined}

@@ -76,7 +76,7 @@ def product_lines(hits: dict[str, dict[int, int]], root: str, excluded: dict[str
         skip, files = test_code(path, open(os.path.join(root, path), encoding="utf-8").read())
         test_files |= files
         out[path] = {n: c for n, c in lines.items() if n not in skip}
-    in_test = lambda p: "/src/" not in p or p in test_files or any(p.startswith(f) for f in test_files if f[-1] == "/")
+    in_test = lambda p: "/src/" not in f"/{p}" or p in test_files or any(p.startswith(f) for f in test_files if f[-1] == "/")
     return {p: l for p, l in out.items() if not in_test(p) and p not in excluded}
 
 
@@ -117,7 +117,8 @@ def main() -> int:
 
     files: dict[str, dict[str, dict[int, int]]] = {}
     for path, lines in product_lines(read_lcov(args.lcov, root), root, excluded).items():
-        owner = next((c for d, c in crates.items() if path.startswith(d + "/")), None)
+        # A crate at the root of its workspace (".") owns what no other crate does.
+        owner = next((c for d, c in crates.items() if path.startswith(d + "/")), crates.get("."))
         if owner in wanted and lines:
             files.setdefault(owner, {})[path] = lines
 

@@ -586,9 +586,11 @@ impl Store {
         F: Fn(Conn) -> Fut,
         Fut: Future<Output = redis::RedisResult<T>>,
     {
+        // The connection this call is on; 0 while it has none and is connecting.
         let used = AtomicU64::new(0);
         let attempts = async {
             for attempt in 0..2 {
+                used.store(0, Ordering::SeqCst);
                 let (generation, conn) = self.connection().await?;
                 used.store(generation, Ordering::SeqCst);
                 match op(conn).await {
@@ -618,10 +620,10 @@ impl Store {
                 tracing::warn!(store = self.name, "redis store did not answer in time");
                 let generation = used.load(Ordering::SeqCst);
                 if let Ok(mut slot) = self.conn.try_lock() {
-                    if slot.1.is_none() {
+                    if generation == 0 && slot.1.is_none() {
                         // Time ran out while connecting, before the connection's own limit could say so.
                         self.connect_failed(Unavailable);
-                    } else if slot.0 == generation {
+                    } else if generation != 0 && slot.0 == generation {
                         // The connection may be stuck mid-reply; the next call opens a new one.
                         slot.1 = None;
                     }
@@ -931,5 +933,19 @@ mod tests {
             "refused in {:?}",
             started.elapsed()
         );
+    }
+
+    #[tokio::test]
+    async fn calls_stuck_on_one_connection_do_not_count_as_a_failed_one() {
+        // Only the first connection is stuck: the store itself is well.
+        let port = fake_store(|n, _| Some(if n == 0 { "" } else { "+PONG\r\n" })).await;
+        let url = format!("redis://127.0.0.1:{port}");
+        let s = Store::new("test", &url, None, Mode::Plain, None).unwrap();
+        s.connection().await.unwrap();
+        // Their timers fire one after the other, and before the connection's own.
+        let stuck = || s.run(|_| std::future::pending::<RedisResult<()>>());
+        let (a, b) = tokio::join!(stuck(), stuck());
+        assert_eq!((a, b), (Err(Unavailable), Err(Unavailable)));
+        assert_eq!(ping(&s).await.as_deref(), Ok("PONG"));
     }
 }

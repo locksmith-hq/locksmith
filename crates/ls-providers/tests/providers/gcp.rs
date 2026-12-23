@@ -194,14 +194,19 @@ async fn passes_conformance_for_global_and_regional_secrets() {
 }
 
 #[tokio::test]
-async fn a_new_value_is_a_new_version_of_the_same_secret() {
+async fn a_new_value_is_a_new_version_and_the_same_value_is_not() {
     let fake = Gcp::default();
     let server = serve(fake.clone()).await;
     let p = gcp(at_fake(&server), TOKEN);
     p.put(&scope(), vec![item("DB_URL", "one")]).await.unwrap();
     p.put(&scope(), vec![item("DB_URL", "two")]).await.unwrap();
+    // The sync could not compare this key, so it writes it again: no second version, which Google would bill.
+    p.put(&scope(), vec![item("DB_URL", "two")]).await.unwrap();
+    assert_eq!(fake.0.lock().unwrap().secrets["DB_URL"], ["one", "two"]);
+    // An older value brought back is a change.
+    p.put(&scope(), vec![item("DB_URL", "one")]).await.unwrap();
     let f = fake.0.lock().unwrap();
-    assert_eq!(f.secrets["DB_URL"], ["one", "two"]);
+    assert_eq!(f.secrets["DB_URL"], ["one", "two", "one"]);
     assert_eq!(f.creates, [json!({"replication": {"automatic": {}}})]);
 }
 

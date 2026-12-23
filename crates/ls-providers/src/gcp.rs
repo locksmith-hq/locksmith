@@ -94,6 +94,30 @@ impl GcpSecretManagerProvider {
         Ok(())
     }
 
+    /// The value of the latest version, or `None` when there is none to read.
+    async fn latest(
+        &self,
+        scope: &Scope,
+        name: &str,
+    ) -> Result<Option<SecretBytes>, ProviderError> {
+        let url = self.url(scope, &[name, "versions", "latest:access"])?;
+        match self.rest.call(Method::GET, url, None).await {
+            Ok(mut v) => {
+                let value = STANDARD
+                    .decode(v["payload"]["data"].as_str().unwrap_or_default())
+                    .map(Zeroizing::new);
+                wipe(&mut v);
+                let mut value = value.map_err(|_| ProviderError::Invalid)?;
+                Ok(Some(SecretBytes::new(std::mem::take(&mut *value))))
+            }
+            // No version yet.
+            Err(e) if e.kind == ProviderError::NotFound => Ok(None),
+            // The latest version is disabled or destroyed: the secret is there, but has no value to read.
+            Err(e) if e.answer["error"]["status"] == "FAILED_PRECONDITION" => Ok(None),
+            Err(e) => Err(e.kind),
+        }
+    }
+
     async fn create(&self, scope: &Scope, name: &str) -> Result<(), Refused> {
         let mut url = self.url(scope, &[])?;
         url.query_pairs_mut().append_pair("secretId", name);
@@ -108,7 +132,8 @@ impl GcpSecretManagerProvider {
         Ok(())
     }
 
-    /// Adds a version, making the secret first when there is none.
+    /// Adds a version, making the secret first when there is none. A value that is already the latest version is left:
+    /// each version is billed, and a sync writes the keys it could not compare on every run.
     async fn put_one(
         &self,
         scope: &Scope,
@@ -117,6 +142,12 @@ impl GcpSecretManagerProvider {
     ) -> Result<(), ProviderError> {
         if value.expose().len() > MAX_VALUE {
             return Err(ProviderError::Invalid);
+        }
+        // An account that may not read still writes.
+        if let Ok(Some(now)) = self.latest(scope, name).await
+            && now.expose() == value.expose()
+        {
+            return Ok(());
         }
         match self.add_version(scope, name, value).await {
             Err(e) if e.kind == ProviderError::NotFound => {}
@@ -184,24 +215,8 @@ impl Provider for GcpSecretManagerProvider {
     async fn get(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<Vec<Item>, ProviderError> {
         let mut out = Vec::with_capacity(keys.len());
         for k in keys {
-            let url = self.url(scope, &[&k.name, "versions", "latest:access"])?;
-            match self.rest.call(Method::GET, url, None).await {
-                Ok(mut v) => {
-                    let value = STANDARD
-                        .decode(v["payload"]["data"].as_str().unwrap_or_default())
-                        .map(Zeroizing::new);
-                    wipe(&mut v);
-                    let mut value = value.map_err(|_| ProviderError::Invalid)?;
-                    out.push(Item::new(
-                        k.clone(),
-                        SecretBytes::new(std::mem::take(&mut *value)),
-                    ));
-                }
-                // No version yet.
-                Err(e) if e.kind == ProviderError::NotFound => {}
-                // The latest version is disabled or destroyed: the secret is there, but has no value to read.
-                Err(e) if e.answer["error"]["status"] == "FAILED_PRECONDITION" => {}
-                Err(e) => return Err(e.kind),
+            if let Some(value) = self.latest(scope, &k.name).await? {
+                out.push(Item::new(k.clone(), value));
             }
         }
         Ok(out)

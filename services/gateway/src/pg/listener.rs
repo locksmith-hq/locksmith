@@ -54,7 +54,7 @@ use crate::config::PgBinding;
 use crate::credential::{self, Credential, CredentialError, CredentialRequest};
 use crate::decrypt::DecryptError;
 use crate::egress::{self, EgressError};
-use crate::grants::allows_unlimited_relay;
+use crate::grants::{allows_unlimited_relay, key_names};
 use crate::org_app::OrgApp;
 use crate::relay::Relay;
 use crate::tenants::{NoApp, Tenants};
@@ -484,7 +484,11 @@ impl PgListener {
                     return CloseReason::Revoked;
                 }
             }
-            match relay.grants().grants_uncached(agent_id).await {
+            match relay
+                .grants()
+                .grants_on_uncached(agent_id, key_names([secret_id]))
+                .await
+            {
                 Ok(g) => {
                     failures = 0;
                     if !allows_unlimited_relay(&g, secret_id, now) {
@@ -611,7 +615,11 @@ async fn check(
 ) -> Result<PgSession, Refusal> {
     let found = find(relay, agent, database).await?;
     let binding = &*found;
-    let grants = match relay.grants().grants(agent.agent_id).await {
+    let grants = match relay
+        .grants()
+        .grants_on(agent.agent_id, key_names([binding.secret_id]))
+        .await
+    {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "pg: agent grants could not be read");

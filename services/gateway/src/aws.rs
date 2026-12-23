@@ -35,7 +35,7 @@ use crate::aws_policy::{
     AwsBinding, MIN_DURATION_SECS, PolicyError, clamp_duration, render_session_policy,
 };
 use crate::decrypt::{DecryptError, MaterialError};
-use crate::grants::{Grant, delegate_grant};
+use crate::grants::{Grant, delegate_grant, key_names};
 use crate::relay::{Relay, error};
 
 /// AWS route options.
@@ -210,24 +210,27 @@ fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
     Ok(body)
 }
 
-/// Pick the binding: by `secret_id` and/or `role_arn` when given, else the one AWS binding (or
-/// the one the agent holds a delegate grant for). `Err` is the refusal.
-fn select<'a>(
-    bindings: &'a [AwsBinding],
-    req: &CredentialsRequest,
-    grants: &[Grant],
-    now: OffsetDateTime,
-) -> Result<&'a AwsBinding, Failure> {
-    let named: Vec<&AwsBinding> = bindings
+/// The bindings a request can mean, before the agent's grants are looked at.
+fn named<'a>(bindings: &'a [AwsBinding], req: &CredentialsRequest) -> Vec<&'a AwsBinding> {
+    bindings
         .iter()
         .filter(|b| req.secret_id.is_none_or(|s| s == b.secret_id))
         .filter(|b| req.role_arn.as_deref().is_none_or(|r| r == b.role_arn))
-        .collect();
-    match named.as_slice() {
+        .collect()
+}
+
+/// Pick the binding: by `secret_id` and/or `role_arn` when given, else the one AWS binding (or
+/// the one the agent holds a delegate grant for). `Err` is the refusal.
+fn select<'a>(
+    named: &[&'a AwsBinding],
+    grants: &[Grant],
+    now: OffsetDateTime,
+) -> Result<&'a AwsBinding, Failure> {
+    match named {
         [] => Err(failure(Outcome::Denied, StatusCode::FORBIDDEN, "not_bound")),
         [one] => Ok(one),
         many => {
-            let granted: Vec<&&AwsBinding> = many
+            let granted: Vec<&&'a AwsBinding> = many
                 .iter()
                 .filter(|b| delegate_grant(grants, b.secret_id, now).is_some())
                 .collect();
@@ -341,7 +344,9 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
     if req.duration_secs.is_some_and(|d| d < MIN_DURATION_SECS) {
         return error(StatusCode::BAD_REQUEST, "duration_too_short", &request_id);
     }
-    let grants = match relay.grants().grants(agent.agent_id).await {
+    let named = named(&relay.bindings().aws_bindings, &req);
+    let keys = key_names(named.iter().map(|b| b.secret_id));
+    let grants = match relay.grants().grants_on(agent.agent_id, keys).await {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "aws: agent grants could not be read");
@@ -349,7 +354,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         }
     };
     let now = OffsetDateTime::now_utc();
-    let binding = match select(&relay.bindings().aws_bindings, &req, &grants, now) {
+    let binding = match select(&named, &grants, now) {
         Ok(b) => b,
         Err(f) => {
             // No single binding to name in the ledger: logs only.

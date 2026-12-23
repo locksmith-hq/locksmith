@@ -393,15 +393,33 @@ pub async fn check_environment_write(
 /// `admin`; a viewer sees names only) less restricted secrets and production they do not reach,
 /// plus every secret granted to them or their groups. A person's agent never gets more than this.
 pub async fn usable_secrets(c: &mut PgConnection, access: &Access) -> Result<Vec<Uuid>, ApiError> {
+    usable_among(c, access, None).await
+}
+
+/// [`usable_secrets`], looking only at the secrets of `among` (`None`: every one of the workspace).
+async fn usable_among(
+    c: &mut PgConnection,
+    access: &Access,
+    among: Option<&[Uuid]>,
+) -> Result<Vec<Uuid>, ApiError> {
+    macro_rules! enabled {
+        ($among:literal) => {
+            concat!(
+                "SELECT s.id, s.project_id, s.environment_id, s.restricted OR e.restricted, e.production \
+                 FROM secrets s JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+                 WHERE s.disabled_at IS NULL",
+                $among,
+                " ORDER BY s.id"
+            )
+        };
+    }
     let reach = access.reach(c).await?;
     let caller = access.caller();
-    let rows: Vec<(Uuid, Uuid, Uuid, bool, bool)> = sql::query_as(
-        "SELECT s.id, s.project_id, s.environment_id, s.restricted OR e.restricted, e.production \
-         FROM secrets s JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-         WHERE s.disabled_at IS NULL ORDER BY s.id",
-    )
-    .fetch_all(&mut *c)
-    .await?;
+    let query = match among {
+        None => sql::query_as(enabled!("")),
+        Some(ids) => sql::query_as(enabled!(" AND s.id = ANY($1)")).bind(ids),
+    };
+    let rows: Vec<(Uuid, Uuid, Uuid, bool, bool)> = query.fetch_all(&mut *c).await?;
     let mut production: BTreeMap<Uuid, bool> = BTreeMap::new();
     let mut usable = Vec::with_capacity(rows.len());
     for (secret_id, project_id, environment_id, restricted, in_production) in rows {
@@ -469,11 +487,22 @@ pub async fn person_reach(
     org_id: Uuid,
     agent_id: Uuid,
 ) -> Result<Option<(Vec<Uuid>, bool)>, ApiError> {
+    person_reach_among(c, source, org_id, agent_id, None).await
+}
+
+/// [`person_reach`], looking only at the secrets of `among` (`None`: every one of the workspace).
+pub(crate) async fn person_reach_among(
+    c: &mut PgConnection,
+    source: Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+    among: Option<&[Uuid]>,
+) -> Result<Option<(Vec<Uuid>, bool)>, ApiError> {
     let Some((user, follows)) = agent_person(c, agent_id).await? else {
         return Ok(None);
     };
     let reach = match person_caller(c, org_id, user).await? {
-        Some(caller) => usable_secrets(c, &Access::for_caller(source, caller)).await?,
+        Some(caller) => usable_among(c, &Access::for_caller(source, caller), among).await?,
         None => Vec::new(),
     };
     Ok(Some((reach, follows)))

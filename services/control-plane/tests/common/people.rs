@@ -258,6 +258,65 @@ impl World {
         self.pg.internal_id(public).await
     }
 
+    /// `GET` an agent's grants as the gateway with service token `token` does; `query` starts with `?` or is empty.
+    pub async fn gateway_grants(&self, token: &str, org: Uuid, agent: Uuid, query: &str) -> Reply {
+        self.anonymous()
+            .header("authorization", &format!("Bearer {token}"))
+            .header("x-locksmith-org", &org.to_string())
+            .get(&format!("/internal/v1/agents/{agent}/grants{query}"))
+            .await
+    }
+
+    /// What the gateway is told the agent may use now, whichever way it asks: for everything, for named secrets (each
+    /// by its public id, and every secret of the workspace by id), or page by page. All must agree.
+    pub async fn gateway_told(&self, token: &str, org: Uuid, agent: Uuid) -> Vec<Value> {
+        let ask = async |query: String| {
+            let r = self.gateway_grants(token, org, agent, &query).await;
+            let body = r.expect(StatusCode::OK).body;
+            (body["items"].as_array().unwrap().clone(), body)
+        };
+        let (all, _) = ask(String::new()).await;
+
+        let mut c = self.pg.admin().await;
+        let secrets: Vec<(Uuid, String)> =
+            sql::query_as("SELECT id, public_id FROM secrets WHERE org_id = $1")
+                .bind(org)
+                .fetch_all(&mut c)
+                .await
+                .unwrap();
+        let ids: Vec<String> = secrets.iter().map(|(id, _)| id.to_string()).collect();
+        if !ids.is_empty() {
+            let (named, _) = ask(format!("?secrets={}", ids.join(","))).await;
+            assert_eq!(named, all, "every secret, named");
+        }
+        for (id, public) in &secrets {
+            let (one, _) = ask(format!("?secrets={public}")).await;
+            let on: Vec<&Value> = all.iter().filter(|g| g["secret_id"] == json!(id)).collect();
+            assert_eq!(one.iter().collect::<Vec<_>>(), on, "one secret, named");
+        }
+
+        let (mut paged, mut query) = (Vec::new(), "?limit=2".to_owned());
+        loop {
+            let (items, body) = ask(query).await;
+            assert!(items.len() <= 2);
+            paged.extend(items);
+            match body["next"].as_str() {
+                Some(next) => query = format!("?limit=2&after={next}"),
+                None => break,
+            }
+        }
+        let shown = |items: &[Value]| {
+            let mut keys: Vec<String> = items
+                .iter()
+                .map(|g| format!("{} {} {}", g["secret_id"], g["mode"], g["grant_id"]))
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(shown(&paged), shown(&all), "page by page");
+        all
+    }
+
     /// The role of `user` in `org`, if they are a member.
     pub async fn role_of(&self, org: Uuid, user: Uuid) -> Option<String> {
         let mut c = self.pg.admin().await;

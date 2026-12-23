@@ -25,7 +25,7 @@ use crate::auth::AgentIdentity;
 use crate::config::Binding;
 use crate::decrypt::{DecryptError, MaterialError};
 use crate::egress::{self, EgressError};
-use crate::grants::allows_unlimited_relay;
+use crate::grants::{allows_unlimited_relay, key_names};
 use crate::relay::{Relay, error};
 
 /// What a Git operation does to the repository; a grant for one does not allow the other.
@@ -293,7 +293,7 @@ const FORWARD_RESPONSE_HEADERS: &[&str] = &[
 /// the denial event: the binding that refused the service, else the first the agent may use
 /// (`None` when it holds no Git grant at all, so there is no secret to name).
 fn select<'a>(
-    bindings: &'a [GitBinding],
+    bindings: impl IntoIterator<Item = &'a GitBinding>,
     granted: impl Fn(Uuid) -> bool,
     host: &str,
     path: &str,
@@ -303,7 +303,7 @@ fn select<'a>(
     let mut reason = GitDenied::NotBound;
     let mut path_denied = false;
     let (mut first, mut service_denied) = (None, None);
-    for b in bindings.iter().filter(|b| granted(b.secret_id)) {
+    for b in bindings.into_iter().filter(|b| granted(b.secret_id)) {
         first.get_or_insert(b.secret_id);
         match b.authorize(host, path, query, post) {
             Ok(t) => return Ok((b, t)),
@@ -568,23 +568,37 @@ async fn handle(
             return challenge(&request_id);
         }
     };
-    let grants = match relay.grants().grants(agent.agent_id).await {
-        Ok(g) => g,
-        Err(e) => {
-            tracing::warn!(reason = e.as_str(), "git: agent grants could not be read");
-            return fail(StatusCode::BAD_GATEWAY, "grants_unavailable", &request_id);
-        }
-    };
+    // The bindings of this repository decide; the others are looked at only to name a secret in a denial.
+    let bindings = &relay.bindings().git_bindings;
+    let (here, others): (Vec<&GitBinding>, Vec<&GitBinding>) = bindings.iter().partition(|b| {
+        !matches!(
+            b.authorize(host, rest, query.as_deref(), post),
+            Err(GitDenied::NotBound)
+        )
+    });
     let now = time::OffsetDateTime::now_utc();
-    let selected = select(
-        &relay.bindings().git_bindings,
-        |id| allows_unlimited_relay(&grants, id, now),
-        host,
-        rest,
-        query.as_deref(),
-        post,
-    );
-    drop(grants);
+    let mut selected = Err((GitDenied::NotBound, None));
+    for some in [here, others] {
+        let keys = key_names(some.iter().map(|b| b.secret_id));
+        let grants = match relay.grants().grants_on(agent.agent_id, keys).await {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::warn!(reason = e.as_str(), "git: agent grants could not be read");
+                return fail(StatusCode::BAD_GATEWAY, "grants_unavailable", &request_id);
+            }
+        };
+        selected = select(
+            some,
+            |id| allows_unlimited_relay(&grants, id, now),
+            host,
+            rest,
+            query.as_deref(),
+            post,
+        );
+        if !matches!(selected, Err((_, None))) {
+            break;
+        }
+    }
     let (binding, target) = match selected {
         Ok(x) => x,
         Err((why, secret)) => {

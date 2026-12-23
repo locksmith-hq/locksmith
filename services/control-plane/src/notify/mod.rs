@@ -872,7 +872,7 @@ pub fn describe(p: &Payload) -> Described {
             };
             words(
                 title,
-                "Changes there need another user's approval. Nothing changes until someone approves it; it closes after a week.".into(),
+                "Changes there need approval. Nothing changes until someone approves it; it closes after a week.".into(),
                 Level::Action,
                 "Secret Management",
             )

@@ -1,11 +1,11 @@
-//! Changes to secrets that wait for another user's approval (roadmap `docs/design/secret-change-approvals.md`,
+//! Changes to secrets that wait for approval (roadmap `docs/design/secret-change-approvals.md`,
 //! migration 0146).
 //!
 //! An environment with `require_approval` on keeps a new value, a restore of an older version, a rename and a delete
 //! here instead of applying it. The caller gets `403 approval-required` with the change's id, so a client that knows
-//! nothing of approvals stops instead of believing that its value is live. Another user who manages production in the
-//! project decides, never the one who asked. Approving applies the change in the asker's name, and only while the asker
-//! may still make it.
+//! nothing of approvals stops instead of believing that its value is live. Who decides, and whether a user may decide a
+//! change of their own, is for the caller of [`approve`] and [`close_open`] to check. Approving applies the change in the
+//! asker's name, and only while the asker may still make it.
 //!
 //! This build reads the setting, holds the changes and lets a workspace owner or admin turn the setting off
 //! ([`turn_off`]), on any plan. Turning it on, who may decide, the list and the routes are a private build's: it checks

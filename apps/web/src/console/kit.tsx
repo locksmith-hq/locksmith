@@ -263,7 +263,7 @@ export const warn = (message: string) => {
 export const sentForApproval = (what: string, project: string, id?: string | number) =>
   toast.info("Sent for approval", {
     id,
-    description: `${what} once another user approves it. Nothing changed yet.`,
+    description: `${what} once it is approved. Nothing changed yet.`,
     action: {
       label: "Approvals",
       onClick: () => (location.hash = `#/secrets/${encodeURIComponent(project)}/approvals`),

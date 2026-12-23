@@ -1875,7 +1875,7 @@ export function write<T>(
 }
 
 /**
- * Whether a refused change was kept and waits for another user's approval (the environment asks for one): nothing
+ * Whether a refused change was kept and waits for approval (the environment asks for one): nothing
  * failed, and nothing changed yet.
  */
 export const waitsForApproval = (e: unknown) =>

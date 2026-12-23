@@ -126,6 +126,17 @@ test("a link opens its approval: to decide while it waits, to read once it is de
   await screen.findByText(/were deleted when this was decided/);
   expect(load).toHaveBeenCalledWith(undefined);
   decided.unmount();
+  // Older than the list of every approval goes back, and still waiting.
+  const old = row({ id: "apv_old" });
+  const busy = render(
+    <Approvals
+      say={vi.fn()}
+      focus="apv_old"
+      load={async (s) => (s === "open" ? [old] : [row({ state: "approved" })])}
+    />,
+  );
+  await screen.findByText("Let billing-bot's call through?");
+  busy.unmount();
   const say = vi.fn();
   render(<Approvals say={say} focus="apv_gone" load={async () => [row()]} />);
   await waitFor(() => expect(say).toHaveBeenCalledWith(expect.stringContaining("isn't yours to see")));

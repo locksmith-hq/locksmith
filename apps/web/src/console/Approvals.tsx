@@ -112,12 +112,22 @@ export function Approvals({
   const linked = useRef(focus);
   useEffect(() => {
     if (!rows || !linked.current) return;
-    const a = rows.find((x) => x.id === linked.current);
+    const id = linked.current;
     linked.current = undefined;
-    if (!a) say("That approval isn't in this workspace, or isn't yours to see.");
-    else if (a.state === "open" && a.can_approve) setDeciding({ a, approve: true });
-    else setOpen(a.id);
-  }, [rows, say]);
+    const show = (a: AgentApproval) =>
+      a.state === "open" && a.can_approve ? setDeciding({ a, approve: true }) : setOpen(a.id);
+    const missing = () =>
+      say("That approval isn't in this workspace, isn't yours to see, or was decided too long ago to list here.");
+    const listed = rows.find((x) => x.id === id);
+    if (listed) return show(listed);
+    // The list of every approval stops at the newest few hundred: one that still waits may only be among the open.
+    load("open").then((waiting) => {
+      const a = waiting.find((x) => x.id === id);
+      if (!a) return missing();
+      setRows((now) => (now?.some((x) => x.id === a.id) ? now : [...(now ?? []), a]));
+      show(a);
+    }, missing);
+  }, [rows, load, say]);
   // Another approval came in, or someone else decided one: the rows change in place, with no loading state. An answer
   // for a filter the user has left meanwhile is dropped.
   const current = useRef(state);

@@ -50,7 +50,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     (
         "approval_required",
         "This call needs a person's approval first, so it was not run.",
-        "Tell the human that it waits for approval in the Locksmith console, with the link if there is one. check_approval says when they decided. Once they approve it, send exactly the same call again. Do not change it or look for a workaround.",
+        "Tell the human that it waits for approval in the Locksmith console, with the link if there is one. If the refusal has an approval_id, check_approval says when they decided; if it has a reason and a detail instead, follow those: approval_denied and approval_unavailable are final. Once a person approves the call, send exactly the same call again. Do not change it or look for a workaround.",
     ),
     (
         "limit_denied",

@@ -138,21 +138,25 @@ async fn require_secret(
     .await
 }
 
-/// A dynamic secret has no stored value, so it takes no version (`409`). The caller holds the
-/// secret's row lock; migration 0136's trigger is the guard behind this one.
-pub(crate) async fn refuse_dynamic(c: &mut PgConnection, secret_id: Uuid) -> Result<(), ApiError> {
-    let dynamic: bool = sql::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM secrets WHERE id = $1 AND kind = 'dynamic')",
-    )
-    .bind(secret_id)
-    .fetch_one(c)
-    .await?;
-    if dynamic {
-        return Err(ApiError::conflict(
+/// A dynamic secret and a cloud role have no stored value, so they take no version (`409`). The caller holds the
+/// secret's row lock; the trigger of migrations 0136 and 0160 is the guard behind this one.
+pub(crate) async fn refuse_valueless(
+    c: &mut PgConnection,
+    secret_id: Uuid,
+) -> Result<(), ApiError> {
+    let kind: Option<String> = sql::query_scalar("SELECT kind FROM secrets WHERE id = $1")
+        .bind(secret_id)
+        .fetch_optional(c)
+        .await?;
+    match kind.as_deref() {
+        Some("dynamic") => Err(ApiError::conflict(
             "This is a dynamic secret: its credential is made when it is used, so it has no value to store.",
-        ));
+        )),
+        Some("cloud_role") => Err(ApiError::conflict(
+            "This is a cloud role: the gateway signs in to it with its own identity, so it has no value to store.",
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// One version as it is stored: sealed, never the value.
@@ -282,7 +286,7 @@ pub async fn create(
                     .require_secret_write(c, project_id, environment_id, secret_id)
                     .await?;
                 require_secret(c, project_id, environment_id, secret_id, true).await?;
-                refuse_dynamic(c, secret_id).await?;
+                refuse_valueless(c, secret_id).await?;
                 let next: i32 = sql::query_scalar(
                     "SELECT COALESCE(max(version), 0) + 1 FROM secret_versions \
                      WHERE org_id = $1 AND secret_id = $2",

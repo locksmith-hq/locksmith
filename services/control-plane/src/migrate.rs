@@ -802,6 +802,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "environment_agent_limits",
         include_str!("../migrations/0160_environment_agent_limits.sql"),
     ),
+    (
+        161,
+        "cloud_role_secret_kind",
+        include_str!("../migrations/0161_cloud_role_secret_kind.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

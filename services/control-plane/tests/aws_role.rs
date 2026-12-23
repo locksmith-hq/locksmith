@@ -6,7 +6,9 @@ mod common;
 use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::api::aws_role::AwsTrustSetup;
-use serde_json::json;
+use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::db::sql;
+use serde_json::{Value, json};
 
 const PRINCIPAL: &str = "arn:aws:iam::111122223333:role/locksmith-gateway";
 
@@ -67,4 +69,142 @@ async fn without_a_gateway_identity_the_role_sign_in_is_not_available() {
     assert_eq!(r.body["available"], false);
     assert!(r.body.get("principal").is_none());
     assert!(r.body.get("template_url").is_none());
+}
+
+const TOKEN: &str = "test-only-gateway-service-token-0123456789";
+
+/// The gateway assumes the customer's role with its own identity (KC-1): the secret has no value, only its project's
+/// admins make one, and its own id is the external id of its role.
+#[tokio::test]
+async fn a_cloud_role_has_no_value_and_its_own_external_id() {
+    let w = World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(TOKEN.into()))
+            .with_aws_trust(AwsTrustSetup {
+                principal: Some(PRINCIPAL.into()),
+                template_url: None,
+            })
+    })
+    .await;
+    let created = w
+        .anonymous()
+        .post("/v1/orgs", json!({ "name": "cloud-role" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let org = w.internal_id(created.body["id"].as_str().unwrap()).await;
+    let (place, key) = {
+        let mut m = w.pg.make(org).await;
+        let at = m.place("p", "e").await;
+        (at, m.secret(at.env, "key").await)
+    };
+    let me = || w.anonymous().dev(org);
+    let secrets = format!(
+        "/v1/projects/{}/environments/{}/secrets",
+        place.project, place.env
+    );
+    let role = me()
+        .post(
+            &secrets,
+            json!({ "name": "AWS_DEPLOY", "cloud_role": true }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    assert_eq!(role["cloud_role"], true, "{role}");
+    assert_eq!(role["dynamic"], false);
+    let id = role["id"].as_str().unwrap().to_owned();
+    let one = format!("{secrets}/{id}");
+
+    let setup = me()
+        .get(&format!("{one}/aws-role"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(setup["principal"], PRINCIPAL);
+    let internal = w.internal_id(&id).await;
+    let external = w.public_id("secrets", internal).await;
+    // Tests read public ids as uuids: a client gets `external`, the text the gateway sends (below).
+    assert_eq!(setup["external_id"], id.as_str(), "{setup}");
+    assert!(setup["template"].as_str().unwrap().contains("ExternalId"));
+    // A secret with a value has no role behind it.
+    me().get(&format!("{secrets}/{key}/aws-role"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // It stays what it is.
+    let mut admin = w.pg.admin().await;
+    let turned = sql::query("UPDATE secrets SET kind = 'standard' WHERE id = $1")
+        .bind(internal)
+        .execute(&mut admin)
+        .await;
+    assert!(turned.unwrap_err().to_string().contains("stays one"));
+
+    // Only AWS with `sign_in: role` can use it, and a role sign-in uses nothing else.
+    let bind = async |kind: &str, spec: Value| {
+        me().post(
+            "/v1/gateway-bindings",
+            json!({ "kind": kind, "name": spec["sign_in"].as_str().unwrap_or("other"), "spec": spec }),
+        )
+        .await
+    };
+    let aws = |secret: &str, more: Value| {
+        let mut spec = json!({
+            "secret_id": secret, "role_arn": "arn:aws:iam::123456789012:role/deploy", "region": "us-east-1",
+        });
+        spec.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        spec
+    };
+    let key = key.to_string();
+    for (kind, spec) in [
+        ("aws", aws(&id, json!({}))),
+        ("aws", aws(&key, json!({ "sign_in": "role" }))),
+        (
+            "aws",
+            aws(&id, json!({ "sign_in": "role", "external_id": "mine" })),
+        ),
+        ("aws", aws(&id, json!({ "sign_in": "role", "version": 1 }))),
+        (
+            "http",
+            json!({ "secret_id": id, "origin": "https://api.example.com" }),
+        ),
+        (
+            "http",
+            json!({ "secret_id": key, "origin": "https://api.example.com", "auth": "basic",
+                    "username": { "secret_id": id } }),
+        ),
+    ] {
+        let r = bind(kind, spec.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{spec}: {}", r.body);
+    }
+    bind("aws", aws(&id, json!({ "sign_in": "role" })))
+        .await
+        .expect(StatusCode::CREATED);
+    bind("aws", aws(&key, json!({ "sign_in": "key" })))
+        .await
+        .expect(StatusCode::CREATED);
+
+    // The gateway reads the external id with the binding, and no version.
+    let document = w
+        .anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header(common::people::ORG, &org.to_string())
+        .get("/internal/v1/gateway/org-bindings")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let bound = document["aws_binding"].as_array().unwrap();
+    let of = |s: &str| {
+        bound
+            .iter()
+            .find(|b| b["secret_id"] == s)
+            .unwrap_or_else(|| panic!("{s} is not in {document}"))
+    };
+    let internal = internal.to_string();
+    assert_eq!(of(&internal)["sign_in"], "role");
+    assert_eq!(of(&internal)["external_id"], external.as_str());
+    assert!(of(&internal).get("version").is_none());
+    // A binding that signs in with a key reads as it did before there were roles.
+    assert!(of(&key).get("sign_in").is_none());
+    assert!(of(&key).get("external_id").is_none());
 }

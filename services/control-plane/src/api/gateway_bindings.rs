@@ -177,6 +177,31 @@ async fn refuse_server_secrets(c: &mut PgConnection, secrets: &[Uuid]) -> Result
     Ok(())
 }
 
+/// The binding's secrets are the org's, no MCP server's, and of the kind it signs in with.
+async fn require_secrets(c: &mut PgConnection, binding: &spec::Spec) -> Result<(), ApiError> {
+    require_secret(c, binding.secret_id, "spec.secret_id").await?;
+    for other in &binding.others {
+        require_secret(c, *other, "spec").await?;
+    }
+    let mut secrets = binding.others.clone();
+    secrets.push(binding.secret_id);
+    refuse_server_secrets(c, &secrets).await?;
+    let roles: Vec<Uuid> =
+        sql::query_scalar("SELECT id FROM secrets WHERE id = ANY($1) AND kind = 'cloud_role'")
+            .bind(&secrets)
+            .fetch_all(c)
+            .await?;
+    match (binding.cloud_role, roles.is_empty()) {
+        (true, true) => Err(ApiError::validation(
+            "`spec.secret_id` must be a cloud role to sign in with a role",
+        )),
+        (false, false) => Err(ApiError::validation(
+            "a cloud role has no value to send: bind it to AWS with `sign_in` set to `role`",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// MCP servers have their own API: a binding of kind `mcp` is no longer made.
 fn refuse_mcp(kind: BindingKind) -> Result<(), ApiError> {
     if kind == BindingKind::Mcp {
@@ -428,13 +453,7 @@ pub async fn create(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_secret(c, checked.secret_id, "spec.secret_id").await?;
-                for other in &checked.others {
-                    require_secret(c, *other, "spec").await?;
-                }
-                let mut secrets = checked.others.clone();
-                secrets.push(checked.secret_id);
-                refuse_server_secrets(c, &secrets).await?;
+                require_secrets(c, &checked).await?;
                 let count: i64 = sql::query_scalar(
                     "SELECT count(*) FROM gateway_binding_defs WHERE source = 'manual'",
                 )
@@ -512,13 +531,7 @@ pub async fn replace(
                 let kind = stored_kind(&current)?;
                 refuse_mcp(kind)?;
                 let checked = spec::parse(kind, input.spec)?;
-                require_secret(c, checked.secret_id, "spec.secret_id").await?;
-                for other in &checked.others {
-                    require_secret(c, *other, "spec").await?;
-                }
-                let mut secrets = checked.others.clone();
-                secrets.push(checked.secret_id);
-                refuse_server_secrets(c, &secrets).await?;
+                require_secrets(c, &checked).await?;
                 let row = sql::query(concat!(
                     "UPDATE gateway_binding_defs SET name = $2, spec = $3::jsonb, \
                      source = 'manual', pinned_by = NULL, updated_at = now() \
@@ -649,7 +662,9 @@ pub async fn document(
                 let mut rows = sql::query(
                     "SELECT b.id, b.kind, b.name, b.source, b.spec::text AS spec, \
                        (SELECT max(v.version) FROM secret_versions v WHERE v.org_id = b.org_id \
-                          AND v.secret_id = (b.spec ->> 'secret_id')::uuid) AS newest \
+                          AND v.secret_id = (b.spec ->> 'secret_id')::uuid) AS newest, \
+                       CASE WHEN b.spec ->> 'sign_in' = 'role' THEN (SELECT s.public_id FROM secrets s \
+                         WHERE s.org_id = b.org_id AND s.id = (b.spec ->> 'secret_id')::uuid) END AS external_id \
                      FROM gateway_binding_defs b \
                      WHERE b.kind <> 'mcp' AND NOT (b.source = 'first_use' AND EXISTS ( \
                        SELECT 1 FROM secrets s \
@@ -687,6 +702,13 @@ pub async fn document(
                         spec.as_object_mut(),
                     ) {
                         fields.entry("version").or_insert(newest.into());
+                    }
+                    // A cloud role is assumed with its own id, so knowing another role's ARN is not enough to use it.
+                    if let (Some(id), Some(fields)) = (
+                        r.try_get::<Option<String>, _>("external_id")?,
+                        spec.as_object_mut(),
+                    ) {
+                        fields.insert("external_id".to_owned(), id.into());
                     }
                     match kind {
                         BindingKind::Http => {
@@ -944,8 +966,17 @@ pub async fn pin(
                         "`agent_id` is not an agent of this org",
                     ));
                 }
-                // A server's credential is never pinned anywhere.
+                // A server's credential is never pinned anywhere, and a cloud role has nothing to send.
                 refuse_server_secrets(c, &[secret_id]).await?;
+                let cloud_role: Option<i32> = sql::query_scalar(
+                    "SELECT 1 FROM secrets WHERE id = $1 AND kind = 'cloud_role'",
+                )
+                .bind(secret_id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if cloud_role.is_some() {
+                    return Err(ApiError::conflict("this secret cannot be bound"));
+                }
                 // A production secret goes only where an owner or admin bound it: an agent's
                 // first call never decides where a production key may be sent, and an older
                 // first-use pin of it is not handed back either.

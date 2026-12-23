@@ -9,6 +9,9 @@
 //! blocking task only and is dropped (zeroized) when it ends; the response body is built and
 //! checked there, so it is refused when it carries any part of the base credential.
 //!
+//! A binding whose sign-in is `role` stores no base credential: the gateway assumes the role with its own AWS identity
+//! ([`crate::aws_role::assume_role`]) after the same checks, and nothing is decrypted.
+//!
 //! The agent cannot supply or widen the policy: the request has no policy field, and unknown
 //! fields (a `policy` among them) are ignored. Errors are fixed slugs; STS error text is never
 //! returned, logged or recorded. Every refusal after the binding is known appends one
@@ -34,7 +37,7 @@ use crate::approvals::{HeldAction, PassGuard};
 use crate::audit::{AuditError, AwsEvent, AwsEventKind, Outcome};
 use crate::auth::AgentIdentity;
 use crate::aws_policy::{
-    AwsBinding, AwsGrantScope, MIN_DURATION_SECS, PolicyError, clamp_duration,
+    AwsBinding, AwsGrantScope, AwsSignIn, MIN_DURATION_SECS, PolicyError, clamp_duration,
     render_session_policy,
 };
 use crate::decrypt::{DecryptError, MaterialError};
@@ -42,11 +45,21 @@ use crate::grants::{Grant, delegate_grant, key_names};
 use crate::relay::{Relay, error, error_held};
 
 /// AWS route options.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct AwsOptions {
     /// STS endpoint override (Floci or a stub in tests and the local smoke). `None`: the regional AWS
     /// endpoint `https://sts.<region>.amazonaws.com/`.
     pub sts_endpoint: Option<String>,
+    /// The gateway's own AWS identity, for bindings that sign in with a role. `None`: such a binding is refused.
+    pub identity: Option<Identity>,
+}
+
+/// How the gateway assumes a role with its own AWS identity.
+#[derive(Clone)]
+pub struct Identity {
+    pub trust: crate::aws_role::AwsTrust,
+    /// Reads the gateway's credentials where the environment names an address for them.
+    pub http: reqwest::Client,
 }
 
 /// The agent's request. Every field is optional; unknown fields are ignored (an agent-supplied
@@ -96,6 +109,18 @@ const STS_UNREACHABLE: Failure = failure(
     Outcome::UpstreamUnreachable,
     StatusCode::BAD_GATEWAY,
     "sts_unreachable",
+);
+/// AWS refused the gateway's identity: the role does not trust it with this cloud role's id, or is not there.
+const ROLE_REFUSED: Failure = failure(
+    Outcome::UpstreamError,
+    StatusCode::BAD_GATEWAY,
+    "role_refused",
+);
+/// This gateway has no AWS identity to assume a role with.
+const NO_IDENTITY: Failure = failure(
+    Outcome::InjectFailed,
+    StatusCode::BAD_GATEWAY,
+    "aws_identity_missing",
 );
 const REDACTION_FAILED: Failure = failure(
     Outcome::RedactionFailed,
@@ -189,6 +214,15 @@ fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
             STS_ERROR
         }
     })?;
+    let body = credential_process(&tmp, expiry)?;
+    if leaks_base(&body, &base) {
+        return Err(REDACTION_FAILED);
+    }
+    Ok(body)
+}
+
+/// The answer's body for credentials that end at `expiry` (Unix seconds).
+fn credential_process(tmp: &Credentials, expiry: i64) -> Result<Zeroizing<Vec<u8>>, Failure> {
     let token = tmp.session_token.as_ref().ok_or(STS_ERROR)?;
     let expiration = OffsetDateTime::from_unix_timestamp(expiry)
         .ok()
@@ -197,7 +231,7 @@ fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
                 .ok()
         })
         .ok_or(STS_ERROR)?;
-    let body = Zeroizing::new(
+    Ok(Zeroizing::new(
         serde_json::to_vec(&CredentialProcess {
             version: 1,
             access_key_id: &tmp.access_key_id,
@@ -206,11 +240,75 @@ fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
             expiration,
         })
         .map_err(|_| STS_ERROR)?,
-    );
-    if leaks_base(&body, &base) {
-        return Err(REDACTION_FAILED);
-    }
-    Ok(body)
+    ))
+}
+
+/// The credentials of a call that passed every check, made with the gateway's own identity.
+async fn issue_with_role(
+    identity: Option<&Identity>,
+    binding: &AwsBinding,
+    session_name: String,
+    policy: String,
+    duration_secs: u32,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let Identity { trust, http } = identity.ok_or(NO_IDENTITY)?;
+    let call = crate::aws_role::Assume {
+        role_arn: binding.role_arn.clone(),
+        region: binding.region.clone(),
+        // Checked when the binding was read; a role is never assumed without one.
+        external_id: binding.external_id.clone().ok_or(ROLE_REFUSED)?,
+        session_name,
+        policy: Some(policy),
+        duration_secs,
+    };
+    let (tmp, expiry) = crate::aws_role::assume_role(trust, http, call)
+        .await
+        .map_err(|slug| match slug {
+            "not_configured" => NO_IDENTITY,
+            "transient" => STS_UNREACHABLE,
+            _ => ROLE_REFUSED,
+        })?;
+    credential_process(&tmp, expiry)
+}
+
+/// The credentials of a call that passed every check, made with the binding's stored access key.
+async fn issue_with_key(
+    relay: &Relay,
+    binding: &AwsBinding,
+    session_name: String,
+    policy: String,
+    duration_secs: u32,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let unavailable = |outcome| failure(outcome, StatusCode::BAD_GATEWAY, "secret_unavailable");
+    let value = relay
+        .decryptor()
+        .decrypt(binding.secret_id, binding.version)
+        .await
+        .map_err(|e| match e {
+            DecryptError::Material(MaterialError::NotFound) => unavailable(Outcome::MaterialError),
+            _ => unavailable(Outcome::DecryptFailed),
+        })?;
+    let base = parse_base(value.expose()).ok_or(SECRET_UNUSABLE)?;
+    drop(value);
+    let sts = StsCall {
+        base,
+        region: binding.region.clone(),
+        role_arn: binding.role_arn.clone(),
+        external_id: binding.external_id.clone(),
+        session_name,
+        policy,
+        duration_secs,
+        endpoint: relay.aws().sts_endpoint.clone(),
+    };
+    tokio::task::spawn_blocking(move || issue(sts))
+        .await
+        .map_err(|_| {
+            failure(
+                Outcome::UpstreamError,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+            )
+        })?
 }
 
 /// The bindings a request can mean, before the agent's grants are looked at.
@@ -478,62 +576,27 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         }
     }
 
-    // Every check passed: decrypt the base credential.
-    let value = match relay
-        .decryptor()
-        .decrypt(binding.secret_id, binding.version)
-        .await
-    {
-        Ok(v) => v,
-        Err(DecryptError::Material(MaterialError::NotFound)) => {
-            return call
-                .refuse(failure(
-                    Outcome::MaterialError,
-                    StatusCode::BAD_GATEWAY,
-                    "secret_unavailable",
-                ))
-                .await;
-        }
-        Err(_) => {
-            return call
-                .refuse(failure(
-                    Outcome::DecryptFailed,
-                    StatusCode::BAD_GATEWAY,
-                    "secret_unavailable",
-                ))
-                .await;
+    // Every check passed: only now is a base credential decrypted, or the gateway's own identity used.
+    let session = format!("locksmith-{}", agent.agent_id.simple());
+    let made = match binding.sign_in {
+        AwsSignIn::Key => issue_with_key(&relay, binding, session, policy, duration).await,
+        AwsSignIn::Role => {
+            issue_with_role(
+                relay.aws().identity.as_ref(),
+                binding,
+                session,
+                policy,
+                duration,
+            )
+            .await
         }
     };
-    let base = parse_base(value.expose());
-    drop(value);
-    let Some(base) = base else {
-        return call.refuse(SECRET_UNUSABLE).await;
-    };
-    let sts = StsCall {
-        base,
-        region: binding.region.clone(),
-        role_arn: binding.role_arn.clone(),
-        external_id: binding.external_id.clone(),
-        session_name: format!("locksmith-{}", agent.agent_id.simple()),
-        policy,
-        duration_secs: duration,
-        endpoint: relay.aws().sts_endpoint.clone(),
-    };
-    let body = match tokio::task::spawn_blocking(move || issue(sts)).await {
-        Ok(Ok(b)) => {
+    let body = match made {
+        Ok(body) => {
             pass.used();
-            b
+            body
         }
-        Ok(Err(f)) => return call.refuse(f).await,
-        Err(_) => {
-            return call
-                .refuse(failure(
-                    Outcome::UpstreamError,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                ))
-                .await;
-        }
+        Err(f) => return call.refuse(f).await,
     };
     // The ledger takes the issue before the agent sees the credentials (fail closed).
     if !call.record_issued().await {

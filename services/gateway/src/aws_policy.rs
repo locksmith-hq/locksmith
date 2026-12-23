@@ -28,6 +28,17 @@ const CREDENTIAL_MINTING: &[&str] = &[
     "sts:GetSessionToken",
 ];
 
+/// What the gateway assumes the role with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AwsSignIn {
+    /// The stored access key `secret_id` names.
+    #[default]
+    Key,
+    /// The gateway's own AWS identity: `secret_id` is a cloud role, which stores nothing.
+    Role,
+}
+
 /// An AWS binding in the gateway's bindings file (`[[aws_binding]]`). Holds no secret: the base
 /// credential is a sealed secret named by `secret_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -36,6 +47,10 @@ pub struct AwsBinding {
     pub secret_id: uuid::Uuid,
     pub role_arn: String,
     pub region: String,
+    #[serde(default)]
+    pub sign_in: AwsSignIn,
+    /// Required with [`AwsSignIn::Role`], where the control plane sends the cloud role's own public id: whoever knows
+    /// another role's ARN cannot use it with a cloud role of their own.
     #[serde(default)]
     pub external_id: Option<String>,
     /// Off by default: the binding must opt in to vending credentials to the agent (H1-2).
@@ -109,6 +124,9 @@ impl AwsBinding {
             .as_deref()
             .is_some_and(|x| !(2..=1224).contains(&x.len()) || x.chars().any(char::is_control))
         {
+            return Err("aws_binding.external_id");
+        }
+        if self.sign_in == AwsSignIn::Role && self.external_id.is_none() {
             return Err("aws_binding.external_id");
         }
         if !(MIN_DURATION_SECS..=MAX_DURATION_SECS).contains(&self.max_duration_secs) {

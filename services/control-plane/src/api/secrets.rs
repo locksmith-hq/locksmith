@@ -50,6 +50,9 @@ pub struct Secret {
     /// A dynamic secret: its credential is made when it is used and removed after, so it has no
     /// stored value and no versions, and `POST .../versions` answers `409`.
     pub dynamic: bool,
+    /// A cloud role: the gateway assumes a role in the customer's cloud account with its own identity, so there is no
+    /// stored value and no versions, and `POST .../versions` answers `409`.
+    pub cloud_role: bool,
     /// When an agent last used it through the gateway, to the minute; `null` when never.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -68,6 +71,10 @@ pub struct NewSecret {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// A cloud role: it stands for a role in a cloud account and never has a value. Only the project's admins make one,
+    /// and it is fixed from then on.
+    #[serde(default)]
+    pub cloud_role: bool,
 }
 
 /// Versions of the row's secret (RLS limits it to the bound org), and its restricted flag. Ends
@@ -77,7 +84,8 @@ macro_rules! version_count_col {
         "(SELECT count(*) FROM secret_versions v \
           WHERE v.org_id = secrets.org_id AND v.secret_id = secrets.id) AS version_count, \
           secrets.restricted, secrets.kind = 'honey' AS decoy, \
-          secrets.kind = 'dynamic' AS dynamic, secrets.last_used_at, "
+          secrets.kind = 'dynamic' AS dynamic, \
+          secrets.kind = 'cloud_role' AS cloud_role, secrets.last_used_at, "
     };
 }
 
@@ -102,6 +110,7 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Secret> {
         restricted: r.try_get("restricted")?,
         decoy: r.try_get("decoy")?,
         dynamic: r.try_get("dynamic")?,
+        cloud_role: r.try_get("cloud_role")?,
         last_used_at: super::agents::optional_utc(r, "last_used_at")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -138,9 +147,12 @@ pub async fn create(
                 access
                     .require_environment_write(c, project_id, environment_id, false)
                     .await?;
+                if input.cloud_role {
+                    access.require(c, project_id, ProjectRole::Admin).await?;
+                }
                 let row = sql::query(concat!(
-                    "INSERT INTO secrets (org_id, project_id, environment_id, name, description) \
-                     VALUES ($1, $2, $3, $4, $5) RETURNING project_id, environment_id, ",
+                    "INSERT INTO secrets (org_id, project_id, environment_id, name, description, kind) \
+                     VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN 'cloud_role' ELSE 'standard' END) RETURNING project_id, environment_id, ",
                     version_count_col!(),
                     common_cols!()
                 ))
@@ -149,6 +161,7 @@ pub async fn create(
                 .bind(environment_id)
                 .bind(input.name)
                 .bind(input.description)
+                .bind(input.cloud_role)
                 .fetch_one(&mut *c)
                 .await?;
                 let secret = from_row(&row)?;
@@ -516,7 +529,7 @@ pub async fn delete(
                 // Deleting a name that never had a value changes nothing anyone uses.
                 if secret_changes::required(c, environment_id).await? {
                     let in_use: bool = sql::query_scalar(
-                        "SELECT kind = 'dynamic' OR EXISTS (SELECT 1 FROM secret_versions v WHERE v.secret_id = s.id) \
+                        "SELECT kind IN ('dynamic', 'cloud_role') OR EXISTS (SELECT 1 FROM secret_versions v WHERE v.secret_id = s.id) \
                          FROM secrets s WHERE s.id = $1 FOR UPDATE",
                     )
                     .bind(secret_id)

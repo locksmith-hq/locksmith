@@ -22,6 +22,7 @@ use crate::audit;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
 use crate::db::sql::{self, Row};
+use crate::live;
 use crate::policy;
 use crate::problem::ApiError;
 use crate::project_access::ProjectRole;
@@ -346,6 +347,7 @@ pub async fn patch(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
                 validate_rename(&before, input.name.as_deref(), validate_variable_name)?;
+                let renamed = input.name.as_ref().is_some_and(|n| *n != before);
                 // A new name breaks whatever reads the old one, so it waits like a new value. A description does not.
                 if let Some(name) = input.name.as_ref().filter(|n| **n != before)
                     && secret_changes::required(c, environment_id).await?
@@ -376,6 +378,10 @@ pub async fn patch(
                 .bind(input.description)
                 .fetch_optional(c)
                 .await?;
+                if renamed {
+                    // No audit event says so, and a sync sends the secret under its name.
+                    live::note_syncs_due(org.org_id);
+                }
                 one(row, from_row).map(Written::Done)
             })
         })

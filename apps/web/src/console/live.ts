@@ -66,7 +66,7 @@ import { ADMIN_PAUSE } from "./holds";
 import { setManagedProjects, setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
-import { live } from "./paid";
+import { live, paid } from "./paid";
 import { PLAN_LIMIT, setLivePlan } from "./plans";
 import { setLiveFlags } from "./flags";
 import { localZone } from "./time";
@@ -2510,5 +2510,6 @@ export async function load(
   setApi(client);
   followNotices();
   if (me?.live_updates === "stream") startLive((signal) => client.openLiveStream(signal));
+  else if (me?.live_updates === "ticket" && paid.openLive) startLive(paid.openLive);
   else stopLive();
 }

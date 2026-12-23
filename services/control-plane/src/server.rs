@@ -35,7 +35,7 @@ use crate::checkpoint::{self, CheckpointJob, Schedule};
 use crate::config::{self, Config};
 use crate::db::{self, Database, DbReadiness, PROBE_INTERVAL, PoolSettings};
 use crate::kms;
-use crate::live::{self, LiveBus};
+use crate::live::{self, LiveBus, Publisher};
 use crate::migrate;
 use crate::notify::mailer::Mailer;
 use crate::seal_keys::SealKeySource;
@@ -65,6 +65,9 @@ pub struct Embedded {
     /// Polled for as long as the API serves. It is dropped at shutdown; if it ends first, the
     /// API shuts down and [`run_with`] answers with a failure.
     pub companion: Option<Companion>,
+    /// Sends what each transaction changed ([`crate::live`]) and has the work it makes done ([`crate::work`]), instead of
+    /// the live stream and the loops of a server that runs all the time.
+    pub publisher: Option<Arc<dyn Publisher>>,
 }
 
 /// The embedding binary could not start its part. It has already logged why.
@@ -157,10 +160,20 @@ where
     // With LOCKSMITH_MIGRATE_ON_START=0 nothing here migrates or takes the migration lock: the
     // deployment ran `locksmith-migrate` before starting this version.
     let mut database = Database::connect_lazy(app_options, PoolSettings::default());
+    let Ok(mut embedded) = embed().await else {
+        return ExitCode::FAILURE;
+    };
     // Live updates over a stream need a process that stays: one that sleeps between requests (a serverless one, with an
-    // on-demand database) cannot hold a stream open, and its consoles read by themselves.
-    let live = (!config.db_on_demand).then(LiveBus::default);
-    if let Some(bus) = &live {
+    // on-demand database) cannot hold a stream open. Its build may send changes another way; without one its consoles
+    // read by themselves.
+    let publisher = embedded.publisher.take();
+    // Such a build also starts the work a change makes ([`crate::work`]): a loop here would be stopped halfway through a
+    // run whenever the process goes to sleep.
+    let loops = publisher.is_none();
+    let live = (loops && !config.db_on_demand).then(LiveBus::default);
+    if let Some(publisher) = publisher {
+        database = database.with_publisher(publisher);
+    } else if let Some(bus) = &live {
         database = database.with_live(bus.clone());
     }
     let readiness = Arc::new(DbReadiness::new());
@@ -495,9 +508,6 @@ where
             }
         }
     }
-    let Ok(embedded) = embed().await else {
-        return ExitCode::FAILURE;
-    };
     match (embedded.ca_keys, &config.core) {
         (Some(keys), _) => state = state.with_ca_keys(keys),
         (None, Some(core)) => match crate::pki::CoreCaKeys::new(core) {
@@ -630,7 +640,7 @@ where
             state.console_url().map(str::to_owned),
         ))
     });
-    let notifications = {
+    let notifications = loops.then(|| {
         let (db, console) = (
             database.for_background(),
             state.console_url().map(str::to_owned),
@@ -648,16 +658,20 @@ where
                 crate::notify::run_all(&db, mailer.as_ref(), console.as_deref()).await;
             }
         })
-    };
-    // Syncs with auto_sync run by themselves after a change (only where a gateway is connected to run them).
-    let auto_syncs = state.sync_runner().cloned().map(|runner| {
-        let ready = readiness.clone();
-        let db = database.for_background();
-        let used = db.clone();
-        crate::sync_auto::AutoSync::new(db, runner).spawn(move || {
-            ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
-        })
     });
+    // Syncs with auto_sync run by themselves after a change (only where a gateway is connected to run them).
+    let auto_syncs = state
+        .sync_runner()
+        .filter(|_| loops)
+        .cloned()
+        .map(|runner| {
+            let ready = readiness.clone();
+            let db = database.for_background();
+            let used = db.clone();
+            crate::sync_auto::AutoSync::new(db, runner).spawn(move || {
+                ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
+            })
+        });
     // Smith MCP status: every server that is on is checked again once a day (only where a gateway is connected).
     let mcp_rechecks = state.mcp_check().cloned().map(|checker| {
         let ready = readiness.clone();
@@ -727,7 +741,9 @@ where
         m.abort();
     }
     probe.abort();
-    notifications.abort();
+    if let Some(task) = notifications {
+        task.abort();
+    }
     if let Some(task) = told_at_once {
         task.abort();
     }

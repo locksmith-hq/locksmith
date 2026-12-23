@@ -25,7 +25,7 @@ use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::auth::OrgBinding;
 use crate::db::{Database, sql};
-use crate::live::{Change, LiveBus, Place, Topic};
+use crate::live::{Change, Live, LiveBus, Place, Topic};
 use crate::problem::{ApiError, Kind};
 
 /// How long one stream lasts before the console opens the next.
@@ -121,7 +121,9 @@ impl Open {
 )]
 pub async fn stream(State(state): State<AppState>, org: OrgBinding) -> Result<Response, ApiError> {
     let user = org.user.ok_or_else(ApiError::unauthenticated)?;
-    let bus = state.db().live().ok_or_else(ApiError::not_found)?.clone();
+    let Some(Live::Bus(bus)) = state.db().live().cloned() else {
+        return Err(ApiError::not_found());
+    };
     let place = bus.admit(user).ok_or_else(|| {
         ApiError::new(
             Kind::TooManyRequests,

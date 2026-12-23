@@ -7,6 +7,7 @@
 // Another is `./paid/gate.tsx`: loaded before sign-in, it registers the `Gate` a signed-out visitor sees.
 import type { Client, Entitlements } from "@locksmith/control-plane-client";
 import type { ComponentType } from "react";
+import type { OpenStream } from "./live-updates";
 import type { Plan, PlanId } from "./plans";
 
 export interface Paid {
@@ -71,6 +72,11 @@ export interface Paid {
    * A build that has one ships it as `./paid/gate.tsx`, which is loaded before sign-in (./main.tsx).
    */
   Gate?: ComponentType<{ notice?: string; showSignIn: () => void }>;
+  /**
+   * Opens this build's own live updates, where its API says `live_updates` is "ticket": the answer's body is the same
+   * stream of server-sent events a self-hosted server sends (./live-updates.ts), whatever carries it.
+   */
+  openLive?: OpenStream;
 }
 
 /** A user or group given a role in a new project. `key` is the user's email or the group's id. */
@@ -128,6 +134,7 @@ export function registerPaid(more: Partial<Paid>) {
   if (more.changePlan) paid.changePlan = more.changePlan;
   if (more.Banner) paid.Banner = more.Banner;
   if (more.Gate) paid.Gate = more.Gate;
+  if (more.openLive) paid.openLive = more.openLive;
   if (more.ownLock) paid.ownLock = [...(paid.ownLock ?? []), ...more.ownLock];
   if (more.holdOwners) paid.holdOwners = [...(paid.holdOwners ?? []), ...more.holdOwners];
 }

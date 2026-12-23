@@ -79,6 +79,7 @@ impl IntegrationCheck for FakeCheck {
 
 struct Setup {
     w: World,
+    state: ls_control_plane::app::AppState,
     gw: Arc<FakeGateway>,
     checks: Arc<FakeCheck>,
     org: Uuid,
@@ -143,6 +144,7 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
     let runner: Arc<dyn SyncRunner> = gw.clone();
     let checks = Arc::new(FakeCheck::default());
     let checker: Arc<dyn IntegrationCheck> = checks.clone();
+    let mut state = None;
     let w = World::start_with(|s| {
         let s = s
             .with_sync_runner(runner)
@@ -152,11 +154,13 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
                 public: "https://gw.example".into(),
             }))
             .with_service_token(ServiceToken::new(SecretString::from(TOKEN)));
-        if paid {
+        let s = if paid {
             s.with_project_access(Arc::new(RowAccess))
         } else {
             s
-        }
+        };
+        state = Some(s.clone());
+        s
     })
     .await;
     let org = new_org(&w, name).await;
@@ -204,6 +208,7 @@ async fn setup_with(name: &str, paid: bool) -> Setup {
     let value_secret = secret("DATABASE_URL").await;
     Setup {
         w,
+        state: state.unwrap(),
         gw,
         checks,
         org,
@@ -3343,4 +3348,29 @@ async fn nothing_is_imported_into_an_environment_whose_changes_need_approval() {
         s.gw.asked.lock().unwrap().is_empty(),
         "the gateway is not asked"
     );
+}
+
+/// A build whose process sleeps between requests has a queue call this, and again after the wait it answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_job_runs_the_due_sync_and_says_when_to_come_back() {
+    use ls_control_plane::work::{Job, run};
+    let s = setup("int-job").await;
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+
+    // Too early: it says how long is left.
+    let wait = run(&s.state, s.org, Job::Syncs).await.unwrap().unwrap();
+    assert!((5..=10).contains(&wait.as_secs()), "{wait:?}");
+    assert_eq!(s.runs(), 0);
+
+    time_passes(&s, sync).await;
+    s.answer(transient());
+    let wait = run(&s.state, s.org, Job::Syncs).await.unwrap().unwrap();
+    assert!((20..=31).contains(&wait.as_secs()), "{wait:?}");
+    assert_eq!(s.runs(), 1);
+
+    time_passes(&s, sync).await;
+    s.answer(worked());
+    assert_eq!(run(&s.state, s.org, Job::Syncs).await, Ok(None));
+    assert_eq!(s.runs(), 2);
 }

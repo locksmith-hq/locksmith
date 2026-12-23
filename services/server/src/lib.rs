@@ -52,13 +52,30 @@ pub async fn run_with_lookup<L>(lookup: L, build: impl FnOnce(AppState) -> axum:
 where
     L: Fn(&str) -> Option<String> + Send + Sync + 'static,
 {
+    run_with_publisher(lookup, None, build).await
+}
+
+/// As [`run_with_lookup`], with what tells others of each committed change
+/// ([`ls_control_plane::live::Publisher`]): for a process that sleeps between requests, which can hold no live stream
+/// open and runs no background job on time.
+pub async fn run_with_publisher<L>(
+    lookup: L,
+    publisher: Option<Arc<dyn ls_control_plane::live::Publisher>>,
+    build: impl FnOnce(AppState) -> axum::Router,
+) -> ExitCode
+where
+    L: Fn(&str) -> Option<String> + Send + Sync + 'static,
+{
     let lookup = Arc::new(lookup);
     let api = ls_control_plane::config::Config::from_lookup(|k| lookup(k));
     ls_control_plane::server::run_configured(
         api,
         move || async move {
             let settings = CoreSettings::from_lookup(|k| lookup(k)).map_err(|e| invalid(&e))?;
-            Ok(start_core(settings).await?.embedded)
+            Ok(Embedded {
+                publisher,
+                ..start_core(settings).await?.embedded
+            })
         },
         build,
     )
@@ -115,6 +132,7 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
                 seal_keys,
                 ca_keys,
                 companion: None,
+                publisher: None,
             },
             listening: None,
             seal_verifying_key,
@@ -134,6 +152,7 @@ pub async fn start_core(settings: CoreSettings) -> Result<StartedCore, StartFail
             seal_keys,
             ca_keys,
             companion: Some(Box::pin(ls_core_service::server::serve(listener, state))),
+            publisher: None,
         },
         listening: Some(addr),
         seal_verifying_key,

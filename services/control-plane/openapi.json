@@ -5748,9 +5748,10 @@
         "type": "object"
       },
       "LiveUpdates": {
-        "description": "A way to hear about changes.",
+        "description": "How a console connects to hear of changes, as `live_updates` of `GET /v1/me` says it.",
         "enum": [
-          "stream"
+          "stream",
+          "ticket"
         ],
         "type": "string"
       },

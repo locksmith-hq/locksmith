@@ -25,6 +25,7 @@ use crate::app::AppState;
 use crate::auth::HumanSession;
 use crate::auth::human::LoginProvider;
 use crate::db::sql::{self, PgConnection, Row};
+use crate::live::{Live, LiveUpdates};
 use crate::problem::{ApiError, Kind};
 
 /// The longest display name, in characters (the column's check constraint).
@@ -107,14 +108,6 @@ pub struct TermsState {
 pub struct AcceptTerms {
     /// The version the user read and accepts: the current one, as `GET /v1/me` gives it.
     pub version: String,
-}
-
-/// A way to hear about changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum LiveUpdates {
-    /// Server-sent events from `GET /v1/live/stream`.
-    Stream,
 }
 
 /// The signed-in user's profile.
@@ -436,7 +429,7 @@ async fn run(state: &AppState, s: HumanSession, change: Change) -> Result<Json<M
             accepted_version: accepted.as_ref().map(|(v, _)| v.clone()),
             accepted_at: accepted.as_ref().map(|(_, at)| *at),
         }),
-        live_updates: state.db().live().map(|_| LiveUpdates::Stream),
+        live_updates: state.db().live().and_then(Live::offers),
         issuer,
         created_at,
     }))

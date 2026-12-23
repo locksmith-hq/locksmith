@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use crate::api::integrations::{RUN_WINDOW_SECS, begin_run, facts_of, finish_run};
 use crate::audit::IntegrationFacts;
-use crate::db::Database;
 use crate::db::sql;
+use crate::db::{Database, OrgDeleted};
 use crate::problem::ApiError;
 use crate::sync_run::SyncRunner;
 
@@ -200,6 +200,29 @@ impl AutoSync {
                 })
             })
             .await
+    }
+
+    /// When the org's next sync is due; `None` when none waits or the org is deleted.
+    pub async fn next_due(&self, org_id: Uuid) -> Result<Option<OffsetDateTime>, sql::Error> {
+        let due = self
+            .db
+            .with_org(org_id, move |c| {
+                Box::pin(async move {
+                    sql::query_scalar(
+                        "SELECT min(CASE WHEN stale THEN stale_since + make_interval(secs => $1) \
+                                         ELSE retry_at END) \
+                         FROM integration_syncs WHERE auto_sync AND (stale OR retry_at IS NOT NULL)",
+                    )
+                    .bind(AUTO_DELAY_SECS)
+                    .fetch_one(c)
+                    .await
+                })
+            })
+            .await;
+        match due {
+            Err(sql::Error::Configuration(e)) if e.is::<OrgDeleted>() => Ok(None),
+            due => due,
+        }
     }
 
     /// Runs a pass every [`TICK`] until the handle is aborted. Passes wait while migrations are pending.

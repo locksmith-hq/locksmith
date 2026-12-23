@@ -186,7 +186,7 @@
   .doc-waitlist .doc-waitlist-text > :first-child { margin-top: 0; }
   .doc-waitlist .doc-waitlist-text > :last-child { margin-bottom: 0; }
   .doc-waitlist .doc-waitlist-form { margin-top: 14px; }
-  .doc-waitlist .doc-waitlist-label { display: block; margin-bottom: 6px; font-size: var(--font-size-sm); font-weight: 500; }
+  .doc-waitlist .doc-waitlist-label { margin-bottom: 6px; font-size: var(--font-size-sm); font-weight: 500; }
   .doc-waitlist .doc-waitlist-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .doc-waitlist .doc-waitlist-row [data-slot="input"] { flex: 1 1 220px; min-width: 0; }
   .doc-waitlist .doc-waitlist-note { margin: 8px 0 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }

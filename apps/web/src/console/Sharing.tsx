@@ -374,8 +374,11 @@ export function ShareSheet({
             </div>
             {s && prod && (
               <Field>
-                <FieldLabel htmlFor="share-confirm">Type {s.name} to confirm</FieldLabel>
+                <FieldLabel required htmlFor="share-confirm">
+                  Type {s.name} to confirm
+                </FieldLabel>
                 <Input
+                  aria-required
                   id="share-confirm"
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}

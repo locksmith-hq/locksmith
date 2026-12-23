@@ -6024,6 +6024,7 @@ dependencies = [
  "url",
  "webpki-roots",
  "wiremock",
+ "zbus 6.5.0",
  "zeroize",
 ]
 

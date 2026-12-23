@@ -1163,7 +1163,8 @@ export function Console() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- changeHolds only sets state
   }, [address]);
   // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
-  // back to the tab, at most every 5 seconds.
+  // back to the tab, at most every 5 seconds. A look that comes too soon waits for its turn instead of being dropped.
+  // No timer reads it again: a page left open does not poll.
   const learnedAt = useRef(0);
   useEffect(
     () =>
@@ -1175,14 +1176,24 @@ export function Console() {
   );
   useEffect(() => {
     if (!seed.live.on) return;
+    let later: ReturnType<typeof setTimeout> | undefined;
     const learn = () => {
-      if (document.visibilityState === "hidden" || Date.now() - learnedAt.current < 5_000) return;
+      clearTimeout(later);
+      if (document.visibilityState === "hidden") return;
+      const wait = learnedAt.current + 5_000 - Date.now();
+      if (wait > 0) {
+        later = setTimeout(learn, wait);
+        return;
+      }
       learnedAt.current = Date.now();
-      learnNew().catch(() => {}); // a failed read keeps what is shown; the next page or focus tries again
+      learnNew().catch(() => {}); // a failed read keeps what is shown; the next look tries again
     };
     learn();
     window.addEventListener("focus", learn);
-    return () => window.removeEventListener("focus", learn);
+    return () => {
+      clearTimeout(later);
+      window.removeEventListener("focus", learn);
+    };
   }, [address]);
   const db: Db = {
     sessions,
@@ -1510,6 +1521,9 @@ export function Console() {
                 >
                   <Fragment key={whole}>
                     {gate &&
+                    // A product this build does not have yet says so (Soon): no plan would bring its pages. A
+                    // self-hosted install gets them with a licence.
+                    (selfHosted() || !nav.planned.some((p) => p.id === here?.product?.id)) &&
                     (lacks(planOf[at]!, gate) ||
                       !pageFor(`${route[0] === "app" ? route[1] : route[0]}/${route[2]}`)) ? (
                       <section>
@@ -1609,6 +1623,7 @@ export function Console() {
                         tab={here?.page.id === "settings" ? here.section.id : "general"}
                         ws={ws}
                         say={say}
+                        canEdit={acl.can("workspace.settings")}
                         canManage={acl.can("sign_in.rules")}
                         canLoosen={acl.can("sign_in.loosen")}
                         canHold={acl.can("holds.manage")}
@@ -1901,7 +1916,7 @@ function Soon({
   if (Page && !offline) return <Page project={project} sub={sub} say={say} secrets={secrets} />;
   const item = seed.spaces[key]?.find(([t]) => t === tab);
   if (tab && !item && !Page) return <NotFound />;
-  const what = item ? `${item[1]} in ${p.name}` : p.name;
+  const what = item ? `The ${item[1]} page in ${p.name}` : p.name;
   return (
     <section>
       <Head title={item ? item[1] : p.name} />

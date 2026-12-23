@@ -231,13 +231,16 @@ export function hintsOf(t: Pick<McpServerTool, "read_only_hint" | "destructive_h
   return out;
 }
 
-/** Tools needing a person's eye first (not reviewed, or changed since), then by name. */
 /**
  * Whether the server changed a tool's description since anyone last reviewed it. Such a tool is held: an allow rule
  * that covers it waits for a person instead, and calls are not run until someone reviews it again.
  */
 export const changedSinceReview = (t: Pick<McpServerTool, "changed_at" | "reviewed_at">): boolean =>
   !!t.changed_at && (!t.reviewed_at || Date.parse(t.reviewed_at) < Date.parse(t.changed_at));
+
+/** How many tools wait for a person's eye: not reviewed yet, or changed since. */
+export const toolsToReview = (tools: readonly McpServerTool[]): number =>
+  tools.filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length;
 
 /** The Tools tab's notices: tools no one reviewed yet, and tools held because they changed since their review. */
 export function toolNotices(tools: readonly McpServerTool[], admin: boolean): string[] {
@@ -260,6 +263,7 @@ export function toolNotices(tools: readonly McpServerTool[], admin: boolean): st
   return out;
 }
 
+/** Tools needing a person's eye first (not reviewed, or changed since), then by name. */
 export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTool[] {
   const rank = (t: McpServerTool) => (changedSinceReview(t) ? 0 : t.risk === "unreviewed" ? 1 : 2);
   return [...tools].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));

@@ -82,6 +82,7 @@ export function Settings({
   tab = "general",
   ws,
   say,
+  canEdit = true,
   canManage = true,
   canLoosen = true,
   canHold = canManage,
@@ -95,6 +96,8 @@ export function Settings({
   tab?: string;
   ws: seed.Workspace;
   say: (note: string) => void;
+  /** Whether the viewer changes the workspace's name and icon. */
+  canEdit?: boolean;
   /** Whether the viewer changes how users sign in. */
   canManage?: boolean;
   /** Owners only: turning the code off or letting a sign-in method back in (admins only tighten the rules). */
@@ -161,6 +164,7 @@ export function Settings({
     );
   // Members only read them.
   const fixed = seed.live.on && !canManage;
+  const nameFixed = seed.live.on && !canEdit;
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const set = <K extends keyof S>(k: K, v: S[K]) => setS((x) => ({ ...x, [k]: v }));
   // Only the sign-in ways this console offers (a self-hosted install's sign-in has only email unless it set up more).
@@ -229,7 +233,13 @@ export function Settings({
                   : "Shown in the selector at the top right and on invoices."
               }
             >
-              <Input aria-label="Name" value={s.name} onChange={(e) => set("name", e.target.value)} required />
+              <Input
+                aria-label="Name"
+                value={s.name}
+                disabled={nameFixed}
+                onChange={(e) => set("name", e.target.value)}
+                required
+              />
             </SettingRow>
             <SettingRow
               title="Icon"
@@ -237,19 +247,21 @@ export function Settings({
             >
               <span className="icon-ctl">
                 <WorkspaceIcon w={{ name: s.name || name, icon: ws.icon }} />
-                <Button asChild variant="outline" size="sm">
-                  <label>
-                    Upload
-                    <input
-                      type="file"
-                      accept={ICON_TYPES.join(",")}
-                      className="sr-only"
-                      aria-label="Upload a workspace icon"
-                      onChange={(e) => upload(e.target.files?.[0])}
-                    />
-                  </label>
-                </Button>
-                {ws.icon && (
+                {!nameFixed && (
+                  <Button asChild variant="outline" size="sm">
+                    <label>
+                      Upload
+                      <input
+                        type="file"
+                        accept={ICON_TYPES.join(",")}
+                        className="sr-only"
+                        aria-label="Upload a workspace icon"
+                        onChange={(e) => upload(e.target.files?.[0])}
+                      />
+                    </label>
+                  </Button>
+                )}
+                {!nameFixed && ws.icon && (
                   <Button variant="ghost" size="sm" type="button" onClick={removeIcon}>
                     Remove
                   </Button>
@@ -261,6 +273,7 @@ export function Settings({
                 )}
               </span>
             </SettingRow>
+            {nameFixed && <p className="text-muted-foreground">Your role does not change the name and icon.</p>}
             {/* A self-hosted install keeps its data where it runs: there is no region to show. */}
             {!selfHosted() && (
               <SettingRow

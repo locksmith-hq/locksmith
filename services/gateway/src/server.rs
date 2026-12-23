@@ -295,6 +295,12 @@ pub async fn prepare_with(
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Kubernetes clusters that pull their secrets: the same, for every version a cluster has no data key for.
+    let cluster_rewrap = crate::cluster_rewrap::router(crate::cluster_rewrap::ClusterRewrapState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+    });
     // Restore this version: the control plane asks this gateway to re-seal an older value as the newest version.
     let restores = crate::version_restore::router(crate::version_restore::RestoreState {
         control_plane: control_plane.clone(),
@@ -428,6 +434,7 @@ pub async fn prepare_with(
         router: crate::rate_limit::layer(
             router
                 .merge(rewrap)
+                .merge(cluster_rewrap)
                 .merge(restores)
                 .merge(pki)
                 .merge(syncs)

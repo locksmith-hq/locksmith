@@ -140,6 +140,7 @@ const SECRETS_CODES: &[&str] = &[
     "restriction.",
     "share.",
     "integration.",
+    "kubernetes.",
     "kms.",
 ];
 
@@ -855,6 +856,7 @@ mod tests {
             ("dynamic_secret.created", "secrets"),
             ("lease.started", "gateway"),
             ("integration.sync_ran", "secrets"),
+            ("kubernetes.delivered", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),

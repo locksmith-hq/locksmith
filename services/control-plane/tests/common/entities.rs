@@ -93,6 +93,20 @@ impl Make {
         .unwrap()
     }
 
+    /// A decoy (a honey secret) in the environment `env`, with no value yet.
+    pub async fn decoy(&mut self, env: Uuid, name: &str) -> Uuid {
+        sql::query_scalar(
+            "INSERT INTO secrets (org_id, project_id, environment_id, name, kind) \
+             SELECT org_id, project_id, id, $3, 'honey' FROM environments WHERE org_id = $1 AND id = $2 RETURNING id",
+        )
+        .bind(self.org)
+        .bind(env)
+        .bind(name)
+        .fetch_one(&mut self.c)
+        .await
+        .unwrap()
+    }
+
     /// Version `version` of a secret, sealed as the gateway seals one in shape only: the bytes open to nothing.
     pub async fn version(&mut self, secret: Uuid, version: i32) {
         sql::query(

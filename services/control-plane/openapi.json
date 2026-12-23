@@ -2792,6 +2792,49 @@
         ],
         "type": "object"
       },
+      "ClusterRewrapSecret": {
+        "properties": {
+          "secret_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "secret_id",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ClusterRewrapTarget": {
+        "description": "The data keys a cluster still needs, for the gateway. Ids and a public key only.",
+        "properties": {
+          "cluster_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterRewrapSecret"
+            },
+            "type": "array"
+          },
+          "public_key": {
+            "description": "The cluster key's X-Wing public half, base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cluster_id",
+          "public_key",
+          "items"
+        ],
+        "type": "object"
+      },
       "ConditionView": {
         "description": "One claim test as shown to callers: `pattern` ends in `*` for a prefix match.",
         "properties": {
@@ -5516,6 +5559,65 @@
         ],
         "type": "object"
       },
+      "KubernetesCluster": {
+        "description": "A cluster that pulls an environment's secrets. Never its token or anything derived from it.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "example": "kcl_4Hq2Lm8Xw1Zt9B",
+            "type": "string"
+          },
+          "last_pulled_at": {
+            "description": "When its operator last asked for the secrets, to the minute; null until it first does.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "project_id",
+          "environment_id",
+          "created_at",
+          "last_pulled_at"
+        ],
+        "type": "object"
+      },
+      "KubernetesClusterList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KubernetesCluster"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Level": {
         "description": "How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is\nfor the record.",
         "enum": [
@@ -8212,6 +8314,37 @@
           "key_id",
           "operation",
           "outcome"
+        ],
+        "type": "object"
+      },
+      "NewKubernetesCluster": {
+        "additionalProperties": false,
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "lookup": {
+            "description": "The lookup the operator will send: base64url (no padding) of 32 bytes, a hash of the cluster key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "At most 100 characters.",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The cluster key's X-Wing public half, base64 (1216 bytes).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "environment_id",
+          "name",
+          "lookup",
+          "public_key"
         ],
         "type": "object"
       },
@@ -11836,6 +11969,83 @@
         "required": [
           "kind",
           "name"
+        ],
+        "type": "object"
+      },
+      "PullSecrets": {
+        "additionalProperties": false,
+        "properties": {
+          "lookup": {
+            "description": "The lookup the operator derived from the cluster key: base64url (no padding) of 32 bytes.",
+            "type": "string"
+          },
+          "state": {
+            "description": "The `state` of the last answer the operator wrote, to be told only when something changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "lookup"
+        ],
+        "type": "object"
+      },
+      "PulledSecret": {
+        "description": "One secret, for the operator to open with the cluster key.",
+        "properties": {
+          "bind_ref": {
+            "description": "What the envelope is bound to (opaque sealing data: base64url of 16 bytes), and its version.",
+            "type": "string"
+          },
+          "ciphertext": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "wrapped_dek": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bind_ref",
+          "version",
+          "ciphertext",
+          "wrapped_dek"
+        ],
+        "type": "object"
+      },
+      "PulledSecrets": {
+        "properties": {
+          "items": {
+            "description": "Every secret of the environment that has a value, by name.",
+            "items": {
+              "$ref": "#/components/schemas/PulledSecret"
+            },
+            "type": "array"
+          },
+          "org_ref": {
+            "description": "The other half of what the envelopes are bound to (opaque sealing data).",
+            "type": "string"
+          },
+          "state": {
+            "description": "Names what this answer holds; it changes with any secret's name or version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "org_ref",
+          "items"
         ],
         "type": "object"
       },
@@ -16326,6 +16536,57 @@
           }
         ],
         "summary": "A key's wrapped versions and an agent's grant on it (gateway only; never a key)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/kubernetes-clusters/{cluster_id}": {
+      "get": {
+        "operationId": "get_kubernetes_cluster_rewrap_target",
+        "parameters": [
+          {
+            "description": "Cluster id",
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterRewrapTarget"
+                }
+              }
+            },
+            "description": "The cluster's public key and at most 50 secret versions"
+          },
+          "404": {
+            "description": "No such cluster in this org"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "The data keys a cluster still needs, for the gateway to seal to it (gateway only)",
         "tags": [
           "internal"
         ]
@@ -26236,6 +26497,325 @@
         "summary": "A key's versions, newest first (the project's viewers)",
         "tags": [
           "kms"
+        ]
+      }
+    },
+    "/v1/kubernetes-clusters": {
+      "get": {
+        "operationId": "list_kubernetes_clusters",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KubernetesClusterList"
+                }
+              }
+            },
+            "description": "By name"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The Kubernetes clusters that pull a project's secrets (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "post": {
+        "operationId": "create_kubernetes_cluster",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKubernetesCluster"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KubernetesCluster"
+                }
+              }
+            },
+            "description": "Added. The token is the caller's: it is never returned."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Add a Kubernetes cluster that pulls an environment's secrets (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/kubernetes-clusters/pull": {
+      "post": {
+        "operationId": "pull_kubernetes_secrets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullSecrets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PulledSecrets"
+                }
+              }
+            },
+            "description": "Every secret of the environment, sealed"
+          },
+          "204": {
+            "description": "Nothing changed since `state`"
+          },
+          "404": {
+            "description": "An unknown or removed cluster: always the same answer"
+          },
+          "503": {
+            "description": "The gateway could not prepare the secrets; try again"
+          }
+        },
+        "summary": "The secrets of a cluster's environment, sealed to its token (no sign-in; for the operator in the cluster)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/kubernetes-clusters/{cluster_id}": {
+      "delete": {
+        "operationId": "remove_kubernetes_cluster",
+        "parameters": [
+          {
+            "description": "Cluster id",
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Remove a Kubernetes cluster: its token stops working at once. What it already wrote stays in the cluster.",
+        "tags": [
+          "integrations"
         ]
       }
     },

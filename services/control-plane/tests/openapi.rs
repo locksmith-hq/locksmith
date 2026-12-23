@@ -476,6 +476,8 @@ const NO_TOKEN: &[&str] = &[
     "preview_invite",
     "check_share",
     "open_share",
+    // The operator in a cluster: its token stays there, and only a hash of it comes with the request.
+    "pull_kubernetes_secrets",
     "reset_password",
     "request_password_reset",
     "claim_setup",

@@ -451,6 +451,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/kubernetes-clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The data keys a cluster still needs, for the gateway to seal to it (gateway only) */
+        get: operations["get_kubernetes_cluster_rewrap_target"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/mcp-checks/{check_id}": {
         parameters: {
             query?: never;
@@ -2072,6 +2089,58 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kubernetes-clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Kubernetes clusters that pull a project's secrets (those who manage the project) */
+        get: operations["list_kubernetes_clusters"];
+        put?: never;
+        /** Add a Kubernetes cluster that pulls an environment's secrets (those who manage the project) */
+        post: operations["create_kubernetes_cluster"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kubernetes-clusters/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The secrets of a cluster's environment, sealed to its token (no sign-in; for the operator in the cluster) */
+        post: operations["pull_kubernetes_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kubernetes-clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Kubernetes cluster: its token stops working at once. What it already wrote stays in the cluster. */
+        delete: operations["remove_kubernetes_cluster"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5304,6 +5373,20 @@ export interface components {
             /** @description Only `none`: public clients. */
             token_endpoint_auth_method?: string | null;
         };
+        ClusterRewrapSecret: {
+            /** Format: uuid */
+            secret_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description The data keys a cluster still needs, for the gateway. Ids and a public key only. */
+        ClusterRewrapTarget: {
+            /** Format: uuid */
+            cluster_id: string;
+            items: components["schemas"]["ClusterRewrapSecret"][];
+            /** @description The cluster key's X-Wing public half, base64. */
+            public_key: string;
+        };
         /** @description One claim test as shown to callers: `pattern` ends in `*` for a prefix match. */
         ConditionView: {
             claim: string;
@@ -6332,6 +6415,25 @@ export interface components {
             /** @description A0-7 `dek-wrap` blob of the seed (binding: org, key id, version, `dek-wrap`), standard base64. */
             wrapped_key: string;
         };
+        /** @description A cluster that pulls an environment's secrets. Never its token or anything derived from it. */
+        KubernetesCluster: {
+            /** Format: date-time */
+            created_at: string;
+            created_by?: string | null;
+            environment_id: string;
+            /** @example kcl_4Hq2Lm8Xw1Zt9B */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When its operator last asked for the secrets, to the minute; null until it first does.
+             */
+            last_pulled_at: string | null;
+            name: string;
+            project_id: string;
+        };
+        KubernetesClusterList: {
+            items: components["schemas"]["KubernetesCluster"][];
+        };
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -7291,6 +7393,16 @@ export interface components {
             operation: string;
             outcome: components["schemas"]["KmsUseOutcome"];
             reason?: components["schemas"]["KmsUseReason"] | null;
+        };
+        NewKubernetesCluster: {
+            environment_id: string;
+            /** @description The lookup the operator will send: base64url (no padding) of 32 bytes, a hash of the cluster key. */
+            lookup: string;
+            /** @description At most 100 characters. */
+            name: string;
+            project_id: string;
+            /** @description The cluster key's X-Wing public half, base64 (1216 bytes). */
+            public_key: string;
         };
         /**
          * @description One agent MCP call, as the gateway records it: who, which tool, and how it ended. There is no
@@ -8548,6 +8660,30 @@ export interface components {
             user?: string | null;
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
+        };
+        PullSecrets: {
+            /** @description The lookup the operator derived from the cluster key: base64url (no padding) of 32 bytes. */
+            lookup: string;
+            /** @description The `state` of the last answer the operator wrote, to be told only when something changed. */
+            state?: string | null;
+        };
+        /** @description One secret, for the operator to open with the cluster key. */
+        PulledSecret: {
+            /** @description What the envelope is bound to (opaque sealing data: base64url of 16 bytes), and its version. */
+            bind_ref: string;
+            ciphertext: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+            wrapped_dek: string;
+        };
+        PulledSecrets: {
+            /** @description Every secret of the environment that has a value, by name. */
+            items: components["schemas"]["PulledSecret"][];
+            /** @description The other half of what the envelopes are bound to (opaque sealing data). */
+            org_ref: string;
+            /** @description Names what this answer holds; it changes with any secret's name or version. */
+            state: string;
         };
         /** @description The recovery codes of an authenticator just turned on. No `Debug`. */
         RecoveryCodes: {
@@ -11099,6 +11235,39 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    get_kubernetes_cluster_rewrap_target: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path: {
+                /** @description Cluster id */
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cluster's public key and at most 50 secret versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterRewrapTarget"];
+                };
+            };
+            /** @description No such cluster in this org */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -18533,6 +18702,271 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_kubernetes_clusters: {
+        parameters: {
+            query: {
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesClusterList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_kubernetes_cluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKubernetesCluster"];
+            };
+        };
+        responses: {
+            /** @description Added. The token is the caller's: it is never returned. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesCluster"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pull_kubernetes_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PullSecrets"];
+            };
+        };
+        responses: {
+            /** @description Every secret of the environment, sealed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PulledSecrets"];
+                };
+            };
+            /** @description Nothing changed since `state` */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An unknown or removed cluster: always the same answer */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The gateway could not prepare the secrets; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_kubernetes_cluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Cluster id */
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

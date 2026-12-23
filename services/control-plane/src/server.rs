@@ -290,6 +290,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Kubernetes clusters: the gateway seals the data keys of an environment's secrets to a cluster.
+        match crate::cluster_rewrap::GatewayClusterRewrap::new(url, token) {
+            Ok(g) => state = state.with_cluster_rewrap(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Restore this version: the gateway re-seals an older value as the secret's next version.
         match crate::version_restore::GatewayVersionReseal::new(url, token) {
             Ok(g) => state = state.with_version_reseal(Arc::new(g)),

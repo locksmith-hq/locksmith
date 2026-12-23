@@ -13,6 +13,7 @@ pub mod authz;
 pub mod caller;
 pub mod checkpoint;
 pub mod client_product;
+pub mod cluster_rewrap;
 pub mod config;
 pub mod console_sessions;
 pub mod db;

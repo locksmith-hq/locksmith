@@ -16,6 +16,9 @@ pub enum ProviderError {
     Conflict,
     /// The provider refused the request as invalid (400/422), or its answer did not have the shape the manifest says.
     Invalid,
+    /// There are more entries at the scope than a listing reads. Never answered with the part that was read: an entry
+    /// left out would look new, and a sync would write over it.
+    TooManyEntries,
     /// A network failure, timeout or 5xx: worth retrying.
     Transient,
     /// The entry is ours now, but does not have its value yet: a write that first makes or recovers the entry stopped
@@ -45,6 +48,7 @@ impl ProviderError {
             Self::RateLimited { .. } => "rate_limited",
             Self::Conflict => "conflict",
             Self::Invalid => "invalid",
+            Self::TooManyEntries => "too_many_entries",
             Self::Transient | Self::Unfinished => "transient",
             Self::Unsupported => "unsupported",
             Self::EgressDenied => "egress_denied",

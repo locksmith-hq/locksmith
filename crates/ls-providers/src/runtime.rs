@@ -443,14 +443,24 @@ pub async fn apply_sync(
                 let mut key = RemoteKey::named(&s.remote);
                 key.remote_id = s.remote_id.clone();
                 let claimed = AtomicBool::new(false);
+                // A new entry never replaces one this sync does not manage. Once a try may have gone through, the
+                // entry can be this run's own, so the tries after it write to it.
+                let only_new = AtomicBool::new(a == Action::Create && !managed.contains(&s.remote));
                 let res = with_retry(retry, || {
                     let item = Item::new(key.clone(), SecretBytes::new(bytes.to_vec()));
-                    let put = p.put(scope, vec![item]);
-                    let claimed = &claimed;
+                    let put = if only_new.load(Ordering::Relaxed) {
+                        p.put_new(scope, vec![item])
+                    } else {
+                        p.put(scope, vec![item])
+                    };
+                    let (claimed, only_new) = (&claimed, &only_new);
                     async move {
                         let r = put.await;
                         if matches!(r, Err(ProviderError::Unfinished)) {
                             claimed.store(true, Ordering::Relaxed);
+                        }
+                        if matches!(r, Err(ProviderError::Unfinished | ProviderError::Transient)) {
+                            only_new.store(false, Ordering::Relaxed);
                         }
                         r
                     }

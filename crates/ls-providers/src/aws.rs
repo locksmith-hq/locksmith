@@ -29,6 +29,8 @@ use crate::model::{AuthContext, Item, PutResult, RemoteKey, Scope, SecretBytes};
 const MAX_BODY: usize = 4 * 1024 * 1024;
 /// Pages a listing follows at most.
 const MAX_PAGES: usize = 200;
+/// Secrets in one `ListSecrets` answer, the most AWS gives.
+const SM_PAGE: u32 = 100;
 /// Parameter Store answers and takes at most ten names per call.
 const SSM_BATCH: usize = 10;
 /// Days a deleted secret can still be restored (the shortest Secrets Manager allows is 7).
@@ -514,18 +516,13 @@ impl AwsProvider {
         }
     }
 
-    async fn sm_list(
-        &self,
-        scope: &Scope,
-        max_pages: usize,
-        page: u32,
-    ) -> Result<Vec<RemoteKey>, ProviderError> {
+    async fn sm_list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {
         let prefix = Self::prefix(scope)?;
         let mut out = Vec::new();
         let mut next: Option<String> = None;
-        for _ in 0..max_pages {
+        for _ in 0..MAX_PAGES {
             let mut body = json!({
-                "MaxResults": page,
+                "MaxResults": SM_PAGE,
                 "Filters": [{"Key": "name", "Values": [prefix]}],
             });
             if let Some(t) = &next {
@@ -552,27 +549,22 @@ impl AwsProvider {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             if next.is_none() {
-                break;
+                return Ok(out);
             }
         }
-        Ok(out)
+        Err(ProviderError::TooManyEntries)
     }
 
-    async fn ssm_list(
-        &self,
-        scope: &Scope,
-        max_pages: usize,
-        page: u32,
-    ) -> Result<Vec<RemoteKey>, ProviderError> {
+    async fn ssm_list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {
         let base = Self::path(scope)?;
         let mut out = Vec::new();
         let mut next: Option<String> = None;
-        for _ in 0..max_pages {
+        for _ in 0..MAX_PAGES {
             let mut body = json!({
                 "Path": Self::ssm_path(&base),
                 "Recursive": false,
                 "WithDecryption": false,
-                "MaxResults": page,
+                "MaxResults": SSM_BATCH,
             });
             if let Some(t) = &next {
                 body["NextToken"] = Value::from(t.as_str());
@@ -599,10 +591,10 @@ impl AwsProvider {
             // A SecureString read without decryption answers its ciphertext: wipe it all the same.
             wipe(&mut v);
             if next.is_none() {
-                break;
+                return Ok(out);
             }
         }
-        Ok(out)
+        Err(ProviderError::TooManyEntries)
     }
 
     async fn sm_put_value(&self, scope: &Scope, id: &str, value: &[u8]) -> Result<(), AwsError> {
@@ -615,13 +607,23 @@ impl AwsProvider {
             .map(|_| ())
     }
 
-    async fn sm_put(&self, scope: &Scope, id: &str, value: &[u8]) -> Result<(), ProviderError> {
+    /// Creates the secret; one that exists gets the value, or with `only_new` is left as it is ([`ProviderError::Conflict`]).
+    async fn sm_put(
+        &self,
+        scope: &Scope,
+        id: &str,
+        value: &[u8],
+        only_new: bool,
+    ) -> Result<(), ProviderError> {
         let body = secret_body(
             json!({"Name": id, "ClientRequestToken": request_token()}),
             value,
         )?;
         match self.call(scope, "CreateSecret", body, true).await {
             Ok(_) => Ok(()),
+            Err(e) if e.code == "ResourceExistsException" && only_new => {
+                Err(ProviderError::Conflict)
+            }
             Err(e) if e.code == "ResourceExistsException" => {
                 match self.sm_put_value(scope, id, value).await {
                     Ok(()) => Ok(()),
@@ -668,6 +670,64 @@ impl AwsProvider {
             .await
             .map_err(|e| e.kind)
     }
+
+    /// Writes each item. With `only_new` an entry that exists is left as it is and answers [`ProviderError::Conflict`].
+    async fn write(
+        &self,
+        scope: &Scope,
+        items: Vec<Item>,
+        only_new: bool,
+    ) -> Result<Vec<PutResult>, ProviderError> {
+        let mut out = Vec::with_capacity(items.len());
+        match self.service {
+            Service::SecretsManager => {
+                let prefix = Self::prefix(scope)?;
+                for item in items {
+                    let name = item.key.name.clone();
+                    self.sm_put(
+                        scope,
+                        &format!("{prefix}{name}"),
+                        item.value.expose(),
+                        only_new,
+                    )
+                    .await?;
+                    drop(item);
+                    out.push(PutResult {
+                        name,
+                        remote_id: None,
+                    });
+                }
+            }
+            Service::ParameterStore => {
+                let base = Self::path(scope)?;
+                for item in items {
+                    let name = item.key.name.clone();
+                    // Parameter Store keeps text only.
+                    let value = item.value_str().ok_or(ProviderError::Invalid)?;
+                    let mut body = json!({
+                        "Name": format!("{base}/{name}"),
+                        "Value": value,
+                        "Type": "SecureString",
+                        "Overwrite": !only_new,
+                    });
+                    let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::Invalid);
+                    wipe(&mut body);
+                    drop(item);
+                    self.call(scope, "PutParameter", Zeroizing::new(bytes?), true)
+                        .await
+                        .map_err(|e| match e.code.as_str() {
+                            "ParameterAlreadyExists" => ProviderError::Conflict,
+                            _ => e.kind,
+                        })?;
+                    out.push(PutResult {
+                        name,
+                        remote_id: None,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[async_trait]
@@ -685,7 +745,22 @@ impl Provider for AwsProvider {
                     .map_err(|e| e.kind)?;
             }
             Service::ParameterStore => {
-                self.ssm_list(scope, 1, 1).await?;
+                let path = Self::ssm_path(&Self::path(scope)?);
+                let body = json!({
+                    "Path": path,
+                    "Recursive": false,
+                    "WithDecryption": false,
+                    "MaxResults": 1,
+                });
+                let mut v = self
+                    .plain(scope, "GetParametersByPath", body, false)
+                    .await
+                    .map_err(|e| e.kind)?;
+                let listed = v.get("Parameters").is_some_and(Value::is_array);
+                wipe(&mut v);
+                if !listed {
+                    return Err(ProviderError::Invalid);
+                }
             }
         }
         Ok(())
@@ -693,8 +768,8 @@ impl Provider for AwsProvider {
 
     async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {
         match self.service {
-            Service::SecretsManager => self.sm_list(scope, MAX_PAGES, 100).await,
-            Service::ParameterStore => self.ssm_list(scope, MAX_PAGES, SSM_BATCH as u32).await,
+            Service::SecretsManager => self.sm_list(scope).await,
+            Service::ParameterStore => self.ssm_list(scope).await,
         }
     }
 
@@ -766,47 +841,15 @@ impl Provider for AwsProvider {
     }
 
     async fn put(&self, scope: &Scope, items: Vec<Item>) -> Result<Vec<PutResult>, ProviderError> {
-        let mut out = Vec::with_capacity(items.len());
-        match self.service {
-            Service::SecretsManager => {
-                let prefix = Self::prefix(scope)?;
-                for item in items {
-                    let name = item.key.name.clone();
-                    self.sm_put(scope, &format!("{prefix}{name}"), item.value.expose())
-                        .await?;
-                    drop(item);
-                    out.push(PutResult {
-                        name,
-                        remote_id: None,
-                    });
-                }
-            }
-            Service::ParameterStore => {
-                let base = Self::path(scope)?;
-                for item in items {
-                    let name = item.key.name.clone();
-                    // Parameter Store keeps text only.
-                    let value = item.value_str().ok_or(ProviderError::Invalid)?;
-                    let mut body = json!({
-                        "Name": format!("{base}/{name}"),
-                        "Value": value,
-                        "Type": "SecureString",
-                        "Overwrite": true,
-                    });
-                    let bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::Invalid);
-                    wipe(&mut body);
-                    drop(item);
-                    self.call(scope, "PutParameter", Zeroizing::new(bytes?), true)
-                        .await
-                        .map_err(|e| e.kind)?;
-                    out.push(PutResult {
-                        name,
-                        remote_id: None,
-                    });
-                }
-            }
-        }
-        Ok(out)
+        self.write(scope, items, false).await
+    }
+
+    async fn put_new(
+        &self,
+        scope: &Scope,
+        items: Vec<Item>,
+    ) -> Result<Vec<PutResult>, ProviderError> {
+        self.write(scope, items, true).await
     }
 
     async fn delete(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<(), ProviderError> {

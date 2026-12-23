@@ -553,3 +553,48 @@ async fn names_without_underscores_and_in_any_case() {
         ]
     );
 }
+
+/// The listing said the entry does not exist, and it does (someone made it since): it keeps its value, and the run
+/// reports it. After a try that may have gone through, the entry can be the run's own, so it is written.
+#[tokio::test]
+async fn a_create_never_replaces_an_entry_the_listing_did_not_show() {
+    let names = SyncNames::default();
+    let none = BTreeSet::new();
+    let want = d(&[("A", "ours")]);
+    for (first_try_lost, managed_before, value, created) in [
+        (false, false, "theirs", 0),
+        (true, false, "ours", 1),
+        (false, true, "ours", 1),
+    ] {
+        let p = MemoryProvider::new(manifest(""));
+        let managed: BTreeSet<String> = if managed_before {
+            ["A".to_owned()].into()
+        } else {
+            none.clone()
+        };
+        let plan = runtime::plan_sync(
+            p.manifest(),
+            &SyncOptions::default(),
+            &names,
+            &want,
+            &[],
+            None,
+            &managed,
+        )
+        .unwrap();
+        assert_eq!(plan.count(Action::Create), 1);
+        p.seed("A", "theirs");
+        if first_try_lost {
+            p.fail_next(ProviderError::Transient, 1);
+        }
+        let r = runtime::apply_sync(&p, &Scope::new(), &plan, &want, &managed, fast())
+            .await
+            .unwrap();
+        assert_eq!(p.value("A").as_deref(), Some(value));
+        assert_eq!(r.created, created);
+        assert_eq!(r.managed.contains("A"), created == 1);
+        if created == 0 {
+            assert_eq!(r.failed, [("A".to_owned(), ProviderError::Conflict)]);
+        }
+    }
+}

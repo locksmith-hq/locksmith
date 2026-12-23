@@ -190,8 +190,21 @@ impl GcpSecretManagerProvider {
         match self.create(scope, name).await {
             // Made by someone else since.
             Err(e) if e.kind == ProviderError::Conflict => {
-                return Ok(self.add_version(scope, name, value).await?);
+                Ok(self.add_version(scope, name, value).await?)
             }
+            other => self.first_version(scope, name, value, other).await,
+        }
+    }
+
+    /// Adds the first version to the secret `created` answered for.
+    async fn first_version(
+        &self,
+        scope: &Scope,
+        name: &str,
+        value: &SecretBytes,
+        created: Result<(), Refused>,
+    ) -> Result<(), ProviderError> {
+        match created {
             // It may have gone through.
             Err(e) if e.kind == ProviderError::Transient => return Err(ProviderError::Unfinished),
             other => other?,
@@ -242,8 +255,7 @@ impl Provider for GcpSecretManagerProvider {
                 None => return Ok(out),
             }
         }
-        // More than this reads: a partial listing would make an existing secret look new and overwrite it.
-        Err(ProviderError::Invalid)
+        Err(ProviderError::TooManyEntries)
     }
 
     async fn get(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<Vec<Item>, ProviderError> {
@@ -262,6 +274,28 @@ impl Provider for GcpSecretManagerProvider {
             self.put_one(scope, &item.key.name, &item.value).await?;
             out.push(PutResult {
                 name: item.key.name.clone(),
+                remote_id: None,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn put_new(
+        &self,
+        scope: &Scope,
+        items: Vec<Item>,
+    ) -> Result<Vec<PutResult>, ProviderError> {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let name = &item.key.name;
+            if item.value.expose().len() > MAX_VALUE {
+                return Err(ProviderError::Invalid);
+            }
+            let created = self.create(scope, name).await;
+            self.first_version(scope, name, &item.value, created)
+                .await?;
+            out.push(PutResult {
+                name: name.clone(),
                 remote_id: None,
             });
         }

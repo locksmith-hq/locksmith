@@ -135,6 +135,18 @@ impl Provider for MemoryProvider {
         Ok(out)
     }
 
+    async fn put_new(
+        &self,
+        scope: &Scope,
+        items: Vec<Item>,
+    ) -> Result<Vec<PutResult>, ProviderError> {
+        self.maybe_fail()?;
+        if items.iter().any(|i| self.value(&i.key.name).is_some()) {
+            return Err(ProviderError::Conflict);
+        }
+        self.put(scope, items).await
+    }
+
     async fn delete(&self, _scope: &Scope, keys: &[RemoteKey]) -> Result<(), ProviderError> {
         if !self.manifest.capabilities.delete {
             return Err(ProviderError::Unsupported);

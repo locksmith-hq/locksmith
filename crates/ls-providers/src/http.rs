@@ -294,7 +294,7 @@ impl HttpProvider {
                 return Ok(out);
             }
         }
-        Err(ProviderError::Invalid)
+        Err(ProviderError::TooManyEntries)
     }
 
     async fn write(&self, op: &WriteOp, ctx: &Ctx<'_>) -> Result<Option<String>, ProviderError> {

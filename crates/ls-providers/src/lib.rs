@@ -65,7 +65,8 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::Unsupported)
     }
 
-    /// Keys in the scope, with their remote ids and metadata. No values.
+    /// Keys in the scope, with their remote ids and metadata. No values. All of them, or
+    /// [`ProviderError::TooManyEntries`]: a sync takes a key that is not listed for one that does not exist.
     async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError>;
 
     /// Values of the given keys. Keys the provider no longer has are left out of the answer.
@@ -73,6 +74,17 @@ pub trait Provider: Send + Sync {
 
     /// Create or update each item. The runtime has already applied naming, granularity and the plan.
     async fn put(&self, scope: &Scope, items: Vec<Item>) -> Result<Vec<PutResult>, ProviderError>;
+
+    /// Create entries the listing did not show. An entry that is there after all (made since, by someone else) is
+    /// [`ProviderError::Conflict`] and keeps its value. The default is [`Provider::put`], for a provider whose API
+    /// cannot refuse to replace: there the listing is the only guard.
+    async fn put_new(
+        &self,
+        scope: &Scope,
+        items: Vec<Item>,
+    ) -> Result<Vec<PutResult>, ProviderError> {
+        self.put(scope, items).await
+    }
 
     /// Remove keys. Only called when the manifest's `capabilities.delete` is set.
     async fn delete(&self, scope: &Scope, keys: &[RemoteKey]) -> Result<(), ProviderError>;

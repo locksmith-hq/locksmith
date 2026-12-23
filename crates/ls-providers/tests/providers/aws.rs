@@ -633,3 +633,53 @@ async fn the_region_must_look_like_one() {
     );
     assert!(matches!(p, Err(ProviderError::Auth)));
 }
+
+/// A path with more parameters than a listing reads is an error, never the part that was read: a sync would take the
+/// rest for new and write over them.
+#[tokio::test]
+async fn parameter_store_refuses_a_path_it_cannot_list_whole() {
+    let fake = Aws::default();
+    let fill = |n: usize| {
+        let mut p = fake.params.lock().unwrap();
+        p.extend((0..n).map(|i| (format!("/app/prod/K{i:05}"), "v".to_owned())));
+    };
+    let server = serve(fake.clone()).await;
+    let p = aws("aws-parameter-store", SECRET, None);
+    let s = ssm_scope(&server, "/app/prod");
+    fill(2000);
+    assert_eq!(p.list(&s).await.unwrap().len(), 2000);
+    fill(2001);
+    assert_eq!(err(p.list(&s).await), ProviderError::TooManyEntries);
+    // The connection itself is fine.
+    p.check(&s).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_entry_never_replaces_one_that_exists() {
+    let fake = Aws::default();
+    fake.params
+        .lock()
+        .unwrap()
+        .insert("/app/KEY".into(), "theirs".into());
+    fake.secrets
+        .lock()
+        .unwrap()
+        .insert("app/KEY".into(), "theirs".into());
+    let server = serve(fake.clone()).await;
+    for (provider, s) in [
+        ("aws-parameter-store", ssm_scope(&server, "/app")),
+        ("aws-secrets-manager", sm_scope(&server, "app/")),
+    ] {
+        let p = aws(provider, SECRET, None);
+        assert_eq!(
+            err(p.put_new(&s, vec![item("KEY", "ours")]).await),
+            ProviderError::Conflict,
+            "{provider}"
+        );
+        p.put_new(&s, vec![item("OTHER", "ours")]).await.unwrap();
+    }
+    assert_eq!(fake.params.lock().unwrap()["/app/KEY"], "theirs");
+    assert_eq!(fake.params.lock().unwrap()["/app/OTHER"], "ours");
+    assert_eq!(fake.secrets.lock().unwrap()["app/KEY"], "theirs");
+    assert_eq!(fake.secrets.lock().unwrap()["app/OTHER"], "ours");
+}

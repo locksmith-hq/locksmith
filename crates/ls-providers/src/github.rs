@@ -252,7 +252,7 @@ impl GithubProvider {
         items: &str,
         name: &str,
         pages: usize,
-    ) -> Result<Vec<Value>, ProviderError> {
+    ) -> Result<(Vec<Value>, bool), ProviderError> {
         let mut out = Vec::new();
         for page in 1..=pages {
             let mut url = self.url(scope, path)?;
@@ -272,10 +272,10 @@ impl GithubProvider {
                     .cloned(),
             );
             if n < PER_PAGE {
-                break;
+                return Ok((out, true));
             }
         }
-        Ok(out)
+        Ok((out, false))
     }
 
     async fn pace(&self) {
@@ -355,6 +355,7 @@ impl Provider for GithubProvider {
                 };
                 self.pages(scope, path, items, "name", MAX_OPTION_PAGES)
                     .await?
+                    .0
                     .into_iter()
                     .filter(|r| {
                         owner.is_none_or(|o| {
@@ -380,6 +381,7 @@ impl Provider for GithubProvider {
                 let path = format!("/repos/{}/{}/environments", seg(owner), seg(repo));
                 self.pages(scope, &path, "environments", "name", MAX_OPTION_PAGES)
                     .await?
+                    .0
                     .into_iter()
                     .filter_map(|e| {
                         let name = e.get("name")?.as_str()?.to_owned();
@@ -399,9 +401,13 @@ impl Provider for GithubProvider {
 
     async fn list(&self, scope: &Scope) -> Result<Vec<RemoteKey>, ProviderError> {
         let t = Target::of(scope)?;
-        Ok(self
+        let (secrets, all) = self
             .pages(scope, &t.secrets(), "secrets", "name", MAX_PAGES)
-            .await?
+            .await?;
+        if !all {
+            return Err(ProviderError::TooManyEntries);
+        }
+        Ok(secrets
             .iter()
             .filter_map(|s| s.get("name").and_then(Value::as_str))
             .map(RemoteKey::named)

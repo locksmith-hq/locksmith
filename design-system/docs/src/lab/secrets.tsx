@@ -50,7 +50,7 @@ function EnvMatrix({ environments, secrets, oldAfter = 90, onOpen, className, ..
           <Switch id={id} data-plain checked={gaps} onCheckedChange={setGaps} />
         </div>
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table
           role="grid"
           aria-label="Secrets by environment"
@@ -151,7 +151,7 @@ function VersionRail({ secret, versions, onRestore, className, ...props }: Versi
       className={cn(plate, "overflow-hidden", className)}
       {...props}
     >
-      <fieldset className="overflow-x-auto px-4 pt-5 pb-4">
+      <fieldset className="relative overflow-x-auto px-4 pt-5 pb-4">
         <legend className="sr-only">Version</legend>
         <div className="relative flex min-w-max">
           <span aria-hidden className="absolute inset-x-10 top-[11px] h-0.5 bg-input" />

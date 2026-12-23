@@ -56,7 +56,7 @@ function AccessMatrix({ agents, secrets, granted, onApply, className, ...props }
   const changed = give.length + end.length;
   return (
     <div data-slot="access-matrix" className={cn(plate, "overflow-hidden", className)} {...props}>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table
           role="grid"
           aria-label="Which agent may use which secret"

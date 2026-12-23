@@ -179,7 +179,7 @@ function WeekHours({ defaultHours, zone, onChange, className, ...props }: WeekHo
           Clear
         </Button>
       </div>
-      <div className="overflow-x-auto p-4">
+      <div className="relative overflow-x-auto p-4">
         <div
           role="grid"
           aria-label="Hours allowed"
@@ -251,8 +251,7 @@ function RecoveryCodes({ codes, onDone, className, ...props }: RecoveryCodesProp
   const id = useId();
   const text = codes.join("\n");
   const download = () => {
-    const href = `data:text/plain,${encodeURIComponent(`${text}
-`)}`;
+    const href = `data:text/plain,${encodeURIComponent(`${text}\n`)}`;
     const a = Object.assign(document.createElement("a"), { href, download: "locksmith-recovery-codes.txt" });
     a.click();
     setSaid("Downloaded");
@@ -417,7 +416,7 @@ function RoleCompare({ roles, can, current, onChange, className, ...props }: Rol
   return (
     <fieldset data-slot="role-compare" className={cn(plate, "min-w-0 overflow-hidden", className)} {...props}>
       <legend className="sr-only">Role</legend>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className={cn("w-full min-w-[480px] border-collapse", small)}>
           <thead>
             <tr className="border-b border-input">

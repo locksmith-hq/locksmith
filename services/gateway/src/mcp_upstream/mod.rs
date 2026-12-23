@@ -1060,7 +1060,7 @@ impl UpstreamMcp {
         }
         let link = self
             .elicit
-            .console_link(&format!("access/mcp-requests?request={request}"))?;
+            .console_link(&format!("access/mcp-requests/{request}"))?;
         let state = self.own_state(
             agent,
             tool,

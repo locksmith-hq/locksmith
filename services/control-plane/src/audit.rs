@@ -691,8 +691,9 @@ pub fn mcp_server_disconnected(actor: Actor, org_id: Uuid, server_id: Uuid) -> E
     mcp_server_needs_attention(actor, org_id, server_id, "disconnected")
 }
 
-/// `mcp.server_needs_attention` with why (`reason`): `disconnected` (agents could not reach it) or
-/// `credential_refused` (it refused the credential Locksmith holds for it: its own sign-in ended at its vendor).
+/// `mcp.server_needs_attention` with why (`reason`): `disconnected` (agents could not reach it),
+/// `credential_refused` (it refused the credential Locksmith holds for it: its own sign-in ended at its vendor) or
+/// `skill_withheld` (a skill file held that credential, so the gateway withheld it).
 pub fn mcp_server_needs_attention(
     actor: Actor,
     org_id: Uuid,
@@ -708,6 +709,27 @@ pub fn mcp_server_needs_attention(
             .id(attr::SERVER_ID, server_id)
             .text(attr::REASON, Text::parse(reason).expect("a fixed reason")),
     }
+}
+
+/// The server at `slug` whose owners and admins are due to be told that one of its skill files held its stored
+/// credential and was withheld: at most once a day per server (`skill_alerted_at`, migration 0148). The caller then
+/// appends [`mcp_server_needs_attention`] (reason `skill_withheld`) for it.
+///
+/// Call it before any [`append`] in the transaction: every path locks `mcp_servers` first and the org's audit head
+/// second, so two of them never wait on each other.
+pub async fn claim_skill_alert(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    slug: &str,
+) -> Result<Option<Uuid>, sql::Error> {
+    sql::query_scalar(
+        "UPDATE mcp_servers SET skill_alerted_at = now() WHERE org_id = $1 AND slug = $2 \
+         AND (skill_alerted_at IS NULL OR skill_alerted_at < now() - interval '1 day') RETURNING id",
+    )
+    .bind(org_id)
+    .bind(slug)
+    .fetch_optional(&mut *c)
+    .await
 }
 
 /// `mcp.server_reconnected`: a disconnected server works again.

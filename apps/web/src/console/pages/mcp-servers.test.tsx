@@ -291,6 +291,32 @@ test("the tools tab puts changed tools first, shows the old text next to the new
   expect(screen.getByRole("combobox", { name: "Risk of get_issue" })).toBeTruthy();
 });
 
+test("a server's skills have a tab of their own, by their own name, and stay out of the tools", async () => {
+  const listed = [
+    tool("get_issue", "read", { read_only_hint: true }),
+    tool("skill.triage", "unreviewed", { description: "How to triage an issue.", read_only_hint: true }),
+  ];
+  fake.listMcpServerTools.mockResolvedValueOnce(listed);
+  const { unmount } = render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  expect(await screen.findByText("get_issue")).toBeTruthy();
+  expect(screen.queryByText("triage")).toBeNull();
+  expect(screen.queryByText("skill.triage")).toBeNull();
+  unmount();
+  fake.listMcpServerTools.mockResolvedValueOnce(listed);
+  render(<McpServers sub="s1/skills" say={vi.fn()} />);
+  const row = (await screen.findByText("triage")).closest("tr")!;
+  expect(within(row).getByText("How to triage an issue.")).toBeTruthy();
+  expect(screen.queryByText("get_issue")).toBeNull();
+  expect(screen.getByText(/1 skill not reviewed yet/)).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Risk of triage" })).toBeTruthy();
+  const tabs = screen.getByRole("navigation", { name: "GitHub" });
+  expect(
+    within(tabs)
+      .getByRole("link", { name: /Skills/ })
+      .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
 test("an old description the console never recorded reads as not recorded, not as empty", async () => {
   fake.listMcpServerTools.mockResolvedValueOnce([
     tool("create_issue", "unreviewed", { changed_at: "2026-12-10T00:00:00Z", description: "Opens an issue." }),

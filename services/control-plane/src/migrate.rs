@@ -738,6 +738,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0147_secret_change_deciders.sql"),
     ),
     (
+        148,
+        "mcp_server_skill_alerts",
+        include_str!("../migrations/0148_mcp_server_skill_alerts.sql"),
+    ),
+    (
         149,
         "agent_deleted_index",
         include_str!("../migrations/0149_agent_deleted_index.sql"),

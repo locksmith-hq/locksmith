@@ -388,3 +388,44 @@ async fn a_server_that_keeps_refusing_its_credential_tells_owners_to_renew_it() 
             .is_empty()
     );
 }
+
+/// A skill file that holds the server's own credential is withheld by the gateway; the server's owners and admins are
+/// told to take it out and rotate it, at most once a day however often agents read the skill.
+#[tokio::test]
+async fn a_skill_that_holds_the_servers_credential_tells_owners_and_admins_once_a_day() {
+    let w = world_checked(Arc::new(FakeCheck::default())).await;
+    let x = workspace(&w, "withheld").await;
+    let [s1, _, _] = x.secrets;
+    member(&w, x.id, "adam", "admin").await;
+    member(&w, x.id, "carol", "member").await;
+    let server = connect(&w, x.id, custom("docs", s1)).await;
+    let ci = agent(&w, x.id, "ci", None).await;
+    for _ in 0..2 {
+        let status = gateway(&w, x.id)
+            .post(
+                "/internal/v1/mcp/upstream-calls",
+                json!({
+                    "phase": "skill_file_read", "agent_id": ci, "upstream": "docs", "tool": "skill.deploy",
+                    "decision": "allow", "outcome": "denied", "reason": "skill_contains_secret",
+                }),
+            )
+            .await
+            .status;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    for who in ["olga", "adam"] {
+        let n = told(&w, who, x.id, "mcp.server_needs_attention").await;
+        assert_eq!(n.len(), 1, "{who}: {n:?}");
+        assert_eq!(n[0]["title"], "A skill on docs holds its credential");
+        assert_eq!(n[0]["payload"]["reason"], "skill_withheld");
+        assert_eq!(
+            n[0]["payload"]["link"],
+            format!("/access/mcp-servers/{server}")
+        );
+    }
+    assert!(
+        told(&w, "carol", x.id, "mcp.server_needs_attention")
+            .await
+            .is_empty()
+    );
+}

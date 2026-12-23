@@ -615,6 +615,15 @@ pub fn describe(p: &Payload) -> Described {
             Level::Urgent,
             "Agent Gateway",
         ),
+        Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("skill_withheld") => words(
+            format!(
+                "A skill on {} holds its credential",
+                p.object_name.as_deref().unwrap_or("an MCP server")
+            ),
+            "One of the server's skill files contains the token Locksmith holds for it, so the gateway withholds that file from every agent. Remove the token from the skill at the server, and rotate it, since anyone who can read the server's skills has seen it.".into(),
+            Level::Urgent,
+            "Agent Gateway",
+        ),
         Kind::McpServerNeedsAttention if p.reason.as_deref() == Some("disconnected") => words(
             format!(
                 "{} is disconnected",

@@ -752,6 +752,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "checkpoint_jobs_idle",
         include_str!("../migrations/0150_checkpoint_jobs_idle.sql"),
     ),
+    (
+        151,
+        "purge_kept_rows",
+        include_str!("../migrations/0151_purge_kept_rows.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -45,7 +45,6 @@ use tracing_subscriber::EnvFilter;
 
 /// How often a running server fans out and sends notification email.
 const NOTIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// The stdout filter: `LOCKSMITH_LOG`, else `RUST_LOG`, else `info` ([`telemetry::stdout_filter`]).
 fn env_filter() -> EnvFilter {
     telemetry::stdout_filter()
@@ -673,6 +672,15 @@ where
                 ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
             })
         });
+    // What was deleted long enough ago is removed for good, where the operator said how long to keep it.
+    if let Some(days) = config.purge_deleted_after_days.filter(|_| loops) {
+        let db = database.for_background();
+        let used = db.clone();
+        let ready = readiness.clone();
+        crate::purge::spawn(db, days, crate::purge::Schedule::default(), move || {
+            ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
+        });
+    }
     // Smith MCP status: every server that is on is checked again once a day (only where a gateway is connected).
     let mcp_rechecks = state.mcp_check().cloned().map(|checker| {
         let ready = readiness.clone();

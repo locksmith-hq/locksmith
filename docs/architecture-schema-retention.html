@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Deleted and changed rows, public ids and version restores: what is kept after a delete or an update</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057). <code>version_restores</code> records each restore of an older secret version (migration 0106).</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057). <code>version_restores</code> records each restore of an older secret version (migration 0106). <code>purged_ids</code> keeps the public id of a row the purge removed (migration 0151).</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -106,7 +106,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 820" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-retention-title architecture-schema-retention-desc">
         <title id="architecture-schema-retention-title">Locksmith schema: deleted and changed rows, and public ids</title>
-        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows, public_ids and version_restores tables with their column types and constraints.</desc>
+        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows, public_ids, version_restores and purged_ids tables with their column types and constraints.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -284,6 +284,31 @@
         <text x="680" y="484" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">stored_at is then set and the row is never served again.</text>
         <text x="680" y="500" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">With from_secret_id (migration 0120) it is a copy: that secret's version becomes</text>
         <text x="680" y="516" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">to_version of secret_id (restore into a new project).</text>
+        <!-- Table: public.purged_ids -->
+        <rect x="680" y="536" width="320" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="680" y="536" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="680" y="556" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="680" y1="564" x2="1000" y2="564" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="692" y="554" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.purged_ids</text>
+        <rect x="948" y="544" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="968" y="553" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="680" y="564" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="692" y="580" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">org_id</text>
+        <rect x="828" y="572" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="838" y="581" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <rect x="852" y="572" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="862" y="581" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <text x="988" y="580" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → orgs</text>
+        <text x="692" y="604" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="828" y="596" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="838" y="605" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="988" y="604" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <rect x="680" y="612" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="692" y="628" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">public_id</text>
+        <rect x="828" y="620" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="838" y="629" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="988" y="628" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="680" y="656" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">What the retention purge (migration 0151) leaves of a row: audit events still name it.</text>
         <!-- Legend strip -->
         <line x1="40" y1="748" x2="1240" y2="748" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="40" y="768" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>

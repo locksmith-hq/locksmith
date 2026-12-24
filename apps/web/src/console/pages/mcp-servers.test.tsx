@@ -607,6 +607,13 @@ test("on a plan without requests the inbox says which plan has them, instead of 
 test("a catalog server's settings show its company logo, with nothing to upload", async () => {
   render(<McpServers sub="s1/settings" say={vi.fn()} />);
   expect(await screen.findByText("GitHub's own logo, set by the catalog.")).toBeTruthy();
+  // The logo and the name come before every other card of the tab.
+  const name = screen.getByRole("textbox", { name: /^Name/ });
+  for (const later of ["When a tool changes", "Delete this server"])
+    expect(
+      name.compareDocumentPosition(screen.getByText(later)) & Node.DOCUMENT_POSITION_FOLLOWING,
+      later,
+    ).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Upload picture|Change picture/ })).toBeNull();
 });
 

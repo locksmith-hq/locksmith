@@ -2401,7 +2401,8 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
   );
 }
 
-function SettingsTab({
+/** The logo, name, address and sign-in, in one card. */
+function ServerDetails({
   server,
   setServer,
   say,
@@ -2414,10 +2415,7 @@ function SettingsTab({
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  const [deleting, setDeleting] = useState(false);
   const [servers, setServers] = useState<McpServer[]>([server]);
-  // Who runs the server day to day: a page that only a build with it has (see ../paid.ts).
-  const Steward = paid.pages["mcp/server-steward"];
   useEffect(() => {
     call((r) => r.listMcpServers()).then(setServers, () => undefined);
   }, []);
@@ -2456,14 +2454,6 @@ function SettingsTab({
       },
     );
   };
-  const toggle = (enabled: boolean) =>
-    call((r) => r.updateMcpServer(server.id, { enabled })).then(
-      (next) => {
-        setServer(next);
-        say(enabled ? `${next.display_name} is on` : `${next.display_name} is off: agents lose its tools at once`);
-      },
-      (err: Error) => warn(err.message),
-    );
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoFailed, setLogoFailed] = useState("");
   const putLogo = (icon: string | null) => {
@@ -2481,6 +2471,118 @@ function SettingsTab({
       },
     );
   };
+  return (
+    <Card variant="panel" className="mb-6 max-w-2xl p-6">
+      <form className="grid gap-6" onSubmit={save} aria-label="Server settings" noValidate>
+        {server.catalog_key ? (
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <div className="flex items-center gap-3">
+              <ServerLogo catalogKey={server.catalog_key} name={server.display_name} size={40} />
+              <FieldDescription>{server.display_name}'s own logo, set by the catalog.</FieldDescription>
+            </div>
+          </Field>
+        ) : (
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <AvatarUpload
+              name={server.display_name}
+              src={server.icon}
+              shape="square"
+              hint="Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
+              busy={logoBusy}
+              error={logoFailed || undefined}
+              onChange={putLogo}
+              onRemove={() => putLogo(null)}
+            />
+          </Field>
+        )}
+        <TextField
+          id="mcp-name"
+          required
+          label="Name"
+          mono={false}
+          value={f.displayName}
+          error={errs.displayName}
+          onChange={(displayName) => set({ displayName })}
+        />
+        {server.catalog_key ? (
+          <Field>
+            <FieldLabel>Address</FieldLabel>
+            <p className="mono text-sm">{server.url}</p>
+            <FieldDescription>Set by the catalog. Agents reach it at /mcp/upstream/{server.slug}.</FieldDescription>
+          </Field>
+        ) : (
+          <TextField
+            id="mcp-url"
+            required
+            label="Address"
+            value={f.url}
+            error={errs.url}
+            hint={`Agents reach it at /mcp/upstream/${server.slug}.`}
+            onChange={(url) => set({ url })}
+          />
+        )}
+        <CredentialFields
+          f={f}
+          set={set}
+          errs={errs}
+          secrets={all}
+          offered={current && !offered.includes(current) ? [current, ...offered] : offered}
+          choices={server.catalog_key ? (entry ? signInChoices(entry) : [server.auth]) : ALL_CHOICES}
+          hint={entry?.credential_hint}
+        />
+        {f.auth === "secret_header" && (
+          <FieldDescription className="-mt-4">
+            {f.secretVersion
+              ? `Always uses version ${f.secretVersion} of the secret.`
+              : "Always uses the newest version of the secret."}
+          </FieldDescription>
+        )}
+        <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
+        <UserInputFields f={f} set={set} error={errs.linkHosts} />
+        {failed && (
+          <Alert variant="destructive">
+            <AlertDescription>{failed}</AlertDescription>
+          </Alert>
+        )}
+        {/* Undo, then Save at the right end: the same order as every form's footer. */}
+        <div className="-mx-6 -mb-6 flex justify-end gap-2 border-t border-border px-6 py-4">
+          <Button type="button" variant="outline" disabled={!changed} onClick={() => setF(formFromServer(server))}>
+            Undo
+          </Button>
+          <Button type="submit" disabled={busy || !changed}>
+            Save changes
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Everything on the Settings tab: what the server is comes first, then what can be done with it. */
+function SettingsTab({
+  server,
+  setServer,
+  say,
+  test,
+}: {
+  server: McpServer;
+  setServer: (s: McpServer) => void;
+  say: (note: string) => void;
+  test: ReactNode;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  // Who runs the server day to day: a page that only a build with it has (see ../paid.ts).
+  const Steward = paid.pages["mcp/server-steward"];
+  const toggle = (enabled: boolean) =>
+    call((r) => r.updateMcpServer(server.id, { enabled })).then(
+      (next) => {
+        setServer(next);
+        say(enabled ? `${next.display_name} is on` : `${next.display_name} is off: agents lose its tools at once`);
+      },
+      (err: Error) => warn(err.message),
+    );
   const remove = () =>
     call((r) => r.deleteMcpServer(server.id)).then(
       () => {
@@ -2496,6 +2598,8 @@ function SettingsTab({
   return (
     <>
       <Head title="Settings" />
+      <ServerDetails key={server.updated_at} server={server} setServer={setServer} say={say} />
+      {test}
       <Item variant="outline" className="mb-6 max-w-2xl">
         <ItemContent>
           <ItemTitle>Turned {server.enabled ? "on" : "off"}</ItemTitle>
@@ -2514,92 +2618,6 @@ function SettingsTab({
         say={say}
         save={(when_tool_changes) => call((r) => r.updateMcpServer(server.id, { when_tool_changes })).then(setServer)}
       />
-      {/* The form in one card, the same surface as the switch above it, so no field floats on the page. */}
-      <Card variant="panel" className="max-w-2xl p-6">
-        <form className="grid gap-6" onSubmit={save} aria-label="Server settings" noValidate>
-          {server.catalog_key ? (
-            <Field>
-              <FieldLabel>Logo</FieldLabel>
-              <div className="flex items-center gap-3">
-                <ServerLogo catalogKey={server.catalog_key} name={server.display_name} size={40} />
-                <FieldDescription>{server.display_name}'s own logo, set by the catalog.</FieldDescription>
-              </div>
-            </Field>
-          ) : (
-            <Field>
-              <FieldLabel>Logo</FieldLabel>
-              <AvatarUpload
-                name={server.display_name}
-                src={server.icon}
-                shape="square"
-                hint="Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
-                busy={logoBusy}
-                error={logoFailed || undefined}
-                onChange={putLogo}
-                onRemove={() => putLogo(null)}
-              />
-            </Field>
-          )}
-          <TextField
-            id="mcp-name"
-            required
-            label="Name"
-            mono={false}
-            value={f.displayName}
-            error={errs.displayName}
-            onChange={(displayName) => set({ displayName })}
-          />
-          {server.catalog_key ? (
-            <Field>
-              <FieldLabel>Address</FieldLabel>
-              <p className="mono text-sm">{server.url}</p>
-              <FieldDescription>Set by the catalog. Agents reach it at /mcp/upstream/{server.slug}.</FieldDescription>
-            </Field>
-          ) : (
-            <TextField
-              id="mcp-url"
-              required
-              label="Address"
-              value={f.url}
-              error={errs.url}
-              hint={`Agents reach it at /mcp/upstream/${server.slug}.`}
-              onChange={(url) => set({ url })}
-            />
-          )}
-          <CredentialFields
-            f={f}
-            set={set}
-            errs={errs}
-            secrets={all}
-            offered={current && !offered.includes(current) ? [current, ...offered] : offered}
-            choices={server.catalog_key ? (entry ? signInChoices(entry) : [server.auth]) : ALL_CHOICES}
-            hint={entry?.credential_hint}
-          />
-          {f.auth === "secret_header" && (
-            <FieldDescription className="-mt-4">
-              {f.secretVersion
-                ? `Always uses version ${f.secretVersion} of the secret.`
-                : "Always uses the newest version of the secret."}
-            </FieldDescription>
-          )}
-          <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
-          <UserInputFields f={f} set={set} error={errs.linkHosts} />
-          {failed && (
-            <Alert variant="destructive">
-              <AlertDescription>{failed}</AlertDescription>
-            </Alert>
-          )}
-          {/* Undo, then Save at the right end: the same order as every form's footer. */}
-          <div className="-mx-6 -mb-6 flex justify-end gap-2 border-t border-border px-6 py-4">
-            <Button type="button" variant="outline" disabled={!changed} onClick={() => setF(formFromServer(server))}>
-              Undo
-            </Button>
-            <Button type="submit" disabled={busy || !changed}>
-              Save changes
-            </Button>
-          </div>
-        </form>
-      </Card>
       {Steward && <Steward serverId={server.id} />}
       <Card variant="panel" className="mt-6 max-w-2xl items-start gap-3 p-6" role="region" aria-labelledby="mcp-delete">
         <div className="min-w-0">
@@ -2761,33 +2779,39 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         )}
         {at === "check" && <CheckTab server={server} rules={rules} />}
         {at === "settings" && (
-          <ConnectionTest
-            className="mb-4"
-            target={server.display_name}
-            steps={[
-              {
-                name: "Address and sign-in",
-                run: async () => {
-                  const s = await call((r) => r.checkMcpServerConnection(server.id));
-                  setServer(s);
-                  // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
-                  if (s.check_problem || !["active", "paused"].includes(s.status))
-                    throw new Error(s.check_problem ?? STATUS[s.status][0]);
-                  return "answered";
-                },
-              },
-              {
-                name: "Tools",
-                run: async () => {
-                  const listed = await call((r) => r.listMcpServerTools(server.id));
-                  setTools(listed);
-                  return `${listed.length} listed`;
-                },
-              },
-            ]}
+          <SettingsTab
+            server={server}
+            setServer={setServer}
+            say={say}
+            test={
+              <ConnectionTest
+                className="mb-6"
+                target={server.display_name}
+                steps={[
+                  {
+                    name: "Address and sign-in",
+                    run: async () => {
+                      const s = await call((r) => r.checkMcpServerConnection(server.id));
+                      setServer(s);
+                      // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
+                      if (s.check_problem || !["active", "paused"].includes(s.status))
+                        throw new Error(s.check_problem ?? STATUS[s.status][0]);
+                      return "answered";
+                    },
+                  },
+                  {
+                    name: "Tools",
+                    run: async () => {
+                      const listed = await call((r) => r.listMcpServerTools(server.id));
+                      setTools(listed);
+                      return `${listed.length} listed`;
+                    },
+                  },
+                ]}
+              />
+            }
           />
         )}
-        {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
       </UnderTabs.Provider>
     </section>
   );

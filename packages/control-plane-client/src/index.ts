@@ -494,12 +494,14 @@ export interface Client {
   listProjects(): Promise<Project[]>;
   createProject(body: NewProject): Promise<Project>;
   updateProject(id: string, body: Patch): Promise<Project>;
+  /** Deletes the project with its environments, secrets and grants. Refused while it has an encryption key. */
   deleteProject(id: string): Promise<void>;
   listEnvironments(projectId: string): Promise<Environment[]>;
   /** The environments of every project the caller may open, in a few large pages. */
   listAllEnvironments(): Promise<Environment[]>;
   createEnvironment(projectId: string, body: NewEnvironment): Promise<Environment>;
   updateEnvironment(projectId: string, envId: string, body: EnvironmentPatch): Promise<Environment>;
+  /** Deletes the environment with its secrets and their grants. */
   deleteEnvironment(projectId: string, envId: string): Promise<void>;
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
   /** The caller's own project roles: one role on every project, and roles on single projects. */
@@ -1081,7 +1083,7 @@ export function createClient(
     deleteProject: (project_id) =>
       run(
         c.DELETE("/v1/projects/{project_id}", {
-          params: { path: { project_id } },
+          params: { path: { project_id }, query: { delete_secrets: true } },
         }),
       ),
     listAllEnvironments: () => all((cursor) => run(c.GET("/v1/environments", { params: { query: q(cursor) } }))),
@@ -1110,7 +1112,7 @@ export function createClient(
     deleteEnvironment: (project_id, environment_id) =>
       run(
         c.DELETE("/v1/projects/{project_id}/environments/{environment_id}", {
-          params: { path: { project_id, environment_id } },
+          params: { path: { project_id, environment_id }, query: { delete_secrets: true } },
         }),
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),

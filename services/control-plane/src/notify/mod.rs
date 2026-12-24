@@ -155,13 +155,21 @@ pub enum Kind {
     /// `given`, `changed` or `removed`).
     #[serde(rename = "member.custom_role_changed")]
     MemberCustomRoleChanged,
+    /// A member became an owner, an admin or a plain member (the ledger's `member.role_changed`). Every owner is told,
+    /// whatever the rules say. The payload names the member (`object_name`) and the role they have now (`reason`).
+    #[serde(rename = "member.role_changed")]
+    MemberRoleChanged,
+    /// A user or a group got production access on a project (the ledger's `production_access.given`). Every owner is
+    /// told, whatever the rules say. The payload names the user or the group (`object_name`).
+    #[serde(rename = "production_access.given")]
+    ProductionAccessGiven,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 38] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -197,6 +205,8 @@ impl Kind {
         Self::RoleChanged,
         Self::RoleDeleted,
         Self::MemberCustomRoleChanged,
+        Self::MemberRoleChanged,
+        Self::ProductionAccessGiven,
         Self::Test,
     ];
 
@@ -237,6 +247,8 @@ impl Kind {
             Self::RoleChanged => "role.changed",
             Self::RoleDeleted => "role.deleted",
             Self::MemberCustomRoleChanged => "member.custom_role_changed",
+            Self::MemberRoleChanged => "member.role_changed",
+            Self::ProductionAccessGiven => "production_access.given",
             Self::Test => "notification.test",
         }
     }
@@ -255,6 +267,8 @@ impl Kind {
                 | Self::RoleChanged
                 | Self::RoleDeleted
                 | Self::MemberCustomRoleChanged
+                | Self::MemberRoleChanged
+                | Self::ProductionAccessGiven
         )
     }
 
@@ -276,7 +290,10 @@ impl Kind {
             | Self::RoleCreated
             | Self::RoleChanged
             | Self::RoleDeleted
-            | Self::MemberCustomRoleChanged => "/members",
+            | Self::MemberCustomRoleChanged
+            | Self::MemberRoleChanged => "/members",
+            // The project's Access page: the fan-out names the project in the link.
+            Self::ProductionAccessGiven => "/projects",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
@@ -784,6 +801,39 @@ pub fn describe(p: &Payload) -> Described {
             words(
                 title,
                 format!("{body} Activity has the details."),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::MemberRoleChanged => {
+            let member = p.object_name.as_deref().unwrap_or("A user");
+            let (title, then) = match p.reason.as_deref() {
+                Some("owner") => ("is now an owner", "Owners can do everything in the workspace."),
+                Some("admin") => (
+                    "is now an admin",
+                    "Admins manage the workspace's users, projects and agents.",
+                ),
+                Some("member") => (
+                    "is now a member",
+                    "Members have only the access given to them.",
+                ),
+                _ => ("has another role", "Activity has the details."),
+            };
+            words(
+                format!("{member} {title}"),
+                format!("{who} changed the role of {member}. {then}"),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::ProductionAccessGiven => {
+            let given_to = p.object_name.as_deref().unwrap_or("Someone");
+            words(
+                format!("{given_to} got production access"),
+                format!(
+                    "{who} gave {given_to} access to the production environments of a project. Open the project to see \
+                     it or take it away."
+                ),
                 Level::Action,
                 "Security",
             )

@@ -122,10 +122,9 @@ async fn an_unavailable_ledger_fails_every_audited_branch_closed_for_allowed_cal
         rig.call("list_issues").await["error"]["message"],
         "audit_unavailable"
     );
-    assert_eq!(
-        rig.call("delete_repository").await["error"]["message"],
-        "tool_denied"
-    );
+    let denied = rig.call("delete_repository").await;
+    let text = denied["error"]["message"].as_str().unwrap_or_default();
+    assert!(text.starts_with("tool_denied: "), "{text}");
     assert_eq!(
         rig.call("does_not_exist").await["error"]["message"],
         "unknown_tool"

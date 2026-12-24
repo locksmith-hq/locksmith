@@ -69,7 +69,7 @@ import {
 import { buildAuditExport } from "./audit-export";
 import * as seed from "./data";
 import { ADMIN_PAUSE } from "./holds";
-import { setManagedProjects, setPermissions } from "./permissions";
+import { opensByGrantOnly, setGrantOnlyProjects, setManagedProjects, setPermissions } from "./permissions";
 import { requestsFrom } from "./pages/gateway-live";
 import { toAction } from "./session-actions";
 import { live, paid } from "./paid";
@@ -1260,7 +1260,7 @@ export const remote = {
    * viewer may not read (403) is left out; when every project refuses, the refusal is the answer.
    */
   async listKmsKeys(project?: string): Promise<(KmsKey & { project: string })[]> {
-    const names = project ? [project] : [...ids.project.keys()];
+    const names = (project ? [project] : [...ids.project.keys()]).filter((name) => !opensByGrantOnly(name));
     const lists = await Promise.allSettled(
       names.map(async (name) =>
         (await api!.listKmsKeys(id("project", name))).map((k) => ({
@@ -1534,6 +1534,7 @@ export const remote = {
   },
   /** Who holds production access on a project beyond its managers, and whether the viewer may change it. */
   async productionAccess(project: string): Promise<{ canManage: boolean; items: seed.ProductionGrant[] }> {
+    if (opensByGrantOnly(project)) return { canManage: false, items: [] };
     const list = await api!.listProductionAccess(id("project", project));
     return {
       canManage: list.can_manage,
@@ -2067,10 +2068,12 @@ function ownRole(
   return role && (cap(role) as seed.ProjectRole);
 }
 
-/** Tells the pages which projects the viewer manages by a role on the project itself. */
+/** Tells the pages which projects the viewer manages by a role on the project itself, and where they have none. */
 function learnManaged(projects: { id: string; name: string }[], reach: ApiOf<"projectRoles">) {
   const admin = new Set(reach.projects.filter((x) => x.role === "admin").map((x) => x.project_id));
   setManagedProjects(projects.filter((p) => admin.has(p.id)).map((p) => p.name));
+  const withRole = new Set(reach.projects.map((x) => x.project_id));
+  setGrantOnlyProjects(reach.everywhere ? [] : projects.filter((p) => !withRole.has(p.id)).map((p) => p.name));
 }
 
 /** What {@link learnNew} looks for: things an app, another user or another tab made while this console was open. */
@@ -2096,6 +2099,42 @@ export function learnNew(): Promise<Learned | null> {
     })
     .finally(() => (learning = undefined));
   return learning;
+}
+
+/**
+ * What the viewer may open, in one line to compare: their permissions and, unless they open every project, their project
+ * roles and the projects they see.
+ */
+const accessLine = (
+  permissions: Iterable<string>,
+  reach: ApiOf<"projectRoles">,
+  projects: ApiOf<"listProjects">,
+): string => {
+  const held = [...permissions].sort();
+  if (held.includes("projects.all")) return JSON.stringify(held);
+  const roles = reach.projects.map((p) => `${p.project_id} ${p.role}`).sort();
+  return JSON.stringify([held, reach.everywhere, roles, reach.everywhere ? [] : projects.map((p) => p.id).sort()]);
+};
+/** The access the console on screen was drawn for; null when the API did not say. */
+let ownAccess: string | null = null;
+
+/** Whether the viewer's own access changed since the console opened, or they are no longer in the workspace. */
+export async function ownAccessChanged(): Promise<boolean> {
+  if (!api || ownAccess === null) return false;
+  const client = api;
+  const was = ownAccess;
+  try {
+    const mine = await client.myPermissions();
+    const all = mine.permissions.includes("projects.all");
+    const [reach, projects] = all
+      ? [{ everywhere: null, projects: [] }, []]
+      : await Promise.all([client.projectRoles(), client.listProjects()]);
+    return accessLine(mine.permissions, reach, projects) !== was;
+  } catch (e) {
+    const status = (e as { status?: number } | null)?.status;
+    if (status === 403 || status === 404) return true;
+    throw e;
+  }
 }
 
 let shell: ((found: Learned) => void) | undefined;
@@ -2394,6 +2433,7 @@ export async function load(
     .then((p) => new Set(p.permissions))
     .catch(() => null);
   setPermissions(permissions);
+  ownAccess = permissions && accessLine(permissions, reach, projects);
   const invites =
     viewer && (permissions?.has("members.view") ?? (role === "owner" || role === "admin"))
       ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
@@ -2478,6 +2518,7 @@ export async function load(
       role: cap(m.role),
       team: (m.groups ?? []).map((g) => g.name).join(", "),
       groups: (m.groups ?? []).map((g) => g.name),
+      projects: m.project_names ?? undefined,
       // The API reports when a member joined, not when they were last active: leave it unset rather than invent one.
       joined: secs(m.created_at),
       agentsBlock: m.agents_blocked ? { until: m.agents_blocked_until ?? null } : null,

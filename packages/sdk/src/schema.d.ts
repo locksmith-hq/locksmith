@@ -1764,7 +1764,7 @@ export interface paths {
         put?: never;
         /**
          * Give users and agents keys, whole environments or whole projects, in one call
-         * @description Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced.
+         * @description Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends. It never replaces an environment or project grant that lasts (`unchanged`).
          */
         post: operations["give_grants"];
         delete?: never;
@@ -6115,7 +6115,7 @@ export interface components {
             scope_grants: components["schemas"]["AgentScopeGrant"][];
             /**
              * Format: int32
-             * @description Agent and key pairs left as they were: the agent already held relay use of the key.
+             * @description Agent and target pairs left as they were: the agent already held relay use of the key, or a grant of the environment or project that lasts longer than the caller could give.
              */
             unchanged: number;
         };
@@ -6524,7 +6524,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -7564,6 +7564,11 @@ export interface components {
              *     `groups` feature lists the groups it kept (often none) but cannot change them.
              */
             groups: components["schemas"]["MemberGroup"][];
+            /**
+             * @description The projects they can open by a project role, a group or a grant, by name. Only in the list, for a caller who may
+             *     view members, and only where members open the projects they were added to; owners and admins open every project.
+             */
+            project_names?: string[] | null;
             role: components["schemas"]["OrgRole"];
             /** @description The user's public id (`usr_` and 14 characters). */
             user_id: string;
@@ -8718,6 +8723,11 @@ export interface components {
                  *     `groups` feature lists the groups it kept (often none) but cannot change them.
                  */
                 groups: components["schemas"]["MemberGroup"][];
+                /**
+                 * @description The projects they can open by a project role, a group or a grant, by name. Only in the list, for a caller who may
+                 *     view members, and only where members open the projects they were added to; owners and admins open every project.
+                 */
+                project_names?: string[] | null;
                 role: components["schemas"]["OrgRole"];
                 /** @description The user's public id (`usr_` and 14 characters). */
                 user_id: string;
@@ -28588,7 +28598,13 @@ export interface operations {
     };
     delete_project: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description `true` deletes the secrets in it too, with their versions and every access to them. Without it, one that still
+                 *     holds a secret is a `409` and nothing changes.
+                 */
+                delete_secrets?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Project id */
@@ -29137,7 +29153,13 @@ export interface operations {
     };
     delete_environment: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description `true` deletes the secrets in it too, with their versions and every access to them. Without it, one that still
+                 *     holds a secret is a `409` and nothing changes.
+                 */
+                delete_secrets?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Project id */

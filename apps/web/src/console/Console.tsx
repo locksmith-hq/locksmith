@@ -99,6 +99,7 @@ import {
   isLive,
   learnNew,
   onLearned,
+  ownAccessChanged,
   pollingAllowed,
   projectNameOf,
   refName,
@@ -112,7 +113,7 @@ import {
   write,
   waitsForApproval,
 } from "./live";
-import { changed, onLive, useLive } from "./live-updates";
+import { changed, liveOffered, onLive, useLive } from "./live-updates";
 import { LiveNotice } from "./LiveNotice";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
@@ -751,6 +752,11 @@ function Workspace({ at, limit, current }: { at: number; limit: number | null; c
   );
 }
 
+/** Whether a reload would throw away what the user is doing: a dialog is open, or a field has the cursor. */
+const writing = () =>
+  !!document.querySelector('[role="dialog"], [role="alertdialog"]') ||
+  !!document.activeElement?.matches("input, textarea, [contenteditable='true']");
+
 interface Acl {
   viewer: (typeof seed.members)[number];
   /** An owner or admin, by their built-in role: only for what follows the role itself. Else ask `can`. */
@@ -954,8 +960,18 @@ export function Console() {
   }, [page, route[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   // Members and Settings of a project are for its admins only.
   // On a real workspace a project's menu leaves out its sample-only pages (History, Syncs).
+  // A product's menu leaves out the pages that would only say they come in a later release.
   const spaces = seed.live.on
-    ? { ...seed.spaces, secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []) }
+    ? {
+        ...Object.fromEntries(
+          Object.entries(seed.spaces).map(([id, tabs]) => [
+            id,
+            tabs.filter(([t]) => !pageFor(`${id}/${t}`) || liveReady(`${id}/${t}`)),
+          ]),
+        ),
+        secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []),
+        access: seed.spaces.access ?? [],
+      }
     : seed.spaces;
   const items = (product ? spaces[product]! : []).filter(
     ([t]) =>
@@ -1195,7 +1211,10 @@ export function Console() {
   // What a connected app, another user or another tab made shows without a reload: read on opening a page and on coming
   // back to the tab, at most every 5 seconds, and when the server says something changed. A look that comes too soon
   // waits for its turn instead of being dropped. No timer reads it again: a page left open does not poll.
+  // The viewer's own access is looked at with it. When it changed, or they left the workspace, the console opens again
+  // with what they may see now: at once, or by a button when that would throw away something they are writing.
   const learnedAt = useRef(0);
+  const toldOfAccess = useRef(false);
   useEffect(
     () =>
       onLearned((found) => {
@@ -1207,24 +1226,40 @@ export function Console() {
   useEffect(() => {
     if (!seed.live.on) return;
     let later: ReturnType<typeof setTimeout> | undefined;
-    const learn = () => {
+    const learn = (opened = false) => {
       clearTimeout(later);
       if (document.visibilityState === "hidden") return;
       const wait = learnedAt.current + 5_000 - Date.now();
       if (wait > 0) {
-        later = setTimeout(learn, wait);
+        later = setTimeout(() => learn(opened), wait);
         return;
       }
       learnedAt.current = Date.now();
       learnNew().catch(() => {}); // a failed read keeps what is shown; the next look tries again
+      // The server says when access changed, so opening a page asks only where it cannot.
+      if (opened && liveOffered()) return;
+      ownAccessChanged().then(
+        (changed) => {
+          if (!changed || toldOfAccess.current) return;
+          if (!writing()) return location.reload();
+          toldOfAccess.current = true;
+          toast("Your access in this workspace changed", {
+            description: "Reload to see what you can open now.",
+            duration: Infinity,
+            action: { label: "Reload", onClick: () => location.reload() },
+          });
+        },
+        () => {},
+      );
     };
-    learn();
-    const unhear = onLive("access", learn);
-    window.addEventListener("focus", learn);
+    learn(true);
+    const look = () => learn();
+    const unhear = onLive("access", look);
+    window.addEventListener("focus", look);
     return () => {
       unhear();
       clearTimeout(later);
-      window.removeEventListener("focus", learn);
+      window.removeEventListener("focus", look);
     };
   }, [address]);
   const db: Db = {
@@ -1605,7 +1640,12 @@ export function Console() {
                       ) : tab === "grants" ? (
                         <Grants key={route[2] ?? ""} db={db} />
                       ) : tab === "settings" ? (
-                        <GatewaySettings db={db} owner={acl.can("policies.manage")} admin={acl.can("agents.manage")} />
+                        <GatewaySettings
+                          db={db}
+                          owner={acl.can("policies.manage")}
+                          admin={acl.can("agents.manage")}
+                          canPause={acl.can("holds.manage")}
+                        />
                       ) : (
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
@@ -1957,6 +1997,12 @@ function Soon({
   const Page = pageFor(`${key}/${tab}`);
   // Connected to the API, a page that still runs on example data says so instead of showing made-up rows.
   const offline = !!Page && seed.live.on && !liveReady(`${key}/${tab}`);
+  if (Page && opensPaid(`${key}/${tab}`) === false)
+    return (
+      <EmptyState kind="no-access" title="You do not have access to this page">
+        Ask a workspace owner or admin for a role that opens it.
+      </EmptyState>
+    );
   if (Page && !offline) return <Page project={project} sub={sub} say={say} secrets={secrets} />;
   const item = seed.spaces[key]?.find(([t]) => t === tab);
   if (tab && !item && !Page) return <NotFound />;
@@ -2154,10 +2200,7 @@ export function Members({
   const projectsOf = (u: (typeof users)[number]) =>
     noGroups || elevated(u.role) || opensAll(u)
       ? "All projects"
-      : seed.projects
-          .filter((p) => acl.pm[p.id]?.[u.email])
-          .map((p) => p.id)
-          .join(", ") || "None yet";
+      : (u.projects ?? seed.projects.filter((p) => acl.pm[p.id]?.[u.email]).map((p) => p.id)).join(", ") || "None yet";
   // What the viewer may do here, as the API enforces it: only an owner makes or manages another owner, a member with a
   // role of their own acts only on members, and nobody changes their own role from this table.
   const owner = acl.can("owners.manage");

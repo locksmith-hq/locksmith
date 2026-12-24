@@ -71,3 +71,6 @@ services:
 
 `SSL_CERT_FILE` replaces the built-in list, so the file needs the public authorities too if agents also use public
 services.
+
+The `locksmith` service sends the webhooks you add in the console. If one of them goes to an internal address, give
+the `locksmith` service the same `SSL_CERT_FILE` and volume.

@@ -57,7 +57,7 @@ const tabsFor = () => (sets() ? TABS : TABS.filter(([k]) => k === ""));
 
 const FALLBACK: NoticeMeta = {
   action: "Open",
-  sent: [{ channel: "inapp", to: "Everyone signed in", ok: true, note: "Delivered" }],
+  sent: [{ channel: "inapp", to: "You", ok: true, note: "Delivered" }],
 };
 const needsAction = (n: Notice) => n.level !== "info";
 /** What makes two notices repeats of one: how urgent they are, what happened and why. */

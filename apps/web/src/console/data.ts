@@ -600,6 +600,8 @@ export interface Member {
   team: string;
   /** The user's groups by name, as the API lists them on every plan; unset on sample rows, which use `team`. */
   groups?: string[];
+  /** The projects they can open, by name; unset where every member opens every project, and on sample rows. */
+  projects?: string[];
   /** The user id from the control plane; unset on sample rows and pending invites. */
   id?: string;
   /** When the person was last active; unset when nothing reports it (the control plane does not, nor does an invite). */

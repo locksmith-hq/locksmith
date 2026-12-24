@@ -42,11 +42,14 @@ export function GatewaySettings({
   db,
   owner = false,
   admin = owner,
+  canPause = admin,
 }: {
   db: GatewaySettingsDb;
   owner?: boolean;
   /** Owners and admins change how long an agent's sign-in lasts. */
   admin?: boolean;
+  /** Whoever places and lifts holds: pausing every agent is one. */
+  canPause?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
   const [rules, setRules] = useState<PolicyState[]>(() => policies.items.map((p) => ({ ...p })));
@@ -158,7 +161,9 @@ export function GatewaySettings({
               : "Use it if you think an agent is doing something it should not. Within 10 seconds every agent is refused until you resume. Secrets, grants and sign-ins are kept, and users can still unlock and export."
           }
         >
-          {db.paused ? (
+          {!canPause ? (
+            <span className="set-fixed">{db.paused ? "Paused" : "Owners and admins"}</span>
+          ) : db.paused ? (
             <Button type="button" onClick={db.resume}>
               <Icon name="unlock" />
               Resume agents

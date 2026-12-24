@@ -42,6 +42,7 @@ import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
 import { CrashScreen } from "./CrashScreen";
+import { InsecurePage } from "./InsecurePage";
 import { paid } from "./paid";
 
 const reactRoot = createRoot(document.getElementById("root")!);
@@ -90,6 +91,10 @@ async function loadGate() {
 
 /** Reads the control plane when one is configured. False when the person has to sign in first. */
 async function open(): Promise<boolean> {
+  if (globalThis.isSecureContext === false) {
+    root.render(<InsecurePage />);
+    return false;
+  }
   // Unset or empty (an unset repository variable reaches the build as "") means sample data; "/" means this origin.
   if (!url) return true;
   const base = url.replace(/\/$/, "");

@@ -179,7 +179,7 @@ function Syncs({ project, say }: PageProps) {
     if (!c) return;
     up((x) =>
       addSync(x, p, {
-        id: `y_${crypto.randomUUID().slice(0, 6)}`,
+        id: `y_${crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36).slice(0, 6)}`,
         env: String(f.get("env")),
         c,
         target: String(f.get("target")),

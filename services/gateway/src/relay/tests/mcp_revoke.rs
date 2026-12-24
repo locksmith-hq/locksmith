@@ -126,9 +126,9 @@ async fn mcp_an_unreadable_registry_refuses_every_request_it_never_assumes_nobod
     let h = with(&reg).await;
     let sid = session(&h).await;
     *reg.unreadable.lock().unwrap() = true;
-    assert_eq!(tools_list(&h, &sid).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(tools_list(&h, &sid).await, StatusCode::SERVICE_UNAVAILABLE);
     let (status, _, _) = rpc(&h, &h.token, None, INITIALIZE).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     // Readable again: service resumes.
     *reg.unreadable.lock().unwrap() = false;
     assert_eq!(tools_list(&h, &sid).await, StatusCode::OK);
@@ -297,7 +297,7 @@ async fn mcp_an_unreadable_registry_refuses_short_lived_credentials_on_the_relay
     let (token, body) = minted(&h, AGENT).await;
     *reg.unreadable.lock().unwrap() = true;
     let (status, _) = h.call(Some(&token), body.clone()).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     // Readable again (and not revoked): the credential still works.
     *reg.unreadable.lock().unwrap() = false;
     let (status, _) = h.call(Some(&token), body).await;

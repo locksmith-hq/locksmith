@@ -1206,12 +1206,9 @@ async fn an_org_servers_refusals_hold_for_a_direct_call() {
         assert_eq!(names.contains(&json!("echo")), listed, "{what}");
         let before = tools_calls(&up);
         let call = send(&app, path, Some(&bearer), HOST, Some(&sid), CALL_ECHO).await;
-        assert_eq!(
-            call.message()["error"]["message"],
-            error,
-            "{what}: {}",
-            call.text
-        );
+        let message = call.message();
+        let text = message["error"]["message"].as_str().unwrap_or_default();
+        assert_eq!(text.split(':').next(), Some(error), "{what}: {text}");
         assert!(call.message().get("result").is_none(), "{what}");
         assert_eq!(tools_calls(&up), before, "{what}: forwarded");
         let events = audit.mcp_upstream();

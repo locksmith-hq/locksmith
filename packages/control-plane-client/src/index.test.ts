@@ -332,10 +332,10 @@ describe("console client", () => {
     expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
       "POST /v1/projects",
       "PATCH /v1/projects/p%2F1",
-      "DELETE /v1/projects/p1",
+      "DELETE /v1/projects/p1?delete_secrets=true",
       "POST /v1/projects/p1/environments",
       "PATCH /v1/projects/p1/environments/e1",
-      "DELETE /v1/projects/p1/environments/e1",
+      "DELETE /v1/projects/p1/environments/e1?delete_secrets=true",
       "GET /v1/orgs/current/default-environments",
       "PUT /v1/orgs/current/default-environments",
     ]);

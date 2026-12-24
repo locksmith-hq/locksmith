@@ -440,6 +440,18 @@ pub fn db_error_type(e: &sql::Error) -> Cow<'static, str> {
     })
 }
 
+/// Whether the connection was lost, or Postgres is stopping or starting: nothing about the request is wrong.
+pub(crate) fn unreachable(e: &sql::Error) -> bool {
+    match e {
+        sql::Error::Io(_) => true,
+        // admin_shutdown, crash_shutdown, cannot_connect_now, and class 08 (connection exception).
+        sql::Error::Database(db) => db.code().is_some_and(|c| {
+            matches!(c.as_ref(), "57P01" | "57P02" | "57P03") || c.starts_with("08")
+        }),
+        _ => false,
+    }
+}
+
 /// What a unique rule refused, in the words the console uses for the thing.
 fn taken(table: Option<&str>, constraint: Option<&str>) -> &'static str {
     match (table, constraint) {
@@ -472,15 +484,31 @@ impl From<sql::Error> for ApiError {
                     return Self::new(Kind::Conflict, taken(db.table(), db.constraint()));
                 }
                 // Parents are RESTRICT-deleted (design decision 15): a parent with children
-                // cannot be removed. Inserts check their parent first, so this is the delete.
+                // cannot be removed. A row that names a parent that is not there is the other half of the same
+                // SQLSTATE; Postgres words that one "insert or update on table ...".
                 ErrorKind::ForeignKeyViolation => {
+                    if db.message().starts_with("insert or update") {
+                        return Self::not_found();
+                    }
                     return Self::new(Kind::Conflict, "the resource still has child resources");
                 }
                 _ => {}
             }
+            // Postgres text cannot hold a NUL character, in a column (22021) or in JSON (22P05).
+            if matches!(db.code().as_deref(), Some("22021" | "22P05")) {
+                return Self::validation("text must not contain a NUL character");
+            }
+        }
+        if unreachable(&e) {
+            tracing::warn!(
+                error.type = %db_error_type(&e),
+                error.source = ls_service::telemetry::requests::source_line(Location::caller()),
+                "database unavailable"
+            );
+            return Self::bare(Kind::Unavailable);
         }
         match e {
-            sql::Error::PoolTimedOut | sql::Error::Io(_) | sql::Error::PoolClosed => {
+            sql::Error::PoolTimedOut | sql::Error::PoolClosed => {
                 tracing::warn!(
                     error.type = %db_error_type(&e),
                     error.source = ls_service::telemetry::requests::source_line(Location::caller()),

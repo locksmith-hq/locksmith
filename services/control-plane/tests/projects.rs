@@ -120,8 +120,132 @@ async fn a_project_whose_environment_holds_a_secret_is_not_deleted_and_nothing_c
         .delete(&format!("/v1/projects/{p}"))
         .await
         .expect(StatusCode::CONFLICT);
-    assert_eq!(r.body["detail"], "the resource still has child resources");
+    let why = r.body["detail"].as_str().unwrap();
+    assert!(why.contains("still has secrets"), "{why}");
     assert_eq!(environments(&w, a, p).await.len(), 3);
+}
+
+/// The console's delete, which names what goes and asks for the project's name first.
+#[tokio::test]
+async fn a_project_or_an_environment_is_deleted_with_its_secrets_when_the_caller_asks_for_that() {
+    let w = World::start().await;
+    let (a, b) = two_orgs(&w).await;
+    let mut m = w.pg.make(a).await;
+    let place = m.place("shop", "live").await;
+    let spare = m.environment(place.project, "spare").await;
+    let agent = m.agent("bot").await;
+    for (env, name) in [
+        (place.env, "PAY_KEY"),
+        (place.env, "MAIL_KEY"),
+        (spare, "OLD_KEY"),
+    ] {
+        let secret = m.secret(env, name).await;
+        m.version(secret, 1).await;
+        m.grant(agent, secret).await;
+    }
+    let project = format!("/v1/projects/{}", place.project);
+    let env = format!("{project}/environments/{spare}");
+
+    // Another workspace finds neither, and an unknown word in the query deletes nothing.
+    for path in [&project, &env] {
+        let other = w.anonymous().dev(b);
+        let r = other.delete(&format!("{path}?delete_secrets=true")).await;
+        r.expect(StatusCode::NOT_FOUND);
+        let r = w
+            .anonymous()
+            .dev(a)
+            .delete(&format!("{path}?force=true"))
+            .await;
+        assert!(r.status.is_client_error(), "{}", r.status);
+    }
+    assert_eq!(w.count("secrets", a, "true").await, 3);
+
+    let r = w.anonymous().dev(a).delete(&env).await;
+    r.expect(StatusCode::CONFLICT);
+    let r = w
+        .anonymous()
+        .dev(a)
+        .delete(&format!("{env}?delete_secrets=true"))
+        .await;
+    r.expect(StatusCode::NO_CONTENT);
+    assert_eq!(w.count("secrets", a, "true").await, 2);
+
+    let r = w
+        .anonymous()
+        .dev(a)
+        .delete(&format!("{project}?delete_secrets=true"))
+        .await;
+    r.expect(StatusCode::NO_CONTENT);
+    for table in ["projects", "environments", "secrets", "agent_grants"] {
+        assert_eq!(w.count(table, a, "true").await, 0, "{table}");
+    }
+    // Kept until the purge, and each secret's end is in the ledger.
+    assert_eq!(
+        w.count("deleted_rows", a, "table_name = 'secrets'").await,
+        3
+    );
+    assert_eq!(
+        w.count("audit_events", a, "kind = 'secret.deleted'").await,
+        3
+    );
+}
+
+/// Deleting one key takes a wait of 7 to 30 days; the project it is in is no way around that.
+#[tokio::test]
+async fn a_project_with_an_encryption_key_is_deleted_only_after_the_keys_own_wait() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let p = project(&w, a, "vault").await;
+    w.exec(
+        "INSERT INTO kms_keys (org_id, project_id, name, spec) VALUES ($1, $2, 'orders', 'aes-256-gcm')",
+        &[a, p],
+    )
+    .await;
+    let path = format!("/v1/projects/{p}?delete_secrets=true");
+    let refused = async || {
+        let r = w.anonymous().dev(a).delete(&path).await;
+        let r = r.expect(StatusCode::CONFLICT);
+        let why = r.body["detail"].as_str().unwrap().to_owned();
+        assert!(why.contains("encryption keys"), "{why}");
+        assert_eq!(w.count("kms_keys", a, "true").await, 1);
+    };
+    refused().await;
+    w.exec(
+        "UPDATE kms_keys SET state = 'pending_deletion', deletion_at = now() + interval '1 day' WHERE org_id = $1",
+        &[a],
+    )
+    .await;
+    refused().await;
+    w.exec(
+        "UPDATE kms_keys SET deletion_at = now() - interval '1 minute' WHERE org_id = $1",
+        &[a],
+    )
+    .await;
+    let r = w.anonymous().dev(a).delete(&path).await;
+    r.expect(StatusCode::NO_CONTENT);
+}
+
+/// An owner's role covers every project, so a list of what a project holds must not answer "nothing" for one that is
+/// not there.
+#[tokio::test]
+async fn what_an_unknown_or_foreign_project_holds_is_not_found() {
+    let w = World::start().await;
+    let (a, b) = two_orgs(&w).await;
+    let theirs = project(&w, b, "theirs").await;
+    for p in [Uuid::now_v7(), theirs] {
+        for list in ["connections", "kms/keys", "production-access", "syncs"] {
+            let path = format!("/v1/projects/{p}/{list}");
+            let r = w.anonymous().dev(a).get(&path).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{path}");
+        }
+        let key = json!({ "project_id": p, "name": "orders" });
+        let r = w.anonymous().dev(a).post("/v1/kms/keys", key).await;
+        assert!(
+            [StatusCode::NOT_FOUND, StatusCode::SERVICE_UNAVAILABLE].contains(&r.status),
+            "{}",
+            r.status
+        );
+    }
 }
 
 #[tokio::test]
@@ -470,4 +594,36 @@ async fn a_resource_with_an_old_style_name_can_still_be_edited() {
         good.expect(StatusCode::OK).body["items"][0]["name"],
         "Pre prod"
     );
+}
+
+/// Right after Postgres restarts the pool holds connections it closed: the next requests take fresh ones.
+#[tokio::test]
+async fn requests_after_the_database_dropped_its_connections_are_answered() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    for round in 0..3 {
+        // Several at once, so that the pool holds more than one connection.
+        let ask = async || w.anonymous().dev(a).get("/v1/projects").await.status;
+        let before = tokio::join!(ask(), ask(), ask(), ask());
+        assert_eq!(before.0, StatusCode::OK);
+        w.exec(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid()",
+            &[],
+        )
+        .await;
+        assert_eq!(ask().await, StatusCode::OK, "round {round}");
+        assert_eq!(ask().await, StatusCode::OK, "round {round}");
+    }
+}
+
+/// Postgres text cannot hold a NUL character: the caller's mistake, not the server's.
+#[tokio::test]
+async fn a_nul_character_in_a_text_is_refused_as_bad_input() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let bad = json!({ "name": "bot\u{0}", "description": "x" });
+    let r = w.anonymous().dev(a).post("/v1/agents", bad).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+    assert!(r.body["detail"].as_str().unwrap().contains("NUL"));
 }

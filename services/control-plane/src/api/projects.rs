@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::agents::limits_json;
@@ -369,15 +369,47 @@ pub async fn set_avatar(
     Ok(Json(row))
 }
 
-/// The project's empty environments go with it. One that still holds a secret makes it a `409`
-/// (parents are RESTRICT-deleted), and the transaction keeps everything as it was.
+/// Whether deleting a project or an environment may take the secrets in it along.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeleteContents {
+    /// `true` deletes the secrets in it too, with their versions and every access to them. Without it, one that still
+    /// holds a secret is a `409` and nothing changes.
+    #[serde(default)]
+    pub delete_secrets: bool,
+}
+
+/// `409` while the project has an encryption key that is not past its own waiting period. A deleted key makes what it
+/// encrypted unreadable for good, so a project's deletion is never a way around that wait.
+async fn refuse_with_live_keys(
+    c: &mut sql::PgConnection,
+    project_id: Uuid,
+) -> Result<(), ApiError> {
+    let live: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM kms_keys WHERE project_id = $1 \
+         AND (state <> 'pending_deletion' OR deletion_at > now()))",
+    )
+    .bind(project_id)
+    .fetch_one(c)
+    .await?;
+    if live {
+        return Err(ApiError::conflict(
+            "the project still has encryption keys, and what they encrypted is unreadable without them; \
+             schedule their deletion first, then delete the project once their waiting period has passed",
+        ));
+    }
+    Ok(())
+}
+
+/// The project's environments go with it, and its secrets when the caller asks for that. The transaction keeps
+/// everything as it was when any part is refused.
 #[utoipa::path(
     delete,
     path = "/v1/projects/{project_id}",
     operation_id = "delete_project",
     tag = "projects",
     summary = "Delete a project",
-    params(("project_id" = Uuid, Path, description = "Project id")),
+    params(("project_id" = Uuid, Path, description = "Project id"), DeleteContents),
     responses(
         (status = 204, description = "Deleted"),
         DeleteErrors,
@@ -388,6 +420,7 @@ pub async fn delete(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath(project_id): ApiPath<Uuid>,
+    ApiQuery(query): ApiQuery<DeleteContents>,
 ) -> Result<StatusCode, ApiError> {
     let access = state.access(org);
     let status = state
@@ -395,6 +428,11 @@ pub async fn delete(
         .with_org(org, move |c| {
             Box::pin(async move {
                 access.require(c, project_id, ProjectRole::Admin).await?;
+                // Locked, so no secret or key is added to it while it goes.
+                sql::query("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE")
+                    .bind(project_id)
+                    .execute(&mut *c)
+                    .await?;
                 // Deleting the project deletes its environments: a production or restricted one needs someone who
                 // manages production, as deleting it alone does.
                 let protected: bool = sql::query_scalar(
@@ -414,6 +452,9 @@ pub async fn delete(
                     "Changes to secrets in one of its environments need approval. Turn that off before deleting it.",
                 )
                 .await?;
+                refuse_with_live_keys(c, project_id).await?;
+                super::secrets::remove_all(c, &access, org, project_id, None, query.delete_secrets)
+                    .await?;
                 // Connections' typed-in tokens hold on to their environments: they go first.
                 sql::query("DELETE FROM integration_credentials WHERE project_id = $1")
                     .bind(project_id)

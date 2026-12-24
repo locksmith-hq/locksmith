@@ -209,7 +209,7 @@ const BAD_TOKEN: Refusal = Refusal::answer(
 );
 const UNBOUND: Refusal = Refusal::answer(
     sqlstate::INVALID_CATALOG,
-    "database is not bound on this gateway",
+    "no such database here, or your access to it has ended",
     "unbound",
 );
 const NOT_PERMITTED: Refusal = Refusal::answer(

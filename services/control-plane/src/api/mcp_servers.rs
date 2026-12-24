@@ -17,6 +17,7 @@
 //! Rules for a group are part of the Team plan; this build refuses them and enforces any that exist.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
@@ -49,7 +50,7 @@ use crate::mcp_catalog;
 use crate::mcp_check;
 use crate::policy;
 use crate::problem::{ApiError, Kind};
-use crate::project_access::Access;
+use crate::project_access::{Access, ProjectAccessSource};
 
 /// Most servers an org may connect: the gateway reads them all on every refresh.
 pub const MAX_SERVERS: i64 = 100;
@@ -2905,18 +2906,23 @@ pub struct CheckQuery {
 /// Who an agent is for the rules: its person, their groups, and the projects it works in.
 pub async fn caller_of(
     c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
     agent_id: Uuid,
 ) -> Result<mcp_access::Caller, ApiError> {
-    callers_of(c, &[agent_id])
+    callers_of(c, source, org_id, &[agent_id])
         .await?
         .remove(&agent_id)
         .ok_or_else(|| ApiError::validation("`agent_id` is not an agent of this org"))
 }
 
-/// [`caller_of`] for many agents in four statements whatever their count. An id that is not an agent of the org is
+/// [`caller_of`] for many agents: a fixed number of statements whatever their count, and a few for each user who
+/// passed access on to one of them. An id that is not an agent of the org is
 /// left out.
 async fn callers_of(
     c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
     agent_ids: &[Uuid],
 ) -> Result<std::collections::BTreeMap<Uuid, mcp_access::Caller>, ApiError> {
     use std::collections::BTreeMap;
@@ -2946,11 +2952,22 @@ async fn callers_of(
     .await?
     .into_iter()
     .collect();
+    let ended = policy::ended_with_giver(
+        c,
+        source,
+        org_id,
+        policy::Passed {
+            agents: Some(agent_ids),
+            keys: Some(&[]),
+        },
+    )
+    .await?;
     let scoped: Vec<(Uuid, Uuid)> = sql::query_as(
         "SELECT agent_id, project_id FROM agent_grants WHERE secret_id IS NULL AND agent_id = ANY($1) \
-           AND (expires_at IS NULL OR expires_at > now())",
+           AND id <> ALL($2) AND (expires_at IS NULL OR expires_at > now())",
     )
     .bind(agent_ids)
+    .bind(&ended)
     .fetch_all(&mut *c)
     .await?;
     let members: Vec<(Option<Uuid>, Option<Uuid>, Uuid)> = sql::query_as(
@@ -3126,6 +3143,7 @@ pub async fn check(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiQuery(q): ApiQuery<CheckQuery>,
 ) -> Result<Json<AccessCheck>, ApiError> {
+    let source = state.project_access();
     let access = state.access(org);
     let out = state
         .db()
@@ -3141,7 +3159,7 @@ pub async fn check(
                 {
                     return Err(ApiError::not_found());
                 }
-                let caller = caller_of(c, q.agent_id).await?;
+                let caller = caller_of(c, &source, org.org_id, q.agent_id).await?;
                 // The same rule as an agent's access page: managers, the agent's own people, or a member of one of
                 // its projects. Anyone else learns nothing about the agent.
                 may_see_agent(c, &org, &access, q.agent_id, &caller).await?;
@@ -3256,6 +3274,7 @@ pub async fn preview(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<AccessPreviewRequest>,
 ) -> Result<Json<AccessPreview>, ApiError> {
+    let source = state.project_access();
     let out = state
         .db()
         .with_org(org, move |c| {
@@ -3328,7 +3347,7 @@ pub async fn preview(
                 let mut truncated = agents.len() > max_agents;
                 let agents = &agents[..agents.len().min(max_agents)];
                 let ids: Vec<Uuid> = agents.iter().map(|(id, _)| *id).collect();
-                let callers = callers_of(c, &ids).await?;
+                let callers = callers_of(c, &source, org.org_id, &ids).await?;
                 let enabled = server_on(&server);
                 let approvals = approvals_on(c, org.org_id).await?;
                 let now = OffsetDateTime::now_utc();
@@ -3670,6 +3689,7 @@ pub async fn decisions(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<DecisionsRequest>,
 ) -> Result<Json<DecisionsAnswer>, ApiError> {
+    let source = state.project_access();
     if input.tools.len() > MAX_TOOLS {
         return Err(ApiError::validation(format!(
             "`tools` holds at most {MAX_TOOLS} tools"
@@ -3689,7 +3709,7 @@ pub async fn decisions(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
-                let caller = caller_of(c, input.agent_id).await?;
+                let caller = caller_of(c, &source, org_id, input.agent_id).await?;
                 let rules = eval_rules(c, &server).await?;
                 let enabled = server_on(&server);
                 let approvals = approvals_on(c, org_id).await?;
@@ -3807,6 +3827,7 @@ pub async fn link_report(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<LinkReport>,
 ) -> Result<StatusCode, ApiError> {
+    let source = state.project_access();
     let calls = input.failures.saturating_add(input.successes);
     if calls == 0 || calls > MAX_REPORTED_CALLS {
         return Err(ApiError::validation(format!(
@@ -3837,7 +3858,7 @@ pub async fn link_report(
                 if !enabled {
                     return Ok::<_, ApiError>(());
                 }
-                let caller = caller_of(c, input.agent_id).await?;
+                let caller = caller_of(c, &source, org_id, input.agent_id).await?;
                 let rules = eval_rules(c, &server).await?;
                 let now = OffsetDateTime::now_utc();
                 if !mcp_access::reachable_with(
@@ -4274,12 +4295,13 @@ pub async fn agent_access(
     org: OrgBinding,
     ApiPath(agent_id): ApiPath<Uuid>,
 ) -> Result<Json<AgentMcpAccess>, ApiError> {
+    let source = state.project_access();
     let access = state.access(org);
     let out = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let caller = match caller_of(c, agent_id).await {
+                let caller = match caller_of(c, &source, org.org_id, agent_id).await {
                     Ok(caller) => caller,
                     Err(_) => return Err(ApiError::not_found()),
                 };
@@ -4353,6 +4375,7 @@ async fn map_agents(
     c: &mut PgConnection,
     org: &OrgBinding,
     access: &Access,
+    source: &Arc<dyn ProjectAccessSource>,
     q: &MapQuery,
 ) -> Result<Vec<(Uuid, String, Option<Uuid>)>, ApiError> {
     macro_rules! agents_where {
@@ -4392,9 +4415,19 @@ async fn map_agents(
                     .await?
                     .require(project, crate::project_access::ProjectRole::Viewer)?;
             }
+            let ended = policy::ended_with_giver(
+                c,
+                source,
+                org.org_id,
+                policy::Passed {
+                    agents: None,
+                    keys: Some(&[]),
+                },
+            )
+            .await?;
             sql::query_as(agents_where!(
                 "WHERE EXISTS (SELECT 1 FROM agent_grants g WHERE g.secret_id IS NULL AND g.agent_id = a.id \
-                     AND g.project_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())) \
+                     AND g.project_id = $1 AND g.id <> ALL($3) AND (g.expires_at IS NULL OR g.expires_at > now())) \
                    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = $1 \
                      AND (m.user_id = p.connected_by OR m.group_id IN \
                        (SELECT gm.group_id FROM group_members gm WHERE gm.user_id = p.connected_by))) \
@@ -4402,6 +4435,7 @@ async fn map_agents(
             ))
             .bind(project)
             .bind(MAX_MAP_AGENTS + 1)
+            .bind(&ended)
             .fetch_all(&mut *c)
             .await?
         }
@@ -4437,19 +4471,20 @@ pub async fn access_map(
     org: OrgBinding,
     ApiQuery(q): ApiQuery<MapQuery>,
 ) -> Result<Json<McpAccessMap>, ApiError> {
+    let source = state.project_access();
     let access = state.access(org);
     let out = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let mut agents = map_agents(c, &org, &access, &q).await?;
+                let mut agents = map_agents(c, &org, &access, &source, &q).await?;
                 let truncated = agents.len() as i64 > MAX_MAP_AGENTS;
                 agents.truncate(MAX_MAP_AGENTS as usize);
                 let all = everything(c, org.org_id).await?;
                 let now = OffsetDateTime::now_utc();
                 let mut cells = Vec::with_capacity(agents.len() * all.servers.len());
                 let ids: Vec<Uuid> = agents.iter().map(|(id, _, _)| *id).collect();
-                let callers = callers_of(c, &ids).await?;
+                let callers = callers_of(c, &source, org.org_id, &ids).await?;
                 for (agent_id, _, _) in &agents {
                     let caller = callers
                         .get(agent_id)

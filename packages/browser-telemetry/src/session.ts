@@ -8,13 +8,22 @@ const STORAGE_KEY = "ls.session_id";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** A random UUID (v4). `crypto.randomUUID` exists only on https and localhost, and the console must open to say so. */
+function randomId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
 /**
  * This tab's session id: the one sessionStorage holds, or a new random UUID stored there. A browser that refuses
  * sessionStorage (private mode in some, a sandboxed frame) still gets one id for this page load.
  */
 export function sessionId(
   storage: Pick<Storage, "getItem" | "setItem"> | undefined = globalThis.sessionStorage,
-  random: () => string = () => crypto.randomUUID(),
+  random: () => string = randomId,
 ): string {
   try {
     const kept = storage?.getItem(STORAGE_KEY);

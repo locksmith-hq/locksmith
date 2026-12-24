@@ -227,6 +227,16 @@ pub async fn reached_among(
     if among.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
+    let ended = policy::ended_with_giver(
+        c,
+        &source,
+        org_id,
+        policy::Passed {
+            agents: Some(&[agent_id]),
+            keys: among,
+        },
+    )
+    .await?;
     // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
     // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
     // on its own. Each secret appears once per mode.
@@ -235,7 +245,7 @@ pub async fn reached_among(
             concat!(
         "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
          FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-         WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+         WHERE g.agent_id = $1 AND g.id <> ALL($2) AND g.secret_id IS NOT NULL \
            AND (g.expires_at IS NULL OR g.expires_at > now())",
         $among,
         " UNION ALL \
@@ -244,20 +254,21 @@ pub async fn reached_among(
          JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
            AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
          JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
-         WHERE g.agent_id = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()) \
+         WHERE g.agent_id = $1 AND g.id <> ALL($2) AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()) \
            AND s.disabled_at IS NULL \
            AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
            AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
-             AND d.secret_id = s.id AND (d.expires_at IS NULL OR d.expires_at > now()))",
+             AND d.secret_id = s.id AND d.id <> ALL($2) AND (d.expires_at IS NULL OR d.expires_at > now()))",
         $among,
         " ORDER BY s.id, g.expires_at DESC NULLS FIRST)"
             )
         };
     }
     let query = match among {
-        None => sql::query(held!("")).bind(agent_id),
-        Some(ids) => sql::query(held!(" AND s.id = ANY($2)"))
+        None => sql::query(held!("")).bind(agent_id).bind(&ended),
+        Some(ids) => sql::query(held!(" AND s.id = ANY($3)"))
             .bind(agent_id)
+            .bind(&ended)
             .bind(ids),
     };
     let rows = query.fetch_all(&mut *c).await?;

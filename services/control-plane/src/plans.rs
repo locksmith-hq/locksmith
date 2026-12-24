@@ -285,7 +285,7 @@ pub async fn require(c: &mut PgConnection, org_id: Uuid, feature: Feature) -> Re
     }
     Err(ApiError::new(
         Kind::PlanFeature,
-        format!("{} is not included in this plan", feature.key()),
+        format!("{} is not included in this plan", feature.label()),
     ))
 }
 

@@ -165,7 +165,7 @@ export function navModel({
               p.id,
               spaces,
               (t) => `#/app/${p.id}/${t}`,
-              () => true,
+              (t) => opensPaid(`${p.id}/${t}`) !== false,
             );
     return { id: p.id, name: p.name, icon: p.icon, href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`, pages };
   };
@@ -205,7 +205,11 @@ export function navModel({
       // Connections every product uses, so not under Administration (its address is unchanged).
       { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
     ],
-    products: products.filter((p) => !p.planned).map(product),
+    // A product whose every page is closed to this user is not shown at all.
+    products: products
+      .filter((p) => !p.planned)
+      .map(product)
+      .filter((p) => p.pages.length > 0),
     planned: products.filter((p) => p.planned).map(product),
     workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/mcp", pages: wsPages },
     projectPage:

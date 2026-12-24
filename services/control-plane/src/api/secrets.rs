@@ -25,7 +25,7 @@ use crate::db::sql::{self, Row};
 use crate::live;
 use crate::policy;
 use crate::problem::ApiError;
-use crate::project_access::ProjectRole;
+use crate::project_access::{Access, ProjectRole};
 use crate::secret_changes::{self, Ask, Place, Written};
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -488,6 +488,47 @@ pub(crate) async fn remove(
         audit::append(c, org_id, &event).await?;
     }
     Ok(status)
+}
+
+/// Before a project, or one environment of it, is deleted: delete its secrets when the caller asked for that, else `409`
+/// when there are any. The caller has checked the project role and who manages production; a restricted secret needs
+/// the latter too.
+pub(crate) async fn remove_all(
+    c: &mut sql::PgConnection,
+    access: &Access,
+    org: OrgBinding,
+    project_id: Uuid,
+    environment_id: Option<Uuid>,
+    asked: bool,
+) -> Result<(), ApiError> {
+    let found: Vec<(Uuid, Uuid, bool)> = sql::query_as(
+        "SELECT id, environment_id, restricted FROM secrets \
+         WHERE project_id = $1 AND ($2::uuid IS NULL OR environment_id = $2) ORDER BY id FOR UPDATE",
+    )
+    .bind(project_id)
+    .bind(environment_id)
+    .fetch_all(&mut *c)
+    .await?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    if !asked {
+        return Err(ApiError::conflict(
+            "it still has secrets; delete them first, or pass `delete_secrets=true` to delete them with it",
+        ));
+    }
+    if found.iter().any(|(_, _, restricted)| *restricted) {
+        super::environments::manages_production(access, c, project_id).await?;
+    }
+    for (secret_id, environment_id, _) in found {
+        let at = Place {
+            project_id,
+            environment_id,
+            secret_id,
+        };
+        remove(c, org.org_id, org.actor(), at).await?;
+    }
+    Ok(())
 }
 
 #[utoipa::path(

@@ -76,6 +76,34 @@ impl Feature {
         Feature::McpChangeApprovals,
     ];
 
+    /// The name people read, to start a sentence with.
+    pub fn label(self) -> &'static str {
+        match self {
+            Feature::Groups => "Groups",
+            Feature::Approvals => "Approval of secret changes",
+            Feature::NotificationChannels => "Notification channels",
+            Feature::SamlSso => "Single sign-on (SSO)",
+            Feature::SecretRotation => "Secret rotation",
+            Feature::PointInTimeRecovery => "Point-in-time recovery",
+            Feature::IpAllowlist => "IP allowlist",
+            Feature::Scim => "SCIM provisioning",
+            Feature::CustomRoles => "Custom roles",
+            Feature::ApprovalPolicies => "Approval policies",
+            Feature::DynamicSecrets => "Dynamic secrets",
+            Feature::AuditStreaming => "Audit log streaming",
+            Feature::OwnKey => "Bring your own key",
+            Feature::DedicatedDatabase => "Dedicated database",
+            Feature::SubOrganizations => "Sub-organizations",
+            Feature::SecurityWatch => "Security monitoring",
+            Feature::SecurityResponse => "Security response",
+            Feature::McpApprovals => "Approval of MCP server access",
+            Feature::CertificateAlerts => "Certificate expiry alerts",
+            Feature::ExternalCertificateAuthority => "External certificate authorities",
+            Feature::McpAppLimits => "Limits for connected apps",
+            Feature::McpChangeApprovals => "Approval of changes by connected apps",
+        }
+    }
+
     /// Stable wire name, used in plan rows, license files and error messages.
     pub fn key(self) -> &'static str {
         match self {
@@ -207,7 +235,7 @@ pub struct NotEntitled(pub Feature);
 
 impl fmt::Display for NotEntitled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not included in this plan", self.0.key())
+        write!(f, "{} is not included in this plan", self.0.label())
     }
 }
 
@@ -339,7 +367,19 @@ mod tests {
     fn not_entitled_names_the_feature() {
         assert_eq!(
             NotEntitled(Feature::SamlSso).to_string(),
-            "saml_sso is not included in this plan"
+            "Single sign-on (SSO) is not included in this plan"
         );
+    }
+
+    /// A user reads the refusal: each feature has a name of its own, in words, that starts the sentence.
+    #[test]
+    fn every_feature_is_refused_by_a_name_people_read() {
+        let names: std::collections::BTreeSet<&str> =
+            Feature::ALL.iter().map(|f| f.label()).collect();
+        assert_eq!(names.len(), Feature::ALL.len());
+        for name in names {
+            assert!(name.starts_with(|c: char| c.is_ascii_uppercase()), "{name}");
+            assert!(!name.contains('_'), "{name}");
+        }
     }
 }

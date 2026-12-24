@@ -32,6 +32,7 @@ export type PermissionKey =
   | "connections.manage"
   | "github_app.manage"
   | "audit.view"
+  | "certificates.manage"
   | "projects.all";
 
 /** The ones an admin does not hold. */
@@ -74,6 +75,18 @@ export function managesProject(project: string): boolean {
   const email = seed.viewer()?.email;
   return email !== undefined && seed.projectMembers[project]?.[email] === "Admin";
 }
+
+let grantOnly: ReadonlySet<string> = new Set();
+/** The projects the viewer opens only because single secrets or environments were given to them. */
+export function setGrantOnlyProjects(names: Iterable<string>) {
+  grantOnly = new Set(names);
+}
+
+/**
+ * Whether the viewer has no role on `project`, only access to some of its secrets. The API shows them those secrets and
+ * nothing else of it (its keys, rotations and who has production access), so a page does not ask for the rest.
+ */
+export const opensByGrantOnly = (project: string): boolean => grantOnly.has(project);
 
 /**
  * Whether the viewer opens the paid page with this key, by the permission the paid build names for it (`needs` in

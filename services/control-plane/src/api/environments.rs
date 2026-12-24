@@ -484,14 +484,14 @@ pub async fn patch(
     Ok(Json(row))
 }
 
-/// `409` while the environment still has secrets (RESTRICT).
+/// `409` while the environment still has secrets, unless the caller asks for them to go too.
 #[utoipa::path(
     delete,
     path = "/v1/projects/{project_id}/environments/{environment_id}",
     operation_id = "delete_environment",
     tag = "environments",
     summary = "Delete an environment",
-    params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id")),
+    params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id"), super::projects::DeleteContents),
     responses(
         (status = 204, description = "Deleted"),
         DeleteErrors,
@@ -502,6 +502,7 @@ pub async fn delete(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath((project_id, environment_id)): ApiPath<(Uuid, Uuid)>,
+    ApiQuery(query): ApiQuery<super::projects::DeleteContents>,
 ) -> Result<StatusCode, ApiError> {
     let access = state.access(org);
     let status = state
@@ -525,6 +526,15 @@ pub async fn delete(
                     project_id,
                     Some(environment_id),
                     "Changes to this environment's secrets need approval. Turn that off before deleting it.",
+                )
+                .await?;
+                super::secrets::remove_all(
+                    c,
+                    &access,
+                    org,
+                    project_id,
+                    Some(environment_id),
+                    query.delete_secrets,
                 )
                 .await?;
                 // A connection's typed-in token opens only with this environment's seal key: the tokens no connection

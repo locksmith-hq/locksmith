@@ -389,3 +389,20 @@ test("a role that opens one paid page gets the way to it, and nothing else", () 
   const settings = navModel(input({ ...member, opensPaid: (k) => k === "settings/scim" })).workspace.pages.at(-1);
   expect(settings?.sections.map((s) => s.href)).toEqual(["#/settings/sign-in"]);
 });
+
+test("a product shows only the pages a user may open, and goes when they may open none", () => {
+  const scan = (closed: (page: string) => boolean) =>
+    navModel(
+      input({
+        ...member,
+        products: products.map((p) => ({ ...p, planned: false })),
+        opensPaid: (k) => (closed(k) ? false : undefined),
+      }),
+    )
+      .products.find((p) => p.id === "scan")
+      ?.pages.flatMap((p) => p.sections.map((s) => s.href));
+  const every = scan(() => false)!;
+  expect(every).toContain("#/app/scan/decoys");
+  expect(scan((k) => k === "scan/decoys")).toEqual(every.filter((h) => h !== "#/app/scan/decoys"));
+  expect(scan((k) => k.startsWith("scan/"))).toBeUndefined();
+});

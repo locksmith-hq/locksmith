@@ -533,6 +533,16 @@ pub(crate) async fn exists_or_404(
         .ok_or_else(ApiError::not_found)
 }
 
+/// `404` unless the project is in the bound workspace. A workspace role reaches every project without looking one up, so
+/// a list of what a project holds asks this first: an unknown project is not an empty one.
+pub(crate) async fn project_exists(c: &mut PgConnection, project_id: Uuid) -> Result<(), ApiError> {
+    exists_or_404(
+        c,
+        sql::query_scalar("SELECT 1 FROM projects WHERE id = $1").bind(project_id),
+    )
+    .await
+}
+
 /// Names must be non-blank and bounded; descriptions bounded.
 pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty() {

@@ -73,6 +73,10 @@ pub struct Member {
     /// The groups the member is in, by name. Read on every plan: a workspace without the
     /// `groups` feature lists the groups it kept (often none) but cannot change them.
     pub groups: Vec<MemberGroup>,
+    /// The projects they can open by a project role, a group or a grant, by name. Only in the list, for a caller who may
+    /// view members, and only where members open the projects they were added to; owners and admins open every project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_names: Option<Vec<String>>,
 }
 
 /// A group a member is in.
@@ -265,6 +269,7 @@ fn member_from_row(r: &sql::PgRow) -> sql::Result<Member> {
         agents_blocked: r.try_get("agents_blocked")?,
         agents_blocked_until: utc_opt(r, "agents_blocked_until")?,
         groups: Vec::new(),
+        project_names: None,
     })
 }
 
@@ -286,6 +291,32 @@ async fn with_groups(c: &mut PgConnection, members: &mut [Member]) -> Result<(),
         if let Some(m) = members.iter_mut().find(|m| m.key == user) {
             m.groups.push(MemberGroup { id, name });
         }
+    }
+    Ok(())
+}
+
+/// Fills in the projects each of `members` can open by a project role or a grant, to them or to one of their groups.
+async fn with_projects(c: &mut PgConnection, members: &mut [Member]) -> Result<(), ApiError> {
+    let ids: Vec<Uuid> = members.iter().map(|m| m.key).collect();
+    let rows: Vec<(Uuid, String)> = sql::query_as(
+        "WITH who AS (SELECT u.id AS user_id, gm.group_id FROM unnest($1::uuid[]) u (id) \
+           LEFT JOIN group_members gm ON gm.user_id = u.id), \
+         opened AS (SELECT w.user_id, pm.project_id FROM who w \
+             JOIN project_members pm ON pm.user_id = w.user_id OR pm.group_id = w.group_id \
+           UNION SELECT w.user_id, g.project_id FROM who w \
+             JOIN access_grants g ON (g.user_id = w.user_id OR g.group_id = w.group_id) \
+               AND (g.expires_at IS NULL OR g.expires_at > now())) \
+         SELECT o.user_id, p.name FROM opened o JOIN projects p ON p.id = o.project_id ORDER BY p.name, p.id",
+    )
+    .bind(&ids)
+    .fetch_all(c)
+    .await?;
+    let mut names: std::collections::HashMap<Uuid, Vec<String>> = std::collections::HashMap::new();
+    for (user, name) in rows {
+        names.entry(user).or_default().push(name);
+    }
+    for m in members {
+        m.project_names = Some(names.remove(&m.key).unwrap_or_default());
     }
     Ok(())
 }
@@ -481,6 +512,9 @@ pub async fn list(
 ) -> Result<Json<Paged<Member>>, ApiError> {
     let page = page.resolve()?;
     let org_id = org.org_id;
+    // Where the source gives every member every project there is nothing to tell apart.
+    let by_project =
+        state.project_access().applies_invite_access() && org.has(Permission::MembersView);
     let rows = state
         .db()
         .with_org(org, move |c| {
@@ -499,6 +533,9 @@ pub async fn list(
                 .await?;
                 let mut members = all(&rows, member_from_row)?;
                 with_groups(c, &mut members).await?;
+                if by_project {
+                    with_projects(c, &mut members).await?;
+                }
                 Ok::<_, ApiError>(members)
             })
         })
@@ -795,7 +832,10 @@ pub(crate) async fn make_invite(
         if !state.project_access().applies_invite_access() {
             return Err(ApiError::new(
                 Kind::PlanFeature,
-                "groups is not included in this plan".to_owned(),
+                format!(
+                    "{} is not included in this plan",
+                    ls_entitlements::Feature::Groups.label()
+                ),
             ));
         }
     }

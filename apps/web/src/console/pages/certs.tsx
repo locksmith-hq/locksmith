@@ -3,6 +3,7 @@
 // to one, and sample rows otherwise (./certs-data). Expiry alerts (Team) and outside roots (Enterprise) are paid pages.
 import { localDate, localDateTime } from "../time";
 import { DocsLink } from "../docs";
+import { can } from "../permissions";
 import { FormSteps } from "../FormSteps";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -137,6 +138,7 @@ function Failed({ error }: { error?: string }) {
  */
 function IssueButton({ pki, onIssue }: { pki: ReturnType<typeof useLoaded>; onIssue: () => void }) {
   const [open, setOpen] = useState(false);
+  if (!can("certificates.manage")) return null;
   const ready = pki.state === "ready";
   if (!ready || pki.authorities.some((a) => canIssue(pki.authorities, a.id)))
     return (
@@ -229,7 +231,7 @@ function Overview({ say }: PageProps) {
           action={
             pki.authorities.length ? (
               <IssueButton pki={pki} onIssue={() => setIssuing(true)} />
-            ) : (
+            ) : !can("certificates.manage") ? undefined : (
               <Button asChild>
                 <a href={href("authorities")}>Make an authority</a>
               </Button>
@@ -614,7 +616,7 @@ function CertDetail({ id, say }: { id: string; say: Say }) {
     <section className="ct-page">
       <Crumbs trail={[["Certificates", href("certificates")], [mainName(c)]]} />
       <Head title={mainName(c)}>
-        {st !== "Revoked" && st !== "Expired" && (
+        {can("certificates.manage") && st !== "Revoked" && st !== "Expired" && (
           <Button variant="outline" className="text-(--destructive-text)" onClick={() => setRevoking(c)}>
             Revoke
           </Button>
@@ -959,9 +961,11 @@ function AuthList({ say }: { say: Say }) {
   return (
     <section className="ct-page">
       <Head title="Authorities">
-        <Button onClick={() => setMaking(true)} disabled={pki.state !== "ready"}>
-          New authority
-        </Button>
+        {can("certificates.manage") && (
+          <Button onClick={() => setMaking(true)} disabled={pki.state !== "ready"}>
+            New authority
+          </Button>
+        )}
       </Head>
       <DataTable
         loading={pki.state === "loading"}
@@ -1345,6 +1349,7 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
   const a = pki.authorities.find((x) => x.id === id);
   if (!a) return pki.state === "loading" ? <Waiting /> : <NotFound what="authority" tab="authorities" />;
   const st = authorityStatus(a);
+  const manages = can("certificates.manage");
   const path = chainOf(pki.authorities, a.id);
   const children = pki.authorities.filter((x) => x.parent_id === a.id);
   const inUse = pki.certificates.filter(
@@ -1362,17 +1367,19 @@ function AuthDetail({ id, say }: { id: string; say: Say }) {
     <section className="ct-page">
       <Crumbs trail={[["Authorities", href("authorities")], [a.name]]} />
       <Head title={a.name}>
-        {st === "Active" && (
+        {manages && st === "Active" && (
           <Button variant="outline" className="text-(--destructive-text)" onClick={() => setOff(a)}>
             Turn off
           </Button>
         )}
-        {canSignIntermediate(pki.authorities, a.id) && (
+        {manages && canSignIntermediate(pki.authorities, a.id) && (
           <Button variant="outline" onClick={() => setMaking(true)}>
             New intermediate
           </Button>
         )}
-        {canIssue(pki.authorities, a.id) && <Button onClick={() => setIssuing(true)}>Issue certificate</Button>}
+        {manages && canIssue(pki.authorities, a.id) && (
+          <Button onClick={() => setIssuing(true)}>Issue certificate</Button>
+        )}
       </Head>
       {a.status === "pending" && (
         <Alert className="mb-4">

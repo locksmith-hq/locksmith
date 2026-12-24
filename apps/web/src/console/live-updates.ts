@@ -192,6 +192,8 @@ function connect(open: OpenStream): Link {
       // The server has none after all (404), or the sign-in ended (401): trying again changes neither.
       if (res.status === 404 || res.status === 401) {
         if (link === self) link = undefined;
+        // It may be this user who is no longer let in: the console looks at their own access once.
+        changed("access");
         return stop();
       }
       if (!res.ok || !res.body) throw new Error(`live updates: status ${res.status}`);

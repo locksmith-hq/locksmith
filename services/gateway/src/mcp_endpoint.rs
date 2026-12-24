@@ -43,7 +43,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::audit::{McpCallEvent, McpOutcome, McpReason};
-use crate::auth::{AgentAuth, AgentIdentity};
+use crate::auth::{AgentAuth, AgentIdentity, AuthError};
 use crate::client_meta::ClientMeta;
 use crate::mcp_clients::{AgentClients, McpClientInfo, NoClients, capped};
 use crate::mcp_settings::{StaticSettings, ToolSettingsSource};
@@ -63,6 +63,11 @@ pub fn cap_rmcp_logs(mut filter: tracing_subscriber::EnvFilter) -> tracing_subsc
         if let Ok(d) = format!("{target}=warn").parse() {
             filter = filter.add_directive(d);
         }
+    }
+    // rmcp logs an error for each server that does not answer: a mistyped address in someone's workspace is not a
+    // failure of this gateway, and the call that needed the server reports it.
+    if let Ok(d) = "rmcp::transport::worker=off".parse() {
+        filter = filter.add_directive(d);
     }
     filter
 }
@@ -553,6 +558,11 @@ pub(crate) fn held() -> Response {
     )
 }
 
+/// `503 unavailable`, to be tried again.
+fn unreadable() -> Response {
+    crate::relay::try_later(&Uuid::new_v4().to_string())
+}
+
 pub(crate) fn unauthorized(token_presented: bool) -> Response {
     unauthorized_with(token_presented, None)
 }
@@ -571,17 +581,17 @@ fn unauthorized_with(token_presented: bool, resource_metadata: Option<&str>) -> 
 }
 
 /// Whether `agent`'s MCP access is revoked, read on every request (cached for at most the
-/// registry's TTL). A registry that cannot be read counts as revoked: fail closed. The first time
+/// registry's TTL). A registry that cannot be read is an error: the request is refused, to be tried again. The first time
 /// an agent is seen revoked its live short-lived credentials are destroyed, and the caller's
 /// again every time (a credential issued by a call already in flight at the revoke).
 async fn agent_revoked(
     endpoint: &McpEndpoint,
     relay: Option<&Arc<Relay>>,
     agent: &AgentIdentity,
-) -> bool {
+) -> Result<bool, AuthError> {
     let Ok(revoked) = endpoint.clients.revoked().await else {
         tracing::warn!("revoked MCP agents unreadable; request refused");
-        return true;
+        return Err(AuthError::AccessUnavailable);
     };
     if let Some(relay) = relay {
         let first_seen: Vec<Uuid> = {
@@ -608,12 +618,13 @@ async fn agent_revoked(
             let _ = relay.short_lived().drop_agent(agent.agent_id).await;
         }
     }
-    revoked.contains(&agent.agent_id)
+    Ok(revoked.contains(&agent.agent_id))
 }
 
 /// Verify the agent token on `request` and refuse a revoked agent; on success the verified
 /// [`AgentIdentity`] is inserted as a request extension and returned. Every refusal is the `401`
-/// with its challenge, except a held workspace, which gets `403 workspace_held` ([`held`]). Shared by `/mcp` and `/mcp/upstream/{name}` ([`crate::mcp_upstream`]).
+/// with its challenge, except a held workspace, which gets `403 workspace_held` ([`held`]), and access that could not
+/// be read, which gets a `503` to retry. Shared by `/mcp` and `/mcp/upstream/{name}` ([`crate::mcp_upstream`]).
 pub(crate) async fn admit(
     endpoint: &McpEndpoint,
     relay: Option<&Arc<Relay>>,
@@ -628,8 +639,10 @@ pub(crate) async fn admit(
     match endpoint.auth.authenticate_mcp(request.headers()).await {
         Ok((identity, blocked)) => {
             // A revoked agent is refused like a bad token, on calls and on a fresh initialize.
-            if agent_revoked(endpoint, relay, &identity).await {
-                return Err(Box::new(endpoint.refuse(true, &path)));
+            match agent_revoked(endpoint, relay, &identity).await {
+                Ok(false) => {}
+                Ok(true) => return Err(Box::new(endpoint.refuse(true, &path))),
+                Err(_) => return Err(Box::new(unreadable())),
             }
             endpoint.auth.touch(&identity, "mcp", "agent");
             request.extensions_mut().insert(identity);
@@ -641,7 +654,12 @@ pub(crate) async fn admit(
         // A held workspace (unpaid bill, quota, quarantine) answers like the relay does, `403
         // workspace_held`, so the agent learns to stop rather than to sign in again. Both `/mcp`
         // and every `/mcp/upstream/{name}` tool call pass here.
-        Err(crate::auth::AuthError::Held) => Err(Box::new(held())),
+        Err(AuthError::Held) => Err(Box::new(held())),
+        // Whether the agent may call could not be read. A `401` would make the client drop a good token.
+        Err(AuthError::AccessUnavailable) => {
+            tracing::warn!("agent access unreadable; mcp request refused");
+            Err(Box::new(unreadable()))
+        }
         Err(e) => {
             // The reason is a fixed label, never token text.
             tracing::debug!(reason = e.as_str(), "mcp request refused");

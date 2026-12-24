@@ -93,7 +93,22 @@ The client secret is sent once to the sign-in service. Locksmith keeps only the 
 
 Sign in through your provider yourself before you change any rule. Then, under **Rules**, you can turn on **Require
 single sign-on** so that your domain's users must use it. Owners can still sign in with a password and a code by email,
-so a broken provider never locks the install out.
+so a broken provider never locks the install out. If the install cannot send email, set up an authenticator app first
+under your account's **Two-factor authentication (2FA)**: the owner's code then comes from the app.
+
+## Move to another identity provider
+
+An account is never linked to a new provider by its email address alone, so nobody who runs a provider can take over an
+account that way. Users who joined through the old provider are therefore asked for a password the first time they sign
+in through the new one, and most of them never had one:
+
+1. Add the new identity provider, and sign in through it yourself.
+2. Ask your users to choose **Forgot your password?** on that page and set one. If the install cannot send email, open
+   each user under **Administration > Users** and make a password reset link for them.
+3. They sign in through the new provider and enter that password once. From then on they need only the provider.
+4. Remove the old identity provider.
+
+Their projects, access and agents stay as they were.
 
 ## SCIM provisioning
 

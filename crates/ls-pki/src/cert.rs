@@ -164,7 +164,7 @@ pub fn issue(t: &Template, by: IssuedBy<'_>) -> Result<Certificate, Error> {
     };
     if lifetime > max {
         return Err(Error::Invalid(format!(
-            "a {:?} certificate may live at most {} days",
+            "{:?} certificates may live at most {} days",
             t.profile,
             max.as_secs() / 86_400
         )));

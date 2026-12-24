@@ -249,10 +249,13 @@ impl Relay {
     }
 
     /// Whether short-lived credentials of `agent_id` must be refused: its MCP access is revoked,
-    /// or the registry cannot be read. Drops the agent's credentials when it is revoked.
-    async fn short_lived_agent_revoked(&self, agent_id: Uuid) -> bool {
+    /// Drops the agent's credentials when it is. An error when the registry cannot be read: also refused.
+    async fn short_lived_agent_revoked(
+        &self,
+        agent_id: Uuid,
+    ) -> Result<bool, crate::auth::AuthError> {
         let Some(clients) = &self.revoked_agents else {
-            return false;
+            return Ok(false);
         };
         match clients.revoked().await {
             Ok(set) if set.contains(&agent_id) => {
@@ -265,12 +268,12 @@ impl Relay {
                         tracing::warn!(agent_id = %agent_id, error.type = ?e, "revoked MCP agent: short-lived credentials not dropped")
                     }
                 }
-                true
+                Ok(true)
             }
-            Ok(_) => false,
+            Ok(_) => Ok(false),
             Err(_) => {
                 tracing::warn!("revoked MCP agents unreadable; short-lived credential refused");
-                true
+                Err(crate::auth::AuthError::AccessUnavailable)
             }
         }
     }
@@ -448,7 +451,8 @@ struct ErrorBody {
 
 /// The answer to a refused agent token. A paused org is a `403 agents_paused` and a blocked agent
 /// a `403 agent_blocked` (`403 member_removed` when its person left the workspace), so the agent (and `smith doctor`) can say why every call fails until an
-/// admin resumes or unblocks it, without signing in again; every other
+/// admin resumes or unblocks it, without signing in again. When the pause and revoke state could not be read the
+/// token may be fine, so the answer is a `503 unavailable` to retry, never one that sends the agent to sign in. Every other
 /// refusal, a revoked session included, is the usual `401 unauthenticated` with no reason.
 pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Response {
     match e {
@@ -460,8 +464,23 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
             error(StatusCode::FORBIDDEN, "member_removed", request_id)
         }
         crate::auth::AuthError::Held => error(StatusCode::FORBIDDEN, "workspace_held", request_id),
+        crate::auth::AuthError::AccessUnavailable => try_later(request_id),
         _ => error(StatusCode::UNAUTHORIZED, "unauthenticated", request_id),
     }
+}
+
+/// Seconds an agent waits before it calls again when the gateway could not read whether it may.
+const RETRY_AFTER_SECS: u16 = 5;
+
+/// `503 unavailable` with `Retry-After`: nothing is wrong with the token, and nothing was sent.
+#[track_caller]
+pub(crate) fn try_later(request_id: &str) -> Response {
+    let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", request_id);
+    r.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        HeaderValue::from(RETRY_AFTER_SECS),
+    );
+    r
 }
 
 #[track_caller]
@@ -569,7 +588,8 @@ fn parse(body: &[u8], max_body: usize) -> Result<Parsed, &'static str> {
     }
     let method =
         reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|_| "invalid_method")?;
-    if method == reqwest::Method::CONNECT {
+    // TRACE answers with the request it got, the key included.
+    if matches!(method, reqwest::Method::CONNECT | reqwest::Method::TRACE) {
         return Err("invalid_method");
     }
     let mut url = Url::parse(&req.url).map_err(|_| "invalid_url")?;
@@ -665,6 +685,15 @@ impl Failure {
             )
         }
     }
+}
+
+/// The words for an answer over the size the gateway reads.
+fn too_large(limit: usize) -> String {
+    format!(
+        "The upstream response is larger than the {} MB this gateway passes on, so it was withheld. Ask the service \
+         for less at a time, such as one page or a byte range.",
+        limit.div_ceil(1024 * 1024)
+    )
 }
 
 /// The words of a refusal of a host the key is not bound to, saying how to bind it.
@@ -800,14 +829,18 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
             }
         };
         return match scope.filter(|s| s.org_id == relay.bindings.org_id) {
-            Some(s) if relay.short_lived_agent_revoked(s.agent_id).await => {
-                tracing::info!(
-                    reason = "short_lived_agent_revoked",
-                    "relay credential refused"
-                );
-                error(StatusCode::UNAUTHORIZED, "unauthenticated", &request_id)
-            }
             Some(s) => {
+                match relay.short_lived_agent_revoked(s.agent_id).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        tracing::info!(
+                            reason = "short_lived_agent_revoked",
+                            "relay credential refused"
+                        );
+                        return error(StatusCode::UNAUTHORIZED, "unauthenticated", &request_id);
+                    }
+                    Err(e) => return auth_refused(e, &request_id),
+                }
                 // A short-lived credential has no token id: only a pause stops it (T8).
                 if let Err(e) = relay.auth.check_request(s.agent_id, None).await {
                     tracing::info!(reason = e.as_str(), "relay credential refused");
@@ -857,46 +890,53 @@ pub(crate) async fn handle_as(
 
 /// A request without `version` relays the secret's newest one, read from the agent's own grant
 /// (the cached set first, then fresh, so a version saved since is found). A secret the agent
-/// holds no grant for is left as it is and refused by the relay's own check.
+/// holds no grant for gets version 1, so that the relay's own grant check refuses it as `no_grant`: "a version is
+/// missing" would have the agent fix and resend a request it may not make. The second answer is `true` when the
+/// grants could not be read: the newest version is not known then, so the call must be refused and never sent with a
+/// guess, even if a later read works.
 async fn with_newest_version(
     relay: &Relay,
     agent: &crate::auth::AgentIdentity,
     body: Bytes,
-) -> Bytes {
+) -> (Bytes, bool) {
     let Ok(serde_json::Value::Object(mut args)) =
         serde_json::from_slice::<serde_json::Value>(&body)
     else {
-        return body;
+        return (body, false);
     };
     if !args.get("version").is_none_or(serde_json::Value::is_null) {
-        return body;
+        return (body, false);
     }
     let Some(id) = args
         .get("secret_id")
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
     else {
-        return body;
+        return (body, false);
     };
     let key = || key_names([id]);
-    let newest = |grants: Vec<crate::grants::Grant>| grants.first().and_then(|g| g.current_version);
+    let newest = |grants: &[crate::grants::Grant]| grants.first().and_then(|g| g.current_version);
+    let mut unread = false;
     let mut v = relay
         .grants
         .grants_on(agent.agent_id, key())
         .await
         .ok()
-        .and_then(newest);
+        .and_then(|g| newest(&g));
     if v.is_none() {
-        v = relay
-            .grants
-            .grants_on_uncached(agent.agent_id, key())
-            .await
-            .ok()
-            .and_then(newest);
+        v = match relay.grants.grants_on_uncached(agent.agent_id, key()).await {
+            Ok(g) if !g.is_empty() => newest(&g),
+            Ok(_) => Some(1),
+            Err(_) => {
+                unread = true;
+                Some(1)
+            }
+        };
     }
-    let Some(v) = v else { return body };
+    let Some(v) = v else { return (body, false) };
     args.insert("version".to_owned(), serde_json::json!(v));
-    serde_json::to_vec(&serde_json::Value::Object(args)).map_or(body, Bytes::from)
+    let body = serde_json::to_vec(&serde_json::Value::Object(args)).map_or(body, Bytes::from);
+    (body, unread)
 }
 
 /// A short-lived credential's restriction: the one secret it may relay.
@@ -918,7 +958,7 @@ async fn handle_scoped(
         tracing::info!(request_id = %request_id, reason = e.as_str(), "relay refused by a hold");
         return auth_refused(e, &request_id);
     }
-    let body = with_newest_version(&relay, &agent, body).await;
+    let (body, unread) = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
         Ok(req) => req,
         Err(reason) => {
@@ -967,7 +1007,7 @@ async fn handle_scoped(
     let flow = span.in_scope(|| ls_flows::catalog::GATEWAY_RELAY.start());
     async move {
         let mut attempt = None;
-        let result = run(&relay, &call, &mut attempt, req, only)
+        let result = run(&relay, &call, &mut attempt, req, only, unread)
             .instrument(flow.span().clone())
             .await;
         let span = tracing::Span::current();
@@ -1140,17 +1180,29 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
     }
 }
 
+fn grants_unavailable() -> Failure {
+    Failure::new(
+        Outcome::GrantsUnavailable,
+        StatusCode::BAD_GATEWAY,
+        "grants_unavailable",
+    )
+}
+
 async fn run(
     relay: &Relay,
     call: &CallAudit,
     attempt: &mut Option<Uuid>,
     req: Parsed,
     only: Option<Only>,
+    version_unread: bool,
 ) -> Result<RelayResponse, Failure> {
     let agent_id = call.agent_id;
     // A short-lived credential relays its one secret and nothing else (before any lookup).
     if only.is_some_and(|o| o.secret_id != req.secret_id) {
         return Err(denied());
+    }
+    if version_unread {
+        return Err(grants_unavailable());
     }
     // 3. Grant and its expiry: refused before the binding lookup, DNS, fetch or unwrap. The
     // expiry is re-checked here because the set may come from the cache. Read for the secret and those its binding
@@ -1160,11 +1212,7 @@ async fn run(
     let keys = key_names(combined.chain([req.secret_id]));
     let grants = relay.grants.grants_on(agent_id, keys).await.map_err(|e| {
         tracing::warn!(reason = e.as_str(), "agent grants could not be read");
-        Failure::new(
-            Outcome::GrantsUnavailable,
-            StatusCode::BAD_GATEWAY,
-            "grants_unavailable",
-        )
+        grants_unavailable()
     })?;
     let now = time::OffsetDateTime::now_utc();
     if !allows_relay(&grants, req.secret_id, now) {
@@ -1453,8 +1501,9 @@ async fn run(
     loop {
         match resp.chunk().await {
             Ok(Some(chunk)) => {
-                if raw.len() + chunk.len() > relay.options.max_response_body {
-                    return Err(Failure::redaction(status));
+                let limit = relay.options.max_response_body;
+                if raw.len() + chunk.len() > limit {
+                    return Err(Failure::redaction(status).with_message(too_large(limit)));
                 }
                 raw.extend_from_slice(&chunk);
             }
@@ -2945,7 +2994,8 @@ mod tests {
     }
 
     /// T8: a paused org is the one refusal that names its reason (`403 agents_paused`, for
-    /// `smith doctor`); a revoked session and every other token failure stay a bare `401`.
+    /// `smith doctor`); a revoked session and every other token failure stay a bare `401`. State that could not be
+    /// read says nothing about the token: `503`, to retry.
     #[tokio::test]
     async fn paused_is_named_and_other_refusals_are_not() {
         use crate::auth::AuthError;
@@ -2960,11 +3010,12 @@ mod tests {
         let (status, text) = body(auth_refused(AuthError::Held, "r")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(text.contains("\"workspace_held\""));
-        for e in [
-            AuthError::Revoked,
-            AuthError::AccessUnavailable,
-            AuthError::Expired,
-        ] {
+        let r = auth_refused(AuthError::AccessUnavailable, "r");
+        assert_eq!(r.headers()["retry-after"], "5");
+        let (status, text) = body(r).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(text.contains("\"unavailable\""), "{text}");
+        for e in [AuthError::Revoked, AuthError::Expired] {
             let (status, text) = body(auth_refused(e, "r")).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
             assert!(text.contains("\"unauthenticated\""), "{text}");
@@ -3163,6 +3214,43 @@ mod tests {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(h.grants.calls(), 0, "no grant lookup before authentication");
+    }
+
+    /// A call that names no version is never sent with a guessed one: when the grants could not be read to find the
+    /// newest, it is refused even if the next read works.
+    #[tokio::test]
+    async fn a_call_without_a_version_is_refused_when_the_newest_could_not_be_read() {
+        let h = harness(Setup::default()).await;
+        let call = || async {
+            let resp = h
+                .app
+                .clone()
+                .oneshot(
+                    Request::post("/v1/relay")
+                        .header("authorization", format!("Bearer {}", h.token))
+                        .body(Body::from(
+                            serde_json::json!({
+                                "secret_id": SECRET, "method": "GET", "url": format!("{}/x", h.origin())
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        h.grants
+            .fail_next
+            .store(2, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = call().await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+        assert!(body.contains("grants_unavailable"), "{body}");
+        assert_eq!(h.kms_calls().await, 0);
+        assert_eq!(Harness::hits(&h.upstream).await, 0);
+        assert_eq!(h.outcomes(), ["grants_unavailable"]);
     }
 
     #[tokio::test]

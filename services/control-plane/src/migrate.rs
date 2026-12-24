@@ -807,6 +807,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "cloud_role_secret_kind",
         include_str!("../migrations/0161_cloud_role_secret_kind.sql"),
     ),
+    (
+        162,
+        "grant_ends_with_giver",
+        include_str!("../migrations/0162_grant_ends_with_giver.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

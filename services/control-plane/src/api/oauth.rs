@@ -48,6 +48,7 @@ use crate::hub_connections;
 use crate::oauth_clients::{self as clients, OAuthClient};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind, Problem};
+use crate::public_id::Kind as PublicKind;
 
 const MAX_STATE: usize = 1024;
 const MAX_SECRET_IDS: usize = 200;
@@ -287,7 +288,8 @@ struct Approval {
     redirect_uri: String,
     code_challenge: String,
     state: Option<String>,
-    secret_ids: Option<Vec<Uuid>>,
+    /// As sent: public ids (`sec_...`), or uuids.
+    secret_ids: Option<Vec<String>>,
     timezone: Option<String>,
 }
 
@@ -314,17 +316,13 @@ fn approval(input: AuthorizeRequest) -> Result<Approval, ApiError> {
             return Err(ApiError::validation("too many secret_ids"));
         }
         Some(ids) => {
-            let mut parsed = Vec::with_capacity(ids.len());
-            for id in &ids {
-                let id = Some(id.as_str())
-                    .filter(|id| id.len() == 36)
-                    .and_then(|id| Uuid::try_parse(id).ok())
-                    .ok_or_else(|| ApiError::validation("`secret_ids` must be secret ids"))?;
-                if !parsed.contains(&id) {
-                    parsed.push(id);
-                }
+            if ids
+                .iter()
+                .any(|id| !PublicKind::Secret.is(id) && secret_uuid(id).is_none())
+            {
+                return Err(ApiError::validation("`secret_ids` must be secret ids"));
             }
-            Some(parsed)
+            Some(ids)
         }
     };
     Ok(Approval {
@@ -337,6 +335,25 @@ fn approval(input: AuthorizeRequest) -> Result<Approval, ApiError> {
         secret_ids,
         timezone: input.timezone.as_deref().and_then(caller::timezone),
     })
+}
+
+fn secret_uuid(id: &str) -> Option<Uuid> {
+    (id.len() == 36).then(|| Uuid::try_parse(id).ok()).flatten()
+}
+
+/// The secrets an approval names, without repeats. `404` when one is not in the workspace.
+async fn named_secrets(c: &mut PgConnection, ids: &[String]) -> Result<Vec<Uuid>, ApiError> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id = match secret_uuid(id) {
+            Some(id) => id,
+            None => PublicKind::Secret.resolve(c, id).await?,
+        };
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
 }
 
 /// The client's name, or "<name> 2", "<name> 3"... when an agent of the workspace already has
@@ -437,8 +454,13 @@ pub async fn authorize(
                 let follows_person = a.secret_ids.is_none();
                 let ids = match a.secret_ids {
                     None => usable,
-                    Some(ids) if ids.iter().all(|id| usable.contains(id)) => ids,
-                    Some(_) => return Err(ApiError::not_found()),
+                    Some(ids) => {
+                        let ids = named_secrets(c, &ids).await?;
+                        if !ids.iter().all(|id| usable.contains(id)) {
+                            return Err(ApiError::not_found());
+                        }
+                        ids
+                    }
                 };
                 plans::room(c, org_id, Counted::Agents).await?;
                 let name = free_name(c, &a.client.name).await?;

@@ -609,7 +609,7 @@ test("Add server opens the directory: search, a server's details, then its conne
   expect(screen.queryByRole("button", { name: /Upload picture/ })).toBeNull();
 });
 
-test("a directory server that also works without a key connects with no sign-in, or with a key", async () => {
+test("a directory server that also works without a key connects without an auth header, or with a key", async () => {
   render(<McpServers say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   fireEvent.click(
@@ -619,15 +619,15 @@ test("a directory server that also works without a key connects with no sign-in,
   );
   const detail = await screen.findByRole("dialog", { name: "Context7" });
   expect(
-    within(detail).getByText(/one key for everyone: a Context7 API key.*also works with no sign-in/i),
+    within(detail).getByText(/one key for everyone: a Context7 API key.*also works without an auth header/i),
   ).toBeTruthy();
   fireEvent.click(within(detail).getByRole("button", { name: "Connect" }));
   const form = await screen.findByRole("form", { name: "Connect Context7" });
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).getByRole("radio", { name: "OAuth" })).toBeChecked();
-  fireEvent.click(within(form).getByRole("radio", { name: "A secret in a header" }));
+  fireEvent.click(within(form).getByRole("radio", { name: "Header" }));
   expect(within(form).getByText(/A Context7 API key\. Agents never see it/)).toBeTruthy();
-  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("checkbox", { name: "Connect without an auth header" }));
   fake.createMcpServer.mockClear();
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.submit(form);
@@ -638,7 +638,7 @@ test("a directory server that also works without a key connects with no sign-in,
   );
 });
 
-test("a directory server's settings offer No sign-in only when it works without a key", async () => {
+test("a directory server's settings offer no auth header only when it works without a key", async () => {
   fake.getMcpServer.mockResolvedValueOnce({
     ...server,
     slug: "context7",
@@ -646,14 +646,14 @@ test("a directory server's settings offer No sign-in only when it works without 
     catalog_key: "context7",
   });
   const { unmount } = render(<McpServers sub="s1/settings" say={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Connect without an auth header" }));
   fake.updateMcpServer.mockClear();
   fireEvent.submit(screen.getByRole("form", { name: "Server settings" }));
   await waitFor(() => expect(fake.updateMcpServer).toHaveBeenCalledWith("s1", { credential: { auth: "none" } }));
   unmount();
   render(<McpServers sub="s1/settings" say={vi.fn()} />);
   await screen.findByText("GitHub's own logo, set by the catalog.");
-  expect(screen.queryByRole("radio", { name: "No sign-in" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Connect without an auth header" })).toBeNull();
 });
 
 test("Custom server opens the form with a logo upload", async () => {
@@ -689,7 +689,8 @@ test("Connect waits for the gateway's check and says why it failed", async () =>
   });
   fireEvent.change(within(form).getByLabelText("Address for agents"), { target: { value: "notes" } });
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
-  fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  fireEvent.click(within(form).getByRole("radio", { name: "Header" }));
+  fireEvent.click(within(form).getByRole("checkbox", { name: "Connect without an auth header" }));
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
   const checking = await within(form).findByRole("button", { name: /Checking/ });

@@ -157,7 +157,7 @@ const FORMS: Form[] = [
       await form.getByLabel("Address", { exact: true }).fill("https://mcp.example.com/mcp");
       await next(form);
       await measure();
-      await form.getByRole("radio", { name: "Secret in a header" }).click();
+      await form.getByRole("radio", { name: "Header" }).click();
       await measure();
       void page;
     },
@@ -167,6 +167,16 @@ const FORMS: Form[] = [
     name: "Connect a server from the directory",
     at: "#/access/mcp-servers",
     open: ["Add server", /^Stripe/, "Connect"],
+    fill: async (form, page, measure) => {
+      await next(form);
+      const header = form.getByRole("radio", { name: "Header" });
+      if (await header.count()) await header.click();
+      await measure();
+      // The tallest state: the hint gives way to the message that no secret is chosen.
+      await next(form);
+      await measure();
+      void page;
+    },
   },
   {
     file: "pages/McpAccounts.tsx",

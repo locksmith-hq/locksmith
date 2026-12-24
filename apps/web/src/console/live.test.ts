@@ -678,6 +678,21 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(calls).toEqual([["createProject", { name: "api" }]]);
   expect(made).toEqual([{ name: "prod", production: true }]);
 
+  // An environment's agent limits are saved with whom they hold for, and read back.
+  const limits = { v: 2, rules: [], git: "deny" } as const;
+  const env = api as unknown as Record<string, unknown>;
+  const { updateEnvironment } = env;
+  env.updateEnvironment = async (...a: unknown[]) => ({ name: "prod", production: true, ...(a[2] as object) });
+  let set: unknown;
+  write(
+    (r) => r.setEnvironmentLimits("api", "prod", limits as never, false),
+    (now) => (set = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(set).toEqual({ limits, agentIdentities: false });
+  env.updateEnvironment = updateEnvironment;
+
   // A refused call and an action with no endpoint leave the page as it was and say why.
   write(
     (r) => r.deleteAgent("ci"),
@@ -1364,6 +1379,7 @@ test("an environment change is named after what it changed", () => {
   const label = (attrs: Record<string, { code: string }>) => labelOf({ kind: "environment.changed", attrs });
   expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
   expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
+  expect(label({ change: { code: "agent_limits" } })).toBe("environment.agent_limits_set");
   expect(label({ require_approval: { code: "off" } })).toBe("environment.approval_off");
   expect(label({ production: { code: "on" } })).toBe("environment.tagged_production");
   expect(label({ production: { code: "off" } })).toBe("environment.untagged_production");

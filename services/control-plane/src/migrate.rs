@@ -799,8 +799,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         160,
+        "environment_agent_limits",
+        include_str!("../migrations/0160_environment_agent_limits.sql"),
+    ),
+    (
+        161,
         "grant_ends_with_giver",
-        include_str!("../migrations/0160_grant_ends_with_giver.sql"),
+        include_str!("../migrations/0161_grant_ends_with_giver.sql"),
     ),
 ];
 

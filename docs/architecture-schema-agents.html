@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Agents: grants, sessions, profile and budget all hang off one agent row</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A grant ties one agent to one secret with a mode and an expiry; a scope grant (0055) ties it to every secret of one environment, or of a whole project, secrets added later included. <code>agent_grants.ends_with_giver</code> (0160, not drawn) marks a grant whose giver could use the secret only through a grant of their own: it works while theirs does.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A grant ties one agent to one secret with a mode and an expiry; a scope grant (0055) ties it to every secret of one environment, or of a whole project, secrets added later included. <code>agent_grants.ends_with_giver</code> (0161, not drawn) marks a grant whose giver could use the secret only through a grant of their own: it works while theirs does.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

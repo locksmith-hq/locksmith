@@ -92,6 +92,19 @@ const FORMS: Form[] = [
       await measure();
     },
   },
+  {
+    file: "AgentLimits.tsx",
+    name: "Limit the agents of an environment",
+    at: "#/projects/acme-api/settings",
+    open: ["Actions for production", "Limit agents"],
+    fill: async (form, _page, measure) => {
+      // Everything before custom, so that no rule is there yet.
+      for (const choice of [/^Read only/, /^Everything/, /^Custom rules/]) {
+        await form.getByRole("radio", { name: choice }).click();
+        await measure();
+      }
+    },
+  },
   { file: "AgentSignInCard.tsx", name: "Agent sign-in length", at: "#/access/settings", open: ["Change"] },
   { file: "HoldsCard.tsx", name: "Pause activity", at: "#/settings/controls", open: ["Pause activity"] },
   { file: "Console.tsx", name: "Add a secret", at: "#/secrets/acme-api/secrets/production", open: ["Add secret"] },
@@ -283,7 +296,7 @@ test("every form of the console is checked here", () => {
     (f) => f.endsWith(".tsx") && !f.endsWith(".test.tsx") && !f.startsWith("paid/") && f !== "FormSteps.tsx",
   );
   // A file may be listed more often than it has forms: one form opened in several ways.
-  const OPENED_TWICE: Record<string, number> = { "pages/mcp-servers.tsx": 1, "Sharing.tsx": 1 };
+  const OPENED_TWICE: Record<string, number> = { "AgentLimits.tsx": 1, "pages/mcp-servers.tsx": 1, "Sharing.tsx": 1 };
   const DRAWN_ELSEWHERE: Record<string, number> = { "AddConnection.tsx": 1, "pages/syncs.tsx": 1 };
   const problems = files.flatMap((file) => {
     const has = readFileSync(join(CONSOLE, file), "utf8").match(/<(form|FormSteps)\s/g)?.length ?? 0;

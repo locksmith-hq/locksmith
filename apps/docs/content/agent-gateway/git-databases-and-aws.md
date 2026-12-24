@@ -79,6 +79,18 @@ call has a choice for each kind:
 Limits apply to what goes through the gateway. Limits saved with rules before these choices existed refuse all four
 until you save them again.
 
+### Limit every agent in an environment
+
+In the project's settings, open an environment's menu and choose **Limit agents**. The same choices then apply to every
+agent that uses that environment's secrets, now and later, beside the agent's own limits. The strictest wins.
+
+- The production environments a new project starts with are set to **Read only, ask before changes** for users' agents.
+  Projects you already have keep what they had.
+- **Apply to agent identities** makes agent identities, such as CI jobs and servers, wait too. It is off for a new
+  project's production, because nobody may be there to approve.
+- A project admin sets it. In production that takes the right to manage production access.
+- Users can't approve past it for their own agents: a workspace owner or admin does.
+
 What the agent asks for waits in the console under **Approvals**, and the agent's command fails with a line that says
 so. Once someone approves it, run the same command again.
 

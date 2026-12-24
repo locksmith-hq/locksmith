@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::agents::limits_json;
 use super::default_environments;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
@@ -26,6 +27,7 @@ use crate::db::sql::{self, Row};
 use crate::plans::{self, Counted};
 use crate::problem::ApiError;
 use crate::project_access::ProjectRole;
+use ls_agent_token::limits::Limits;
 
 /// A project's columns: the shared ones and its picture.
 macro_rules! project_cols {
@@ -118,15 +120,20 @@ pub async fn create(
                 let event = audit::project_created(org.actor(), org.org_id, project.id);
                 audit::append(c, org.org_id, &event).await?;
                 let defaults = default_environments::current(c).await?;
+                // Users' agents ask before they change anything in production (AP-1). Agent identities don't: nobody
+                // may be there to answer.
+                let asks_first = limits_json(Some(&Limits::ask_before_changes()))?;
                 for env in defaults.into_iter().take(most) {
                     let environment_id: Uuid = sql::query_scalar(
-                        "INSERT INTO environments (org_id, project_id, name, production) \
-                         VALUES ($1, $2, $3, $4) RETURNING id",
+                        "INSERT INTO environments (org_id, project_id, name, production, agent_limits, \
+                           agent_limits_identities) \
+                         VALUES ($1, $2, $3, $4, CASE WHEN $4 THEN $5::text::jsonb END, NOT $4) RETURNING id",
                     )
                     .bind(org.org_id)
                     .bind(project.id)
                     .bind(env.name)
                     .bind(env.production)
+                    .bind(&asks_first)
                     .fetch_one(&mut *c)
                     .await?;
                     let event = audit::environment_event(

@@ -74,6 +74,67 @@ test("an environment is removed after a question, and the last one cannot be", a
   expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull();
 });
 
+test("what agents can do in an environment is limited with one choice, and taken off", async () => {
+  const user = setup();
+  const save = vi.fn(async () => undefined);
+  connect({ productionAccess: async () => ({ canManage: true, items: [] }), setEnvironmentLimits: save });
+  const p = project();
+  render(<ProjectEnvironments p={p} />);
+  await waitFor(async () => pick(user, "production", "Limit agents"));
+  const form = await screen.findByRole("dialog", { name: "Limit what agents can do in production" });
+  expect(within(form).queryByRole("switch")).toBeNull();
+  await user.click(within(form).getByRole("radio", { name: /Read only, ask before changes/ }));
+  await user.click(within(form).getByRole("button", { name: "Next" }));
+  await user.click(within(form).getByRole("switch", { name: "Apply to agent identities" }));
+  await user.click(within(form).getByRole("button", { name: "Save limits" }));
+  const row = screen.getByRole("link", { name: "production" }).closest("li")!;
+  await within(row).findByText("Read only, ask before changes");
+  expect(save).toHaveBeenLastCalledWith(
+    "shop",
+    "production",
+    expect.objectContaining({ v: 2, git: "approve_push" }),
+    false,
+  );
+
+  await pick(user, "production", "Limit agents");
+  const again = await screen.findByRole("dialog", { name: "Limit what agents can do in production" });
+  await user.click(within(again).getByRole("button", { name: "Next" }));
+  expect(within(again).getByRole("switch")).not.toBeChecked();
+  await user.click(within(again).getByRole("button", { name: "Back" }));
+  await user.click(within(again).getByRole("radio", { name: /^Everything/ }));
+  await user.click(within(again).getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(within(row).queryByText("Read only, ask before changes")).toBeNull());
+  expect(save).toHaveBeenLastCalledWith("shop", "production", null, false);
+});
+
+test("a refused limit keeps the form open with the reason", async () => {
+  const user = setup();
+  connect({
+    productionAccess: async () => ({ canManage: true, items: [] }),
+    setEnvironmentLimits: async () => Promise.reject(new Error("only its managers")),
+  });
+  const p = project();
+  render(<ProjectEnvironments p={p} />);
+  await waitFor(async () => pick(user, "development", "Limit agents"));
+  const form = await screen.findByRole("dialog", { name: "Limit what agents can do in development" });
+  await user.click(within(form).getByRole("radio", { name: /Ask every time/ }));
+  await user.click(within(form).getByRole("button", { name: "Next" }));
+  await user.click(within(form).getByRole("button", { name: "Save limits" }));
+  await within(form).findByText("only its managers");
+  expect(p.agentLimits).toBeUndefined();
+});
+
+test("limits stay with a renamed environment and go with a removed one", () => {
+  const limits = { limits: { v: 2, rules: [] }, agentIdentities: true } as seed.EnvironmentLimits;
+  const p: seed.Project = { ...project(), agentLimits: { production: limits } };
+  seed.moveLimits(p, "development", "dev");
+  expect(p.agentLimits).toEqual({ production: limits });
+  seed.moveLimits(p, "production", "live");
+  expect(p.agentLimits).toEqual({ live: limits });
+  seed.moveLimits(p, "live");
+  expect(p.agentLimits).toEqual({});
+});
+
 test("a user who may not give production access is offered neither the tag nor removing production", async () => {
   connect({ productionAccess: async () => ({ canManage: false, items: [] }) });
   const user = setup();

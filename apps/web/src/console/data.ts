@@ -68,8 +68,23 @@ export interface Project {
   envs: string[];
   /** The environments tagged production (any number, usually one). */
   prod: string[];
+  /** What agents may do without asking, by environment; one that limits nothing has no entry. */
+  agentLimits?: Record<string, EnvironmentLimits>;
   /** The project's picture (an image data URL); without one its initials show. */
   avatar?: string;
+}
+
+/** What agents may do without asking with an environment's secrets. */
+export interface EnvironmentLimits {
+  limits: Limits;
+  /** They hold for agent identities too, not only for users' agents. */
+  agentIdentities: boolean;
+}
+
+/** Keeps a project's agent limits with an environment that is renamed (`to`), or drops them with one that is removed. */
+export function moveLimits(p: Project, env: string, to?: string) {
+  const { [env]: limits, ...others } = p.agentLimits ?? {};
+  p.agentLimits = limits && to ? { ...others, [to]: limits } : others;
 }
 
 /** One environment of the workspace's starting list. */
@@ -186,7 +201,13 @@ export interface Event {
 }
 
 /** A project that has just been created: a copy of the workspace's default environments. */
-export const newProject = (id: string, envs: DefaultEnv[] = defaults.envs) => project(id, "", envs);
+export const newProject = (
+  id: string,
+  envs: (DefaultEnv & { limits?: EnvironmentLimits })[] = defaults.envs,
+): Project => ({
+  ...project(id, "", envs),
+  agentLimits: Object.fromEntries(envs.flatMap((e) => (e.limits ? [[e.name, e.limits]] : []))),
+});
 const without = (gone: string) => defaults.envs.filter((e) => e.name !== gone);
 
 export const projects: Project[] = [

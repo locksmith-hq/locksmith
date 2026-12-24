@@ -15,15 +15,56 @@ pub(super) async fn rpc(
     session: Option<&str>,
     body: &str,
 ) -> (StatusCode, Value, Option<String>) {
+    let headers: Vec<(&str, &str)> = session
+        .map(|s| {
+            vec![
+                ("mcp-session-id", s),
+                ("mcp-protocol-version", "2025-06-18"),
+            ]
+        })
+        .unwrap_or_default();
+    rpc_with(h, token, &headers, body).await
+}
+
+/// One request of a client on MCP 2026-07-28: no session and no `initialize`, the client named in `_meta`.
+pub(super) async fn modern(
+    h: &Harness,
+    client: &str,
+    rpc_method: &str,
+    mut params: Value,
+) -> (StatusCode, Value) {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": client, "version": "1.0"},
+    });
+    let name = params["name"].as_str().unwrap_or_default().to_owned();
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": rpc_method, "params": params});
+    let mut headers = vec![
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", rpc_method),
+    ];
+    if !name.is_empty() {
+        headers.push(("mcp-name", &name));
+    }
+    let (status, msg, session) = rpc_with(h, &h.token, &headers, &body.to_string()).await;
+    assert!(session.is_none(), "no session on 2026-07-28");
+    (status, msg)
+}
+
+async fn rpc_with(
+    h: &Harness,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, Value, Option<String>) {
     let mut req = Request::post("/mcp")
         .header("host", HOST)
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
         .header("authorization", format!("Bearer {token}"));
-    if let Some(s) = session {
-        req = req
-            .header("mcp-session-id", s)
-            .header("mcp-protocol-version", "2025-06-18");
+    for (name, value) in headers {
+        req = req.header(*name, *value);
     }
     let resp = h
         .app

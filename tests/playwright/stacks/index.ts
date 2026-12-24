@@ -56,6 +56,8 @@ export const MOCK_TLS = process.env.LOCKSMITH_DEV_MOCK_TLS ?? `${process.env.HOM
 /** The self-hosted bundle (infra/docker/compose.yaml) as the bundle-smoke and upgrade-smoke scripts run it. */
 export const SELFHOST = {
   url: process.env.SELFHOST_URL ?? "http://localhost:8080",
+  /** Its own sign-in service, as browsers reach it. */
+  issuer: process.env.SELFHOST_ISSUER ?? "http://localhost:8180/realms/locksmith",
 } as const;
 
 /**

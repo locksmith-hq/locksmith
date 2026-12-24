@@ -18,6 +18,10 @@ tests/playwright/
     api.ts               request clients for the API and the gateway
     agents.ts            agents on the gateway: `test` with ready-made setups (workspace, bound secret, gateways,
                          upstream mock); see .claude/skills/e2e-playwright for the recipes
+    people.ts            users of a workspace, each signed in as themselves without a browser (owner, admin, members),
+                         on the dev stack or on a self-hosted install
+    furnish.ts           one of everything a workspace can hold
+    contract.ts          every operation of openapi.json with a request made from its schema, for checks that sweep the API
     workspace.ts         a workspace of its own per test, filled through the API (dev-only org header)
     gateways.ts          gateways a test starts, configured as the hosted shared gateway
     agent-client.ts      an agent: the official MCP SDK client on /mcp, and the relay
@@ -93,8 +97,11 @@ The `review` project (so the presets, the saved setups and `explore`) runs on th
 | `onprem` | The self-hosted bundle on this machine, from this checkout or a release (`E2E_ONPREM_VERSION`) | on-premise |
 | `dev` | The deployed dev environment (`E2E_DEV_URL`, `E2E_DEV_GATEWAY_URL`, `E2E_DEV_EMAIL`, `E2E_DEV_PASSWORD`) | cloud |
 
+`E2E_SERVER_BIN` puts another build of the server in the `onprem` bundle, and `E2E_ONPREM_OVERRIDE` adds a compose file
+to it; `E2E_API_BIN` and `E2E_GATEWAY_BIN` do the same for the local stack.
+
 The last two have one owner and one workspace, so tests run one at a time, those tagged `@new-user` are left out, and a
-run deletes what it made through the API. The suites (`web`, `gateway`...) run on the local stack only.
+run deletes what it made through the API. The suites (`web`, `gateway`...) run on the local stack only, except `backend/api/access.spec.ts`, which also runs on `onprem`.
 
 With a stack already up, run Playwright directly: `cd tests/playwright && E2E_STACK=dev npx playwright test
 --project=api`. `npm run e2e:list -w @locksmith/e2e-playwright` lists every test of the dev stack without running it.

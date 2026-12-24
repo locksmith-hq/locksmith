@@ -2568,12 +2568,7 @@ function SettingsTab({
         </form>
       </Card>
       {Steward && <Steward serverId={server.id} />}
-      <Card
-        variant="panel"
-        className="mt-6 flex max-w-2xl flex-wrap items-center justify-between gap-4 p-6"
-        role="region"
-        aria-labelledby="mcp-delete"
-      >
+      <Card variant="panel" className="mt-6 max-w-2xl items-start gap-3 p-6" role="region" aria-labelledby="mcp-delete">
         <div className="min-w-0">
           <h2 id="mcp-delete" className="m-0 text-[15px] font-semibold">
             Delete this server

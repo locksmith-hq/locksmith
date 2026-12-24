@@ -7,6 +7,31 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use secrecy::SecretString;
 use zeroize::Zeroizing;
 
+/// The value of a service-token setting: the token this service presents, then any others it also accepts, separated
+/// by commas. A token is replaced without a refused call in three steps, each on both services: `old,new`, then
+/// `new,old`, then `new`. No `Debug`: it holds the tokens.
+pub struct ServiceTokens {
+    /// The first: the one to present.
+    pub presented: SecretString,
+    /// The rest: accepted, never presented.
+    pub also_accepted: Vec<SecretString>,
+}
+
+impl ServiceTokens {
+    /// `None` when any token is shorter than `min_bytes` or has space around it.
+    pub fn parse(value: &str, min_bytes: usize) -> Option<Self> {
+        let mut tokens = value
+            .split(',')
+            .map(|t| (t.trim() == t && t.len() >= min_bytes).then(|| SecretString::from(t)))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter();
+        Some(Self {
+            presented: tokens.next()?,
+            also_accepted: tokens.collect(),
+        })
+    }
+}
+
 /// The credential of an `Authorization: Bearer <token>` value (scheme case-insensitive,
 /// surrounding whitespace trimmed, empty refused). The one bearer parser: the gateway uses it for
 /// agent tokens too.
@@ -65,6 +90,7 @@ pub fn basic(value: &[u8]) -> Option<(String, SecretString)> {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use secrecy::ExposeSecret;
 
@@ -82,6 +108,27 @@ mod tests {
         assert!(basic(b"Basic ???").is_none());
         assert!(basic(b"Bearer YTpi").is_none());
         assert!(basic(b"").is_none());
+    }
+
+    #[test]
+    fn a_token_setting_presents_the_first_and_accepts_the_rest() {
+        let one = ServiceTokens::parse("aaaa", 4).unwrap();
+        assert_eq!(one.presented.expose_secret(), "aaaa");
+        assert!(one.also_accepted.is_empty());
+        let two = ServiceTokens::parse("aaaa,bbbb", 4).unwrap();
+        assert_eq!(two.presented.expose_secret(), "aaaa");
+        assert_eq!(two.also_accepted[0].expose_secret(), "bbbb");
+        for bad in [
+            "",
+            "aaa",
+            "aaaa,",
+            "aaaa,bbb",
+            "aaaa, bbbb",
+            " aaaa",
+            ",aaaa",
+        ] {
+            assert!(ServiceTokens::parse(bad, 4).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

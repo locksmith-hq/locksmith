@@ -38,4 +38,8 @@ impl SealKeySource for InProcessSealKeys {
             .checked()
         })
     }
+
+    fn trusted_signers(&self) -> Option<Vec<String>> {
+        Some(self.0.trusted_signers())
+    }
 }

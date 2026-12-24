@@ -377,7 +377,11 @@ where
         .with_http_guard(crate::http_guard::HttpGuard::from_config(&config))
         .with_client_ip_header(config.client_ip_header.clone());
     match config.gateway_service_token {
-        Some(token) => state = state.with_service_token(ServiceToken::new(token)),
+        Some(token) => {
+            state = state.with_service_token(
+                ServiceToken::new(token).accepting(config.gateway_service_tokens_also_accepted),
+            );
+        }
         None => tracing::warn!(
             "{} is not set: the internal gateway routes refuse every request (401)",
             config::ENV_GATEWAY_SERVICE_TOKEN
@@ -658,6 +662,18 @@ where
             )))
         }
     };
+    // An agent signing key being replaced also protects authenticator secrets: move them to the new one. With an
+    // on-demand database the deployment does it, so that a start never wakes the database.
+    let moved = state
+        .agent_signer_arc()
+        .filter(|s| !on_demand && s.account_keys().count() > 1)
+        .map(|signer| {
+            tokio::spawn(crate::authenticator::reseal_when_ready(
+                database.for_background(),
+                readiness.clone(),
+                signer,
+            ))
+        });
     let told_at_once = live.clone().map(|bus| {
         tokio::spawn(live::notify_on_change(
             database.for_background(),
@@ -777,6 +793,9 @@ where
     }
     probe.abort();
     if let Some(task) = notifications {
+        task.abort();
+    }
+    if let Some(task) = moved {
         task.abort();
     }
     if let Some(task) = told_at_once {

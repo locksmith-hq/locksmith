@@ -90,10 +90,10 @@ pub struct PublicSettings {
 }
 
 impl PublicSettings {
-    /// Read from `lookup`; `seal_verifying_key` is the core's raw verifying key, when there is one.
+    /// Read from `lookup`; `seal_verifying_keys` are the core's raw verifying keys, when there are any.
     pub fn from_lookup(
         lookup: impl Fn(&str) -> Option<String>,
-        seal_verifying_key: Option<&[u8]>,
+        seal_verifying_keys: &[Vec<u8>],
     ) -> Self {
         let get = |k: &str| {
             lookup(k)
@@ -120,7 +120,10 @@ impl PublicSettings {
             oidc_client_id: get(ENV_CONSOLE_OIDC_CLIENT_ID),
             oidc_resource: get(ENV_CONSOLE_OIDC_RESOURCE),
             oidc_signup: get(ENV_CONSOLE_OIDC_SIGNUP).filter(|v| v == "0" || v == "1"),
-            seal_verifying_key: seal_verifying_key.map(|k| B64.encode(k)),
+            seal_verifying_key: (!seal_verifying_keys.is_empty()).then(|| {
+                let keys: Vec<_> = seal_verifying_keys.iter().map(|k| B64.encode(k)).collect();
+                keys.join(",")
+            }),
             single_workspace,
             oidc_providers,
             gateway_url: get(ENV_GATEWAY_URL),
@@ -514,7 +517,7 @@ mod tests {
                 (ENV_CONSOLE_OIDC_CLIENT_ID, "console"),
                 (ENV_CONSOLE_OIDC_SIGNUP, "maybe"),
             ]),
-            Some(&[1, 2, 3]),
+            &[vec![1, 2, 3]],
         );
         assert_eq!(s.api_url, "/");
         assert_eq!(
@@ -524,6 +527,9 @@ mod tests {
         assert_eq!(s.oidc_client_id.as_deref(), Some("console"));
         assert_eq!(s.oidc_signup, None, "only 0 or 1 is passed on");
         assert_eq!(s.seal_verifying_key.as_deref(), Some("AQID"));
+        // While the signing key is being replaced the console accepts both.
+        let two = PublicSettings::from_lookup(lookup(&[]), &[vec![1, 2, 3], vec![4, 5, 6]]);
+        assert_eq!(two.seal_verifying_key.as_deref(), Some("AQID,BAUG"));
 
         let browser = PublicSettings::from_lookup(
             lookup(&[
@@ -533,7 +539,7 @@ mod tests {
                     "http://localhost:8180/realms/locksmith",
                 ),
             ]),
-            None,
+            &[],
         );
         assert_eq!(
             browser.oidc_issuer.as_deref(),
@@ -555,7 +561,7 @@ mod tests {
                 (ls_control_plane::install::ENV_INSTALL, "single"),
                 (ENV_GATEWAY_URL, "http://localhost:8081"),
             ]),
-            None,
+            &[],
         );
         assert_eq!(s.oidc_providers.as_deref(), Some("email"));
         assert_eq!(s.gateway_url.as_deref(), Some("http://localhost:8081"));
@@ -564,14 +570,14 @@ mod tests {
                 (ls_control_plane::install::ENV_INSTALL, "single"),
                 (ENV_CONSOLE_OIDC_PROVIDERS, "google, bogus,email"),
             ]),
-            None,
+            &[],
         );
         assert_eq!(chosen.oidc_providers.as_deref(), Some("google,email"));
     }
 
     #[test]
     fn names_the_hub_mcp_only_when_it_is_set_up() {
-        let none = PublicSettings::from_lookup(lookup(&[]), None);
+        let none = PublicSettings::from_lookup(lookup(&[]), &[]);
         assert_eq!(none.hub_mcp_url, None);
         let json = serde_json::to_value(&none).unwrap();
         assert!(json.get("hubMcpUrl").is_none());
@@ -580,7 +586,7 @@ mod tests {
                 ls_control_plane::config::ENV_MCP_RESOURCE_URL,
                 " https://locksmith.example.com/mcp ",
             )]),
-            None,
+            &[],
         );
         assert_eq!(
             set.hub_mcp_url.as_deref(),
@@ -634,7 +640,7 @@ mod tests {
     async fn serves_the_console_and_passes_the_rest_to_the_api() {
         let dir = build_dir();
         let settings =
-            PublicSettings::from_lookup(lookup(&[(ENV_CONSOLE_OIDC_CLIENT_ID, "console")]), None);
+            PublicSettings::from_lookup(lookup(&[(ENV_CONSOLE_OIDC_CLIENT_ID, "console")]), &[]);
         let app = app(Console::load(dir.path(), &settings).unwrap());
 
         let (s, body, cache) = call(&app, Method::GET, "/").await;
@@ -756,7 +762,7 @@ mod tests {
         let with = |v: &'static str| {
             PublicSettings::from_lookup(
                 move |k| (k == ENV_CONSOLE_FAVICONS).then(|| v.to_owned()),
-                None,
+                &[],
             )
         };
         let on = with("1");

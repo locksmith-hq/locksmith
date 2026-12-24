@@ -27,6 +27,14 @@ struct FakeCore {
     made: AtomicUsize,
     down: AtomicBool,
     asked: std::sync::Mutex<Vec<(Uuid, Uuid)>>,
+    /// The signers it says are trusted; the first signs. Empty: it does not say, and [`SIGNING_KEY`] signs.
+    signers: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeCore {
+    fn sign_with(&self, signers: &[&str]) {
+        *self.signers.lock().unwrap() = signers.iter().map(|s| (*s).to_owned()).collect();
+    }
 }
 
 impl SealKeySource for FakeCore {
@@ -43,9 +51,15 @@ impl SealKeySource for FakeCore {
                 wrapped_private_key: vec![8; 80],
                 wrap_key_id: "gateway:v1".to_owned(),
                 signature: vec![9; 64 + 3309],
-                signing_key_id: SIGNING_KEY.to_owned(),
+                signing_key_id: self
+                    .trusted_signers()
+                    .map_or(SIGNING_KEY.to_owned(), |s| s[0].clone()),
             })
         })
+    }
+
+    fn trusted_signers(&self) -> Option<Vec<String>> {
+        Some(self.signers.lock().unwrap().clone()).filter(|s| !s.is_empty())
     }
 }
 
@@ -230,6 +244,47 @@ async fn an_x25519_seal_key_is_replaced_on_next_read() {
         }))
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+}
+
+/// While the signing key is being replaced, seal keys the old one signed stay in use. Once it is dropped, each is
+/// replaced on its next read by one the new key signed, and retired, so versions sealed to it still open.
+#[tokio::test]
+async fn a_seal_key_is_replaced_once_its_signer_is_no_longer_trusted() {
+    let s = setup("seal-signer").await;
+    let old = s.key().await;
+    let workspace = || async {
+        s.w.anonymous()
+            .dev(s.org)
+            .get("/v1/integrations/seal-key")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let old_workspace = workspace().await;
+    for both in [[SIGNING_KEY, "new-signer"], ["new-signer", SIGNING_KEY]] {
+        s.core.sign_with(&both);
+        assert_eq!(s.key().await, old);
+        assert_eq!(workspace().await, old_workspace);
+    }
+
+    s.core.sign_with(&["new-signer"]);
+    let new = s.key().await;
+    assert_eq!(new["signing_key_id"], "new-signer");
+    assert_ne!(new["key_ref"], old["key_ref"]);
+    assert_eq!(workspace().await["signing_key_id"], "new-signer");
+    assert_eq!(s.key().await, new);
+    assert_eq!(s.core.made.load(Ordering::SeqCst), 4);
+    for (status, count) in [("active", 2), ("retired", 2)] {
+        assert_eq!(
+            s.w.count(
+                "environment_seal_keys",
+                s.org,
+                &format!("status = '{status}'")
+            )
+            .await,
+            count
+        );
+    }
 }
 
 #[tokio::test]

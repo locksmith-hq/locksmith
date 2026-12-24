@@ -50,24 +50,39 @@ impl std::error::Error for InvalidSealSeed {}
 
 /// The core's seal signer: Ed25519 and ML-DSA-65 from one seed. No `Debug`, `Display` or `Clone`; zeroized on drop.
 pub struct SealSigner {
-    key: SealKeySigner,
+    /// Boxed: an expanded ML-DSA key is large, and two of them at once can overflow a thread's stack.
+    key: Box<SealKeySigner>,
     id: String,
+    /// Signers that sign nothing here, while the signing key is being replaced.
+    also_trusted: Vec<SealSigner>,
 }
 
 impl SealSigner {
-    /// From a base64 32-byte seed (`LOCKSMITH_CORE_SEAL_SIGNING_KEY`).
-    pub fn from_base64_seed(seed: &str) -> Result<Self, InvalidSealSeed> {
+    /// From `LOCKSMITH_CORE_SEAL_SIGNING_KEY`: a base64 32-byte seed, or several separated by commas while the key is
+    /// being replaced. The first signs; seal keys the others signed stay in use.
+    pub fn from_base64_seed(seeds: &str) -> Result<Self, InvalidSealSeed> {
+        let mut seeds = seeds.split(',');
+        let mut signer = Self::from_one_seed(seeds.next().unwrap_or_default())?;
+        signer.also_trusted = seeds.map(Self::from_one_seed).collect::<Result<_, _>>()?;
+        Ok(signer)
+    }
+
+    fn from_one_seed(seed: &str) -> Result<Self, InvalidSealSeed> {
         let raw = Zeroizing::new(
             B64.decode(seed.trim().as_bytes())
                 .map_err(|_| InvalidSealSeed)?,
         );
         let seed: Zeroizing<[u8; 32]> =
             Zeroizing::new(raw.as_slice().try_into().map_err(|_| InvalidSealSeed)?);
-        let key = SealKeySigner::from_seed(SecretKey32::from_bytes(*seed));
+        let key = Box::new(SealKeySigner::from_seed(SecretKey32::from_bytes(*seed)));
         let vk = key.verifying_key();
         // A short public id, so a rotated key is told apart: `v2` (hybrid) and the first 8 bytes of the Ed25519 half.
         let id = format!("seal-sign:v2:{}", crate::audit_api::hex(&vk[..8]));
-        Ok(Self { key, id })
+        Ok(Self {
+            key,
+            id,
+            also_trusted: Vec::new(),
+        })
     }
 
     /// The hybrid verifying key: Ed25519 (32 bytes) then ML-DSA-65 (1952 bytes).
@@ -75,8 +90,24 @@ impl SealSigner {
         self.key.verifying_key()
     }
 
+    /// [`Self::verifying_key`], then that of every other trusted signer: what a client pins.
+    pub fn verifying_keys(&self) -> Vec<Vec<u8>> {
+        std::iter::once(self)
+            .chain(&self.also_trusted)
+            .map(Self::verifying_key)
+            .collect()
+    }
+
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// [`Self::id`], then the id of every other trusted signer.
+    pub fn trusted_ids(&self) -> Vec<String> {
+        std::iter::once(self)
+            .chain(&self.also_trusted)
+            .map(|s| s.id.clone())
+            .collect()
     }
 
     fn sign(&self, msg: &[u8]) -> Vec<u8> {
@@ -164,9 +195,14 @@ impl SealKeyProvisioner {
         Self { signer, kms }
     }
 
-    /// The public hybrid verifying key, pinned into client builds.
-    pub fn verifying_key(&self) -> Vec<u8> {
-        self.signer.verifying_key()
+    /// The public hybrid verifying keys, pinned into client builds: the signing one first.
+    pub fn verifying_keys(&self) -> Vec<Vec<u8>> {
+        self.signer.verifying_keys()
+    }
+
+    /// The signers whose seal keys stay in use ([`SealSigner::trusted_ids`]).
+    pub fn trusted_signers(&self) -> Vec<String> {
+        self.signer.trusted_ids()
     }
 
     pub fn signing_key_id(&self) -> &str {

@@ -111,6 +111,8 @@ pub struct ControlPlane {
     base: Url,
     org_id: Uuid,
     token: Arc<SecretString>,
+    /// Accepted from the control plane next to `token`, never presented.
+    also_accepted: Arc<[SecretString]>,
     /// Set behind an `AWS_IAM` endpoint ([`crate::config::ENV_CONTROL_PLANE_SIGV4`]).
     sigv4: Option<Arc<AwsSigner>>,
 }
@@ -140,6 +142,7 @@ impl ControlPlane {
             base,
             org_id,
             token: Arc::new(token),
+            also_accepted: Arc::new([]),
             sigv4: None,
         })
     }
@@ -152,18 +155,27 @@ impl ControlPlane {
             base: self.base.clone(),
             org_id,
             token: self.token.clone(),
+            also_accepted: self.also_accepted.clone(),
             sigv4: self.sigv4.clone(),
         }
     }
 
-    /// Whether `presented` is this gateway's service token: the control plane calls the gateway's own internal
+    /// Accept these from the control plane too, while the service token is being replaced.
+    pub fn accepting(mut self, others: Vec<SecretString>) -> Self {
+        self.also_accepted = others.into();
+        self
+    }
+
+    /// Whether `presented` is this gateway's service token, or one accepted next to it: the control plane calls the gateway's own internal
     /// routes with it ([`crate::share_rewrap`]). Compares SHA-256 digests, so the time taken says nothing about
     /// the token.
     pub fn is_service_token(&self, presented: &str) -> bool {
         use sha2::{Digest, Sha256};
-        let want = Sha256::digest(self.token.expose_secret().as_bytes());
         let got = Sha256::digest(presented.as_bytes());
-        !self.token.expose_secret().is_empty() && want == got
+        std::iter::once(&*self.token)
+            .chain(self.also_accepted.iter())
+            .map(SecretString::expose_secret)
+            .any(|t| !t.is_empty() && Sha256::digest(t.as_bytes()) == got)
     }
 
     /// The prologue of every internal route the control plane calls on the gateway (sync runs,
@@ -1063,6 +1075,29 @@ mod tests {
         assert_eq!(m.ciphertext, sealed.ciphertext);
         assert_eq!(
             client.fetch(SECRET, 2).await.err(),
+            Some(MaterialError::NotFound)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_being_replaced_is_accepted_but_never_presented() {
+        let cp = MockServer::start().await;
+        let (new, old) = ("n".repeat(32), "o".repeat(32));
+        Mock::given(header("authorization", format!("Bearer {new}").as_str()))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&cp)
+            .await;
+        let client = ControlPlane::new(cp.uri().parse().unwrap(), ORG, new.clone().into())
+            .unwrap()
+            .accepting(vec![old.clone().into()])
+            .for_org(ORG);
+        assert!(client.is_service_token(&new));
+        assert!(client.is_service_token(&old));
+        assert!(!client.is_service_token(&"x".repeat(32)));
+        assert!(!client.is_service_token(""));
+        assert_eq!(
+            client.fetch(SECRET, 1).await.err(),
             Some(MaterialError::NotFound)
         );
     }

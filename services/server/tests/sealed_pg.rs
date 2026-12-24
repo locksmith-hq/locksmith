@@ -46,7 +46,7 @@ async fn an_environment_seal_key_is_made_by_the_core_in_process_and_stored() {
         .expect("migrations apply");
     let kms = Arc::new(FakeKms::default());
     let core = core_state(kms.clone());
-    let verifying_key = core.seal_keys().unwrap().verifying_key();
+    let verifying_key = core.seal_keys().unwrap().verifying_keys().remove(0);
     let state = AppState::new(
         true,
         Arc::new(ReadyFlag::new(true)),

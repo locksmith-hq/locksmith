@@ -546,19 +546,30 @@ impl axum::extract::OptionalFromRequestParts<AppState> for HumanSession {
     }
 }
 
-/// The gateway service token (S3 design decision 2). No `Debug`, `Display` or `Clone`; the
-/// value is only ever compared, in constant time, and never logged or returned.
-pub struct ServiceToken(SecretString);
+/// The gateway service token (S3 design decision 2), and others accepted while it is being replaced. No `Debug`,
+/// `Display` or `Clone`; a value is only ever compared, in constant time, and never logged or returned.
+pub struct ServiceToken(Vec<SecretString>);
 
 impl ServiceToken {
     pub fn new(token: SecretString) -> Self {
-        Self(token)
+        Self(vec![token])
     }
 
-    /// Constant-time equality with `presented`. Only the length can leak through timing
+    /// Accept these too ([`ls_service::auth::ServiceTokens::also_accepted`]).
+    pub fn accepting(mut self, others: Vec<SecretString>) -> Self {
+        self.0.extend(others);
+        self
+    }
+
+    /// Constant-time equality of `presented` with each accepted token. Only the length can leak through timing
     /// (`subtle` returns early on a length mismatch); the token's bytes cannot.
     pub fn matches(&self, presented: &[u8]) -> bool {
-        self.0.expose_secret().as_bytes().ct_eq(presented).into()
+        self.0
+            .iter()
+            .fold(subtle::Choice::from(0), |ok, t| {
+                ok | t.expose_secret().as_bytes().ct_eq(presented)
+            })
+            .into()
     }
 }
 
@@ -626,5 +637,9 @@ mod tests {
         assert!(!t.matches(b"0123456789abcdef0123456789abcdeF"));
         assert!(!t.matches(b"0123456789abcdef0123456789abcde"));
         assert!(!t.matches(b""));
+        let t = t.accepting(vec![SecretString::from("the-token-it-replaces-0123456789")]);
+        assert!(t.matches(b"0123456789abcdef0123456789abcdef"));
+        assert!(t.matches(b"the-token-it-replaces-0123456789"));
+        assert!(!t.matches(b"the-token-it-replaces-012345678X"));
     }
 }

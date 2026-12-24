@@ -94,7 +94,7 @@ pub async fn jwks(State(state): State<AppState>) -> Response {
         );
     };
     Json(ls_agent_token::JwkSet {
-        keys: vec![signer.jwk().clone()],
+        keys: signer.jwks(),
     })
     .into_response()
 }
@@ -160,10 +160,10 @@ pub async fn verify(State(state): State<AppState>, body: Bytes) -> Response {
     let Ok(header) = ls_agent_token::header(&req.token) else {
         return refused("malformed");
     };
-    if header.kid != signer.jwk().kid {
+    let Some(jwk) = signer.jwks().into_iter().find(|k| k.kid == header.kid) else {
         return refused("unknown_key");
-    }
-    let Some(key) = signer.jwk().verifying_key() else {
+    };
+    let Some(key) = jwk.verifying_key() else {
         return problem(StatusCode::SERVICE_UNAVAILABLE, "token signing unavailable");
     };
     match ls_agent_token::verify(&req.token, &key) {

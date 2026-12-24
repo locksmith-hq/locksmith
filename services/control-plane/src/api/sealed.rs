@@ -156,6 +156,19 @@ pub(crate) struct Active {
     x25519: bool,
 }
 
+impl Active {
+    /// The key, unless it is to be replaced: an X25519 one, or one signed by a signer no client accepts any more.
+    fn current(self, trusted: Option<&[String]>) -> Option<SealKey> {
+        let signed = trusted.is_none_or(|ids| ids.contains(&self.key.signing_key_id));
+        (!self.x25519 && signed).then_some(self.key)
+    }
+}
+
+/// The signers whose seal keys stay in use ([`crate::seal_keys::SealKeySource::trusted_signers`]).
+pub(super) fn trusted_signers(state: &AppState) -> Option<Vec<String>> {
+    state.seal_keys().and_then(|s| s.trusted_signers())
+}
+
 fn seal_key(r: &PgRow) -> Result<Active, ApiError> {
     let public_key: Vec<u8> = r.try_get("public_key")?;
     let signature: Vec<u8> = r.try_get("signature")?;
@@ -244,7 +257,8 @@ pub async fn workspace_key(
             Box::pin(async move { active(c, org_id).await })
         })
         .await?;
-    if let Some(Active { key, x25519: false }) = existing {
+    let trusted = trusted_signers(&state);
+    if let Some(key) = existing.and_then(|a| a.current(trusted.as_deref())) {
         return Ok(Json(key));
     }
     let made = provision(&state, org_id, org_id).await?;
@@ -252,7 +266,7 @@ pub async fn workspace_key(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                store_provisioned(c, org_id, None, made).await?;
+                store_provisioned(c, org_id, None, made, trusted).await?;
                 active(c, org_id)
                     .await?
                     .map(|a| a.key)
@@ -264,7 +278,7 @@ pub async fn workspace_key(
 }
 
 /// Made by the core on first use, and again when the active key is an X25519 key made before
-/// X-Wing (that key is retired, so versions sealed to it still open). Only someone who may write a
+/// X-Wing or was signed by a signer that was replaced since (that key is retired, so versions sealed to it still open). Only someone who may write a
 /// value needs the key to seal one, so it takes the project role `developer`.
 #[utoipa::path(
     get,
@@ -307,7 +321,8 @@ pub async fn key(
             })
         })
         .await?;
-    if let Some(Active { key, x25519: false }) = existing {
+    let trusted = trusted_signers(&state);
+    if let Some(key) = existing.and_then(|a| a.current(trusted.as_deref())) {
         return Ok(Json(key));
     }
 
@@ -329,7 +344,8 @@ pub async fn key(
                     .bind(project_id),
                 )
                 .await?;
-                store_provisioned(c, org_id, Some((project_id, environment_id)), made).await?;
+                store_provisioned(c, org_id, Some((project_id, environment_id)), made, trusted)
+                    .await?;
                 active(c, environment_id)
                     .await?
                     .map(|a| a.key)
@@ -341,23 +357,25 @@ pub async fn key(
 }
 
 /// Store a key the core just made as the active key of `home`, a project's environment (`None`: the
-/// workspace's own key), retiring an X25519 one in the same transaction. Two provisionings at once: the partial unique index keeps one active key, and
+/// workspace's own key), retiring in the same transaction an X25519 one, or one that no signer in `trusted` signed (`None`: any signer will do). Two provisionings at once: the partial unique index keeps one active key, and
 /// the loser's insert does nothing (read [`active`] afterwards).
 pub(crate) async fn store_provisioned(
     c: &mut PgConnection,
     org_id: Uuid,
     home: Option<(Uuid, Uuid)>,
     made: ProvisionedSealKey,
+    trusted: Option<Vec<String>>,
 ) -> Result<(), ApiError> {
     let (project_id, environment_id) = home.unzip();
     sql::query(
         "UPDATE environment_seal_keys SET status = 'retired' \
              WHERE environment_id IS NOT DISTINCT FROM $1 AND org_id = $3 AND status = 'active' \
-             AND octet_length(public_key) = $2",
+             AND (octet_length(public_key) = $2 OR signing_key_id <> ALL ($4))",
     )
     .bind(environment_id)
     .bind(X25519_PUBLIC_KEY_LEN as i32)
     .bind(org_id)
+    .bind(trusted)
     .execute(&mut *c)
     .await?;
     sql::query(

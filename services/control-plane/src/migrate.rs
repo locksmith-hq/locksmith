@@ -817,6 +817,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "google_bindings",
         include_str!("../migrations/0163_google_bindings.sql"),
     ),
+    (
+        164,
+        "authenticator_owners",
+        include_str!("../migrations/0164_authenticator_owners.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

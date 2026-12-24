@@ -225,6 +225,8 @@ pub struct AgentTokenSigner {
     jwk: Jwk,
     ttl: Duration,
     account_key: ls_crypto::SecretKey32,
+    /// Keys that never sign here, while the signing key is being replaced.
+    also_trusted: Vec<AgentTokenSigner>,
 }
 
 impl AgentTokenSigner {
@@ -245,12 +247,22 @@ impl AgentTokenSigner {
             key,
             ttl: DEFAULT_TTL,
             account_key,
+            also_trusted: Vec::new(),
         })
     }
 
-    /// Build from a base64 (standard or URL-safe, padding optional) 32-byte seed, as given in
-    /// `LOCKSMITH_AGENT_SIGNING_KEY`.
+    /// Build from `LOCKSMITH_AGENT_SIGNING_KEY`: a base64 (standard or URL-safe, padding optional) 32-byte seed, or
+    /// several separated by commas while the key is being replaced. The first signs. The others are only trusted:
+    /// their public halves are published too ([`Self::jwks`]) and what was sealed under them still opens
+    /// ([`Self::account_keys`]).
     pub fn from_base64_seed(encoded: &str) -> Result<Self, SignerError> {
+        let mut seeds = encoded.split(',');
+        let mut signer = Self::from_one_seed(seeds.next().unwrap_or_default())?;
+        signer.also_trusted = seeds.map(Self::from_one_seed).collect::<Result<_, _>>()?;
+        Ok(signer)
+    }
+
+    fn from_one_seed(encoded: &str) -> Result<Self, SignerError> {
         let trimmed = encoded.trim().trim_end_matches('=');
         let decoded = Zeroizing::new(
             base64::engine::general_purpose::STANDARD_NO_PAD
@@ -280,9 +292,22 @@ impl AgentTokenSigner {
         &self.account_key
     }
 
-    /// The public key, for the JWKS.
+    /// [`Self::account_key`], then that of every other trusted key: a secret sealed under any of them opens.
+    pub fn account_keys(&self) -> impl Iterator<Item = &ls_crypto::SecretKey32> {
+        std::iter::once(&self.account_key).chain(self.also_trusted.iter().map(|s| &s.account_key))
+    }
+
+    /// The public key this signer signs with.
     pub fn jwk(&self) -> &Jwk {
         &self.jwk
+    }
+
+    /// Every trusted public key, the signing one first: what the JWKS publishes.
+    pub fn jwks(&self) -> Vec<Jwk> {
+        std::iter::once(&self.jwk)
+            .chain(self.also_trusted.iter().map(|s| &s.jwk))
+            .cloned()
+            .collect()
     }
 
     /// Sign `claims` as-is (tests use this to build expired or wrong-audience tokens).
@@ -395,6 +420,28 @@ mod tests {
         // Standard alphabet with padding works too.
         let std = base64::engine::general_purpose::STANDARD.encode([1u8; 32]);
         assert!(AgentTokenSigner::from_base64_seed(&std).is_ok());
+    }
+
+    #[test]
+    fn a_key_being_replaced_is_trusted_and_only_the_first_signs() {
+        let b64 = |b: u8| base64::engine::general_purpose::STANDARD.encode([b; 32]);
+        let one = |b: u8| AgentTokenSigner::from_base64_seed(&b64(b)).unwrap();
+        let both = AgentTokenSigner::from_base64_seed(&format!("{},{}", b64(2), b64(1))).unwrap();
+        let (old, new) = (one(1), one(2));
+        assert_eq!(both.jwk(), new.jwk());
+        assert_eq!(both.jwks(), [new.jwk().clone(), old.jwk().clone()]);
+        let keys: Vec<_> = both.account_keys().map(|k| *k.expose()).collect();
+        assert_eq!(
+            keys,
+            [*new.account_key().expose(), *old.account_key().expose()]
+        );
+        assert_eq!(one(1).jwks(), [old.jwk().clone()]);
+        for bad in [format!("{},", b64(1)), format!("{},AAAA", b64(1))] {
+            assert_eq!(
+                AgentTokenSigner::from_base64_seed(&bad).err(),
+                Some(SignerError::InvalidSeed)
+            );
+        }
     }
 
     #[test]

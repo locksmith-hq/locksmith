@@ -230,8 +230,8 @@ Smith MCP passes them on, checked:
 
 - Each skill is decided by the server's access rules like a tool: a rule names it as `skill.<name>`. A skill is read
   only, so a rule allows or hides it; it is never held for approval. The server's **Skills** tab lists them, and you
-  review each one there as you would a tool. A new version of a skill goes back to **Unreviewed** and is hidden until
-  it is reviewed again.
+  review each one there as you would a tool. A new version of a skill keeps its operation, but is hidden
+  until it is reviewed again.
 - An agent reads only the files an allowed skill lists, inside that skill's own folder. Each file must be the size and digest the list says, or it is
   refused. A file that holds the server's stored credential is withheld whole. Skills are never edited.
 - At most 100 skills per server, 512 files per skill, 512 KB per file and 16 MB per skill. Skills whose files change without digests
